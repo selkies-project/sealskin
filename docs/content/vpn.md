@@ -149,8 +149,8 @@ already up for an endpoint keeps the settings it started with until it stops.
 
 **Connection cap** limits how many gateways the whole deployment runs for the
 profile at once, which is how many of the provider's connections it spends:
-every node counts its own gateways and the sessions the other nodes last
-reported, and a launch past the cap is refused with the count, so the user
+a node about to start one counts its own gateways and those the other nodes
+report in use or starting, one node at a time, and a launch past the cap is refused with the count, so the user
 can pick an endpoint already in use. **Users** and **Groups** say who may
 pick the profile; Everyone unless names are chosen. The **Allow VPN
 Profiles** switch in a user's or group's settings turns the choice off for an

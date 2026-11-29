@@ -98,7 +98,7 @@ def isolated_settings(tmp_path, monkeypatch):
     provider_class.cache_clear()
     store.reset()
     store.use_peer(None)
-    for table in (cluster.NODES, cluster.POOLS, cluster.PEERS, cluster.HOMES, quota.USAGE, quota._own, storage_usage._measures, storage_usage._walks, vpn._in_flight):
+    for table in (cluster.NODES, cluster.POOLS, cluster.PEERS, cluster.HOMES, quota.USAGE, quota._own, storage_usage._measures, storage_usage._walks, vpn._in_flight, vpn._launching, vpn._starting):
         table.clear()
     quota._dirty.clear()
     monkeypatch.setattr(storage_usage, "_loaded", False)

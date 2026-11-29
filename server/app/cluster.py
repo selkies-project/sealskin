@@ -749,7 +749,9 @@ class Forwarded(Exception):
 
 
 def local_status() -> dict[str, Any]:
-    """Return what this node tells the others about itself: its load and its sessions, without their secrets."""
+    """Return what this node tells the others about itself: its load, its sessions, and the VPN gateways it holds for launches, without their secrets."""
+    from . import vpn
+
     sessions = [
         {
             "session_id": session_id,
@@ -781,6 +783,7 @@ def local_status() -> dict[str, Any]:
         "gpu_slots": settings.node_gpu_slots,
         "store_reachable": store.is_reachable(),
         "sessions": sessions,
+        "vpn": vpn.held(),
         "time": time.time(),
     }
 
@@ -841,11 +844,11 @@ async def _poll_one(node_id: str, timeout: float) -> None:
         entry["missed"] = min(entry["missed"] + 1, MISSED_POLLS)
 
 
-async def refresh_peers(timeout: float = 5.0) -> None:
-    """Ask every other approved node for its status at once."""
+async def refresh_peers(timeout: float = 5.0, alive: bool = False) -> None:
+    """Ask every other approved node, or only those answering, for its status at once."""
     if not is_approved():
         return
-    others = [n for n, record in NODES.items() if n != NODE_ID and record.get("approved")]
+    others = [n for n, record in NODES.items() if n != NODE_ID and record.get("approved") and (is_alive(n) or not alive)]
     if others:
         await asyncio.gather(*(_poll_one(node_id, timeout) for node_id in others))
 

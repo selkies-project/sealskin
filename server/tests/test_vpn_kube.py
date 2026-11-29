@@ -6,11 +6,12 @@ import json
 import httpx
 import pytest
 
-from app import vpn, vpn_kube
+from app import cluster, vpn, vpn_kube
 from app.providers import kubernetes_provider as kp
 from app.settings import settings
 from app.state import state
 from tests import test_kubernetes_provider as provider_tests
+from tests.test_cluster import _other_node
 from tests.test_kubernetes_provider import SERVER_POD, _provider
 from tests.test_vpn import WG_INTERFACE, _nord_zip
 
@@ -169,6 +170,24 @@ async def test_the_cap_counts_hubs_across_the_deployment(hub_api, monkeypatch):
     with pytest.raises(Exception) as refused:
         await vpn.acquire(record, udp, "session-b")
     assert refused.value.status_code == 409 and "1 of its 1 connections" in refused.value.detail
+
+
+async def test_another_servers_hub_is_listed_once_and_hides_no_start_here(hub_api, monkeypatch):
+    (record,) = vpn.import_profiles("Nord", "ovpn.zip", _nord_zip(("us1",)), username="u", password="p")
+    tcp, udp = record["endpoints"]
+    vpn.update_profile(record, {"max_tunnels": 2})
+    node_id, _key = _other_node()
+    using = {"session_id": "s", "vpn": {"profile": record["id"], "endpoint": tcp["id"]}}
+    cluster.PEERS[node_id] = {"seen": 1.0, "missed": 0, "error": "", "status": {"id": node_id, "name": "bravo", "roles": ["runtime"], "sessions": [using]}}
+    up = await vpn.tunnels(record["id"])
+    assert [(tunnel.node, tunnel.sessions) for tunnel in up] == [("bravo", 1)]
+    vpn._starting[record["id"]] = {tcp["id"]}
+    try:
+        with pytest.raises(Exception) as refused:
+            vpn.reserve(record, udp, up)
+    finally:
+        vpn._starting.clear()
+    assert refused.value.status_code == 409 and "2 of its 2 connections" in refused.value.detail
 
 
 def test_hub_names_carry_the_server_instance_within_a_dns_label(monkeypatch):

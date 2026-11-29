@@ -25,7 +25,7 @@ route at the gateway. The session's image needs nothing for this, and a
 gateway that is down leaves its sessions with no path out. One gateway per
 profile and endpoint on a node carries every session that picked them, so a
 provider's device limit is spent once per endpoint in use, and
-`max_tunnels` caps the gateways of a profile on a node. A gateway starts
+`max_tunnels` caps the gateways of a profile across the deployment. A gateway starts
 with the first session that needs it and stops with the last; its rendered
 files live under `node_state_path/vpn/<key>` while it runs.
 """
@@ -42,16 +42,16 @@ import os
 import re
 import shlex
 import shutil
-import threading
 import time
 import uuid
 import zipfile
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException
 
-from . import filecrypt, persistence
+from . import filecrypt, persistence, store
 from .models import VpnChoice, VpnEndpoint, VpnEndpointChoice, VpnProfileView, VpnTunnel
 from .settings import settings
 from .state import state
@@ -127,7 +127,11 @@ _locks: dict[str, asyncio.Lock] = {}
 _in_flight: dict[str, int] = {}
 # Endpoints of each profile whose gateways this node is starting, which its cap counts too.
 _starting: dict[str, set[str]] = {}
-_cap_lock = threading.Lock()
+# The profile and the endpoint of each key in `_in_flight`.
+_launching: dict[str, tuple[str, str]] = {}
+#: Seconds a capped start waits for another node's count, and for the others' answers.
+CAP_WAIT = 5.0
+CAP_POLL = 3.0
 
 
 class Unusable(Exception):
@@ -931,6 +935,13 @@ def launched(key: str | None) -> None:
         _in_flight[key] = left
     else:
         _in_flight.pop(key, None)
+        _launching.pop(key, None)
+
+
+def held() -> list[dict[str, str]]:
+    """Return the profile and the endpoint of each gateway of this node that is starting under a cap or that a launch holds."""
+    starting = {(profile, endpoint) for profile, endpoints in _starting.items() for endpoint in endpoints}
+    return [{"profile": profile, "endpoint": endpoint} for profile, endpoint in sorted(starting | set(_launching.values()))]
 
 
 def _free_subnet(client: Any) -> ipaddress.IPv4Network:
@@ -1024,7 +1035,7 @@ def _teardown_sync(key: str) -> None:
 def reserve(record: dict[str, Any], endpoint: dict[str, Any], up: list[VpnTunnel]) -> None:
     """Count a gateway about to start against its profile's `max_tunnels`, until its `acquire` ends.
 
-    The caller lists `up` and calls this under one lock, so that of two starts for the last
+    `claim` lists `up` and calls this under one lock, so that of two starts for the last
     place one is refused, and neither waits for the other's gateway.
 
     Args:
@@ -1038,7 +1049,7 @@ def reserve(record: dict[str, Any], endpoint: dict[str, Any], up: list[VpnTunnel
     from . import cluster
 
     cap = int(record.get("max_tunnels") or 0)
-    here = {tunnel.endpoint for tunnel in up if _on_kubernetes() or tunnel.node == cluster.node_name()}
+    here = {tunnel.endpoint for tunnel in up if tunnel.node == cluster.node_name()}
     starting = _starting.setdefault(record["id"], set())
     held = len(up) + len(starting - here)
     if cap and held >= cap:
@@ -1049,13 +1060,35 @@ def reserve(record: dict[str, Any], endpoint: dict[str, Any], up: list[VpnTunnel
     starting.add(endpoint["id"])
 
 
-def _acquire_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> dict[str, Any]:
-    """Start the gateway of a profile and an endpoint, or return the running one, and wait for its tunnel."""
-    import docker.types
-    from docker.errors import NotFound
+async def claim(record: dict[str, Any], endpoint: dict[str, Any]) -> None:
+    """Count a profile's gateways across the deployment and reserve the place of one about to start.
 
-    from . import progress
-    from .docker_utils import local_image, translate_path_to_host
+    In a cluster the count is made under a lease and from what the other nodes say now, so that
+    it has the gateways they are starting. Without the lease, or an answer, it is made from what
+    is known of them. A profile with no cap is not counted.
+
+    Raises:
+        HTTPException: 409 when the profile is at its cap.
+    """
+    from . import cluster
+
+    if not record.get("max_tunnels"):
+        return
+    async with _lock(f"cap/{record['id']}"), AsyncExitStack() as holding:
+        if cluster.is_clustered():
+            try:
+                if not store.is_reachable():
+                    raise store.StoreUnavailable("the store is away")
+                await holding.enter_async_context(cluster.lease("vpn", record["id"], wait=CAP_WAIT))
+            except (HTTPException, store.Conflict, store.StoreUnavailable, OSError) as exc:
+                logger.warning("Counting the connections of '%s' without its lease: %s", record["name"], getattr(exc, "detail", exc))
+            await cluster.refresh_peers(timeout=CAP_POLL, alive=True)
+        reserve(record, endpoint, await tunnels(record["id"]))
+
+
+def _running_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """Return the gateway of a profile and an endpoint once its tunnel is up, or None when one is to be started."""
+    from docker.errors import NotFound
 
     client = _client()
     network_name = _name(key)
@@ -1083,10 +1116,18 @@ def _acquire_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) ->
             return _info(key, network_name, _gateway_ip(existing, network_name))
         logger.info("The VPN gateway %s is %s; starting it again.", network_name, existing.status)
         _teardown_sync(key)
+    return None
 
-    if record.get("max_tunnels"):
-        with _cap_lock:
-            reserve(record, endpoint, tunnels_sync(record["id"], client))
+
+def _start_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> dict[str, Any]:
+    """Start the gateway of a profile and an endpoint, and wait for its tunnel."""
+    import docker.types
+
+    from . import progress
+    from .docker_utils import local_image, translate_path_to_host
+
+    client = _client()
+    network_name = _name(key)
     image = local_image(client, settings.vpn_image)
     progress.step("vpn", vpn=record["name"], endpoint=endpoint["label"])
 
@@ -1178,7 +1219,10 @@ async def acquire(record: dict[str, Any], endpoint: dict[str, Any], who: str) ->
                 info = await vpn_kube.acquire(record, endpoint, who)
             else:
                 try:
-                    info = await asyncio.to_thread(_acquire_sync, record, endpoint, key)
+                    info = await asyncio.to_thread(_running_sync, record, endpoint, key)
+                    if info is None:
+                        await claim(record, endpoint)
+                        info = await asyncio.to_thread(_start_sync, record, endpoint, key)
                 except Unusable as exc:
                     raise HTTPException(status_code=503, detail=str(exc)) from exc
                 except RuntimeError as exc:
@@ -1187,6 +1231,7 @@ async def acquire(record: dict[str, Any], endpoint: dict[str, Any], who: str) ->
             _starting.get(record["id"], set()).discard(endpoint["id"])
         # Held until the launch registers its session, so a release in between leaves the gateway up.
         _in_flight[key] = _in_flight.get(key, 0) + 1
+        _launching[key] = (record["id"], endpoint["id"])
         return info
 
 
@@ -1260,7 +1305,7 @@ async def reconcile() -> None:
 
 
 def remote_tunnels(profile_id: str) -> list[VpnTunnel]:
-    """Return the gateways of a profile the other nodes report through their sessions.
+    """Return the gateways of a profile the other nodes report: those of their sessions, and those they hold for a launch.
 
     A gateway there that just lost its last session is not counted, and its
     health is not known.
@@ -1278,6 +1323,9 @@ def remote_tunnels(profile_id: str) -> list[VpnTunnel]:
             using = session.get("vpn") or {}
             if using.get("profile") == profile_id and using.get("endpoint"):
                 counts[using["endpoint"]] = counts.get(using["endpoint"], 0) + 1
+        for gateway in status.get("vpn") or []:
+            if gateway.get("profile") == profile_id and gateway.get("endpoint"):
+                counts.setdefault(gateway["endpoint"], 0)
         for endpoint_id, sessions in sorted(counts.items()):
             endpoint = endpoint_of(record, endpoint_id) or {}
             found.append(VpnTunnel(endpoint=endpoint_id, label=endpoint.get("label", "?"), node=status.get("name") or node_id, sessions=sessions, state=REMOTE_STATE))
@@ -1289,7 +1337,7 @@ async def tunnels(profile_id: str) -> list[VpnTunnel]:
     if _on_kubernetes():
         from . import vpn_kube
 
-        return await vpn_kube.tunnels(profile_id) + remote_tunnels(profile_id)
+        return await vpn_kube.tunnels(profile_id)
     return await asyncio.to_thread(tunnels_sync, profile_id)
 
 

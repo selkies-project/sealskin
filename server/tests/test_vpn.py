@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import threading
 import zipfile
 
@@ -9,7 +10,7 @@ import pytest
 import yaml
 from fastapi import HTTPException
 
-from app import filecrypt, vpn
+from app import cluster, filecrypt, store, vpn
 from app.settings import settings
 from app.state import state
 from tests.test_cluster import _other_node
@@ -579,3 +580,87 @@ async def test_a_capped_start_waits_for_no_other_gateway(daemon, monkeypatch):
     assert await starting
     assert len(daemon.containers) == 2
     assert not vpn._starting[record["id"]]
+
+
+def _as_peer():
+    """Make what this node says of itself the status of another node, as a poll would read it, and forget its own."""
+    status = json.loads(json.dumps(cluster.local_status()))
+    node_id, _key = _other_node()
+    cluster.NODES.setdefault(cluster.NODE_ID, {"id": cluster.NODE_ID, "name": "alpha"})["approved"] = True
+    return node_id, dict(status, id=node_id, name="bravo")
+
+
+def _answer(monkeypatch, node_id, status):
+    """Have the node `node_id`, last heard of before it had any gateway, answer its next poll with `status`."""
+    stale = {"id": node_id, "name": "bravo", "roles": ["runtime"], "sessions": []}
+    cluster.PEERS[node_id] = {"seen": 1.0, "missed": 0, "status": stale, "error": ""}
+
+    async def poll(asked, timeout):
+        assert asked == node_id
+        cluster.PEERS[asked]["status"] = status
+
+    monkeypatch.setattr(cluster, "_poll_one", poll)
+
+
+def _capped(cap=1):
+    record = vpn.import_profiles("Nord", "provider.zip", _nord_zip(("one.example", "two.example")), username="u", password="p")[0]
+    vpn.update_profile(record, {"max_tunnels": cap})
+    return record, *record["endpoints"][:2]
+
+
+@pytest.mark.parametrize("phase", ["starting", "launching"])
+async def test_the_cap_counts_a_gateway_another_node_holds_for_a_launch(daemon, monkeypatch, phase):
+    record, first, second = _capped()
+    key = vpn.key_for(record["id"], first["id"])
+    if phase == "starting":
+        entered, release = threading.Event(), threading.Event()
+        healthy = vpn._wait_healthy
+
+        def slow(*args):
+            entered.set()
+            release.wait(5)
+            return healthy(*args)
+
+        monkeypatch.setattr(vpn, "_wait_healthy", slow)
+        start = asyncio.create_task(vpn.acquire(record, first, "one"))
+        assert await asyncio.to_thread(entered.wait, 5)
+        node_id, status = _as_peer()
+        release.set()
+        await start
+    else:
+        await vpn.acquire(record, first, "one")
+        node_id, status = _as_peer()
+    vpn.launched(key)
+    del daemon.containers[vpn._name(key)], daemon.networks[vpn._name(key)]
+    _answer(monkeypatch, node_id, status)
+
+    with pytest.raises(HTTPException) as refused:
+        await vpn.acquire(record, second, "two")
+    assert refused.value.status_code == 409 and "1 of its 1 connections" in refused.value.detail
+    assert not daemon.containers and not vpn._starting[record["id"]]
+
+
+async def test_a_capped_start_goes_on_without_the_store_or_a_peer_that_reports_gateways(daemon, monkeypatch):
+    record, first, _second = _capped()
+    node_id, _key = _other_node()
+    _answer(monkeypatch, node_id, {"id": node_id, "name": "bravo", "roles": ["runtime"], "sessions": []})
+
+    def away(_key):
+        raise store.StoreUnavailable("away")
+
+    monkeypatch.setattr(cluster, "_take_lease", away)
+    assert await vpn.acquire(record, first, "one")
+
+
+@pytest.mark.parametrize(("cap", "clustered"), [(0, True), (1, False)])
+async def test_only_a_capped_start_in_a_cluster_asks_the_others(daemon, monkeypatch, cap, clustered):
+    record, first, _second = _capped(cap)
+    if clustered:
+        _other_node()
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("asked")
+
+    monkeypatch.setattr(cluster, "_take_lease", unexpected)
+    monkeypatch.setattr(cluster, "refresh_peers", unexpected)
+    assert await vpn.acquire(record, first, "one")
