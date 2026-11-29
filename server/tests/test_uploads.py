@@ -1,7 +1,9 @@
 """A chunked upload holds no more than it declared, and a user holds a bounded number of them."""
 
+import asyncio
 import base64
 import os
+import threading
 import time
 
 import pytest
@@ -38,6 +40,32 @@ async def test_the_chunks_hold_no_more_than_the_upload_declared():
     await send(upload, 1, b"z" * 4)
     big = await start(64 * 1024 * 1024)
     assert await refused(send(big, 0, b"q" * (uploads.MAX_CHUNK_BYTES + 1))) == 413
+
+
+async def test_simultaneous_chunks_cannot_exceed_declared_size(monkeypatch):
+    upload = await start(10)
+    directory = uploads.upload_path(ALICE["username"], upload)
+    scan = os.scandir
+    barrier = threading.Barrier(2, timeout=0.05)
+
+    def contend_scans(path, *args, **kwargs):
+        if os.fspath(path) == directory:
+            try:
+                barrier.wait()
+            except threading.BrokenBarrierError:
+                pass
+        return scan(path, *args, **kwargs)
+
+    monkeypatch.setattr(uploads.os, "scandir", contend_scans)
+    results = await asyncio.gather(
+        send(upload, 0, b"x" * 9),
+        send(upload, 1, b"y" * 9),
+        return_exceptions=True,
+    )
+    assert sum(result is None for result in results) == 1, results
+    assert [getattr(result, "status_code", None) for result in results if result is not None] == [413], results
+    chunks = [os.path.join(directory, name) for name in os.listdir(directory) if name.startswith("chunk_")]
+    assert sum(os.path.getsize(path) for path in chunks) == 9, results
 
 
 async def test_a_user_holds_a_bounded_number_of_uploads_and_old_ones_go():

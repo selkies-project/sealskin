@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from typing import Any
@@ -40,6 +41,11 @@ from ..security import (
 from ..settings import settings
 
 logger = logging.getLogger(__name__)
+
+# The chunks being written of each upload's directory, by writer: name and size, which its
+# declared size counts before they are on disk.
+_writing: dict[str, dict[object, tuple[str, int]]] = {}
+_writing_lock = threading.Lock()
 
 router = APIRouter(
     prefix="/api/upload",
@@ -215,13 +221,26 @@ async def upload_chunk(
         with open(os.path.join(directory, "metadata.json"), encoding="utf-8") as handle:
             declared = json.load(handle).get("size", 0)
         name = f"chunk_{req.chunk_index}"
-        held = sum(
-            entry.stat().st_size for entry in os.scandir(directory) if entry.name.startswith("chunk_") and entry.name != name
-        )
-        if held + len(data) > declared:
-            raise HTTPException(status_code=413, detail="The upload's chunks pass its declared size.")
-        with open(os.path.join(directory, name), "wb") as handle:
-            handle.write(data)
+        ticket = object()
+        with _writing_lock:
+            sizes = {entry.name: entry.stat().st_size for entry in os.scandir(directory) if entry.name.startswith("chunk_")}
+            writing = _writing.setdefault(directory, {})
+            for other, size in writing.values():
+                sizes[other] = max(sizes.get(other, 0), size)
+            sizes.pop(name, None)
+            if sum(sizes.values()) + len(data) > declared:
+                if not writing:
+                    del _writing[directory]
+                raise HTTPException(status_code=413, detail="The upload's chunks pass its declared size.")
+            writing[ticket] = (name, len(data))
+        try:
+            with open(os.path.join(directory, name), "wb") as handle:
+                handle.write(data)
+        finally:
+            with _writing_lock:
+                del writing[ticket]
+                if not writing:
+                    _writing.pop(directory, None)
 
     await asyncio.to_thread(write)
     return {"status": "ok", "chunk_index": req.chunk_index}
