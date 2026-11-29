@@ -48,6 +48,9 @@ from .state import state
 
 logger = logging.getLogger(__name__)
 
+# Held while a profile's hubs are counted and the next one reserved, never while one starts.
+_cap_lock = asyncio.Lock()
+
 HUB_PORT = 51820
 COMPONENT = "vpn-gateway"
 #: Seconds a hub pod gets to come up, with its image pull.
@@ -339,14 +342,9 @@ async def _ensure_hub(record: dict[str, Any], endpoint: dict[str, Any], key: str
         await _remove_pod(key)
         pod = None
     if secret is None:
-        cap = int(record.get("max_tunnels") or 0)
-        if cap:
-            held = len(await tunnels(record["id"]))
-            if held >= cap:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"'{record['name']}' already has {held} of its {cap} connections up across the deployment; pick an endpoint in use, or try later.",
-                )
+        if record.get("max_tunnels"):
+            async with _cap_lock:
+                vpn.reserve(record, endpoint, await tunnels(record["id"]))
         private, public = keypair()
         files = vpn.render(record, endpoint, hub_address())
         files["env"] += f"HUB_ADDRESS={hub_address()}/{hub_subnet().prefixlen}\nHUB_PORT={HUB_PORT}\nLOCAL_CIDRS={settings.vpn_local_cidrs}\n"

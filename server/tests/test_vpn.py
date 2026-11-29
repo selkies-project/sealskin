@@ -1,14 +1,18 @@
 """VPN profiles: importing provider bundles, sealing their secrets, who may pick what, and the gateway's files."""
 
+import asyncio
 import io
+import threading
 import zipfile
 
 import pytest
 import yaml
+from fastapi import HTTPException
 
 from app import filecrypt, vpn
 from app.settings import settings
 from app.state import state
+from tests.test_cluster import _other_node
 
 OVPN_BODY = """client
 dev tun
@@ -503,3 +507,75 @@ async def test_a_gateway_nobody_uses_is_rebuilt(daemon):
     got = await vpn.acquire(record, endpoint, "first")
     assert old.actions == ["remove"] and daemon.containers[name] is not old
     assert daemon.containers[name].actions == ["start"] and got["gateway_ip"] == "10.230.1.2"
+
+
+async def test_profile_cap_is_atomic_across_endpoints(daemon, monkeypatch):
+    record = vpn.import_profiles(
+        "Nord",
+        "provider.zip",
+        _nord_zip(("one.example", "two.example")),
+        username="user",
+        password="password",
+    )[0]
+    vpn.update_profile(record, {"max_tunnels": 1})
+    _other_node()
+
+    create = daemon.containers_api.create
+
+    def create_with_metadata(image, name, **kwargs):
+        container = create(image, name, **kwargs)
+        container.labels.update(kwargs.get("labels", {}))
+        return container
+
+    monkeypatch.setattr(daemon.containers_api, "create", create_with_metadata)
+    subnet = vpn._free_subnet
+    gather_started = threading.Barrier(2, timeout=1.0)
+
+    def contended(client):
+        try:
+            gather_started.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return subnet(client)
+
+    monkeypatch.setattr(vpn, "_free_subnet", contended)
+    endpoints = record["endpoints"][:2]
+    results = await asyncio.gather(
+        *(vpn.acquire(record, endpoint, "contender") for endpoint in endpoints),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, dict) for result in results) == 1, results
+    assert [result.status_code for result in results if isinstance(result, HTTPException)] == [409], results
+    assert len(daemon.containers) == 1, results
+    assert len(vpn.tunnels_sync(record["id"], daemon.client)) == 1
+
+
+async def test_a_capped_start_waits_for_no_other_gateway(daemon, monkeypatch):
+    record = vpn.import_profiles(
+        "Nord",
+        "provider.zip",
+        _nord_zip(("one.example", "two.example")),
+        username="user",
+        password="password",
+    )[0]
+    vpn.update_profile(record, {"max_tunnels": 2})
+    first, second = record["endpoints"][:2]
+    entered, release = threading.Event(), threading.Event()
+    healthy = vpn._wait_healthy
+
+    def slow(container, profile, endpoint, key):
+        if endpoint["id"] == first["id"]:
+            entered.set()
+            release.wait(5)
+        return healthy(container, profile, endpoint, key)
+
+    monkeypatch.setattr(vpn, "_wait_healthy", slow)
+    starting = asyncio.create_task(vpn.acquire(record, first, "one"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        assert await asyncio.wait_for(vpn.acquire(record, second, "two"), 3)
+    finally:
+        release.set()
+    assert await starting
+    assert len(daemon.containers) == 2
+    assert not vpn._starting[record["id"]]

@@ -42,6 +42,7 @@ import os
 import re
 import shlex
 import shutil
+import threading
 import time
 import uuid
 import zipfile
@@ -124,6 +125,9 @@ _WG_INTERFACE = ("PrivateKey", "Address", "DNS", "MTU")
 _locks: dict[str, asyncio.Lock] = {}
 #: Launches that acquired a gateway and have not registered their session yet, by key.
 _in_flight: dict[str, int] = {}
+# Endpoints of each profile whose gateways this node is starting, which its cap counts too.
+_starting: dict[str, set[str]] = {}
+_cap_lock = threading.Lock()
 
 
 class Unusable(Exception):
@@ -1017,6 +1021,34 @@ def _teardown_sync(key: str) -> None:
     shutil.rmtree(_files_dir(key), ignore_errors=True)
 
 
+def reserve(record: dict[str, Any], endpoint: dict[str, Any], up: list[VpnTunnel]) -> None:
+    """Count a gateway about to start against its profile's `max_tunnels`, until its `acquire` ends.
+
+    The caller lists `up` and calls this under one lock, so that of two starts for the last
+    place one is refused, and neither waits for the other's gateway.
+
+    Args:
+        record: The profile.
+        endpoint: The endpoint to start.
+        up: The profile's gateways that are up.
+
+    Raises:
+        HTTPException: 409 when the gateways up and starting reach the cap.
+    """
+    from . import cluster
+
+    cap = int(record.get("max_tunnels") or 0)
+    here = {tunnel.endpoint for tunnel in up if _on_kubernetes() or tunnel.node == cluster.node_name()}
+    starting = _starting.setdefault(record["id"], set())
+    held = len(up) + len(starting - here)
+    if cap and held >= cap:
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{record['name']}' already has {held} of its {cap} connections up across the deployment; pick an endpoint in use, or try later.",
+        )
+    starting.add(endpoint["id"])
+
+
 def _acquire_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> dict[str, Any]:
     """Start the gateway of a profile and an endpoint, or return the running one, and wait for its tunnel."""
     import docker.types
@@ -1052,14 +1084,9 @@ def _acquire_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) ->
         logger.info("The VPN gateway %s is %s; starting it again.", network_name, existing.status)
         _teardown_sync(key)
 
-    cap = int(record.get("max_tunnels") or 0)
-    if cap:
-        held = len(tunnels_sync(record["id"], client))
-        if held >= cap:
-            raise HTTPException(
-                status_code=409,
-                detail=f"'{record['name']}' already has {held} of its {cap} connections up across the deployment; pick an endpoint in use, or try later.",
-            )
+    if record.get("max_tunnels"):
+        with _cap_lock:
+            reserve(record, endpoint, tunnels_sync(record["id"], client))
     image = local_image(client, settings.vpn_image)
     progress.step("vpn", vpn=record["name"], endpoint=endpoint["label"])
 
@@ -1144,17 +1171,20 @@ async def acquire(record: dict[str, Any], endpoint: dict[str, Any], who: str) ->
     """
     key = key_for(record["id"], endpoint["id"])
     async with _lock(key):
-        if _on_kubernetes():
-            from . import vpn_kube
+        try:
+            if _on_kubernetes():
+                from . import vpn_kube
 
-            info = await vpn_kube.acquire(record, endpoint, who)
-        else:
-            try:
-                info = await asyncio.to_thread(_acquire_sync, record, endpoint, key)
-            except Unusable as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except RuntimeError as exc:
-                raise HTTPException(status_code=500, detail=str(exc)) from exc
+                info = await vpn_kube.acquire(record, endpoint, who)
+            else:
+                try:
+                    info = await asyncio.to_thread(_acquire_sync, record, endpoint, key)
+                except Unusable as exc:
+                    raise HTTPException(status_code=503, detail=str(exc)) from exc
+                except RuntimeError as exc:
+                    raise HTTPException(status_code=500, detail=str(exc)) from exc
+        finally:
+            _starting.get(record["id"], set()).discard(endpoint["id"])
         # Held until the launch registers its session, so a release in between leaves the gateway up.
         _in_flight[key] = _in_flight.get(key, 0) + 1
         return info
