@@ -720,3 +720,95 @@ async def test_a_session_is_ready_once_its_stream_route_answers(monkeypatch):
     container([404])
     assert await provider._wait_until_ready("s", ip, {"SUBFOLDER": "/sess/"}) == "10.0.0.5"
     assert base_provider.STREAM_GRACE <= clock[0] < base_provider.STREAM_GRACE + 1
+
+
+def _swap_room(monkeypatch, home, effective, shared=None):
+    from app import user_manager
+
+    state.sessions["s"] = {
+        "username": "alice",
+        "provider_app_id": "app-1",
+        "instance_id": "c1",
+        "host_mount_path": home,
+        "shared_files_path": shared,
+        "container_registry": {"app-1": {"instance_id": "c1"}},
+    }
+    monkeypatch.setattr(user_manager, "get_effective_settings", lambda _username: effective)
+    monkeypatch.setattr(launch, "get_provider", _StoppingProvider)
+
+
+class _StoppingProvider(_Provider):
+    def __init__(self, app_config=None):
+        super().__init__(app_config)
+
+    async def stop(self, instance_id):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("meta", "home_directories", "allowed", "kept"),
+    [
+        (False, True, True, True),
+        (False, False, True, False),
+        (False, True, False, False),
+        (True, False, True, True),
+        (True, False, False, False),
+    ],
+)
+async def test_a_room_swap_keeps_a_home_only_where_a_first_launch_would(
+    monkeypatch, tmp_path, meta, home_directories, allowed, kept
+):
+    template = os.path.join(settings.home_templates_path, "tmpl")
+    os.makedirs(template, exist_ok=True)
+    with open(os.path.join(template, "seeded"), "w", encoding="utf-8") as handle:
+        handle.write("x")
+    app = make_app(id="app-2", name="Swapped", home_directories=home_directories, is_meta_app=meta, home_template_name="tmpl" if meta else None)
+    state.installed_apps["app-2"] = app
+    first = tmp_path / "home"
+    first.mkdir()
+    _swap_room(monkeypatch, str(first), {"persistent_storage": allowed})
+    await launch.ensure_container_for_session("s", "app-2")
+    home = state.sessions["s"]["host_mount_path"]
+    assert (not home.startswith(launch.ephemeral_base() + os.sep)) is kept
+    assert os.path.exists(os.path.join(home, "seeded")) is meta
+    assert first.is_dir()
+
+
+async def test_every_cleanroom_home_of_a_room_lives_until_the_session_ends(monkeypatch):
+    first = launch.new_ephemeral_dir()
+    _swap_room(monkeypatch, first, {"persistent_storage": True})
+    homes = [first]
+    for app_id in ("app-2", "app-3"):
+        state.installed_apps[app_id] = make_app(id=app_id, name=app_id)
+        await launch.ensure_container_for_session("s", app_id)
+        homes.append(state.sessions["s"]["host_mount_path"])
+    assert len(set(homes)) == 3
+    await launch.stop_container_in_session("s", "app-2")
+    await asyncio.gather(*launch._removals)
+    assert all(os.path.isdir(home) for home in homes)
+    await launch.stop_session("s")
+    await asyncio.gather(*launch._removals)
+    assert not any(os.path.exists(home) for home in homes)
+
+
+async def test_a_file_reaches_a_rooms_kept_shared_files_from_a_cleanroom_app(monkeypatch, tmp_path):
+    from app.routers import sessions
+
+    shared = os.path.join(settings.storage_path, "alice", "_sealskin_shared_files")
+    os.makedirs(shared, exist_ok=True)
+    state.installed_apps["app-2"] = make_app(id="app-2", name="Swapped", home_directories=False)
+    first = tmp_path / "home"
+    first.mkdir()
+    _swap_room(monkeypatch, str(first), {"persistent_storage": True}, shared)
+    await launch.ensure_container_for_session("s", "app-2")
+    sent = tmp_path / "upload"
+    sent.write_bytes(b"sent")
+
+    async def reassembled(*_args):
+        return str(sent)
+
+    monkeypatch.setattr(sessions, "reassemble_file", reassembled)
+    body = {"upload_id": "u", "total_chunks": 1, "filename": "note.txt"}
+    await sessions.send_file_to_session("s", body, {"username": "alice"})
+    with open(os.path.join(shared, "note.txt"), "rb") as handle:
+        assert handle.read() == b"sent"

@@ -1171,11 +1171,24 @@ async def ensure_container_for_session(
         raise HTTPException(status_code=404, detail=f"App {target_app_id} not found.")
 
     wayland_mode = session.get("wayland_mode", True)
+    username = session.get("username")
+    user_settings = user_manager.get_effective_settings(username) if username else None
     current_home = session.get("host_mount_path")
-    if current_home and current_home.startswith(ephemeral_base() + os.sep):
+    cleanroom = bool(current_home and current_home.startswith(ephemeral_base() + os.sep))
+    if user_settings is not None:
+        # The rule a first launch follows: a meta app keeps a home wherever its user may.
+        keeps = user_settings.get("persistent_storage", False) and (app.is_meta_app or app.home_directories)
+        cleanroom = cleanroom or not keeps
+    if cleanroom:
         new_home: str | None = new_ephemeral_dir()
+        # Each is deleted with the session, whichever app's home is the current one by then.
+        session.setdefault("cleanroom_homes", []).append(new_home)
+        if app.is_meta_app and app.home_template_name:
+            template_path = os.path.join(settings.home_templates_path, app.home_template_name)
+            if os.path.isdir(template_path):
+                os.rmdir(new_home)
+                await asyncio.to_thread(safe_copytree, template_path, new_home, True)
     else:
-        username = session.get("username")
         new_home = None
         if username:
             new_home = os.path.join(
@@ -1186,6 +1199,11 @@ async def ensure_container_for_session(
                 if os.path.isdir(template_path):
                     await asyncio.to_thread(safe_copytree, template_path, new_home, True)
             os.makedirs(new_home, exist_ok=True, mode=0o700)
+    if current_home and current_home.startswith(ephemeral_base() + os.sep):
+        # The first app's, which no list holds yet.
+        homes = session.setdefault("cleanroom_homes", [])
+        if current_home not in homes:
+            homes.append(current_home)
     session["host_mount_path"] = new_home
 
     shared_files_path = session.get("shared_files_path")
@@ -1199,8 +1217,6 @@ async def ensure_container_for_session(
             "master_token": session.get("master_token"),
             "initial_tokens": collaboration_initial_tokens(session),
         }
-    user_settings = user_manager.get_effective_settings(session["username"]) if session.get("username") else None
-
     spec = build_launch_spec(
         app,
         session_id,
@@ -1315,8 +1331,8 @@ async def stop_session(session_id: str) -> None:
     shared = session.get("shared_files_path")
     if shared and not shared.startswith(ephemeral_base() + os.sep) and session.get("username"):
         filesync.push_later(session["username"], shared)
-    for key in ("host_mount_path", "shared_files_path"):
-        path = session.get(key)
+    paths = [session.get("host_mount_path"), session.get("shared_files_path"), *session.get("cleanroom_homes", [])]
+    for path in dict.fromkeys(paths):
         if path and path.startswith(ephemeral_base() + os.sep):
             # Deleting a cleanroom home on network storage takes long; nobody waits for it.
             task = asyncio.create_task(asyncio.to_thread(shutil.rmtree, path, ignore_errors=True))

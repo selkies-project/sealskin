@@ -172,7 +172,9 @@ async def send_file_to_session(
 
     reassembled_path = await reassemble_file(user["username"], req.upload_id, req.total_chunks)
     safe_filename = os.path.basename(req.filename)
-    is_persistent = not host_mount_path.startswith(ephemeral_base() + os.sep)
+    # A room's shared files stay where its first app put them, whichever home is current.
+    shared_files_path = data.get("shared_files_path")
+    is_persistent = not (shared_files_path or host_mount_path).startswith(ephemeral_base() + os.sep)
     try:
         if is_persistent:
             dest_dir = safe_join(settings.storage_path, user["username"], "_sealskin_shared_files")
