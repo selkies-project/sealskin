@@ -196,7 +196,7 @@ jobs:
   upstream-ios-navigation:
     name: Upstream iOS interceptor tests
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       XCODE: /Applications/Xcode_26.0.app
     defaults:
@@ -224,12 +224,46 @@ jobs:
         working-directory: capacitor-8.6.0/ios/Capacitor
         run: xcodebuild -list -workspace Capacitor.xcworkspace
 
+      # A hosted runner's simulator sometimes never launches the test host, and xcodebuild
+      # then waits for good. Such a run is stopped and started once more. Once the tests
+      # have started, or xcodebuild has ended, its result stands.
       - name: Run navigation tests in an iOS simulator
         working-directory: capacitor-8.6.0/ios/Capacitor
         run: |
-          xcodebuild clean test \
-            -workspace Capacitor.xcworkspace \
-            -scheme Capacitor \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.0.1' \
-            -derivedDataPath "$RUNNER_TEMP/CapacitorDerivedData" \
-            -only-testing:CapacitorTests/HttpInterceptorNavigationTests
+          log="$RUNNER_TEMP/navigation-tests.log"
+          bounded() { perl -e 'alarm 60; exec @ARGV' "$@" || true; }
+          for attempt in 1 2; do
+            : > "$log"
+            xcodebuild clean test \
+              -workspace Capacitor.xcworkspace \
+              -scheme Capacitor \
+              -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.0.1' \
+              -derivedDataPath "$RUNNER_TEMP/CapacitorDerivedData" \
+              -only-testing:CapacitorTests/HttpInterceptorNavigationTests \
+              > >(tee "$log") 2>&1 &
+            pid=$!
+            deadline=$((SECONDS + 600))
+            stalled=true
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              if ! kill -0 "$pid" 2>/dev/null || grep -q "^Test Suite .* started" "$log"; then
+                stalled=false
+                break
+              fi
+              sleep 5
+            done
+            if [ "$stalled" = false ]; then
+              status=0
+              wait "$pid" || status=$?
+              sleep 2
+              exit "$status"
+            fi
+            echo "::warning::No test started within 10 minutes (attempt $attempt)"
+            bounded xcrun simctl list devices booted
+            kill "$pid" 2>/dev/null || true
+            sleep 10
+            kill -9 "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            bounded xcrun simctl shutdown all
+          done
+          echo "::error::The simulator never launched the tests"
+          exit 1
