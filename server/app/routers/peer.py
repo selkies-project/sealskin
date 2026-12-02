@@ -176,12 +176,24 @@ async def store_delete(key: str, request: Request, node: dict[str, Any] = Depend
     return Response(status_code=204)
 
 
+def _home_sender(node: dict[str, Any], username: str, home_name: str) -> None:
+    """Refuse a home directory move from any node but the one the records name as holding it.
+
+    Every approved node signs peer requests, so the signature alone would let any of them place
+    a copy of another user's home here or remove one: the move's source is the only node that may.
+    """
+    if cluster.node_of_home(username, home_name) != node.get("id"):
+        raise HTTPException(status_code=403, detail="This node does not hold that home directory.")
+
+
 @router.put("/upload/{username}/{upload_id}/{name}", status_code=204)
 async def take_upload_chunk(
-    username: str, upload_id: str, name: str, request: Request, _node: dict[str, Any] = Depends(peer)
+    username: str, upload_id: str, name: str, request: Request, node: dict[str, Any] = Depends(peer)
 ) -> Response:
     """Take one file of an upload a frontend received for a request it forwards here."""
     _names(username)
+    if "frontend" not in (node.get("roles") or []):
+        raise HTTPException(status_code=403, detail="This node may not hand uploads over.")
     if not _UPLOAD_FILE.fullmatch(name):
         raise HTTPException(status_code=400, detail="Not a file of an upload.")
     directory = upload_path(username, upload_id)
@@ -193,10 +205,11 @@ async def take_upload_chunk(
 
 @router.put("/homes/{username}/{home_name}")
 async def take_home(
-    username: str, home_name: str, request: Request, _node: dict[str, Any] = Depends(streaming_peer)
+    username: str, home_name: str, request: Request, node: dict[str, Any] = Depends(streaming_peer)
 ) -> dict[str, str]:
-    """Unpack a home directory another node moves here."""
+    """Unpack a home directory another node moves here: only the node the records say holds it moves it."""
     _names(username, home_name)
+    _home_sender(node, username, home_name)
     await homes.receive(username, home_name, request.stream())
     return {"status": "success"}
 
@@ -212,9 +225,10 @@ async def drop_user(username: str, node: dict[str, Any] = Depends(peer)) -> Resp
 
 
 @router.delete("/homes/{username}/{home_name}", status_code=204)
-async def drop_home(username: str, home_name: str, _node: dict[str, Any] = Depends(peer)) -> Response:
-    """Remove a home directory received in a move that failed afterwards."""
+async def drop_home(username: str, home_name: str, node: dict[str, Any] = Depends(peer)) -> Response:
+    """Remove a home directory received in a move that failed afterwards, at the word of the node that sent it."""
     _names(username, home_name)
+    _home_sender(node, username, home_name)
     if cluster.node_of_home(username, home_name) == cluster.NODE_ID:
         raise HTTPException(status_code=409, detail="That home directory lives here.")
     homes.discard(username, home_name)

@@ -661,6 +661,38 @@ def test_a_frontend_hands_an_upload_over_file_by_file(node):
         assert handle.read() == b"data"
 
 
+def test_only_a_frontend_hands_an_upload_over(node):
+    import os
+
+    runtime_id, runtime_key = _other_node("delta", roles=("runtime",))
+    upload = "123e4567-e89b-12d3-a456-426614174001"
+    path = f"/peer/upload/alice/{upload}/chunk_0"
+    token = _signed(runtime_key, runtime_id, "PUT", path, b"evil")
+    answer = node.put(path, content=b"evil", headers={**PEER, "Authorization": token})
+    assert answer.status_code == 403
+    assert not os.path.exists(f"{settings.upload_dir}/alice/{upload}")
+
+
+def test_only_the_node_holding_a_home_moves_it_here_or_takes_it_back(node):
+    import os
+
+    owner_id, owner_key = _other_node("echo", roles=("runtime",))
+    other_id, other_key = _other_node("foxtrot", roles=("runtime",))
+    cluster.HOMES["alice"] = {"games": owner_id}
+    home = os.path.join(settings.storage_path, "alice", "games")
+    path = "/peer/homes/alice/games"
+    for node_id, key in ((other_id, other_key),):
+        token = _signed(key, node_id, "PUT", path)
+        assert node.put(path, content=b"", headers={**PEER, "Authorization": token}).status_code == 403
+    os.makedirs(home)
+    token = _signed(other_key, other_id, "DELETE", path)
+    assert node.delete(path, headers={**PEER, "Authorization": token}).status_code == 403
+    assert os.path.isdir(home), "another node cannot remove a copy it did not send"
+    token = _signed(owner_key, owner_id, "DELETE", path)
+    assert node.delete(path, headers={**PEER, "Authorization": token}).status_code == 204
+    assert not os.path.exists(home), "the node that sent it takes back a move that failed"
+
+
 def test_a_launch_reports_its_stages_to_the_user_who_started_it(node):
     from app import progress
 
