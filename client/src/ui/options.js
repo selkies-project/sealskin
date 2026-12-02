@@ -4436,10 +4436,10 @@ function pickForSealSkin(app, hint) {
       open(address);
       return;
     }
-    const tab = open(`${app}receive.html#${encodeURIComponent(address)}`);
+    const tab = open(`${app}receive.html?from=${encodeURIComponent(location.origin)}#${encodeURIComponent(address)}`);
     const ready = new Promise((resolve) => {
       addEventListener('message', function listen(message) {
-        if (message.source !== tab || message.data !== 'sealskin-receive') return;
+        if (message.source !== tab || message.origin !== new URL(app).origin || message.data !== 'sealskin-receive') return;
         removeEventListener('message', listen);
         resolve();
       });

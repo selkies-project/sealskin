@@ -45,6 +45,7 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 // A message with no stream only keeps the worker running while a download streams.
 self.addEventListener('message', (event) => {
+  if (event.origin !== self.location.origin) return;
   const { id, filename, stream } = event.data || {};
   if (stream instanceof ReadableStream) downloads.set(id, { filename, stream });
 });

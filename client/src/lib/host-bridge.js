@@ -270,14 +270,15 @@ export function createHost(options) {
 
   function reply(msg, body) {
     if (!iframe.contentWindow) return;
-    iframe.contentWindow.postMessage({ sealskin: BRIDGE_VERSION, id: msg.id, ...body }, expectedOrigin || '*');
+    // Without a served page's origin the frame holds the bundled connect page, on this page's own origin.
+    iframe.contentWindow.postMessage({ sealskin: BRIDGE_VERSION, id: msg.id, ...body }, expectedOrigin || location.origin);
   }
 
   async function onMessage(event) {
     const msg = event.data;
     if (!msg || msg.sealskin !== BRIDGE_VERSION || typeof msg.id !== 'number' || !msg.type) return;
     if (event.source !== iframe.contentWindow) return;
-    if (expectedOrigin && event.origin !== expectedOrigin) return;
+    if (event.origin !== (expectedOrigin || location.origin)) return;
     const handler = handlers[msg.type];
     if (!handler) {
       reply(msg, { ok: false, error: `Unknown bridge request '${msg.type}'` });
