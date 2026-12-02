@@ -850,3 +850,27 @@ async def test_a_container_that_does_not_stop_is_removed_by_force_or_its_session
         assert state.sessions["s1"]["container_registry"] == {"app": {"instance_id": "c1"}}, "kept while it runs"
     finally:
         state.sessions.pop("s1", None)
+
+
+async def test_a_room_app_that_starts_after_its_session_stopped_goes_and_brings_nothing_back(monkeypatch):
+    from app import user_manager
+
+    stopped = []
+
+    class StoppedMeanwhile(_Provider):
+        async def launch(self, **kwargs):
+            state.sessions.pop("s", None)  # The owner stops the room while the app starts.
+            return await super().launch(**kwargs)
+
+        async def stop(self, instance_id):
+            stopped.append(instance_id)
+
+    state.installed_apps["app-2"] = make_app(id="app-2", name="Chromium")
+    room = {"username": "alice", "host_mount_path": launch.new_ephemeral_dir(), "container_registry": {}}
+    state.sessions["s"] = room
+    monkeypatch.setattr(user_manager, "get_effective_settings", lambda _username: {})
+    monkeypatch.setattr(launch, "get_provider", StoppedMeanwhile)
+    with pytest.raises(HTTPException) as ended:
+        await launch.ensure_container_for_session("s", "app-2")
+    assert ended.value.status_code == 409 and stopped == ["c2"]
+    assert "s" not in state.sessions and room["container_registry"] == {}

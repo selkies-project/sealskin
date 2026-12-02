@@ -593,6 +593,8 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
                 session_id_str, target_app_id, timezone
             )
 
+            if state.sessions.get(session_id_str) is not session_data:
+                return  # Stopped meanwhile: the room is not brought back.
             if target_app_id == session_data.get("provider_app_id"):
                 session_data["instance_id"] = container_info["instance_id"]
                 session_data["ip"] = container_info["ip"]
@@ -625,7 +627,11 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
             session_data["app_name"] = app_config.name
             session_data["app_logo"] = app_config.logo
 
+            if state.sessions.get(session_id_str) is not session_data:
+                return  # Stopped meanwhile: the room is not brought back.
             await broadcast_token_state(session_id_str, session_data)
+            if state.sessions.get(session_id_str) is not session_data:
+                return
             state.sessions[session_id_str] = session_data
             await config_store.save_sessions()
 

@@ -1275,6 +1275,16 @@ async def ensure_container_for_session(
     }
     if spec.vpn:
         container_info["vpn"] = {**session["vpn"], **{k: spec.vpn[k] for k in ("spoke_public_key", "spoke_address") if k in spec.vpn}}
+    if state.sessions.get(session_id) is not session:
+        # The session was stopped while the app started: what started goes, and nothing of the
+        # session is written back, its tokens included.
+        try:
+            await provider.stop(instance["instance_id"])
+        except Exception as exc:  # noqa: BLE001 - the reconciler removes an instance no session references
+            logger.error("[%s] Could not remove an app started after its session ended: %s", session_id, exc)
+        if container_info.get("vpn"):
+            await vpn.release(container_info["vpn"])
+        raise HTTPException(status_code=409, detail="The session ended.")
     registry[target_app_id] = container_info
     await config_store.save_sessions()
     return container_info
