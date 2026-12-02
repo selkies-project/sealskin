@@ -83,3 +83,19 @@ async def test_a_declared_size_past_the_storage_limit_is_refused():
     assert await refused(start(2 * 1024**3, limited)) == 413
     assert await refused(start(-1, limited)) == 413
     assert await start(1024, limited)
+
+
+async def test_empty_chunks_and_indices_past_the_file_make_no_entries(monkeypatch):
+    upload = await start(10)
+    directory = uploads.upload_path("alice", upload)
+    assert await refused(send(upload, 5, b"")) == 400
+    assert await refused(send(upload, 10, b"x")) == 400, "ten bytes hold ten one-byte chunks at most"
+    await send(upload, 9, b"x")
+    empty = await start(0)
+    await send(empty, 0, b"")
+    assert await refused(send(empty, 1, b"")) == 400
+    monkeypatch.setattr(uploads, "MAX_CHUNKS", 2)
+    await send(upload, 0, b"x")
+    assert await refused(send(upload, 1, b"x")) == 413
+    await send(upload, 0, b"y")  # a chunk sent again replaces itself
+    assert sorted(n for n in os.listdir(directory) if n.startswith("chunk_")) == ["chunk_0", "chunk_9"]

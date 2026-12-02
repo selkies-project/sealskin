@@ -55,6 +55,8 @@ router = APIRouter(
 
 #: The most one chunk may carry; the clients send 1-2 MiB.
 MAX_CHUNK_BYTES = 8 * 1024 * 1024
+#: Chunk files one upload may hold: the byte bound alone would let one-byte chunks make a file each.
+MAX_CHUNKS = 1_000_000
 #: Uploads a user may have open at once.
 MAX_OPEN_UPLOADS = 16
 #: How long an upload may sit unfinished before the next one a user starts clears it.
@@ -220,6 +222,10 @@ async def upload_chunk(
         # The chunks together may not pass the size the upload declared.
         with open(os.path.join(directory, "metadata.json"), encoding="utf-8") as handle:
             declared = json.load(handle).get("size", 0)
+        # Each chunk before this one holds a byte at least: an empty chunk belongs to an empty file
+        # alone, as its only chunk, and no index reaches the declared size.
+        if (not data and (declared or req.chunk_index)) or req.chunk_index >= max(declared, 1):
+            raise HTTPException(status_code=400, detail="Invalid chunk index.")
         name = f"chunk_{req.chunk_index}"
         ticket = object()
         with _writing_lock:
@@ -228,6 +234,10 @@ async def upload_chunk(
             for other, size in writing.values():
                 sizes[other] = max(sizes.get(other, 0), size)
             sizes.pop(name, None)
+            if len(sizes) >= MAX_CHUNKS:
+                if not writing:
+                    del _writing[directory]
+                raise HTTPException(status_code=413, detail="The upload has too many chunks.")
             if sum(sizes.values()) + len(data) > declared:
                 if not writing:
                     del _writing[directory]
