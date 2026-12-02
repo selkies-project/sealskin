@@ -171,7 +171,7 @@ def load() -> None:
     state.branding = branding
     for link in [*branding.links, *(link for item in branding.variants for link in item.links)]:
         if link.icon.startswith("https://"):
-            logos.local(link.icon)
+            logos.local(link.icon, trusted=True)
     try:
         _load_images()
     except Exception as exc:  # noqa: BLE001 - the store may be away; the pages keep the default pictures
@@ -296,7 +296,7 @@ def view(brand: str = "") -> BrandingView:
     record = _record(brand)
     item = variant(brand)
     links = [
-        BrandLinkView(**link.model_dump(), image=logos.local(link.icon) if link.icon.startswith("https://") else "")
+        BrandLinkView(**link.model_dump(), image=logos.local(link.icon, trusted=True) if link.icon.startswith("https://") else "")
         for link in record.links
     ]
     return BrandingView(

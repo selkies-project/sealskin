@@ -12,6 +12,13 @@ with caching headers and a content security policy that keeps a script in an
 SVG from running on the web app's origin, since a store, not an
 administrator, chose it. `to_png` turns a picture an administrator uploads
 into the PNG kept for it.
+
+An address carries the trust of whoever gave it. A store's or a PRoot Apps
+remote's comes from outside the administrator's hands and is fetched as an
+address a user typed is (`netguard.fetch` with `public_only`): public hosts
+alone at every redirect, and no credential of the node. One an administrator
+wrote (`local(..., trusted=True)`) may name a host of the node's own network
+and is fetched with the node's registry logins, as before.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ import httpx
 from fastapi import Request, Response
 from PIL import Image, UnidentifiedImageError
 
-from . import registries
+from . import netguard, registries
 from .fsutil import safe_join
 from .settings import settings
 
@@ -71,6 +78,8 @@ Image.MAX_IMAGE_PIXELS = UPLOAD_EDGE * UPLOAD_EDGE
 
 #: The address behind every name handed out since the server started.
 _known: dict[str, str] = {}
+#: The names whose address an administrator gave, fetched without the public-only guard.
+_trusted: set[str] = set()
 _locks: dict[str, asyncio.Lock] = {}
 #: Set by a test to answer the fetches itself.
 _transport: httpx.AsyncBaseTransport | None = None
@@ -81,16 +90,20 @@ def name_of(address: str) -> str:
     return hashlib.sha256(address.encode("utf-8")).hexdigest()[:32]
 
 
-def local(address: str) -> str:
+def local(address: str, *, trusted: bool = False) -> str:
     """Return the address a client loads a picture from, remembering a web address under its name.
 
     Anything but an `http` or `https` address, such as an uploaded icon's path
-    or nothing, is returned as it is.
+    or nothing, is returned as it is. `trusted` marks an address an
+    administrator wrote, which may name a host of the node's own network; any
+    other is fetched from the public internet alone.
     """
     if not address.startswith(("http://", "https://")):
         return address
     name = name_of(address)
     _known[name] = address
+    if trusted:
+        _trusted.add(name)
     return ROUTE + name
 
 
@@ -147,6 +160,22 @@ async def _download(client: httpx.AsyncClient, address: str) -> tuple[bytes, str
     return bytes(data), media
 
 
+async def _download_public(address: str) -> tuple[bytes, str] | None:
+    """Fetch a picture a store or a user named, from a public host alone, or return `None`."""
+    try:
+        answer = await netguard.fetch(address, public_only=True, max_bytes=MAX_BYTES, timeout=15.0)
+    except netguard.Refused as exc:
+        logger.warning("Logo %s not fetched: %s", address, exc)
+        return None
+    if answer.status != 200:
+        logger.warning("Logo %s answered %s", address, answer.status)
+        return None
+    if answer.media_type not in TYPES:
+        logger.warning("Logo %s is %s, not a picture", address, answer.media_type or "untyped")
+        return None
+    return answer.content, answer.media_type
+
+
 async def fetch(name: str) -> tuple[bytes, str] | None:
     """Return the bytes and media type of a picture, fetching it into the cache when it is not there yet.
 
@@ -162,14 +191,17 @@ async def fetch(name: str) -> tuple[bytes, str] | None:
         if found:
             with open(found[0], "rb") as handle:
                 return handle.read(), found[1]
-        try:
-            async with httpx.AsyncClient(
-                timeout=TIMEOUT, follow_redirects=True, transport=_transport, auth=registries.netrc_auth()
-            ) as client:
-                picture = await _download(client, address)
-        except httpx.HTTPError as exc:
-            logger.warning("Logo %s not fetched: %s", address, exc)
-            return None
+        if name in _trusted:
+            try:
+                async with httpx.AsyncClient(
+                    timeout=TIMEOUT, follow_redirects=True, transport=_transport, auth=registries.netrc_auth()
+                ) as client:
+                    picture = await _download(client, address)
+            except httpx.HTTPError as exc:
+                logger.warning("Logo %s not fetched: %s", address, exc)
+                return None
+        else:
+            picture = await _download_public(address)
         if not picture:
             return None
         data, media = picture
@@ -221,4 +253,5 @@ async def serve(name: str, request: Request) -> Response:
 def reset() -> None:
     """Forget every address, for a test."""
     _known.clear()
+    _trusted.clear()
     _locks.clear()

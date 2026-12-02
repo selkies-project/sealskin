@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import branding, config_store, logos
+from app import branding, config_store, logos, netguard
 from app.models import Branding, InstalledAppRecord
 from app.routers import applications
 from app.state import state
@@ -21,14 +21,22 @@ def web(monkeypatch):
     calls = []
 
     def handle(request):
-        calls.append(str(request.url))
+        # A public-only fetch connects to the address it checked and names the host in the header.
+        calls.append(f"{request.url.scheme}://{request.headers['host']}{request.url.raw_path.decode()}")
         if request.url.path.endswith(".png"):
             return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
         if request.url.path.endswith(".html"):
             return httpx.Response(200, content=b"<html>", headers={"content-type": "text/html"})
         return httpx.Response(404)
 
+    hosts = {"example.invalid": "93.184.215.14", "intranet.invalid": "10.0.0.5"}
+
+    async def resolve(host, port):
+        return [hosts.get(host, "93.184.215.14")]
+
     monkeypatch.setattr(logos, "_transport", httpx.MockTransport(handle))
+    monkeypatch.setattr(netguard, "_transport", httpx.MockTransport(handle))
+    monkeypatch.setattr(netguard, "_resolve", resolve)
     logos.reset()
     yield calls
     logos.reset()
@@ -92,3 +100,12 @@ def test_apps_sessions_and_links_hand_out_the_served_address(web, store_with_fir
     assert links[0].icon == "https://example.invalid/wiki.png" and links[0].image.startswith("/api/logos/")
     assert links[1].image == ""
     assert Branding.model_validate(branding.view().model_dump()).links[0].icon == "https://example.invalid/wiki.png"
+
+
+def test_a_stores_picture_on_the_nodes_own_network_is_not_fetched(web, http):
+    store = logos.local("https://intranet.invalid/admin.png").rsplit("/", 1)[1]
+    assert http.get(f"/api/logos/{store}").status_code == 404
+    assert web == [], "nothing is fetched from a private address a store named"
+    logos.reset()
+    admin = logos.local("https://intranet.invalid/admin.png", trusted=True).rsplit("/", 1)[1]
+    assert http.get(f"/api/logos/{admin}").status_code == 200, "an administrator's picture may live there"

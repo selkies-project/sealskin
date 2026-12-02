@@ -613,7 +613,7 @@ def resolve_app(record: InstalledAppRecord) -> InstalledApp | None:
         merged[key] = getattr(record, key)
     # An override from before the server served the logos may still name a web address.
     if isinstance(merged.get("logo"), str):
-        merged["logo"] = logos.local(merged["logo"])
+        merged["logo"] = logos.local(merged["logo"], trusted=True)
     try:
         return InstalledApp(**merged)
     except ValidationError as exc:
@@ -638,7 +638,7 @@ def record_from_app(app: InstalledApp, existing: InstalledAppRecord | None = Non
         The record to persist.
     """
     full = app.model_dump()
-    full["logo"] = logos.local(full["logo"])
+    full["logo"] = logos.local(full["logo"], trusted=True)
     record_fields = {key: full.pop(key) for key in RECORD_FIELDS}
     temp = InstalledAppRecord(**record_fields)
     base = _store_base(temp)
@@ -672,7 +672,7 @@ def apply_partial_update(record: InstalledAppRecord, patch: dict[str, Any]) -> I
         elif key == "overrides" and isinstance(value, dict):
             override_patch = deep_merge(override_patch, value)
         elif key == "logo" and isinstance(value, str):
-            override_patch[key] = logos.local(value)
+            override_patch[key] = logos.local(value, trusted=True)
         else:
             override_patch[key] = value
     data["overrides"] = deep_merge(data.get("overrides", {}), override_patch)
@@ -689,7 +689,7 @@ def _migrate_legacy_record(raw: dict[str, Any]) -> InstalledAppRecord:
     temp = InstalledAppRecord(**record_fields)
     full = {key: value for key, value in raw.items() if key not in RECORD_FIELDS}
     if isinstance(full.get("logo"), str):
-        full["logo"] = logos.local(full["logo"])
+        full["logo"] = logos.local(full["logo"], trusted=True)
     base = _store_base(temp)
     if base is None and temp.is_meta_app and temp.base_app_id:
         # Legacy meta-apps stored the base app *name* in `source`; recover the store.
