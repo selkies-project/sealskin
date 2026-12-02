@@ -149,7 +149,7 @@ async def delete_public_share(
 def _remove_share_file(share_id: str) -> None:
     """Delete the public copy of a shared file, logging failures."""
     try:
-        path = safe_join(settings.public_storage_path, share_id)
+        path = safe_join(settings.public_storage_path, os.path.basename(share_id))
     except ValueError:
         logger.error("Refusing to delete share file for invalid id %r", share_id)
         return
@@ -218,7 +218,7 @@ def _share_or_404(share_id: str) -> PublicShareMetadata:
 def _file_response(share_id: str, metadata: PublicShareMetadata) -> FileResponse:
     """Stream the shared file with its original name."""
     try:
-        path = safe_join(settings.public_storage_path, share_id)
+        path = safe_join(settings.public_storage_path, os.path.basename(share_id))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Shared file not found on disk.") from exc
     if not os.path.exists(path):

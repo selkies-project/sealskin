@@ -92,7 +92,7 @@ def user_upload_root(username: str) -> str:
     if not _USERNAME_RE.fullmatch(username or ""):
         raise HTTPException(status_code=400, detail="Invalid username.")
     try:
-        root = safe_join(settings.upload_dir, username)
+        root = safe_join(settings.upload_dir, os.path.basename(username))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid username.") from exc
     os.makedirs(root, exist_ok=True, mode=0o700)
@@ -102,7 +102,7 @@ def user_upload_root(username: str) -> str:
 def upload_path(username: str, upload_id: str) -> str:
     """Return the directory of one upload after validating ownership inputs."""
     try:
-        return safe_join(user_upload_root(username), validate_upload_id(upload_id))
+        return safe_join(user_upload_root(username), os.path.basename(validate_upload_id(upload_id)))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid upload id.") from exc
 

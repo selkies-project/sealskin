@@ -263,7 +263,7 @@ def store_docker_overrides(overrides: Any, app_id: Any) -> dict[str, Any]:
 def _read_cached_script_b64(store_name: str, app_id: str, suffix: str = "") -> str | None:
     """Return the cached autostart script of an app as base64, if present."""
     try:
-        path = safe_join(settings.autostart_cache_path, store_name, f"{app_id}{suffix}")
+        path = safe_join(settings.autostart_cache_path, os.path.basename(store_name), os.path.basename(f"{app_id}{suffix}"))
     except ValueError:
         logger.error("Refusing autostart cache lookup for unsafe name %r/%r", store_name, app_id)
         return None
@@ -472,8 +472,8 @@ async def _fetch_and_cache_single_script(
 ) -> None:
     """Fetch one autostart script into the cache using ETag conditional requests, over `client` when given."""
     try:
-        cache_dir = safe_join(settings.autostart_cache_path, store_name)
-        cache_path = safe_join(cache_dir, f"{app_id}{suffix}")
+        cache_dir = safe_join(settings.autostart_cache_path, os.path.basename(store_name))
+        cache_path = safe_join(cache_dir, os.path.basename(f"{app_id}{suffix}"))
     except ValueError:
         logger.error("Refusing autostart cache for unsafe name %r/%r", store_name, app_id)
         return
@@ -999,7 +999,7 @@ def delete_app_template(name: str) -> None:
         raise FileNotFoundError(name)
     # Through the store, which holds the template where a cluster shares it; the file here is
     # its mirror, and a template removed from the mirror alone comes back with the next read.
-    persistence.remove(os.path.join(settings.app_templates_path, known))
+    persistence.remove(os.path.join(settings.app_templates_path, os.path.basename(known)))
     load_app_templates()
 
 

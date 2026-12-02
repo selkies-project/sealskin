@@ -127,7 +127,7 @@ def localized(engine: str, language: str) -> dict[str, Any]:
     if name is None:
         return english
     try:
-        with open(os.path.join(CATALOG_PATH, "l10n", name), encoding="utf-8") as handle:
+        with open(os.path.join(CATALOG_PATH, "l10n", os.path.basename(name)), encoding="utf-8") as handle:
             translation = json.load(handle)
     except (OSError, ValueError):
         return english
@@ -273,7 +273,7 @@ def load() -> None:
 def _forget_files(policy_id: str) -> None:
     """Remove this node's files of a policy; a running session keeps the ones it mounted."""
     try:
-        shutil.rmtree(safe_join(settings.browser_policy_files_path, policy_id), ignore_errors=True)
+        shutil.rmtree(safe_join(settings.browser_policy_files_path, os.path.basename(policy_id)), ignore_errors=True)
     except ValueError:
         pass
 

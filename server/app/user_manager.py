@@ -264,7 +264,7 @@ def write_user_file(username: str, pub_key_pem: str, settings_dict: dict[str, An
         pub_key_pem: Public key PEM, empty for a user who signs in without one.
         settings_dict: Settings to store.
     """
-    file_path = safe_join(settings.keys_base_path, "users", username)
+    file_path = safe_join(settings.keys_base_path, "users", os.path.basename(username))
     stored = dict(settings_dict)
     stored["groups"] = _groups_of(stored)
     stored["group"] = stored["groups"][0] if stored["groups"] else DEFAULT_GROUP
@@ -727,7 +727,7 @@ def create_admin(username: str, public_key: str | None) -> tuple[dict[str, Any],
 
 def delete_storage(username: str) -> None:
     """Remove the storage this node holds for `username`, home directories included."""
-    path = safe_join(settings.storage_path, username)
+    path = safe_join(settings.storage_path, os.path.basename(username))
     if os.path.isdir(path):
         try:
             shutil.rmtree(path)
@@ -829,7 +829,7 @@ def write_group_file(group_name: str, settings_dict: dict[str, Any]) -> None:
     """
     if group_name in RESERVED_GROUP_NAMES:
         raise ValueError(f"'{group_name}' is not a group a file can hold.")
-    file_path = safe_join(settings.groups_base_path, group_name)
+    file_path = safe_join(settings.groups_base_path, os.path.basename(group_name))
     persistence.write_yaml_sync(file_path, {k: v for k, v in settings_dict.items() if v is not None})
     logger.info("Wrote group file for '%s'.", group_name)
     load_users_and_groups()

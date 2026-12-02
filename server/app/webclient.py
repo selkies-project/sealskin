@@ -52,7 +52,7 @@ def bundles_root() -> str:
 
 def bundle_dir(digest: str) -> str:
     """Return the directory of an image's exported client, by its digest."""
-    return os.path.join(bundles_root(), digest.split(":")[-1])
+    return os.path.join(bundles_root(), os.path.basename(digest.split(":")[-1]))
 
 
 def dashboard_dir(bundle: str, env: dict[str, Any] | None) -> str | None:

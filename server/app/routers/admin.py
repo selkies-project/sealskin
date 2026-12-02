@@ -528,7 +528,7 @@ async def delete_installed_app(app_id: str) -> Response:
         if record.home_template_name:
             # Resolved and held under the templates' folder here, beside the removal it guards.
             templates_root = os.path.realpath(settings.home_templates_path)
-            template_dir = os.path.realpath(os.path.join(templates_root, record.home_template_name))
+            template_dir = os.path.realpath(os.path.join(templates_root, os.path.basename(record.home_template_name)))
             if not template_dir.startswith(templates_root + os.sep):
                 raise HTTPException(status_code=400, detail="Invalid home template.")
         if template_dir and os.path.isdir(template_dir):

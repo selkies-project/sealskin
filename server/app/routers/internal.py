@@ -78,7 +78,7 @@ def stopped_page(accept_language: str) -> HTMLResponse:
     for lang in (*wanted, "en"):
         if lang in catalogs:
             try:
-                with open(catalogs[lang], encoding="utf-8") as handle:
+                with open(os.path.join(settings.ui_path, "i18n", os.path.basename(catalogs[lang])), encoding="utf-8") as handle:
                     text = json.load(handle)["options"]["status"]["sessionStopped"]
                 break
             except (OSError, ValueError, KeyError):

@@ -36,7 +36,7 @@ def home_path(username: str, home_name: str) -> str:
         HTTPException: 400 for a name that steps out of the user's storage.
     """
     try:
-        return safe_join(settings.storage_path, username, home_name)
+        return safe_join(settings.storage_path, os.path.basename(username), os.path.basename(home_name))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid home directory name.") from exc
 
