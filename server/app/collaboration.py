@@ -293,7 +293,8 @@ async def collaborative_room(
         )
 
     # The Selkies client takes its token from the page's query or, in newer images, from the fragment; both are given.
-    iframe_src = f"/{session_id_str}/?token={user_token}#token={user_token}"
+    carried = urlencode({"token": user_token})
+    iframe_src = f"/{session_id_str}/?{carried}#{carried}"
 
     client_data = {
         "sessionId": session_id_str,
@@ -316,7 +317,7 @@ async def collaborative_room(
         )
 
     html_content = _absolutize_room_assets(html_content)
-    html_content = html_content.replace("{{IFRAME_SRC}}", iframe_src)
+    html_content = html_content.replace("{{IFRAME_SRC}}", html.escape(iframe_src, quote=True))
     html_content = html_content.replace(
         "<!-- CLIENT_DATA -->",
         # In an attribute, escaped as one, which the parser hands the script back unescaped.
