@@ -909,6 +909,10 @@ def delete_home_dir(username: str, home_name: str) -> None:
     home_path = safe_join(settings.storage_path, username, home_name)
     if not os.path.isdir(home_path):
         raise ValueError(f"Home directory '{home_name}' not found for user '{username}'.")
+    storage = os.path.realpath(settings.storage_path)
+    home_path = os.path.realpath(home_path)
+    if not home_path.startswith(storage + os.sep):
+        raise ValueError("Invalid home directory name.")
     try:
         shutil.rmtree(home_path)
         logger.info("Deleted home directory '%s' for user '%s'.", home_name, username)
