@@ -98,6 +98,7 @@ def _sealed_request(session_id: str, document: dict) -> Request:
 
 
 def test_open_a_request_envelope(benchmark, loop, session):
+    """Open the AES-GCM envelope of a launch request, as every API call's body is."""
     assert loop.run_until_complete(security.get_decrypted_request_body(_sealed_request(session, LAUNCH))) == LAUNCH
 
     @benchmark
@@ -106,6 +107,7 @@ def test_open_a_request_envelope(benchmark, loop, session):
 
 
 def test_seal_an_answer(benchmark):
+    """Seal an app list's answer in an envelope, as every API call's answer is."""
     sealed = CryptoSession(key=KEY)
     first = json.loads(security._encrypt_json_response(sealed, APPS, 200).body)
     assert AESGCM(KEY).decrypt(base64.b64decode(first["iv"]), base64.b64decode(first["ciphertext"]), None) == APPS
@@ -113,18 +115,21 @@ def test_seal_an_answer(benchmark):
 
 
 def test_compare_a_credential(benchmark):
+    """Compare a token in constant time, as every credential check does."""
     token = "t" * 43
     assert security.token_matches(token, token)
     benchmark(security.token_matches, token, token)
 
 
 def test_join_a_home_path(benchmark):
+    """Join a user's home into a path held in the storage, as every named file is."""
     path = safe_join(settings.storage_path, "alice", "work")
     assert path == os.path.join(os.path.realpath(settings.storage_path), "alice", "work")
     benchmark(safe_join, settings.storage_path, "alice", "work")
 
 
 def test_read_a_user_record(benchmark):
+    """Read a user record from its file, settings and public key."""
     settings_dict = {"active": True, "groups": ["staff", "gpu"], "persistent_storage": True, "storage_limit": 50}
     pem = "-----BEGIN PUBLIC KEY-----\n" + "A" * 64 + "\n" * 1 + "-----END PUBLIC KEY-----"
     user_manager.write_user_file("alice", pem, settings_dict)
@@ -135,6 +140,7 @@ def test_read_a_user_record(benchmark):
 
 
 def test_bring_a_template_up_to_date(benchmark):
+    """Translate a legacy app template's Selkies settings to their current names."""
     legacy = {
         "SELKIES_IS_MANUAL_RESOLUTION_MODE": "true",
         "SELKIES_H264_CRF": "25",
