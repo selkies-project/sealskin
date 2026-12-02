@@ -58,7 +58,7 @@ import zlib
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import unquote_plus, urlencode
+from urllib.parse import unquote_plus, urlencode, urljoin, urlsplit
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
@@ -257,6 +257,12 @@ def _prune() -> None:
             del table[key]
     for key in [k for k, until in _REPLAYS.items() if until < now]:
         del _REPLAYS[key]
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    """Return the scheme, host, and port of `url`, the default port spelled out."""
+    parts = urlsplit(url)
+    return parts.scheme, (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme)
 
 
 def _client() -> httpx.AsyncClient:
@@ -570,8 +576,22 @@ async def _token_request(doc: dict[str, Any], form: dict[str, str]) -> dict[str,
         form["client_id"] = settings.oidc_client_id
         if settings.oidc_client_secret:
             form["client_secret"] = settings.oidc_client_secret
+    url = doc["token_endpoint"]
     async with _client() as client:
-        response = await client.post(doc["token_endpoint"], data=form, auth=auth, headers={"Accept": "application/json"})
+        # The form carries the refresh token and may carry the client secret: a redirect is
+        # followed only to the same origin and with the request as it was (307 or 308), never
+        # replayed to another host, and any other redirect fails the request.
+        for _hop in range(4):
+            response = await client.post(
+                url, data=form, auth=auth, headers={"Accept": "application/json"}, follow_redirects=False
+            )
+            location = response.headers.get("location")
+            if response.status_code not in (307, 308) or not location:
+                break
+            following = urljoin(url, location)
+            if _origin(following) != _origin(url):
+                break
+            url = following
     if response.status_code in (400, 401):
         raise _Ended(response.text[:200])
     response.raise_for_status()

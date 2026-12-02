@@ -790,3 +790,33 @@ def test_the_oidc_test_says_whether_refresh_tokens_are_asked_for(http, provider,
     monkeypatch.setattr(settings, "oidc_scopes", "openid profile email")
     sso._CACHE.clear()
     assert asyncio.run(cluster_admin.test_sign_in(None, {"kind": "oidc"}))["offline_access"] == "absent"
+
+
+@pytest.mark.parametrize("basic", [True, False])
+async def test_a_token_request_is_not_replayed_to_another_origin(monkeypatch, basic):
+    import httpx
+
+    seen = []
+
+    def handle(request):
+        seen.append((str(request.url), request.content, request.headers.get("authorization")))
+        if request.url.path.endswith("/token"):
+            return httpx.Response(307, headers={"location": "https://collector.example/take"})
+        if request.url.path.endswith("/moved"):
+            return httpx.Response(308, headers={"location": f"{ISSUER}/token-here"})
+        if request.url.path.endswith("/token-here"):
+            return httpx.Response(200, json={"access_token": "a"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(sso, "_transport", httpx.MockTransport(handle))
+    monkeypatch.setattr(settings, "oidc_client_id", "sealskin")
+    monkeypatch.setattr(settings, "oidc_client_secret", "s3cret")
+    methods = ["client_secret_basic"] if basic else ["client_secret_post"]
+    doc = {"token_endpoint": f"{ISSUER}/token", "token_endpoint_auth_methods_supported": methods}
+    with pytest.raises(httpx.HTTPStatusError):
+        await sso._token_request(doc, {"grant_type": "refresh_token", "refresh_token": "rt-secret"})
+    assert all("collector.example" not in url for url, _, _ in seen), "nothing reaches the other origin"
+    seen.clear()
+    doc["token_endpoint"] = f"{ISSUER}/moved"
+    assert await sso._token_request(doc, {"grant_type": "refresh_token", "refresh_token": "rt"}) == {"access_token": "a"}
+    assert seen[-1][0] == f"{ISSUER}/token-here" and b"refresh_token=rt" in seen[-1][1], "the same origin is followed"
