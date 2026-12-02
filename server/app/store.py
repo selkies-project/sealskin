@@ -47,6 +47,17 @@ from .settings import settings
 # expat the server runs with.
 _LIST_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
 
+
+def _children(element: Any, name: str) -> list[Any]:
+    """Return the child elements of `element` named `name`, in whatever namespace the listing uses."""
+    return [child for child in element if isinstance(child.tag, str) and etree.QName(child).localname == name]
+
+
+def _child_text(element: Any, name: str) -> str:
+    """Return the text of the first child element of `element` named `name`, or an empty string."""
+    found = _children(element, name)
+    return (found[0].text or "") if found else ""
+
 logger = logging.getLogger(__name__)
 
 #: Key prefixes (or whole keys) of the shared objects, and the setting naming where a
@@ -409,13 +420,12 @@ class S3Store(ObjectStore):
             response = self._request("GET", None, query=query)
             self._check(response, prefix)
             root = etree.fromstring(response.content, parser=_LIST_PARSER)
-            namespace = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
-            for item in root.iter(f"{namespace}Contents"):
-                name = item.findtext(f"{namespace}Key") or ""
+            for item in _children(root, "Contents"):
+                name = _child_text(item, "Key")
                 if name.startswith(self.prefix) and not name.endswith("/"):
-                    found[name[len(self.prefix) :]] = item.findtext(f"{namespace}ETag") or ""
-            token = root.findtext(f"{namespace}NextContinuationToken") or ""
-            if root.findtext(f"{namespace}IsTruncated") != "true" or not token:
+                    found[name[len(self.prefix) :]] = _child_text(item, "ETag")
+            token = _child_text(root, "NextContinuationToken")
+            if _child_text(root, "IsTruncated") != "true" or not token:
                 return found
 
 

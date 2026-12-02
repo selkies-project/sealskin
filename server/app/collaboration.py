@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hmac
+import html
 import json
 import logging
 import os
@@ -318,10 +319,9 @@ async def collaborative_room(
     html_content = html_content.replace("{{IFRAME_SRC}}", iframe_src)
     html_content = html_content.replace(
         "<!-- CLIENT_DATA -->",
-        # As script text, where no "<", ">" or "&" of a name or a link may end the element.
-        "<script>window.COLLAB_DATA = "
-        + json.dumps(client_data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-        + ";</script>",
+        # In an attribute, escaped as one, which the parser hands the script back unescaped.
+        f'<script data-collab="{html.escape(json.dumps(client_data), quote=True)}">'
+        "window.COLLAB_DATA = JSON.parse(document.currentScript.dataset.collab);</script>",
     )
     response = HTMLResponse(content=html_content)
 

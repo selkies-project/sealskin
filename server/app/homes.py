@@ -148,7 +148,7 @@ async def receive(username: str, home_name: str, chunks: AsyncIterator[bytes]) -
             await process.stdin.drain()
         process.stdin.close()
         problem = (await process.stderr.read()).decode(errors="replace")
-        unpacked = safe_join(staging, home_name)
+        unpacked = safe_join(staging, os.path.basename(home_name))
         if await process.wait() != 0 or not os.path.isdir(unpacked):
             raise HTTPException(status_code=500, detail=f"The archive did not unpack: {problem[-300:]}")
         os.replace(unpacked, path)
