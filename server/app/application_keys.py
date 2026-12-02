@@ -46,6 +46,7 @@ import hashlib
 import logging
 import os
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -67,6 +68,11 @@ TOUCH_SECONDS = 600
 MAX_FAILURE_SOURCES = 10000
 
 _KEYS: dict[str, dict[str, Any]] = {}
+#: Held across a change's read, edit, and write, and around every reload: the change works on the
+#: shared map, and the store's version it writes against is the last one read on this node, so
+#: two changes or a change and a reload that overlap on threads would write one's map over the
+#: version the other read (a key revoked by one, put back by the other).
+_LOCK = threading.RLock()
 _FAILURES: dict[str, list[float]] = {}
 
 
@@ -117,9 +123,13 @@ def is_key(text: str) -> bool:
 
 def load() -> None:
     """Read the keys from the shared record."""
-    data = persistence.read_yaml(_path(), {}) or {}
-    _KEYS.clear()
-    _KEYS.update({str(k): dict(v) for k, v in (data.get("keys") or {}).items() if isinstance(v, dict)})
+    with _LOCK:
+        data = persistence.read_yaml(_path(), {}) or {}
+        keys = {str(k): dict(v) for k, v in (data.get("keys") or {}).items() if isinstance(v, dict)}
+        # In place and never empty between, for a sign-in reading the map without the lock.
+        for gone in [k for k in _KEYS if k not in keys]:
+            _KEYS.pop(gone, None)
+        _KEYS.update(keys)
 
 
 def _save() -> None:
@@ -129,15 +139,16 @@ def _save() -> None:
 
 def _mutate(change: Any) -> Any:
     """Apply `change` to the keys as the store holds them now and write them back, once more after a conflict."""
-    for attempt in range(2):
-        load()
-        result = change()
-        try:
-            _save()
-            return result
-        except store.Conflict:
-            if attempt:
-                raise
+    with _LOCK:
+        for attempt in range(2):
+            load()
+            result = change()
+            try:
+                _save()
+                return result
+            except store.Conflict:
+                if attempt:
+                    raise
     return None
 
 

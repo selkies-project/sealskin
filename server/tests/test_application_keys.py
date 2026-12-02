@@ -398,3 +398,38 @@ def test_wrong_whole_bearers_lock_their_address_out_and_no_other(http, monkeypat
     root_key = open(settings.root_key_path, encoding="utf-8").read().strip()
     assert http.post("/api/admin/status", json={}, headers={**guesser, "Authorization": f"Bearer {root_key}"}).status_code == 200
     assert http.post("/api/admin/status", json={}, headers={**guesser, "Authorization": "Bearer ssk_nobody_nothing"}).json()["detail"] == "unknown"
+
+
+def test_a_key_made_while_another_is_revoked_does_not_bring_it_back(store_with_firefox, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(user_manager, "get_effective_settings", lambda _name: {})
+    application_keys.load()
+    _text, kept = application_keys.create("carol", "phone", None)
+    read = persistence.read_yaml
+    both = threading.Barrier(2, timeout=0.5)
+    first = []
+
+    def overlapping(path, default=None):
+        found = read(path, default)
+        if len(first) < 2:
+            first.append(path)
+            try:
+                both.wait()  # Each change has read before either writes, where nothing holds them apart.
+            except threading.BrokenBarrierError:
+                pass
+        return found
+
+    monkeypatch.setattr(persistence, "read_yaml", overlapping)
+    threads = [
+        threading.Thread(target=application_keys.revoke, args=(kept["id"],)),
+        threading.Thread(target=application_keys.create, args=("carol", "laptop", None)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    monkeypatch.setattr(persistence, "read_yaml", read)
+    application_keys.load()
+    names = [k["name"] for k in application_keys.list_for("carol")]
+    assert "phone" not in names and "laptop" in names
