@@ -502,12 +502,23 @@ def write_translations(chromium: dict[str, Any], firefox: dict[str, Any], firefo
         print(f"{path}: {len(translation['policies'])} policies in {locale}")
 
 
+def commit(value: str) -> str:
+    """Return `value` when it is a full commit hash, which is all the fetched URLs take in its place.
+
+    Raises:
+        argparse.ArgumentTypeError: For anything else.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a full commit hash")
+    return value
+
+
 def main() -> None:
     """Fetch both sources and write both catalogs, or their translations."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--chromium", default=CHROMIUM_REVISION, help="commit of chromium/src")
-    parser.add_argument("--firefox", default=FIREFOX_REVISION, help="commit of mozilla-firefox/firefox")
-    parser.add_argument("--firefox-l10n", default=FIREFOX_L10N_REVISION, help="commit of mozilla-l10n/firefox-l10n")
+    parser.add_argument("--chromium", default=CHROMIUM_REVISION, type=commit, help="commit of chromium/src")
+    parser.add_argument("--firefox", default=FIREFOX_REVISION, type=commit, help="commit of mozilla-firefox/firefox")
+    parser.add_argument("--firefox-l10n", default=FIREFOX_L10N_REVISION, type=commit, help="commit of mozilla-l10n/firefox-l10n")
     parser.add_argument("--translations", action="store_true", help="write the translations, not the catalogs")
     arguments = parser.parse_args()
     chromium, firefox = chromium_catalog(arguments.chromium), firefox_catalog(arguments.firefox)
