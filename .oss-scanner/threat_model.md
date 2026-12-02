@@ -77,7 +77,11 @@
   sets no cookie on the origin it is served from, and a session whose container serves its own page on the
   web app's origin (a key-file client's, of an image with no client to export) answers no request that
   carries a web sign-in; a node that only runs sessions rewrites its own record but not its roles, pool, or
-  approval in it (`routers/peer.py`), so it never makes itself a frontend, which acts for users; a template
+  approval in it (`routers/peer.py`), so it never makes itself a frontend, which acts for users, hands a user's
+  upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
+  holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts
+  alone, pinned, at every redirect, with no credential), an administrator's as given; a session's VPN spoke key
+  is a Secret its pod owns, never a value in the pod's specification; a template
   editor sets none of the variables a store may not (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
   `HOME`, `IFS`), nor deletes a template that holds one; a user's hardening switches are applied after the
   template and the application's environment, the Selkies values their base image presets derive included

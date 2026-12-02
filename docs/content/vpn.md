@@ -67,7 +67,9 @@ away with the last session using it.
 
 The hub's profile is a Secret the pod mounts, which the server also updates
 with the spokes, and the server adds each session's spoke to the running hub
-through `pods/exec`. The Role in `kubernetes/sealskin.yml` grants the
+through `pods/exec`. A session's spoke key is a Secret of its own, which the
+sidecar reads and the session pod owns, so the cluster removes the two
+together; the pod's specification names the Secret, never the key. The Role in `kubernetes/sealskin.yml` grants the
 Secrets, Services, and exec this takes; a deployment that will not use
 profiles can leave those rules out, and a launch with a profile is then
 refused with the API server's answer. The hub needs `NET_ADMIN`,

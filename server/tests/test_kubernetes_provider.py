@@ -81,6 +81,24 @@ class FakeApi:
             if self.device_classes is None:
                 return httpx.Response(404, json={"message": "the server could not find the requested resource"})
             return httpx.Response(200, json={"items": self.device_classes})
+        if path.endswith("/secrets") and request.method == "POST":
+            body = json.loads(request.content)
+            name = body["metadata"]["name"]
+            if name in self.secrets:
+                return httpx.Response(409, json={"message": "exists"})
+            self.secrets[name] = body
+            return httpx.Response(201, json=body)
+        if "/secrets/" in path and request.method in ("PATCH", "DELETE"):
+            name = path.rsplit("/", 1)[1]
+            if name not in self.secrets:
+                return httpx.Response(404, json={"message": "not found"})
+            if request.method == "DELETE":
+                del self.secrets[name]
+                return httpx.Response(200, json={})
+            patch = json.loads(request.content)
+            for field, value in patch.items():
+                self.secrets[name][field] = {**self.secrets[name].get(field, {}), **value}
+            return httpx.Response(200, json=self.secrets[name])
         if "/secrets/" in path and request.method == "GET":
             name = path.rsplit("/", 1)[1]
             if name not in self.secrets:
@@ -115,6 +133,7 @@ class FakeApi:
                 return httpx.Response(403, json={"message": 'pod rejected: RuntimeClass "nvidia" not found'})
             name = body["metadata"]["generateName"] + "x1y2z"
             body["metadata"]["name"] = name
+            body["metadata"]["uid"] = f"uid-{name}"
             body["status"] = dict(self.pod_status)
             self.pods[name] = body
             self.posted.append(body)
@@ -905,3 +924,28 @@ async def test_the_session_overlays_pull_secrets_serve_the_registry(api, monkeyp
         "data": {".dockerconfigjson": base64.b64encode(json.dumps(document).encode()).decode()},
     }
     assert await kp.KubernetesProvider().registry_credentials() == {"registry.example": ("u", "p")}
+
+
+async def test_a_vpn_session_keeps_its_spoke_key_in_a_secret_its_pod_owns(api, monkeypatch):
+    await kp.KubernetesProvider().inspect_self()
+
+    async def ready(self, session_id, current_ip, env_vars, **kwargs):
+        return await current_ip()
+
+    monkeypatch.setattr(kp.KubernetesProvider, "_wait_until_ready", ready)
+    spoke = {"SPOKE_PRIVATE_KEY": "private-key", "SPOKE_ADDRESS": "10.231.4.5/32", "HUB_PUBLIC_KEY": "h",
+             "HUB_ENDPOINT": "10.96.0.50:51820", "HUB_ADDRESS": "10.231.0.1", "LOCAL_CIDRS": "10.0.0.0/8"}  # fmt: skip
+    await _provider().launch("s" * 36, {}, {}, None, vpn={"key": "k", "spoke": spoke})
+    assert "private-key" not in json.dumps(api.posted[0]), "the pod names the key nowhere"
+    secret = api.secrets[kp.spoke_secret_name("s" * 36)]
+    assert secret["stringData"] == {"SPOKE_PRIVATE_KEY": "private-key"}
+    assert secret["metadata"]["ownerReferences"] == [
+        {"apiVersion": "v1", "kind": "Pod", "name": "sealskin-ssssssss-x1y2z", "uid": "uid-sealskin-ssssssss-x1y2z"}
+    ], "the cluster removes it with the pod"
+    async def refused(self, session_id, manifest):
+        raise kp.KubeError(403, "pods is forbidden")
+
+    monkeypatch.setattr(kp.KubernetesProvider, "_create", refused)
+    with pytest.raises(HTTPException):
+        await _provider().launch("t" * 36, {}, {}, None, vpn={"key": "k", "spoke": spoke})
+    assert kp.spoke_secret_name("t" * 36) not in api.secrets, "a pod never made leaves no key behind"

@@ -288,7 +288,10 @@ def test_the_session_pod_gets_the_spoke_sidecar_and_resolves_at_the_hub(api):
     (sidecar,) = manifest["spec"]["initContainers"]
     assert sidecar["name"] == "vpn" and sidecar["image"] == settings.vpn_image and sidecar["args"] == ["spoke"]
     assert sidecar["restartPolicy"] == "Always" and sidecar["securityContext"] == {"capabilities": {"add": ["NET_ADMIN"]}}
-    assert {e["name"]: e["value"] for e in sidecar["env"]} == spoke
+    plain_env = {e["name"]: e["value"] for e in sidecar["env"] if "value" in e}
+    assert plain_env == {k: v for k, v in spoke.items() if k != "SPOKE_PRIVATE_KEY"}
+    (key_entry,) = [e for e in sidecar["env"] if e["name"] == "SPOKE_PRIVATE_KEY"]
+    assert key_entry == {"name": "SPOKE_PRIVATE_KEY", "valueFrom": {"secretKeyRef": {"name": "sealskin-spoke-sess", "key": "SPOKE_PRIVATE_KEY"}}}
     assert sidecar["startupProbe"]["exec"]["command"] == ["/usr/local/bin/sealskin-vpn", "health"]
     assert manifest["spec"]["dnsPolicy"] == "None" and manifest["spec"]["dnsConfig"] == {"nameservers": ["10.231.0.1"]}
     assert manifest["spec"]["containers"][0]["name"] == "app" and "securityContext" not in manifest["spec"]["containers"][0]

@@ -494,6 +494,11 @@ async def registry_digest(image: str, auths: dict[str, tuple[str, str]] | None =
         return None
 
 
+def spoke_secret_name(session_id: str) -> str:
+    """Return the name of the Secret that holds a session's VPN spoke key."""
+    return f"sealskin-spoke-{session_id}".lower()[:253]
+
+
 class KubernetesProvider(BaseProvider):
     """Launches applications as pods in the server's namespace."""
 
@@ -1055,7 +1060,14 @@ class KubernetesProvider(BaseProvider):
                     "image": registries.mirror(settings.vpn_image),
                     "args": ["spoke"],
                     "restartPolicy": "Always",
-                    "env": [{"name": name, "value": str(value)} for name, value in vpn["spoke"].items()],
+                    # The spoke's private key from the session's own Secret: whoever may read the pod
+                    # may not read that (`_spoke_secret`).
+                    "env": [
+                        {"name": name, "valueFrom": {"secretKeyRef": {"name": spoke_secret_name(session_id), "key": name}}}
+                        if name == "SPOKE_PRIVATE_KEY"
+                        else {"name": name, "value": str(value)}
+                        for name, value in vpn["spoke"].items()
+                    ],
                     "securityContext": {"capabilities": {"add": ["NET_ADMIN"]}},
                     "startupProbe": {
                         "exec": {"command": ["/usr/local/bin/sealskin-vpn", "health"]},
@@ -1089,6 +1101,48 @@ class KubernetesProvider(BaseProvider):
     async def _pod_template(self, name: str) -> dict[str, Any] | None:
         """Return the pod template of the PodTemplate `name`, or `None` without one."""
         return await read_pod_template(name)
+
+    async def _spoke_secret(self, session_id: str, private_key: str) -> None:
+        """Keep a session's VPN spoke key in a Secret of its own, owned by the server until its pod owns it."""
+        api = kube()
+        metadata: dict[str, Any] = {"name": spoke_secret_name(session_id), "labels": instance_labels(session_id)}
+        if api.owner:
+            metadata["ownerReferences"] = [api.owner]
+        body = {"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "type": "Opaque", "stringData": {"SPOKE_PRIVATE_KEY": private_key}}
+        try:
+            await api.request("POST", api.path("secrets"), json=body)
+        except KubeError as exc:
+            if exc.status != 409:
+                raise
+            await api.request(
+                "PATCH",
+                api.path("secrets", spoke_secret_name(session_id)),
+                json={"stringData": {"SPOKE_PRIVATE_KEY": private_key}},
+                headers={"Content-Type": "application/merge-patch+json"},
+            )
+
+    async def _own_spoke_secret(self, session_id: str, pod: dict[str, Any]) -> None:
+        """Make the session's pod own its spoke Secret, so the cluster removes the two together."""
+        api = kube()
+        owner = {"apiVersion": "v1", "kind": "Pod", "name": pod["metadata"]["name"], "uid": pod["metadata"]["uid"]}
+        try:
+            await api.request(
+                "PATCH",
+                api.path("secrets", spoke_secret_name(session_id)),
+                json={"metadata": {"ownerReferences": [owner]}},
+                headers={"Content-Type": "application/merge-patch+json"},
+            )
+        except KubeError as exc:
+            logger.warning("[%s] The spoke Secret stays the server's: %s", session_id, exc.message)
+
+    async def _drop_spoke_secret(self, session_id: str) -> None:
+        """Remove a spoke Secret whose pod was never made."""
+        api = kube()
+        try:
+            await api.request("DELETE", api.path("secrets", spoke_secret_name(session_id)))
+        except KubeError as exc:
+            if exc.status != 404:
+                logger.warning("[%s] The spoke Secret was not removed: %s", session_id, exc.message)
 
     async def _create(self, session_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         """Create the pod, dropping the `nvidia` RuntimeClass where the cluster has none."""
@@ -1212,7 +1266,16 @@ class KubernetesProvider(BaseProvider):
                     raise HTTPException(status_code=400, detail=f"The GPU option '{gpu_config['device']}' is gone.")
                 template = _overlay(template, gpu_template)
             manifest = self._pod_manifest(session_id, env_vars, volumes, gpu_config, template, vpn)
-            pod = await self._create(session_id, manifest)
+            if vpn:
+                await self._spoke_secret(session_id, vpn["spoke"]["SPOKE_PRIVATE_KEY"])
+            try:
+                pod = await self._create(session_id, manifest)
+            except BaseException:
+                if vpn:
+                    await self._drop_spoke_secret(session_id)
+                raise
+            if vpn:
+                await self._own_spoke_secret(session_id, pod)
         except KubeError as exc:
             logger.error("[%s] Kubernetes refused the session pod: %s", session_id, exc.message)
             raise HTTPException(
