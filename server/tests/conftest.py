@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import branding, cluster, dashboards, docker_utils, quota, storage_usage, store, vpn  # noqa: E402
 from app.providers import provider_class  # noqa: E402
-from app.settings import settings  # noqa: E402
+from app.settings import CLUSTER_SETTINGS, settings  # noqa: E402
 from app.state import state  # noqa: E402
 
 PROXY_SECRET = "test-proxy-secret"
@@ -121,6 +121,11 @@ def isolated_settings(tmp_path, monkeypatch):
     state.bake_status.clear()
     state.available_gpus.clear()
     state.path_prefix_map.clear()
+    # The cluster's written settings are laid over these, and the values they replace are held in
+    # `_overridden`: each test starts with none held and leaves every one as it found it.
+    for name in CLUSTER_SETTINGS:
+        monkeypatch.setattr(settings, name, getattr(settings, name))
+    monkeypatch.setitem(settings.__dict__, "_overridden", {})
     yield
     state.installed_records.clear()
     state.installed_apps.clear()
