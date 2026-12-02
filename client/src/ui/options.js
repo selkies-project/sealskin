@@ -1866,11 +1866,29 @@ async function testSignIn(kind) {
     ['options.signin.resultSlo', yesNo(answer.single_logout)],
     ['options.signin.resultCertificates', Array.isArray(answer.certificates) ? answer.certificates.length : answer.certificates],
   ];
+  const ok = document.createElement('div');
+  ok.className = 'signin-ok';
+  const head = document.createElement('p');
+  head.innerHTML = '<i class="fas fa-check-circle"></i> ';
+  head.append(t('options.signin.testOk'));
+  ok.append(head, ...lines.map(([label, value]) => {
+    const line = document.createElement('p');
+    const name = document.createElement('span');
+    const figure = document.createElement('strong');
+    name.textContent = t(label);
+    figure.textContent = String(value ?? '');
+    line.append(name, ' ', figure);
+    return line;
+  }));
+  const shown = [ok];
   // Without a refresh token a sign-in ends with its ID token, which some providers issue for minutes.
-  const refreshHint = kind === 'oidc' && answer.offline_access === 'offered'
-    ? `<p class="status-message error">${escapeHtml(t('options.signin.refreshHint'))}</p>` : '';
-  result().innerHTML = `<div class="signin-ok"><p><i class="fas fa-check-circle"></i> ${escapeHtml(t('options.signin.testOk'))}</p>${lines
-    .map(([label, value]) => `<p><span>${escapeHtml(t(label))}</span> <strong>${escapeHtml(value ?? '')}</strong></p>`).join('')}</div>${refreshHint}`;
+  if (kind === 'oidc' && answer.offline_access === 'offered') {
+    const hint = document.createElement('p');
+    hint.className = 'status-message error';
+    hint.textContent = t('options.signin.refreshHint');
+    shown.push(hint);
+  }
+  result().replaceChildren(...shown);
 }
 
 function bindSignInEvents() {
@@ -2352,7 +2370,15 @@ async function refreshAudit() {
   const tbody = document.querySelector('#audit-table tbody');
   const pager = document.getElementById('audit-pagination');
   const limit = Number(document.getElementById('audit-page-size').value);
-  const message = (text) => `<tr class="empty-row"><td colspan="5" style="text-align:center; padding: 2rem;">${escapeHtml(text)}</td></tr>`;
+  const message = (text) => {
+    const row = document.createElement('tr');
+    const cell = row.insertCell();
+    row.className = 'empty-row';
+    cell.colSpan = 5;
+    cell.style.cssText = 'text-align:center; padding: 2rem;';
+    cell.textContent = text;
+    return row;
+  };
   const { query } = auditQuery();
   query.set('offset', auditOffset);
   query.set('limit', limit);
@@ -2361,7 +2387,8 @@ async function refreshAudit() {
     renderAuditRanges(days);
     if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).catch(() => null);
     const nodeNames = new Map(((clusterData && clusterData.nodes) || []).map((node) => [node.id, nodeLabel(node)]));
-    tbody.innerHTML = events.length ? events.map((entry) => {
+    if (!events.length) tbody.replaceChildren(message(t('options.audit.none')));
+    else tbody.innerHTML = events.map((entry) => {
       const at = new Date(entry.time);
       return `
             <tr>
@@ -2371,13 +2398,13 @@ async function refreshAudit() {
                 <td>${escapeHtml(entry.user || '')}</td>
                 <td class="audit-details">${escapeHtml(auditDetails(entry, ' '))}</td>
             </tr>`;
-    }).join('') : message(t('options.audit.none'));
+    }).join('');
     pager.innerHTML = `
         <button class="secondary" data-page="prev" ${auditOffset === 0 ? 'disabled' : ''}>&laquo; ${t('common.previous')}</button>
         <span class="page-info">${escapeHtml(t('options.audit.shown', { from: total ? auditOffset + 1 : 0, to: auditOffset + events.length, total }))}</span>
         <button class="secondary" data-page="next" ${auditOffset + events.length >= total ? 'disabled' : ''}>${t('common.next')} &raquo;</button>`;
   } catch (error) {
-    tbody.innerHTML = message(error.message);
+    tbody.replaceChildren(message(error.message));
     pager.innerHTML = '';
   }
 }

@@ -303,7 +303,8 @@ async function exportConfig() {
       server_public_key: source.serverPublicKey,
     };
   const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
-  const filename = `${source.username}-sealskin-config.json`;
+  // The name is a suggestion for the saved file, so it keeps no path or control characters.
+  const filename = `${source.username}-sealskin-config.json`.replace(/[\\/\x00-\x1f\x7f]/g, '_');
   if (info && info.capabilities && info.capabilities.nativeFileOpen) {
     try {
       await bridge.saveBlob(blob, filename);
@@ -314,7 +315,8 @@ async function exportConfig() {
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
+  // The anchor only ever points at the blob made here.
+  if (url.startsWith('blob:')) a.href = url;
   a.download = filename;
   document.body.appendChild(a);
   a.click();

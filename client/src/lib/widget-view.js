@@ -235,7 +235,11 @@ function embed(body, data) {
  */
 export function drawWidget(body, type, answer, { t, locale, theme = {} }) {
   if (!answer || !answer.ok) {
-    body.innerHTML = `<p class="w-error"><i class="fas fa-exclamation-triangle"></i> ${escapeHtml((answer && answer.error) || t('web.board.widgetFailed'))}</p>`;
+    const error = document.createElement('p');
+    error.className = 'w-error';
+    error.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ';
+    error.append((answer && answer.error) || t('web.board.widgetFailed'));
+    body.replaceChildren(error);
     return;
   }
   const { data } = answer;
