@@ -6,6 +6,7 @@
 !app/browser_policy_catalog
 !app/static/collaboration
 !tests/
+!benchmarks/
 !scripts/
 app/browser_policy_catalog/l10n/
 __pycache__/
