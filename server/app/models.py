@@ -781,7 +781,7 @@ class AdminStatusResponse(BaseModel):
     key_files: bool = True
     sign_out_url: str = ""
     session_domain: str = ""
-    session_isolation: bool = False
+    session_isolation: bool = True
     clustered: bool = False
     node_id: str = ""
     allowance: dict[str, Any] | None = None

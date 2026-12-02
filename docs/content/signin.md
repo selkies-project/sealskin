@@ -36,18 +36,23 @@ there. The rest of this page is the web sign-in and the keys.
   images of [linuxserver.io](https://www.linuxserver.io/) keep the client
   under `/usr/share/selkies`; `SEALSKIN_WEB_CLIENT_PATH` names the directory
   for an image that keeps it elsewhere. A session of a web sign-in whose
-  client the server could not export does not open.
+  client the server could not export does not open. The exported client is
+  still the image's code, which its publisher wrote, so where it is served
+  on the web app's origin it runs with the viewer's sign-in.
 
-Session isolation (`SEALSKIN_SESSION_ISOLATION=true`) goes further: every
+Session isolation (`SEALSKIN_SESSION_ISOLATION`, on unless set to `false`)
+keeps it off that origin: every
 session of a web sign-in is then served on an origin of its own,
 `<session id>.<session domain>`, and nowhere else, so it shares no storage,
 cookies, or service workers with the web app or with other sessions. That
 takes DNS resolving every such name to the server and a certificate covering
 them, `*.<session domain>`, which a certificate authority issues over a DNS
 challenge; `SEALSKIN_SESSION_DOMAIN` names the domain when sessions live
-under another one than the web app. It is the setting for a server running
-images it does not vouch for. A collaboration room of a web sign-in opens on
-its session's origin too.
+under another one than the web app. Without them a web sign-in's session
+does not open, and the web app says what it needs. A collaboration room of a
+web sign-in opens on its session's origin too. Turning isolation off serves
+those sessions on the web app's origin, which trusts the publisher of every
+installed image with its viewers' sign-ins.
 
 ## The built-in administrator
 

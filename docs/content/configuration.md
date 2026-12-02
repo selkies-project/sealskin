@@ -117,14 +117,14 @@ To provide your own administrator, place a public key PEM at
 
 ### Session origins
 
-A session opens at `/<session id>/` on the server's own origin. Its page is
+With `SEALSKIN_SESSION_ISOLATION=false`, a session opens at `/<session id>/` on the server's own origin. Its page is
 the server's copy of the application's web client, taken out of the image
 once per image (see [the web sign-in](signin.md#what-the-web-sign-in-needs)
 and `SEALSKIN_WEB_CLIENT_PATH`), and the container answers the session's API
 alone. The copies live under `<node state>/web/`, one directory per image
 digest, and go when no installed application runs the image any more.
 
-With `SEALSKIN_SESSION_ISOLATION=true`, a session of a [web sign-in](signin.md)
+By default (`SEALSKIN_SESSION_ISOLATION`, on unless set to `false`), a session of a [web sign-in](signin.md)
 opens on an origin of its own instead, `<session id>.<name>`, so its pages
 share no storage, cookies, or service workers with the web app or with other
 sessions. The certificate has to cover such names and be trusted by the

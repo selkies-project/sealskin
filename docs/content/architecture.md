@@ -68,11 +68,12 @@ reverse proxy in front can pass the path unguarded.
 A cookie travels with any request the browser
 makes to the origin, so each of these routes also asks the browser's own
 account of where the request came from (`Sec-Fetch-Site`, else `Origin`) and
-refuses anything but the web app's pages; and the page of a web sign-in's
-session is the server's own copy of the application's web client
-(`webclient.py`), never the container's, so no code of an image runs on the
-origin that holds the cookie. With `session_isolation` such a session is
-served only on an origin of its own as well.
+refuses anything but the web app's pages; and a web sign-in's session is
+served on an origin of its own (`session_isolation`, on by default), so the
+web client its image carries, the image publisher's code, never runs on the
+origin that holds the cookie. With isolation turned off the page is the
+server's own copy of that client (`webclient.py`), never the container's,
+and its script runs on the web app's origin.
 
 **The encrypted lane** is the key-file clients', described next. The
 browser extension and the mobile app take the plain lane instead when they

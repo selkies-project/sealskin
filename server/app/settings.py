@@ -710,13 +710,15 @@ SETTING_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "session_isolation",
         "type": "bool",
-        "default": False,
+        "default": True,
         "help": (
             "Serve each session of a signed-in web user on an origin of its own, "
             "`<session id>.<session_domain>`, apart from the web app and the other sessions, "
-            "which needs wildcard DNS and a certificate for every such name. Off serves sessions "
-            "at `/<session id>/` on the web app's origin, where this node serves the "
-            "application's web client itself and the container answers its API alone."
+            "which needs wildcard DNS and a certificate for every such name; a session that cannot "
+            "reach one does not open. Off serves sessions at `/<session id>/` on the web app's "
+            "origin, where this node serves the application's web client itself and the container "
+            "answers its API alone: the script of that client, which the image's publisher wrote, "
+            "then runs with the viewer's sign-in to the web app."
         ),
     },
     {

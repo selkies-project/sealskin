@@ -76,7 +76,9 @@
   that came through this node's proxy; the server publishes no OpenAPI description; a session's container
   sets no cookie on the origin it is served from, and a session whose container serves its own page on the
   web app's origin (a key-file client's, of an image with no client to export) answers no request that
-  carries a web sign-in; a node that only runs sessions rewrites its own record but not its roles, pool, or
+  carries a web sign-in; a session of a web sign-in opens on an origin of its own (`session_isolation`, on unless an
+  administrator turns it off, which trusts every installed image's publisher with its viewers' sign-ins), so the web
+  client an image carries never runs on the web app's origin by default; a node that only runs sessions rewrites its own record but not its roles, pool, or
   approval in it (`routers/peer.py`), so it never makes itself a frontend, which acts for users, hands a user's
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts

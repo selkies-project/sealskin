@@ -71,7 +71,21 @@ def test_a_room_stays_on_the_shared_origin(app_client):
     assert state.sessions[SID]["own_origin"] is False
 
 
-def test_a_web_sign_in_session_needs_the_exported_client_on_the_shared_origin(app_client, tmp_path):
+def test_a_web_sign_in_session_opens_on_its_own_origin_by_default(app_client, tmp_path):
+    from app.security import OWN_ORIGIN_NEEDED
+
+    assert settings.session_isolation is True, "isolated unless the administrator turns it off"
+    state.sessions[SID]["native"] = True
+    client_dir = tmp_path / "web" / "abc" / "selkies-dashboard"
+    client_dir.mkdir(parents=True)
+    (client_dir / "index.html").write_text("<html>")
+    state.sessions[SID]["web_root"] = str(client_dir)
+    refused = exchange(app_client(SHARED))
+    assert refused.status_code == 403 and refused.json()["detail"] == OWN_ORIGIN_NEEDED, "the image's script never runs here"
+
+
+def test_a_web_sign_in_session_needs_the_exported_client_on_the_shared_origin(app_client, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "session_isolation", False)
     state.sessions[SID]["native"] = True
     refused = exchange(app_client(SHARED))
     assert refused.status_code == 403 and "web client" in refused.json()["detail"]
