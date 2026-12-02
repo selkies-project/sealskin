@@ -376,6 +376,7 @@ class S3Store(ObjectStore):
 
     def delete(self, key: str, if_match: str | None = None) -> None:
         """Delete an object, after comparing its entity tag when asked."""
+        headers = {}
         if if_match is not None:
             head = self._request("HEAD", key)
             if head.status_code == 404:
@@ -383,7 +384,13 @@ class S3Store(ObjectStore):
             self._check(head, key)
             if head.headers.get("etag", "") != if_match:
                 raise Conflict(key)
-        response = self._request("DELETE", key)
+            # The condition goes with the deletion too, so a version written after the HEAD is
+            # not deleted where the store compares it (S3's conditional DeleteObject); one that
+            # does not implement it is left the comparison above.
+            headers["if-match"] = if_match
+        response = self._request("DELETE", key, headers=headers)
+        if response.status_code == 501 and headers:
+            response = self._request("DELETE", key)
         if response.status_code != 404:
             self._check(response, key)
 

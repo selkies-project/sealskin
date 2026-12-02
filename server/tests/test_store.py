@@ -71,6 +71,8 @@ class Bucket:
         if current is None:
             return httpx.Response(404)
         if request.method == "DELETE":
+            if self.conditional and "if-match" in request.headers and request.headers["if-match"] != tag:
+                return httpx.Response(412)
             del self.objects[key]
             return httpx.Response(204)
         return httpx.Response(200, content=current if request.method == "GET" else b"", headers={"etag": tag})
@@ -190,3 +192,20 @@ def test_forgetting_the_last_home_keeps_one_another_node_recorded_meanwhile(buck
     monkeypatch.setattr(persistence, "read_yaml", read_then_race)
     cluster.record_home("alice", "games", None)
     assert persistence.read_yaml(path, {}) == {"music": "node-b"}, "the home recorded meanwhile stays"
+
+
+def test_a_conditional_delete_leaves_a_version_written_after_its_look(bucket):
+    tag = store.put("cluster/leases/launch/alice.yml", b"node: a\n", if_absent=True)
+    handle = bucket.handle
+
+    def write_between(request):
+        answer = handle(request)
+        if request.method == "HEAD":
+            bucket.objects[request.url.path.removeprefix("/bucket/")] = b"node: bb\n"
+        return answer
+
+    bucket.handle = write_between
+    store.get_store().remote._client = httpx.Client(transport=httpx.MockTransport(write_between))
+    with pytest.raises(store.Conflict):
+        store.get_store().remote.delete("cluster/leases/launch/alice.yml", if_match=tag)
+    assert bucket.objects["prod/cluster/leases/launch/alice.yml"] == b"node: bb\n"

@@ -1147,8 +1147,13 @@ async def lease(kind: str, name: str, wait: float = 15.0) -> AsyncIterator[None]
         try:
             yield
         finally:
+            # Given back by writing it expired, on the condition that it is still the one taken:
+            # a conditional write is atomic on every store, where a store's conditional delete
+            # may be a look and then a delete, which could remove a lease another node took
+            # over in between.
+            released = persistence.dump_yaml({"node": NODE_ID, "expires": 0}).encode()
             try:
-                await asyncio.to_thread(store.delete, key, tag)
+                await asyncio.to_thread(store.put, key, released, tag)
             except (store.Conflict, store.StoreUnavailable, OSError) as exc:
                 logger.warning("Could not give back the lease %s: %s", key, exc)
 

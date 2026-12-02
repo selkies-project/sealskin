@@ -116,10 +116,16 @@ def test_a_node_of_a_bucket_is_a_member_as_it_registers(node, monkeypatch):
 async def test_a_launch_lease_is_held_in_the_store_and_taken_over_when_it_expired(node):
     _other_node("bravo")
     key = cluster._lease_key("launch", "alice")
+
+    def released():
+        found = store.get(key)
+        return found is not None and float(yaml.safe_load(found[0])["expires"]) <= time.time()
+
     async with cluster.lease("launch", "alice"):
         held = store.get(key)
         assert held and f"node: {cluster.NODE_ID}".encode() in held[0]
-    assert store.get(key) is None
+    assert released(), "given back, it is written expired"
+    store.delete(key)
     store.put(key, persistence.dump_yaml({"node": "bravo", "expires": time.time() + 60}).encode(), if_absent=True)
     with pytest.raises(HTTPException) as refused:
         async with cluster.lease("launch", "alice", wait=0.6):
@@ -129,7 +135,12 @@ async def test_a_launch_lease_is_held_in_the_store_and_taken_over_when_it_expire
     store.put(key, persistence.dump_yaml({"node": "bravo", "expires": time.time() - 1}).encode(), if_absent=True)
     async with cluster.lease("launch", "alice", wait=0.6):
         assert f"node: {cluster.NODE_ID}".encode() in store.get(key)[0]
-    assert store.get(key) is None
+    assert released()
+    async with cluster.lease("launch", "alice", wait=0.6):
+        assert f"node: {cluster.NODE_ID}".encode() in store.get(key)[0], "an expired lease is taken again"
+        # Another node takes it over meanwhile, as it would one it read as expired.
+        store.put(key, persistence.dump_yaml({"node": "bravo", "expires": time.time() + 60}).encode(), if_match=store.get(key)[1])
+    assert b"node: bravo" in store.get(key)[0] and not released(), "giving it back leaves the other node's lease"
 
 
 def test_a_peer_request_is_taken_only_signed_by_an_approved_node_on_the_peer_listener(node):
