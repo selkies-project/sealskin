@@ -467,6 +467,18 @@ def test_a_trusted_proxy_signs_users_in_and_no_one_else_can_name_one(node, monke
     assert node.post("/api/admin/status", json={}, headers=forged).status_code in (400, 401)
 
 
+def test_a_retried_request_of_one_proxy_user_is_never_answered_for_another(node, monkeypatch):
+    _entrance(monkeypatch, _signs_in)
+    monkeypatch.setattr(settings, "sso_admin_group", "admins")
+    retry = {"X-Idempotency-Key": "11111111-2222-3333-4444-555555555555"}
+    first = node.post("/api/admin/status", json={}, headers={**NAMED, **retry})
+    assert first.status_code == 200 and first.json()["username"] == "alice"
+    bob = {**NAMED, "Remote-User": "bob", "Remote-Groups": "staff"}
+    answer = node.post("/api/admin/status", json={}, headers={**bob, **retry})
+    assert answer.status_code != 200 or answer.json()["username"] == "bob", "bob is not handed alice's answer"
+    assert node.post("/api/admin/status", json={}, headers={**NAMED, **retry}).json() == first.json()
+
+
 def test_a_proxy_that_passes_a_visitors_own_header_on_signs_nobody_in(node, monkeypatch):
     def passes_on(request):
         # What the node's own answer would be to the request the proxy passed on untouched.

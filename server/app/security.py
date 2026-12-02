@@ -287,7 +287,11 @@ class EncryptedRoute(APIRoute):
             idem_key = request.headers.get("X-Idempotency-Key", "").strip()
             principal = session_id
             if plain:
-                credential = request.headers.get("cookie", "") + request.headers.get("authorization", "")
+                # Every header a plain request may be signed in by, the trusted proxy's included: behind
+                # a proxy that signs users in by header, cookie and authorization are the same for all.
+                names = ["cookie", "authorization", "x-sealskin-remote"]
+                names += [h.strip() for h in (settings.proxy_auth_user_header, settings.proxy_auth_groups_header) if h.strip()]
+                credential = "\0".join(f"{name}={request.headers.get(name, '')}" for name in names)
                 principal = "plain:" + hashlib.sha256(credential.encode()).hexdigest()
             cache_key = f"{principal}:{request.method}:{request.url.path}:{idem_key}"
             use_idempotency = bool((session or plain) and idem_key and request.method != "GET")
