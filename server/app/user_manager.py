@@ -719,7 +719,7 @@ def create_admin(username: str, public_key: str | None) -> tuple[dict[str, Any],
     else:
         private_pem, public_pem = _generate_key_pair()
     persistence.write_bytes(
-        safe_join(settings.keys_base_path, "admins", username), public_pem.strip().encode("utf-8")
+        safe_join(settings.keys_base_path, "admins", os.path.basename(username)), public_pem.strip().encode("utf-8")
     )
     load_users_and_groups()
     return get_user(username), private_pem
@@ -749,7 +749,7 @@ def delete_admin(username: str) -> None:
         raise ValueError(f"Admin '{username}' not found.")
 
     delete_storage(username)
-    persistence.remove(safe_join(settings.keys_base_path, "admins", username))
+    persistence.remove(safe_join(settings.keys_base_path, "admins", os.path.basename(username)))
     load_users_and_groups()
     logger.info("Deleted admin '%s'.", username)
 
@@ -796,7 +796,7 @@ def delete_user(username: str) -> None:
         raise ValueError("Cannot delete an admin user.")
 
     delete_storage(username)
-    persistence.remove(safe_join(settings.keys_base_path, "users", username))
+    persistence.remove(safe_join(settings.keys_base_path, "users", os.path.basename(username)))
     load_users_and_groups()
     logger.info("Deleted user '%s'.", username)
 

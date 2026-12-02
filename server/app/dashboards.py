@@ -111,7 +111,7 @@ ICON_EDGE = 192
 COLUMNS = 12
 MAX_ROWS = 8
 MAX_TILES = 300
-USERNAME = "{username}"
+USERNAME_TOKEN = "{username}"
 MAX_BOARDS = 50
 MAX_WIDGETS = 200
 
@@ -571,8 +571,8 @@ def _tile_view(tile: Tile, user: dict[str, Any]) -> dict[str, Any] | None:
     """Return a tile as a user's page reads it, or `None` for a widget the user may not see."""
     shown = tile.model_dump()
     name = quote(user["username"], safe="")
-    shown["url"] = tile.url.replace(USERNAME, name)
-    shown["urls"] = [url.replace(USERNAME, name) for url in tile.urls]
+    shown["url"] = tile.url.replace(USERNAME_TOKEN, name)
+    shown["urls"] = [url.replace(USERNAME_TOKEN, name) for url in tile.urls]
     shown["image"] = icon_image(tile.icon)
     if tile.kind == "widget":
         widget = _library.get(tile.widget)
@@ -627,7 +627,7 @@ async def data_for(user: dict[str, Any], item: dict[str, Any], fresh: bool = Fal
         tile = next((tile for tile in board.tiles if tile.id == item["link"]), None) if board else None
         if not board or not tile or not tile.status or not (user.get("is_admin") or _named(board.users, board.groups, user)):
             return {"ok": False, "error": "No such link."}
-        return await widgets.data("reach", {"url": tile.url.replace(USERNAME, quote(user["username"], safe=""))})
+        return await widgets.data("reach", {"url": tile.url.replace(USERNAME_TOKEN, quote(user["username"], safe=""))})
     if item.get("widget"):
         widget = _library.get(str(item["widget"]))
         if widget is None or not _may_see(widget, user):

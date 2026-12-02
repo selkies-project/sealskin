@@ -136,7 +136,7 @@ async def receive(username: str, home_name: str, chunks: AsyncIterator[bytes]) -
     path = home_path(username, home_name)
     if os.path.exists(path):
         raise HTTPException(status_code=409, detail="This node already has a home directory of that name.")
-    staging = safe_join(settings.storage_path, username, f".incoming-{home_name}")
+    staging = safe_join(settings.storage_path, os.path.basename(username), os.path.basename(f".incoming-{home_name}"))
     shutil.rmtree(staging, ignore_errors=True)
     os.makedirs(staging, mode=0o700)
     process = await asyncio.create_subprocess_exec(

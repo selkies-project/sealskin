@@ -7,6 +7,7 @@ import logging
 import os
 import uuid
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -24,7 +25,6 @@ from ..security import (
     canonical_uuid,
     get_decrypted_request_body,
     on_session_origin,
-    relative,
     token_matches,
     verify_token,
 )
@@ -316,7 +316,9 @@ async def initial_session_auth(session_id: uuid.UUID, request: Request) -> Respo
     if bool(data.get("own_origin")) != own_origin:
         raise HTTPException(status_code=403, detail="Forbidden: the session is served from another origin.")
 
-    response = RedirectResponse(url=relative(request.url.remove_query_params("access_token")), status_code=303)
+    # The session's own page, with what its query carried but the token it was just exchanged for.
+    kept = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "access_token"])
+    response = RedirectResponse(url=f"/{session_id_str}/" + (f"?{kept}" if kept else ""), status_code=303)
     is_embedded = request.query_params.get("embedded") == "true"
     samesite_policy = "none" if is_embedded else "lax"
     logger.info(

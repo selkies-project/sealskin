@@ -37,11 +37,15 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
-from xml.etree import ElementTree
 
 import httpx
+from lxml import etree
 
 from .settings import settings
+
+# A bucket listing names no DTD and no entity: none is loaded, expanded or fetched, on any Python or
+# expat the server runs with.
+_LIST_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
 
 logger = logging.getLogger(__name__)
 
@@ -404,7 +408,7 @@ class S3Store(ObjectStore):
                 query["continuation-token"] = token
             response = self._request("GET", None, query=query)
             self._check(response, prefix)
-            root = ElementTree.fromstring(response.content)
+            root = etree.fromstring(response.content, parser=_LIST_PARSER)
             namespace = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
             for item in root.iter(f"{namespace}Contents"):
                 name = item.findtext(f"{namespace}Key") or ""

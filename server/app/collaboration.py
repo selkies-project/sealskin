@@ -25,6 +25,7 @@ import re
 import secrets
 import time
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
@@ -35,7 +36,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 from . import app_icons, collaboration_profiles, config_store, launch
 from .providers.base_provider import host_port
 from .routers.applications import user_can_access
-from .security import OWN_ORIGIN_NEEDED, canonical_uuid, on_session_origin, relative, token_matches
+from .security import OWN_ORIGIN_NEEDED, canonical_uuid, on_session_origin, token_matches
 from .settings import settings
 from .state import state
 
@@ -284,7 +285,7 @@ async def collaborative_room(
                 status_code=500, detail="Failed to register new viewer."
             ) from e
 
-        return RedirectResponse(url=relative(request.url.replace_query_params(token=new_viewer_token)))
+        return RedirectResponse(url=f"/room/{session_id_str}?{urlencode({'token': new_viewer_token})}")
     else:
         return HTMLResponse(
             content="<h1>Invalid or expired collaboration link.</h1>", status_code=403
@@ -317,7 +318,10 @@ async def collaborative_room(
     html_content = html_content.replace("{{IFRAME_SRC}}", iframe_src)
     html_content = html_content.replace(
         "<!-- CLIENT_DATA -->",
-        f"<script>window.COLLAB_DATA = {json.dumps(client_data)};</script>",
+        # As script text, where no "<", ">" or "&" of a name or a link may end the element.
+        "<script>window.COLLAB_DATA = "
+        + json.dumps(client_data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        + ";</script>",
     )
     response = HTMLResponse(content=html_content)
 
@@ -513,14 +517,14 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
     if session_id_str not in ROOM_CONNECTIONS:
         ROOM_CONNECTIONS[session_id_str] = {"controller": None, "viewers": {}}
 
-    username = "Controller"
+    alias = "Controller"
     if is_viewer:
-        username = viewer_data_ref.get("username", f"User-{token[:6]}")
+        alias = viewer_data_ref.get("username", f"User-{token[:6]}")
 
     public_id = secrets.token_hex(4)
     connection_info = {
         "websocket": websocket,
-        "username": username,
+        "username": alias,
         "token": token,
         "public_id": public_id,
         "has_joined": False,
@@ -540,7 +544,7 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
             pass
     join_payload = {
         "type": "user_joined",
-        "username": username,
+        "username": alias,
         "timestamp": int(time.time() * 1000),
     }
     await broadcast_to_room(session_id_str, join_payload)
@@ -695,7 +699,7 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
 
                         viewer_data_ref["username"] = new_username
                         connection_info["last_username_change"] = now
-                        username = new_username
+                        alias = new_username
                         state.sessions[session_id_str] = session_data
                         await config_store.save_sessions()
                         logger.info(
@@ -717,7 +721,7 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
                     if message_text and 1 <= len(message_text) <= 500:
                         chat_payload = {
                             "type": "chat_message",
-                            "sender": username,
+                            "sender": alias,
                             "message": message_text,
                             "timestamp": int(time.time() * 1000),
                             "messageId": f"{int(time.time() * 1000)}-{secrets.token_hex(4)}",
@@ -817,11 +821,11 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
 
     except (WebSocketDisconnect, RuntimeError):
         logger.info(
-            f"[{session_id_str}] WebSocket disconnected for {username} ({token[:6]})."
+            f"[{session_id_str}] WebSocket disconnected for {alias} ({token[:6]})."
         )
     except Exception as e:
         logger.error(
-            f"[{session_id_str}] Unhandled exception in websocket handler for {username} ({token[:6]}): {e}",
+            f"[{session_id_str}] Unhandled exception in websocket handler for {alias} ({token[:6]}): {e}",
             exc_info=True,
         )
     finally:
@@ -914,7 +918,7 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
         if was_live and has_joined:
             leave_payload = {
                 "type": "user_left",
-                "username": username,
+                "username": alias,
                 "timestamp": int(time.time() * 1000),
             }
             await broadcast_to_room(session_id_str, leave_payload)
@@ -1119,11 +1123,11 @@ async def handle_assign_mk(session_id: str, target_token: str | None) -> None:
 
     session_data["mk_owner_token"] = target_token
 
-    username = "Controller"
+    holder = "Controller"
     if target_token:
         for v in session_data.get("viewers", []):
             if v["token"] == target_token:
-                username = v.get("username", "User")
+                holder = v.get("username", "User")
                 break
 
     try:
@@ -1131,7 +1135,7 @@ async def handle_assign_mk(session_id: str, target_token: str | None) -> None:
         state.sessions[session_id] = session_data
         await config_store.save_sessions()
 
-        msg = f"Mouse & Keyboard control assigned to {username}."
+        msg = f"Mouse & Keyboard control assigned to {holder}."
         await broadcast_to_room(
             session_id,
             {

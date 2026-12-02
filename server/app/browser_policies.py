@@ -102,7 +102,7 @@ def catalog(engine: str) -> dict[str, Any]:
     Raises:
         KeyError: For an engine other than those of `ENGINES`.
     """
-    with open(os.path.join(CATALOG_PATH, CATALOG_FILES[engine]), encoding="utf-8") as handle:
+    with open(os.path.join(CATALOG_PATH, os.path.basename(CATALOG_FILES[engine])), encoding="utf-8") as handle:
         return json.load(handle)
 
 
