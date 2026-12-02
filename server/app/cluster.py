@@ -928,7 +928,8 @@ def record_home(username: str, home_name: str, node_id: str | None) -> None:
             if updated:
                 persistence.write_yaml_sync(path, updated)
             else:
-                persistence.remove(path)
+                # As the record was read: another node's home written since is not removed with it.
+                persistence.remove_as_read(path)
             break
         except store.Conflict:
             continue

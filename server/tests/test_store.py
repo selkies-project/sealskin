@@ -170,3 +170,23 @@ def test_a_deleted_template_leaves_the_shared_store_too(bucket):
     assert key not in store.list_keys(key), "the template is gone from the store, not only from the mirror"
     config_store.load_app_templates()
     assert "Gaming" not in state.app_templates
+
+
+def test_forgetting_the_last_home_keeps_one_another_node_recorded_meanwhile(bucket, monkeypatch):
+    from app import cluster, persistence
+
+    path = cluster.homes_file("alice")
+    persistence.write_yaml_sync(path, {"games": "node-a"})
+    read = persistence.read_yaml
+    raced = []
+
+    def read_then_race(p, default=None):
+        found = read(p, default)
+        if p == path and not raced:
+            raced.append(True)
+            store.put(store.key_for(path), b"games: node-a\nmusic: node-b\n", if_match=store.list_keys(store.key_for(path))[store.key_for(path)])
+        return found
+
+    monkeypatch.setattr(persistence, "read_yaml", read_then_race)
+    cluster.record_home("alice", "games", None)
+    assert persistence.read_yaml(path, {}) == {"music": "node-b"}, "the home recorded meanwhile stays"

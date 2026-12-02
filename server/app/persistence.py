@@ -109,6 +109,22 @@ def remove(path: str) -> None:
         pass
 
 
+def remove_as_read(path: str) -> None:
+    """Delete a shared object only if it is still as this node last read it, as `write_bytes` writes one.
+
+    Raises:
+        store.Conflict: When another node changed the shared object since.
+    """
+    key = _shared_key(path)
+    if key:
+        known = _READ_TAGS.get(key)
+        if known is not None:
+            store.delete(key, if_match=known)
+        _READ_TAGS.pop(key, None)
+        return
+    remove(path)
+
+
 def exists(path: str) -> bool:
     """Whether a file or shared object exists."""
     key = _shared_key(path)
