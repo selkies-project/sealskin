@@ -155,7 +155,13 @@ def safe_join(base: str, *parts: str) -> str:
     Raises:
         ValueError: If the joined path resolves outside `base`.
     """
-    return resolve_within(base, os.path.join(base, *parts))
+    # Each relative part is rebuilt from the final names of its own components, which joins the
+    # same path for every part the check below takes, and keeps a name from naming a directory.
+    joined = [
+        part if os.path.isabs(part) else os.sep.join(os.path.basename(name) for name in part.split(os.sep))
+        for part in parts
+    ]
+    return resolve_within(base, os.path.join(base, *joined))
 
 
 def safe_copytree(src: str, dst: str, symlinks: bool = True) -> None:
