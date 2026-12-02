@@ -812,3 +812,41 @@ async def test_a_file_reaches_a_rooms_kept_shared_files_from_a_cleanroom_app(mon
     await sessions.send_file_to_session("s", body, {"username": "alice"})
     with open(os.path.join(shared, "note.txt"), "rb") as handle:
         assert handle.read() == b"sent"
+
+
+async def test_a_container_that_does_not_stop_is_removed_by_force_or_its_session_keeps_it(monkeypatch):
+    from types import SimpleNamespace
+
+    from docker.errors import APIError
+
+    from app import launch
+    from app.providers import docker_provider
+
+    removed = []
+
+    def refuse(**_kwargs):
+        raise APIError("500 Server Error", explanation="cannot stop container")
+
+    def remove(force=False):
+        if not force or removed == ["fails"]:
+            raise APIError("500 Server Error", explanation="cannot remove container")
+        removed.append("forced")
+
+    container = SimpleNamespace(status="running", short_id="c1", stop=refuse, remove=remove)
+    client = SimpleNamespace(containers=SimpleNamespace(get=lambda _id: container))
+    monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
+    provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": 3000}})
+    await provider.stop("c1")
+    assert removed == ["forced"]
+
+    removed[:] = ["fails"]
+    with pytest.raises(APIError):
+        await provider.stop("c1")
+    monkeypatch.setattr(launch, "get_provider", lambda: provider)
+    state.sessions["s1"] = {"container_registry": {"app": {"instance_id": "c1"}}}
+    try:
+        with pytest.raises(APIError):
+            await launch.stop_container_in_session("s1", "app")
+        assert state.sessions["s1"]["container_registry"] == {"app": {"instance_id": "c1"}}, "kept while it runs"
+    finally:
+        state.sessions.pop("s1", None)

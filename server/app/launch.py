@@ -1031,7 +1031,10 @@ async def launch_application(
                 image or app.provider_config.image, spec.env, required=native and not settings.session_isolation
             )
         except HTTPException:
-            await provider.stop(instance["instance_id"])
+            try:
+                await provider.stop(instance["instance_id"])
+            except Exception as exc:  # noqa: BLE001 - the launch's own refusal is what the user is told
+                logger.error("Could not remove the instance of a refused launch %s: %s", instance["instance_id"], exc)
             raise
         now = time.time()
         session: dict[str, Any] = {
@@ -1383,5 +1386,8 @@ async def reconcile_sessions() -> None:
     for instance_id, created_at in owned.items():
         if instance_id not in referenced and created_at < cutoff:
             logger.info("Removing instance %s, which no session references.", instance_id)
-            await provider.stop(instance_id)
+            try:
+                await provider.stop(instance_id)
+            except Exception as exc:  # noqa: BLE001 - tried again on the next pass
+                logger.error("Could not remove instance %s: %s", instance_id, exc)
     await vpn.reconcile()

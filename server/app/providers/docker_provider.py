@@ -491,10 +491,13 @@ class DockerProvider(BaseProvider):
         logger.info("[%s] Routed the container through the VPN gateway at %s.", session_id, gateway_ip)
 
     async def stop(self, instance_id: str) -> None:
-        """Stop (and remove) a container.
+        """Stop (and remove) a container, killing and removing one that does not stop.
 
         Args:
             instance_id: Container id.
+
+        Raises:
+            APIError: When the container could not be removed either.
         """
         try:
             container = await asyncio.to_thread(self.client.containers.get, instance_id)
@@ -511,8 +514,15 @@ class DockerProvider(BaseProvider):
                         raise
         except NotFound:
             logger.warning("Attempted to stop container %s, but it was not found.", instance_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Error stopping container %s: %s", instance_id, exc)
+        except APIError as exc:
+            # A container that would not stop is killed and removed: the session that owned it is
+            # being forgotten, and with it the authority over a container left running.
+            logger.error("Error stopping container %s: %s; removing it by force.", instance_id, exc)
+            try:
+                container = await asyncio.to_thread(self.client.containers.get, instance_id)
+                await asyncio.to_thread(container.remove, force=True)
+            except NotFound:
+                pass
 
     async def is_running(self, instance_id: str) -> bool:
         """Tell whether a container still exists and has not exited."""
