@@ -1088,6 +1088,16 @@ def _lease_key(kind: str, name: str) -> str:
     return f"cluster/leases/{kind}/{name}.yml"
 
 
+def _renew_lease(key: str, tag: str) -> str:
+    """Write the lease `key` this node holds as version `tag` with a new expiry, and return the new tag.
+
+    Raises:
+        store.Conflict: When another node took it over.
+    """
+    body = persistence.dump_yaml({"node": NODE_ID, "expires": time.time() + LEASE_SECONDS}).encode()
+    return store.put(key, body, if_match=tag)
+
+
 def _take_lease(key: str) -> str:
     """Write the lease `key` for this node and return its entity tag, taking over one that expired.
 
@@ -1117,7 +1127,8 @@ async def lease(kind: str, name: str, wait: float = 15.0) -> AsyncIterator[None]
     On one node the lease is a lock in memory. In a cluster it is also an
     object in the store, written only when absent, that the other nodes wait
     on; one a node took and never gave back is taken over after
-    `LEASE_SECONDS`.
+    `LEASE_SECONDS`. While the block runs the node renews the lease every
+    third of that, so a block that runs longer is not taken for abandoned.
 
     Args:
         kind: What the lease is for, as `launch`.
@@ -1144,9 +1155,31 @@ async def lease(kind: str, name: str, wait: float = 15.0) -> AsyncIterator[None]
                         status_code=409, detail="Another of your launches is in progress on another node. Try again in a moment."
                     ) from exc
                 await asyncio.sleep(0.5)
+        held = {"tag": tag}
+        done = asyncio.Event()
+
+        async def renew() -> None:
+            while True:
+                try:
+                    await asyncio.wait_for(done.wait(), LEASE_SECONDS / 3)
+                    return
+                except TimeoutError:
+                    pass
+                try:
+                    held["tag"] = await asyncio.to_thread(_renew_lease, key, held["tag"])
+                except store.Conflict:
+                    logger.warning("The lease %s was taken over by another node.", key)
+                    return
+                except (store.StoreUnavailable, OSError) as exc:
+                    logger.warning("Could not renew the lease %s: %s", key, exc)
+
+        renewing = asyncio.create_task(renew())
         try:
             yield
         finally:
+            done.set()
+            await renewing
+            tag = held["tag"]
             # Given back by writing it expired, on the condition that it is still the one taken:
             # a conditional write is atomic on every store, where a store's conditional delete
             # may be a look and then a delete, which could remove a lease another node took

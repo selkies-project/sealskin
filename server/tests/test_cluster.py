@@ -143,6 +143,22 @@ async def test_a_launch_lease_is_held_in_the_store_and_taken_over_when_it_expire
     assert b"node: bravo" in store.get(key)[0] and not released(), "giving it back leaves the other node's lease"
 
 
+@pytest.mark.asyncio
+async def test_a_lease_held_past_its_time_is_renewed_and_not_taken_over(node, monkeypatch):
+    import asyncio
+
+    _other_node("bravo")
+    monkeypatch.setattr(cluster, "LEASE_SECONDS", 0.6)
+    key = cluster._lease_key("launch", "alice")
+    async with cluster.lease("launch", "alice"):
+        await asyncio.sleep(1.5)
+        held = yaml.safe_load(store.get(key)[0])
+        assert held["node"] == cluster.NODE_ID and float(held["expires"]) > time.time(), "renewed while held"
+        with pytest.raises(store.Conflict):
+            cluster._take_lease(key)
+    assert float(yaml.safe_load(store.get(key)[0])["expires"]) <= time.time(), "given back after the renewals"
+
+
 def test_a_peer_request_is_taken_only_signed_by_an_approved_node_on_the_peer_listener(node):
     node_id, key = _other_node()
     token = _signed(key, node_id, "GET", "/peer/status")
