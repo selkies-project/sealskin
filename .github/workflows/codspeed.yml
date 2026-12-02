@@ -1,0 +1,50 @@
+name: CodSpeed
+
+# CPU benchmarks of what the server does on every API call and every file a request
+# names (server/benchmarks): the E2EE envelope opened and sealed, a credential compared,
+# a home's path joined, a user record read, a template's settings brought up to date.
+# CodSpeed's simulation instrument counts instructions rather than time, so a pull
+# request's report against main does not move with the runner's load.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  # Lets CodSpeed run the benchmarks of a branch on request
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A pull request's newer push replaces its run; every commit on main keeps its own,
+  # the baseline the reports compare against.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    name: Run benchmarks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # CodSpeed authenticates the upload through OIDC
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install server dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt pytest pytest-asyncio pytest-codspeed==5.0.4
+
+      - name: Run the benchmarks
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        with:
+          mode: simulation
+          run: pytest server/benchmarks --codspeed

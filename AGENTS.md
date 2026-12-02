@@ -55,7 +55,9 @@ Everything is written in American English. The prose under `docs/content` follow
 
 Run what CI runs before reporting a change: `ruff check server` and `pytest server/tests`, the
 client build (`npm ci && npm run build` in `client/`), the version consistency check, and
-`python3 docs/scripts/generate-settings-doc.py --check` for the docs. A change to the served UI or
+`python3 docs/scripts/generate-settings-doc.py --check` for the docs. A change to a path the
+benchmarks in `server/benchmarks` cover (`codspeed.yml`) runs them too: `pytest server/benchmarks`,
+with `--codspeed` once `pytest-codspeed` is installed. A change to the served UI or
 a shell is tried in the extension or app it ships in, not only in the build; a change to a session
 is tried against a running Selkies container, which the development page shows how to start.
 Validate in a sandbox, never in a session someone is using.
