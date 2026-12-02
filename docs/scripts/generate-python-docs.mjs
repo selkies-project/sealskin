@@ -10,13 +10,14 @@
  * dependencies are never imported). It runs from a private venv in
  * docs/.venv-docs that this script bootstraps on first use with python3;
  * delete that directory to force a clean bootstrap, e.g. after upgrading the
- * fumadocs-python npm package. Passing a JSON path as the first argument skips
- * extraction and converts that file instead.
+ * fumadocs-python npm package. Passing the path of a JSON file inside the
+ * repository as the first argument skips extraction and converts that file
+ * instead.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Python from 'fumadocs-python';
 
@@ -55,7 +56,12 @@ function extract() {
   return join(cache, `${PACKAGE}.json`);
 }
 
-let jsonPath = process.argv[2];
+let jsonPath = process.argv[2] && resolve(process.argv[2]);
+// A JSON file given in place of the extraction is one inside the repository, like the extractor's own.
+if (jsonPath && !jsonPath.startsWith(repoRoot + sep)) {
+  console.error(`generate-python-docs: ${jsonPath} is not inside ${repoRoot}`);
+  process.exit(1);
+}
 if (!jsonPath) {
   try {
     jsonPath = extract();

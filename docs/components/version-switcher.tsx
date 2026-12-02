@@ -47,7 +47,9 @@ export function VersionSwitcher({ className }: { className?: string }) {
     try {
       if ((await fetch(samePage, { method: 'HEAD' })).ok) target = samePage + window.location.hash;
     } catch {}
-    window.location.assign(target);
+    // Every version is served from this site, so a choice never leaves its origin.
+    const url = new URL(target, window.location.href);
+    if (url.origin === window.location.origin) window.location.assign(url.href);
   };
 
   return (

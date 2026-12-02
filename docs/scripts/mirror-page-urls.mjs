@@ -5,10 +5,16 @@
 // <page>/index.html as well makes both spellings resolve directly, so neither
 // is the one a link has to use.
 import { copyFile, mkdir, readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const out = process.argv[2] ?? join(dirname(dirname(fileURLToPath(import.meta.url))), 'out');
+const site = dirname(dirname(fileURLToPath(import.meta.url)));
+const out = resolve(process.argv[2] ?? join(site, 'out'));
+// Only an export of this site is rewritten.
+if (!out.startsWith(site + sep)) {
+  console.error(`mirror-page-urls: ${out} is not under ${site}`);
+  process.exit(1);
+}
 
 async function mirror(dir) {
   let written = 0;

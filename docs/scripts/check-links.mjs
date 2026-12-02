@@ -3,10 +3,18 @@
 // those names are rewritten at build time, so a rename that breaks a link is
 // invisible until something checks the output.
 import { readFile, readdir } from 'node:fs/promises';
-import { dirname, join, posix, relative } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix, relative, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const out = process.argv[2] ?? join(dirname(dirname(fileURLToPath(import.meta.url))), 'out');
+const site = dirname(dirname(fileURLToPath(import.meta.url)));
+const out = resolvePath(process.argv[2] ?? join(site, 'out'));
+// The export checked is the site's own, or the one build-versions stages in the temporary directory.
+const staging = resolvePath(tmpdir());
+if (!out.startsWith(site + sep) && !out.startsWith(staging + sep)) {
+  console.error(`check-links: ${out} is neither under ${site} nor under ${staging}`);
+  process.exit(1);
+}
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
 async function walk(dir) {
