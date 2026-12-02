@@ -1,0 +1,62 @@
+name: Snyk
+
+# Once a day and on request: Snyk Code's static analysis of the tree, uploaded to
+# code scanning beside the other checkers' findings. The SNYK_TOKEN secret is
+# the organization's, which a fork does not get: each job then says so and skips.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  code:
+    name: Snyk Code
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+    env:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    steps:
+      - name: Check for the token
+        id: token
+        run: |
+          if [ -n "${SNYK_TOKEN}" ]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice::No SNYK_TOKEN secret here (a fork of the repository): Snyk Code is skipped"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.present
+        with:
+          persist-credentials: false
+
+      - name: Install the Snyk CLI
+        if: steps.token.outputs.present
+        # The stable release, checked against the SHA-256 Snyk publishes beside it
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 8 --retry-delay 30 -o snyk-linux https://downloads.snyk.io/cli/stable/snyk-linux
+          curl -fsSL --retry 8 --retry-delay 30 -o snyk-linux.sha256 https://downloads.snyk.io/cli/stable/snyk-linux.sha256
+          sha256sum -c snyk-linux.sha256
+          install -m 0755 snyk-linux snyk
+
+      - name: Analyze
+        if: steps.token.outputs.present
+        # Exit status 1 is findings, which go to code scanning; any other failure
+        # is an analysis that did not run
+        run: |
+          status=0
+          "${RUNNER_TEMP}/snyk" code test --org=selkies --sarif-file-output=snyk-code.sarif || status=$?
+          [ "${status}" -le 1 ]
+
+      - name: Upload to code scanning
+        if: steps.token.outputs.present
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: snyk-code.sarif
+          category: snyk-code
