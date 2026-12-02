@@ -79,17 +79,18 @@ export function adoptLaunchTab(id, sessionId) {
  * This page opens every session tab itself and keeps its handle: looking a
  * tab up by name would make this page its opener, and session content may
  * come from this origin. A session is on this origin or on its own, whose
- * name starts with the session's id. Session tabs keep no `opener`. Anything
- * else opens detached.
+ * name starts with the session's id, over HTTPS. Session tabs keep no
+ * `opener`. Any other web address opens detached, and an address of another
+ * scheme not at all.
  *
  * @param {string} url
  */
 function openTab(url) {
   const target = new URL(url, location.href);
   const id = (target.pathname.match(SESSION_ID) || [])[0];
-  const session = id && (target.origin === location.origin || target.hostname.startsWith(`${id}.`)) && id;
+  const session = id && (target.origin === location.origin || (target.protocol === 'https:' && target.hostname.startsWith(`${id}.`))) && id;
   if (!session) {
-    window.open(target.href, '_blank', 'noopener');
+    if (target.protocol === 'https:' || target.protocol === 'http:') window.open(target.href, '_blank', 'noopener');
     return;
   }
   let tab = sessionTabs.get(session);

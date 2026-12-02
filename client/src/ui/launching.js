@@ -26,6 +26,7 @@ const SLOW_AFTER_MS = 30000;
 const UNSEEN_MS = 20000;
 // How long the web app has to say where sessions open before this page asks the server.
 const SUFFIX_WAIT_MS = 3000;
+const SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const params = new URLSearchParams(location.search);
 const id = params.get('id') || '';
@@ -71,13 +72,21 @@ async function enter(progress) {
     fail('noSessionOrigin');
     return;
   }
-  view.finish();
-  if (found.shared) {
-    location.replace(progress.session_url);
+  // The session opens at the path the server names: on this origin, or on the session's own, `<id>.<suffix>`.
+  let home = null;
+  let target = null;
+  try {
+    const port = location.port ? `:${location.port}` : '';
+    if (found.shared) home = new URL(location.href);
+    else if (SESSION_ID.test(progress.session_id)) home = new URL(`https://${progress.session_id}.${found.suffix}${port}`);
+    if (home) target = new URL(progress.session_url, home);
+  } catch (e) { /* no address to go to */ }
+  if (!target || target.origin !== home.origin || !(found.shared || home.hostname.startsWith(`${progress.session_id.toLowerCase()}.`))) {
+    fail(t('web.launch.failed'));
     return;
   }
-  const port = location.port ? `:${location.port}` : '';
-  location.replace(`https://${progress.session_id}.${found.suffix}${port}${progress.session_url}`);
+  view.finish();
+  location.replace(target.href);
 }
 
 async function poll() {

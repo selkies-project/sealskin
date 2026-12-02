@@ -89,9 +89,15 @@ function toSignIn() {
   location.replace(`/?next=${encodeURIComponent(location.pathname + location.search)}`);
 }
 
+/** Take this tab to a session, whose address the server names as a path on this origin. */
 function go(url) {
+  const target = new URL(url, location.href);
+  if (target.origin !== location.origin) {
+    view.fail(t('web.launch.failed'));
+    return;
+  }
   view.finish();
-  location.replace(url);
+  location.replace(target.href);
 }
 
 /** The storage directory the address names, as the launcher names it: `auto` is the application's own. */
