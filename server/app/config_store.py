@@ -997,7 +997,9 @@ def delete_app_template(name: str) -> None:
         raise PermissionError(name) from exc
     if path == os.path.realpath(settings.app_templates_path):
         raise FileNotFoundError(name)
-    os.remove(path)
+    # Through the store, which holds the template where a cluster shares it; the file here is
+    # its mirror, and a template removed from the mirror alone comes back with the next read.
+    persistence.remove(os.path.join(settings.app_templates_path, known))
     load_app_templates()
 
 

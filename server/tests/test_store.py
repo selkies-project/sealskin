@@ -153,3 +153,20 @@ def test_leases_and_probes_are_not_reported_as_changes(bucket):
     bucket.objects["prod/cluster/pools/gpu.yml"] = b"cost: 2\n"
     store.get_store()._listed.clear()
     assert store.changed() == {"cluster/pools/gpu.yml"}
+
+
+def test_a_deleted_template_leaves_the_shared_store_too(bucket):
+    from app import config_store, persistence
+    from app.settings import settings
+    from app.state import state
+
+    config_store.ensure_config_dir()
+    path = f"{settings.app_templates_path}/gaming.yml"
+    persistence.write_yaml_sync(path, {"name": "Gaming", "settings": {}})
+    config_store.load_app_templates()
+    key = store.key_for(path)
+    assert key in store.list_keys(key)
+    config_store.delete_app_template("Gaming")
+    assert key not in store.list_keys(key), "the template is gone from the store, not only from the mirror"
+    config_store.load_app_templates()
+    assert "Gaming" not in state.app_templates
