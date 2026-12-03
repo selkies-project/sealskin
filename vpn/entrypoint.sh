@@ -3,13 +3,16 @@
 #
 # `gateway` (the default, Docker) and `hub` (Kubernetes) read the rendered profile under
 # /run/sealskin-vpn, which the server mounts read-only:
-#   env          KIND (wireguard|openvpn), ENDPOINT_HOST, ENDPOINT_PORT, ENDPOINT_PROTO (udp|tcp),
-#                DNS_UPSTREAM (space separated, may be empty), WG_ADDRESS, WG_MTU; for a hub also
+#   env          KIND (wireguard|openvpn|tailscale), ENDPOINT_HOST, ENDPOINT_PORT, ENDPOINT_PROTO
+#                (udp|tcp), DNS_UPSTREAM (space separated, may be empty), WG_ADDRESS, WG_MTU; for a
+#                mesh kind also CONTROL_URL, MESH_HOSTNAME, MESH_TAGS (comma separated, may be
+#                empty) and MESH_DIRECT (1 to let the client hold direct paths); for a hub also
 #                HUB_ADDRESS (address/prefix of the hub interface), HUB_PORT, and LOCAL_CIDRS, the
 #                cluster's networks, which the hub reaches beside the tunnel
 #   wg0.conf     the WireGuard interface and its one peer, as `wg setconf` reads it
 #   client.ovpn  the OpenVPN client config without its remote lines
 #   auth.txt     the OpenVPN username and password, when the profile has them
+#   join.key     the key a mesh kind joins its coordination plane with
 #   hub.key      a hub's own WireGuard private key
 #   peers        a hub's spokes, one `<public key> <address>` per line, as the server last wrote them
 #   psks         the preshared keys of the spokes that have one, one `<public key> <key>` per line; a
@@ -210,15 +213,37 @@ ENDPOINT_IP=$(getent ahostsv4 "$ENDPOINT_HOST" | awk '{print $1; exit}')
 [ -n "$ENDPOINT_IP" ] || { log "cannot resolve $ENDPOINT_HOST"; exit 1; }
 log "endpoint $ENDPOINT_HOST is $ENDPOINT_IP:$ENDPOINT_PORT/$ENDPOINT_PROTO via $EGRESS_IF, sessions on $SESSIONS_IF ($SESSIONS_IP)"
 
+# The other kinds dial the address resolved here and never need the name again. A mesh client
+# resolves its control plane itself, for as long as it runs, and the ruleset below replaces the
+# rules Docker keeps in this namespace for the resolver it offers on 127.0.0.11, which leaves the
+# client with no resolver at all. It gets the address the endpoint was pinned to, and no other.
+if [ "$ENDPOINT_HOST" != "$ENDPOINT_IP" ]; then
+  printf '%s %s\n' "$ENDPOINT_IP" "$ENDPOINT_HOST" >> /etc/hosts
+fi
+
 case "$KIND" in
   wireguard) TUN=wg0 ;;
   openvpn) TUN=tun0 ;;
+  tailscale) TUN=tailscale0 ;;
   *) log "unknown kind $KIND"; exit 1 ;;
 esac
 if [ "$MODE" = hub ]; then echo "$TUN hub0" > "$STATE/links"; else echo "$TUN" > "$STATE/links"; fi
 
 HUB_IN=""
 [ "$MODE" = hub ] && HUB_IN="iifname \"$EGRESS_IF\" udp dport $HUB_PORT accept"
+
+# A coordination plane names its relays only once the client is talking to it, so a mesh kind
+# cannot be held to the one address the other kinds are: 443 reaches a relay, STUN tells the
+# client which path it has, and MESH_DIRECT widens that to the ports a direct path picks.
+MESH_OUT=""
+MESH_IN=""
+if [ "$KIND" = tailscale ]; then
+  MESH_OUT="oifname \"$EGRESS_IF\" tcp dport 443 accept
+    oifname \"$EGRESS_IF\" udp dport 3478 accept"
+  # A direct path is a peer sending to the client's own port, which the relayed path never needs.
+  [ "${MESH_DIRECT:-0}" = 1 ] && MESH_OUT="$MESH_OUT
+    oifname \"$EGRESS_IF\" meta l4proto udp accept" && MESH_IN="iifname \"$EGRESS_IF\" udp dport 41641 accept"
+fi
 nft -f - <<RULES
 flush ruleset
 table inet sealskin {
@@ -227,6 +252,7 @@ table inet sealskin {
     iif lo accept
     ct state established,related accept
     $HUB_IN
+    $MESH_IN
     iifname "$SESSIONS_IF" udp dport 53 accept
     iifname "$SESSIONS_IF" tcp dport 53 accept
     iifname "$SESSIONS_IF" icmp type echo-request accept
@@ -243,6 +269,7 @@ table inet sealskin {
     oifname "$TUN" accept
     oifname "$SESSIONS_IF" accept
     oifname "$EGRESS_IF" ip daddr $ENDPOINT_IP $ENDPOINT_PROTO dport $ENDPOINT_PORT accept
+    $MESH_OUT
   }
   chain postrouting {
     type nat hook postrouting priority 100;
@@ -271,6 +298,40 @@ if [ "$KIND" = wireguard ]; then
   [ -n "${WG_MTU:-}" ] && ip link set "$TUN" mtu "$WG_MTU"
   ip link set "$TUN" up
   ip route replace default dev "$TUN"
+elif [ "$KIND" = tailscale ]; then
+  : "${CONTROL_URL:?}"
+  [ -s "$CONF/join.key" ] || { log "no join key for $CONTROL_URL"; exit 1; }
+  TS_SOCK=$STATE/tailscaled.sock
+  # mem: keeps no identity across restarts, which is what the key is for: it mints one per
+  # gateway, and an ephemeral key has the coordination plane drop it when the gateway goes.
+  # no-logs-no-support: the client reports to its vendor even when the coordination plane is the
+  # operator's own, which a profile pointed at a self-hosted one did not ask for.
+  tailscaled --state=mem: --tun="$TUN" --socket="$TS_SOCK" --port=41641 --no-logs-no-support \
+    >"$STATE/tailscaled.log" 2>&1 &
+  echo $! > "$STATE/tailscaled.pid"
+  # The socket answers before the client holds an identity, and `status` is an error until it does.
+  waited=0
+  until [ -S "$TS_SOCK" ]; do
+    sleep 1
+    waited=$((waited + 1))
+    [ "$waited" -lt 30 ] || { log "the mesh client did not start"; tail -n 10 "$STATE/tailscaled.log"; exit 1; }
+  done
+  TAGS_ARG=""
+  [ -n "${MESH_TAGS:-}" ] && TAGS_ARG="--advertise-tags=$MESH_TAGS"
+  # shellcheck disable=SC2086
+  if ! tailscale --socket="$TS_SOCK" up --login-server="$CONTROL_URL" --authkey="file:$CONF/join.key" \
+      --hostname="${MESH_HOSTNAME:-sealskin-gateway}" --accept-dns --accept-routes $TAGS_ARG \
+      >"$STATE/up.log" 2>&1; then
+    log "the client did not join $CONTROL_URL"
+    tail -n 10 "$STATE/up.log" || true
+    exit 1
+  fi
+  # accept-dns: the mesh's own resolver is what answers its names, and dnsmasq forwards the
+  # sessions there; what it does to this container's resolv.conf is its own business, since the
+  # endpoint was resolved before the firewall closed.
+  MESH_IP=$(tailscale --socket="$TS_SOCK" ip -4 2>/dev/null | head -n1)
+  [ -n "$MESH_IP" ] || { log "joined $CONTROL_URL and got no address"; exit 1; }
+  log "joined $CONTROL_URL as ${MESH_HOSTNAME:-sealskin-gateway} ($MESH_IP)"
 else
   # Script security 2 is for this up script alone; the profile's own script directives were dropped at import.
   cat > "$STATE/up.sh" <<'UP'
@@ -321,15 +382,27 @@ done
 dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-interfaces --listen-address="$SESSIONS_IP" --listen-address=127.0.0.1 $SERVERS
 log "tunnel $TUN is up; sessions resolve through $UPSTREAM"
 
-waited=0
-until exit_ip=$(curl -4 -s --max-time 10 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}') && [ -n "$exit_ip" ]; do
-  waited=$((waited + 1))
-  [ "$waited" -lt 6 ] || { log "nothing answers through the tunnel"; exit 1; }
-  sleep 5
-done
-log "traffic leaves as $exit_ip"
+if [ "$KIND" = tailscale ]; then
+  # The sessions reach the mesh's own addresses and nothing else, so no address answers through
+  # the tunnel to prove it is up; the client holding a mesh address is what does.
+  log "sessions reach the mesh through $TUN as $MESH_IP"
+else
+  waited=0
+  until exit_ip=$(curl -4 -s --max-time 10 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}') && [ -n "$exit_ip" ]; do
+    waited=$((waited + 1))
+    [ "$waited" -lt 6 ] || { log "nothing answers through the tunnel"; exit 1; }
+    sleep 5
+  done
+  log "traffic leaves as $exit_ip"
+fi
 touch "$STATE/healthy"
 
+if [ "$KIND" = tailscale ]; then
+  while kill -0 "$(cat "$STATE/tailscaled.pid")" 2>/dev/null && ip link show "$TUN" >/dev/null 2>&1; do sleep 5; done
+  log "the mesh client exited"
+  tail -n 10 "$STATE/tailscaled.log" || true
+  exit 1
+fi
 if [ "$KIND" = openvpn ]; then
   while kill -0 "$(cat "$STATE/openvpn.pid")" 2>/dev/null; do sleep 5; done
   log "OpenVPN exited"
