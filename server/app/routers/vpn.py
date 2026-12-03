@@ -75,7 +75,16 @@ async def import_mesh(body: dict[str, Any] = Depends(get_decrypted_request_body)
         raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
     try:
         record = vpn.import_mesh(
-            req.name, req.control_url, req.join_key, req.hostname, req.tags, req.direct, req.users, req.groups, req.kind
+            req.name,
+            req.control_url,
+            req.join_key,
+            req.hostname,
+            req.tags,
+            req.direct,
+            req.exit_node,
+            req.users,
+            req.groups,
+            req.kind,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
