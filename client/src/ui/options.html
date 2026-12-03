@@ -1087,23 +1087,23 @@
                             <div class="field-control"><input type="password" id="vpn-import-password" autocomplete="new-password"></div>
                         </div>
                         <div class="field vpn-mesh-only">
-                            <div class="field-text"><label for="vpn-import-control-url" data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.controlUrlHelp">The address the mesh is coordinated at: https://controlplane.tailscale.com for Tailscale, or a Headscale of your own. Sessions reach that mesh and nothing else.</p></div>
-                            <div class="field-control"><input type="url" id="vpn-import-control-url" maxlength="512" placeholder="https://controlplane.tailscale.com"></div>
+                            <div class="field-text"><label for="vpn-import-control-url" data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.controlUrlHelp">Tailscale's own, or the address of a Headscale of yours.</p></div>
+                            <div class="field-control"><input type="url" id="vpn-import-control-url" maxlength="512" value="https://controlplane.tailscale.com"></div>
                         </div>
                         <div class="field vpn-mesh-only">
-                            <div class="field-text"><label for="vpn-import-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyHelp">A pre-authentication key. Make it reusable and ephemeral: a gateway joins afresh every time it starts, and should leave no member behind when it stops. It is never shown again, and an edit replaces it when the plane expires it.</p></div>
+                            <div class="field-text"><label for="vpn-import-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyHelp">A pre-authentication key from the plane. Make it reusable and ephemeral.</p></div>
                             <div class="field-control"><input type="password" id="vpn-import-join-key" maxlength="2048" autocomplete="new-password"></div>
                         </div>
                         <div class="field vpn-mesh-only">
-                            <div class="field-text"><label for="vpn-import-mesh-hostname" data-i18n="options.vpn.meshHostnameLabel">Join as</label><p class="description" data-i18n="options.vpn.meshHostnameHelp">The name each gateway takes on the mesh. Left empty, a gateway names itself after its node and itself, so that two nodes running this profile do not ask for one name.</p></div>
-                            <div class="field-control"><input type="text" id="vpn-import-mesh-hostname" maxlength="63" autocomplete="off"></div>
+                            <div class="field-text"><label for="vpn-import-mesh-hostname" data-i18n="options.vpn.meshPrefixLabel">Name prefix</label><p class="description" data-i18n="options.vpn.meshPrefixHelp">Every gateway's name starts with this and adds its own node, so each is distinct.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-import-mesh-hostname" maxlength="40" autocomplete="off" value="sealskin"></div>
                         </div>
                         <div class="field vpn-mesh-only">
-                            <div class="field-text"><label for="vpn-import-mesh-tags" data-i18n="options.vpn.meshTagsLabel">Tags</label><p class="description" data-i18n="options.vpn.meshTagsHelp">Comma separated, for a plane whose policy grants them to this key.</p></div>
+                            <div class="field-text"><label for="vpn-import-mesh-tags" data-i18n="options.vpn.meshTagsLabel">Tags</label><p class="description" data-i18n="options.vpn.meshTagsHelp">Comma separated, if the plane's policy grants them to this key. Optional.</p></div>
                             <div class="field-control"><input type="text" id="vpn-import-mesh-tags" maxlength="256" autocomplete="off" placeholder="tag:sealskin"></div>
                         </div>
                         <div class="field vpn-mesh-only">
-                            <div class="field-text"><label for="vpn-import-mesh-direct" data-i18n="options.vpn.meshDirectLabel">Allow direct paths</label><p class="description" data-i18n="options.vpn.meshDirectHelp">Lets the gateway reach peers straight rather than through the plane's relays, which is faster and widens what the gateway itself may send: any outbound UDP, with the peer port open inbound. Turn it off to keep the gateway as narrow as a mesh allows.</p></div>
+                            <div class="field-text"><label for="vpn-import-mesh-direct" data-i18n="options.vpn.meshDirectLabel">Allow direct paths</label><p class="description" data-i18n="options.vpn.meshDirectHelp">Faster, but lets the gateway send any outbound UDP. Off keeps it to the relays.</p></div>
                             <div class="field-control"><input type="checkbox" id="vpn-import-mesh-direct" checked></div>
                         </div>
                         <div class="field wide">
@@ -1147,11 +1147,16 @@
                             <div class="field-text"><label for="vpn-password" data-i18n="options.vpn.passwordLabel">OpenVPN password</label></div>
                             <div class="field-control"><input type="password" id="vpn-password" autocomplete="new-password"></div>
                         </div>
+                        <div class="field" id="vpn-plane-field">
+                            <div class="field-text"><label data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.planeFixedHelp">Set when the profile was made; import another profile to point at a different one.</p></div>
+                            <div class="field-control"><output id="vpn-plane" class="description"></output></div>
+                        </div>
                         <div class="field" id="vpn-join-key-field">
-                            <div class="field-text"><label for="vpn-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyHelp">A pre-authentication key. Make it reusable and ephemeral: a gateway joins afresh every time it starts, and should leave no member behind when it stops. It is never shown again, and an edit replaces it when the plane expires it.</p></div>
+                            <div class="field-text"><label for="vpn-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyRotateHelp">Replaces the kept key, for when the plane has expired it. Leave empty to keep it.</p></div>
                             <div class="field-control"><input type="password" id="vpn-join-key" maxlength="2048" autocomplete="new-password"></div>
                         </div>
                     </form>
+                    <div id="vpn-endpoints-section">
                     <h4 data-i18n="options.vpn.endpointsTitle">Endpoints</h4>
                     <p class="description" data-i18n="options.vpn.endpointsHelp">Tick the endpoints users may pick, in the order to offer them; the first is the default. With none ticked, the first endpoint is used and users get no choice. Edit any field, remove an endpoint, or add one by hand or from another config file.</p>
                     <div class="vpn-endpoints-bar">
@@ -1162,6 +1167,7 @@
                         <input type="file" id="vpn-endpoint-file" accept=".ovpn,.conf,.zip" hidden>
                     </div>
                     <div id="vpn-endpoints" class="vpn-endpoints"></div>
+                    </div>
                 </div>
             </div>
 

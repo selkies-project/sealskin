@@ -176,12 +176,14 @@ cluster key where there is one, and the dashboard never shows it again. An
 edit replaces it, which is how a profile outlives the key it was imported
 with, since a plane expires them.
 
-Each gateway joins under a name of its own, `sealskin-<node>-<gateway>`, since
-a coordination plane keeps one member per name and the same profile and
-endpoint may be up on several nodes at once; name it yourself where the plane's
-policy cares what its members are called. **Tags** are advertised when the
-profile names them, which needs a plane whose policy grants those tags to the
-key the gateway joins with.
+Each gateway joins under a name of its own, `<prefix>-<node>-<gateway>`. A
+coordination plane keeps one member per name and renames the rest, and the same
+profile may be up on several nodes at once, so a profile sets the **name
+prefix** and never the whole name: every gateway adds the node it runs on, and
+the gateways of one node for different endpoints add what tells them apart. The
+prefix is `sealskin` unless the profile gives another. **Tags** are advertised
+when the profile names them, which needs a plane whose policy grants those tags
+to the key the gateway joins with.
 
 ### What a mesh profile does not keep
 

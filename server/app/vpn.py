@@ -691,7 +691,8 @@ def import_mesh(
         join_key: The pre-authentication key a gateway joins with; one that is reusable and
             ephemeral suits a gateway, which holds no state between runs and should leave no
             member behind when it stops.
-        hostname: The name to join under; by default one naming this node and the gateway.
+        hostname: What every gateway's name on the mesh starts with; each adds its node and
+            itself, since a plane keeps one member per name. `sealskin` when empty.
         tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
         direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
         users: Usernames the profile is open to (`all` for everyone).
@@ -728,7 +729,7 @@ def import_mesh(
         "name": name.strip()[:80],
         "kind": kind,
         "control_url": parts.geturl(),
-        "mesh_hostname": hostname.strip()[:63],
+        "mesh_prefix": hostname.strip()[:40],
         "mesh_tags": tags.strip(),
         "mesh_direct": bool(direct),
         "endpoints": [endpoint],
@@ -898,16 +899,15 @@ def view(record: dict[str, Any], tunnels: list[VpnTunnel] | None = None) -> VpnP
 
 
 def _mesh_hostname(record: dict[str, Any], endpoint: dict[str, Any]) -> str:
-    """Return the name a gateway joins a mesh under: the administrator's, else this node's and the gateway's.
+    """Return the name a gateway joins a mesh under: the profile's prefix, this node, and the gateway.
 
-    A coordination plane keeps one member per name, so the gateways of one profile and endpoint on
-    two nodes have to differ; the node's id is what tells them apart.
+    A coordination plane keeps one member per name and renames the rest, so an administrator picks
+    the prefix and never the whole name: every gateway of a profile adds the node it runs on, and
+    the gateways of one node for different endpoints add the key that tells them apart.
     """
-    chosen = str(record.get("mesh_hostname") or "").strip()
-    if chosen:
-        return chosen[:63]
+    prefix = cluster.node_id_for(str(record.get("mesh_prefix") or "").strip() or "sealskin")
     node = cluster.NODE_ID or cluster.node_id_for(cluster.node_name())
-    return f"sealskin-{node}-{key_for(record['id'], endpoint['id'])[:6]}"[:63]
+    return f"{prefix}-{node}-{key_for(record['id'], endpoint['id'])[:6]}"[:63]
 
 
 def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) -> dict[str, str]:
