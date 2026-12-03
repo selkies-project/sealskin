@@ -165,10 +165,44 @@ A session that picks a mesh profile reaches that mesh and nothing else: the
 addresses its peers hold and the names the mesh answers for. This is close to
 the opposite of what the other kinds are usually for. The traffic does not
 leave by a provider's exit address; it reaches machines the mesh already
-holds, from a session that has no other way out. A mesh profile in this
-version does not offer the mesh as a way to the internet: a client that is
-asked to take an exit node is a later thing, and a session on a mesh profile
-has no route out beyond its peers.
+holds, from a session that has no other way out.
+
+### Leaving by an exit node
+
+A profile that names an **exit node** gives its sessions the way out the
+paragraph above denies them: the gateway asks the plane for that peer, and
+everything a session sends that the mesh does not answer for leaves by it, as
+it. Name the peer as the mesh names it, or by its address. This is the mesh
+standing in for a provider, with a machine of one's own at the far end.
+
+The peer has to offer it. On Tailscale that is a client run with
+`--advertise-exit-node` and the route approved in the admin console; on
+Headscale the same client and `headscale nodes approve-routes`. A peer the
+plane knows that offers no approved exit route leaves the gateway with
+nothing to leave by, which is what the log says before it stops.
+
+Two things an exit node does not bring with it. The peer's own network is not
+one of them: an exit node carries the internet and not the machines beside it,
+and a session reaches nothing on that network even where the peer reaches it
+itself. A peer meant to offer its network advertises those subnets as routes as
+well, and a gateway, which takes the routes the plane has approved, then has
+them. The other is the gateway's firewall, which does not widen: the sessions'
+traffic rides the tunnel the gateway already had, so the egress a mesh gateway
+takes is the same with an exit node as without one.
+
+The client, given an exit node with LAN access off, routes every network it
+can see into the tunnel so that nothing of theirs leaks past it. One of those
+is the network the gateway's own sessions are on, and a reply that left by the
+tunnel would never arrive, so the gateway puts the networks it serves back on
+their own interfaces and leaves every other address to the peer.
+
+What an exit node does need is a mesh that answers public names. The sessions
+resolve at the gateway, which forwards to the mesh's own resolver, and that
+resolver answers public names only where the mesh was given nameservers of its
+own: Tailscale's **DNS** page, or `dns.nameservers.global` in a Headscale
+configuration. Without them a session reaches addresses and the mesh's names
+and nothing it has to look up first, which is why the gateway tests the two
+separately and says in its log when the names are what is missing.
 
 Give a gateway an **ephemeral and reusable** key. A gateway keeps no state
 between runs, so it joins afresh every time it starts; ephemeral is what makes
@@ -212,7 +246,9 @@ nothing. It is there for a public coordination plane, whose relays are
 elsewhere and unknown.
 
 A mesh profile has been exercised on Docker and on Kubernetes, where the hub
-is rendered from the same files and brings its tunnel up the same way. The
+is rendered from the same files and brings its tunnel up the same way. An exit
+node has been exercised on Docker, where a session reached the internet by the
+peer, by address and by name, while keeping the mesh and losing nothing of it. The
 hub needs a namespace at the `privileged` Pod Security level, as every hub
 does: admission at `baseline` refuses a pod that adds `NET_ADMIN` or mounts
 `/dev/net/tun` from the node, and the launch fails with the API server's
