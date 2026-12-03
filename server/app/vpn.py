@@ -907,7 +907,9 @@ def _mesh_hostname(record: dict[str, Any], endpoint: dict[str, Any]) -> str:
     """
     prefix = cluster.node_id_for(str(record.get("mesh_prefix") or "").strip() or "sealskin")
     node = cluster.NODE_ID or cluster.node_id_for(cluster.node_name())
-    return f"{prefix}-{node}-{key_for(record['id'], endpoint['id'])[:6]}"[:63]
+    # A node named after the server already carries the prefix; saying it twice helps nobody.
+    stem = node if node == prefix or node.startswith(f"{prefix}-") else f"{prefix}-{node}"
+    return f"{stem}-{key_for(record['id'], endpoint['id'])[:6]}"[:63]
 
 
 def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) -> dict[str, str]:
