@@ -51,7 +51,7 @@ Each user carries these settings, editable later:
 | **Allow GPU Access** | Whether the launcher offers GPUs to this user. |
 | **Share GPUs** | Off gives each of the user's GPU sessions a GPU no other session is on. |
 | **Move Home Directories** | The user may move their own home directories between the nodes of a [cluster](cluster.md), from the launcher. On by default: a user who has home directories can take them where they launch. |
-| **Allow Editing App Templates** | Opens the [App Templates](#app-templates) editor to a user who is not an administrator. They create, change, and delete templates, except for the `DOCKER_*` and `KUBERNETES_*` settings, which grant authority over the Docker host or the namespace: those keep the values an administrator gave them, and only an administrator deletes a template that carries any. The same holds for the session's user, password, and Selkies tokens, and for the variables a container runs or loads code from as it starts (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`, `HOME`, `IFS`). |
+| **Allow Editing App Templates** | Opens the [App Templates](#app-templates) editor to a user who is not an administrator. They create, change, and delete templates, except for the `DOCKER_*` and `KUBERNETES_*` settings, which grant authority over the Docker host or the namespace: those keep the values an administrator gave them, and only an administrator deletes a template that carries any. The same holds for the session's user, password, and Selkies tokens, for the variables a container runs or loads code from as it starts (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`, `HOME`, `IFS`), and for the template's session limits, which take the place of the users' own. |
 | **Harden Container**, **Harden Window Manager** | Force the base image presets `HARDEN_DESKTOP` and `HARDEN_OPENBOX` on every session the user starts, including apps a collaboration room swaps to, together with the Selkies values each preset sets: no file transfers, printing, command messages, or files and apps panels for the first; no window manager menus, key binds, or close button for the second; and no switch between the desktop and the application alone for either. They are applied after the [app template](#app-templates) and the app's own environment overrides, so neither can switch them back off. Leave them off to let the template decide. |
 | **Allow Customizing the Home Page**, **Allow Own Links**, **Allow Own Feeds and Calendars** | What the user may do with their [dashboard](dashboards.md): rearrange it and add to it at all, add links of their own, and add feeds and calendars by address, which the server fetches from the public internet. All on by default. |
 | **Limits** | Sessions at once, storage, CPUs and memory per session, session length, and a time allowance per day, week, or month; see [the limits](signin.md#groups-switches-and-limits). Blank or negative is no limit. |
@@ -449,6 +449,15 @@ leaves just the values a template sets. The cards:
   with dual mode on. The card's badge names which the template amounts to.
   Inside it: mode and dual mode, transport (pacing, ICE-lite, ports), STUN,
   TURN credentials, the TURN REST API, Cloudflare TURN, and diagnostics.
+* **Session limits**: hours a session may run, and minutes it may run with
+  nobody connected, for the sessions of the template's applications. A
+  limit set here takes the place of the user's and their groups' [session
+  limits](signin.md#groups-switches-and-limits), whether smaller or larger;
+  `-1` is no limit even where a group sets one, and a blank one leaves the
+  user's and groups' in force. A session keeps the values the template held
+  when the application started, and a collaboration room is held to those
+  of the application it shows. Administrators' sessions stay under no limit,
+  and only an administrator edits these.
 * **Container**: `DOCKER_*` settings that become container run options rather
   than environment variables: privileged mode, capabilities, devices, extra
   bind mounts, memory and CPU limits, network, IPC and PID modes, DNS,

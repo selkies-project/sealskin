@@ -8,6 +8,13 @@
 * **Session length.** `session_hours` ends a session that old.
 * **Time alone.** `session_idle_minutes` ends a session no page has been
   connected to for that long, as `presence` tells it.
+* **A template's limits.** Where the template of the application a session
+  shows (its `provider_app_id`, which a room's swap changes) sets
+  `session_hours` or `session_idle_minutes`, that value is the session's
+  limit in place of its user's, a negative one lifting the user's. The values
+  are those the template held when the application's container started
+  (`template_limits` of its entry in the session's `container_registry`),
+  whatever the template says later. The other limits are the user's alone.
 * **Allowance.** `allowance_hours` per `allowance_period` (`day`, `week`, or
   `month`, in UTC) is spent by session time, weighted by the `cost` of the
   pool the session runs in (`gpu_cost` for a GPU session), so an hour on a
@@ -36,6 +43,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from . import cluster, persistence, presence, storage_usage
+from .models import TEMPLATE_LIMITS
 from .settings import settings
 from .state import state
 
@@ -239,8 +247,21 @@ async def check_storage(user: dict[str, Any]) -> None:
         )
 
 
+def session_settings(data: dict[str, Any], effective: dict[str, Any]) -> dict[str, Any]:
+    """Return the settings a session is held to: its user's, with the limits of its application's template in their place.
+
+    Args:
+        data: The session's record, whose `container_registry` entry of the
+            application it shows holds the `template_limits` its launch wrote.
+        effective: The user's effective settings.
+    """
+    shown = (data.get("container_registry") or {}).get(data.get("provider_app_id")) or {}
+    own = shown.get("template_limits") or {}
+    return {**effective, **{name: own[name] for name in TEMPLATE_LIMITS if own.get(name) is not None}}
+
+
 def _bound() -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
-    """Return this node's sessions whose user is under limits, each with its record and the user's settings."""
+    """Return this node's sessions whose user is under limits, each with its record and the settings it is held to."""
     from . import user_manager
 
     bound = []
@@ -251,7 +272,7 @@ def _bound() -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
             continue
         effective = user_manager.get_effective_settings(username, data.get("provider_groups") or ())
         if not effective.get("admin"):
-            bound.append((session_id, data, effective))
+            bound.append((session_id, data, session_settings(data, effective)))
     return bound
 
 
@@ -262,16 +283,17 @@ def _limit(effective: dict[str, Any], name: str) -> float | None:
 
 
 def watched() -> list[str]:
-    """Return the sessions on this node whose user has a `session_idle_minutes`, for `presence.watch`."""
+    """Return the sessions on this node held to a `session_idle_minutes`, for `presence.watch`."""
     return [session_id for session_id, _data, effective in _bound() if _limit(effective, "session_idle_minutes") is not None]
 
 
 def overdue() -> list[tuple[str, str]]:
     """Return the sessions on this node to end now, each with the reason.
 
-    That is a session older than its user's `session_hours`, one no page has
-    been connected to for its user's `session_idle_minutes`, and, in a pool
-    with `stop_when_spent`, one whose user is out of allowance.
+    That is a session older than its `session_hours`, one no page has been
+    connected to for its `session_idle_minutes`, each its template's or else
+    its user's (`session_settings`), and, in a pool with `stop_when_spent`,
+    one whose user is out of allowance.
     """
     ending: list[tuple[str, str]] = []
     pool = cluster.pool_record(cluster.pool_of(cluster.NODE_ID))

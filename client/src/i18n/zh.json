@@ -368,6 +368,8 @@
       "deleteDisabled": "此模板无法删除。",
       "enterName": "请输入新模板的名称。",
       "dockerAdminOnly": "只有管理员可以更改这些设置。",
+      "sessionLimitsTitle": "会话限制",
+      "sessionLimitsHelp": "此处设置的限制在此模板的会话中取代用户或群组的限制，每个会话保留其启动时的值。-1 表示不限制，即使群组设置了限制；留空则沿用用户或群组的设置。",
       "filterPlaceholder": "按名称筛选设置…",
       "changedOnly": "仅显示已更改",
       "showMore": "显示更多",

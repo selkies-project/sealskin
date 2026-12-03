@@ -21,12 +21,13 @@ from typing import Any
 
 import httpx
 import yaml
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from . import logos, persistence, registries
 from .fsutil import resolve_within, safe_join
 from .models import (
     RECORD_FIELDS,
+    TEMPLATE_LIMITS,
     AppStore,
     AppTemplate,
     InstalledApp,
@@ -899,6 +900,31 @@ def migrate_legacy_template_settings(template_settings: dict[str, Any]) -> dict[
     return migrated
 
 
+_LIMIT = TypeAdapter(float)
+
+
+def template_limits(template: dict[str, Any], source: str = "") -> dict[str, float]:
+    """Return the session limits a template sets (`TEMPLATE_LIMITS`), each as a number.
+
+    A limit that is not a number, as a hand-edited file may hold, is logged
+    and left out, so the user's own applies.
+
+    Args:
+        template: A template as stored, or as `state.app_templates` holds it.
+        source: Where the template was read from, for the log.
+    """
+    limits: dict[str, float] = {}
+    for name in TEMPLATE_LIMITS:
+        value = template.get(name)
+        if value is None:
+            continue
+        try:
+            limits[name] = _LIMIT.validate_python(value)
+        except ValidationError:
+            logger.error("Ignoring %s of template %s: %r is not a number.", name, source or template.get("name"), value)
+    return limits
+
+
 def _load_templates_from(directory: str, source: str) -> None:
     """Load every YAML template in `directory` into state."""
     for filename in persistence.list_names(directory):
@@ -913,6 +939,7 @@ def _load_templates_from(directory: str, source: str) -> None:
                 state.app_templates[name] = {
                     "name": name,
                     "settings": migrate_legacy_template_settings(template_data.get("settings") or {}),
+                    **template_limits(template_data, path),
                 }
                 state.template_files[name] = path
         except Exception as exc:  # noqa: BLE001
@@ -974,7 +1001,8 @@ async def save_app_template(template: AppTemplate) -> None:
     )
     if holder is not None:
         raise FileExistsError(holder)
-    await persistence.write_yaml(path, template.model_dump())
+    # A limit the template leaves to the user's settings is no key of the file.
+    await persistence.write_yaml(path, template.model_dump(exclude={name for name in TEMPLATE_LIMITS if getattr(template, name) is None}))
     load_app_templates()
 
 

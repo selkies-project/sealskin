@@ -157,6 +157,15 @@ const vpnEditor = { profile: null, published: [], endpoints: [], added: 0, searc
 
 /** The editor's cards in the schema's order, each with its icon and translated label. */
 let TEMPLATE_SECTIONS = [];
+/**
+ * The template's session limits, each with the label the user and group forms give it. A limit
+ * set takes the place of the user's in the template's sessions; a blank one is not set.
+ */
+const TEMPLATE_LIMITS = [
+  ['session_hours', 'options.users.sessionHours'],
+  ['session_idle_minutes', 'options.users.sessionIdleMinutes'],
+];
+const templateLimitInput = (name) => document.getElementById(`template-limit-${name}`);
 /** Values of the WebRTC block that switch a session to WebRTC once they differ from the default. */
 const WEBRTC_TRIGGERS = ['SELKIES_STUN_HOST', 'SELKIES_TURN_HOST', 'SELKIES_TURN_REST_URI', 'SELKIES_WEBRTC_PUBLIC_IP', 'SELKIES_ENABLE_CLOUDFLARE_TURN'];
 
@@ -310,6 +319,21 @@ function buildTemplateForm() {
     details.innerHTML = `<summary><i class="${escapeHtml(section.icon)}"></i><h4>${escapeHtml(section.label)}</h4><span class="template-badge" hidden></span></summary><div>${body}</div>`;
     host.appendChild(details);
   });
+  // The limits are the template's own, not variables of the schema: a card of their own, before the container's.
+  const notSet = escapeHtml(t('options.groups.notSet'));
+  const limits = document.createElement('details');
+  limits.className = 'collapsible-section template-section';
+  limits.dataset.section = 'limits';
+  limits.innerHTML = `<summary><i class="fas fa-hourglass-half"></i><h4>${escapeHtml(t('options.appTemplates.sessionLimitsTitle'))}</h4><span class="template-badge" hidden></span></summary><div>`
+    + `<p class="description">${escapeHtml(t('options.appTemplates.sessionLimitsHelp'))}</p>`
+    + `<p id="template-limits-admin-only" class="description" hidden>${escapeHtml(t('options.appTemplates.dockerAdminOnly'))}</p>`
+    + `<div class="field-list">${TEMPLATE_LIMITS.map(([name, label]) => fieldHtml({
+      id: `template-limit-${name}`,
+      label: t(label),
+      control: `<input type="number" id="template-limit-${name}" step="any" placeholder="${notSet}">`,
+      text: `${t(label)} ${name}`,
+    })).join('')}</div></div>`;
+  host.insertBefore(limits, host.querySelector('[data-section="container"]'));
   const appearance = host.querySelector('[data-section="appearance"] > div');
   const preview = document.getElementById('template-preview');
   if (appearance && preview) {
@@ -319,9 +343,11 @@ function buildTemplateForm() {
   host.addEventListener('toggle', (event) => { if (event.target.open) markClampedDescriptions(event.target); }, true);
   markClampedDescriptions(host);
   if (!isAdmin) {
-    host.querySelectorAll('[data-section="container"] input, [data-section="container"] select').forEach((el) => { el.disabled = true; });
-    const note = document.getElementById('template-docker-admin-only');
-    if (note) note.hidden = false;
+    host.querySelectorAll('[data-section="container"] input, [data-section="container"] select, [data-section="limits"] input').forEach((el) => { el.disabled = true; });
+    ['template-docker-admin-only', 'template-limits-admin-only'].forEach((id) => {
+      const note = document.getElementById(id);
+      if (note) note.hidden = false;
+    });
   }
 }
 
@@ -365,6 +391,15 @@ function updateTemplateSections() {
     field.classList.toggle('changed', isChanged);
     field.hidden = (term && !field.dataset.text.includes(term)) || (changedOnly && !isChanged);
     if (isChanged) changed.set(setting.section, (changed.get(setting.section) || 0) + 1);
+  });
+  TEMPLATE_LIMITS.forEach(([name]) => {
+    const el = templateLimitInput(name);
+    const field = el && el.closest('.field');
+    if (!field) return;
+    const isChanged = el.value !== '';
+    field.classList.toggle('changed', isChanged);
+    field.hidden = (term && !field.dataset.text.includes(term)) || (changedOnly && !isChanged);
+    if (isChanged) changed.set('limits', (changed.get('limits') || 0) + 1);
   });
   document.querySelectorAll('#template-sections .template-section').forEach((details) => {
     const { section } = details.dataset;
@@ -452,6 +487,10 @@ async function saveTemplateProfile() {
   });
 
   const payload = { name: templateName, settings: settingsBlob };
+  TEMPLATE_LIMITS.forEach(([name]) => {
+    const value = parseFloat(templateLimitInput(name).value);
+    payload[name] = Number.isFinite(value) ? value : null;
+  });
 
   try {
     await secureFetch('/api/admin/apps/templates', { method: 'POST', body: JSON.stringify(payload) });
@@ -507,6 +546,10 @@ function loadTemplateIntoForm(templateName) {
     } else {
       el.value = value;
     }
+  });
+  TEMPLATE_LIMITS.forEach(([name]) => {
+    const el = templateLimitInput(name);
+    if (el) el.value = template && typeof template[name] === 'number' ? template[name] : '';
   });
   updateTemplatePreview();
   updateTemplateSections();

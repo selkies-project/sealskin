@@ -581,11 +581,30 @@ class ImagePullResponse(BaseModel):
     new_sha: str | None
 
 
+#: The limits of `UserSettings` an application template may set for the sessions of its applications.
+TEMPLATE_LIMITS = ("session_hours", "session_idle_minutes")
+
+
 class AppTemplate(BaseModel):
-    """An application template (a named set of environment variables)."""
+    """An application template: a named set of environment variables, and limits for its sessions.
+
+    A limit the template sets applies to a session showing one of its
+    applications in place of the user's effective one, as the template stood
+    when the application's container started (see `quota`); `None` leaves it
+    to the user's settings and groups. Only an administrator sets or changes
+    the limits.
+
+    Attributes:
+        name: The template's name.
+        settings: Variables of the session container, and the run options under `DOCKER_*` and `KUBERNETES_*`.
+        session_hours: Hours a session may run; negative for no limit.
+        session_idle_minutes: Minutes a session may run with no page connected to it; negative for no limit.
+    """
 
     name: str
     settings: dict[str, Any]
+    session_hours: float | None = None
+    session_idle_minutes: float | None = None
 
 
 class TemplateSchemaOption(BaseModel):

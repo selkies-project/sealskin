@@ -342,6 +342,8 @@ settings:
   SELKIES_UI_SHOW_SIDEBAR: "false"
   HARDEN_DESKTOP: "true"
   DOCKER_MEM_LIMIT: 4g
+session_hours: 8
+session_idle_minutes: 30
 ```
 
 Values are strings. Keys that are neither `DOCKER_*` nor `KUBERNETES_*`
@@ -351,7 +353,12 @@ devices, bind mounts, network mode, and so on); on Kubernetes,
 `KUBERNETES_POD_OVERLAY` holds the [pod
 overlay](kubernetes.md#pod-templates-per-application) laid over a session pod
 and `KUBERNETES_POD_TEMPLATE` names a PodTemplate beneath it. The file name is derived from the name
-(`kiosk.yml`); renaming the `name` key renames the file. The set of
+(`kiosk.yml`); renaming the `name` key renames the file. `session_hours` and
+`session_idle_minutes`, beside `settings`, are numbers: the template's
+[session limits](signin.md#groups-switches-and-limits), which take the place
+of the user's for the sessions of its applications, negative for none; a
+template without them leaves the user's in force, and a value that is not a
+number is logged and ignored. The set of
 variables the editor offers is `template_schema.yml` in the server package,
 served to clients as data, and a template may contain keys the editor does
 not know. Keys from before the Selkies variable renames (`SELKIES_H264_*`,

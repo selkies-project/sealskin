@@ -368,6 +368,8 @@
       "deleteDisabled": "이 템플릿은 삭제할 수 없습니다.",
       "enterName": "새 템플릿의 이름을 입력하세요.",
       "dockerAdminOnly": "이 설정은 관리자만 변경할 수 있습니다.",
+      "sessionLimitsTitle": "세션 제한",
+      "sessionLimitsHelp": "여기에서 설정한 제한은 이 템플릿의 세션에서 사용자 또는 그룹의 제한 대신 적용되며, 각 세션은 시작할 때의 값을 유지합니다. -1은 그룹이 제한을 설정하더라도 제한 없음을 뜻하고, 비워두면 사용자 또는 그룹의 설정을 따릅니다.",
       "filterPlaceholder": "이름으로 설정 필터…",
       "changedOnly": "변경된 항목만",
       "showMore": "더 보기",

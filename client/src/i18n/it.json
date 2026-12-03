@@ -368,6 +368,8 @@
       "deleteDisabled": "Questo modello non può essere eliminato.",
       "enterName": "Inserisci un nome per il nuovo modello.",
       "dockerAdminOnly": "Solo un amministratore può modificare queste impostazioni.",
+      "sessionLimitsTitle": "Limiti di sessione",
+      "sessionLimitsHelp": "Un limite impostato qui sostituisce quello dell'utente o del gruppo nelle sessioni di questo modello, che mantengono il valore con cui sono state avviate. -1 significa nessun limite, anche se un gruppo ne imposta uno; vuoto lo lascia all'utente o al gruppo.",
       "filterPlaceholder": "Filtra le impostazioni per nome…",
       "changedOnly": "Solo modificate",
       "showMore": "Mostra altro",

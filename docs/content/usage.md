@@ -94,8 +94,11 @@ registry; otherwise they fetch from the public repository as the image ships.
 Sessions survive a server restart: they are recorded on disk and reattached
 on start-up, and records whose containers are gone are discarded. Stopping a
 session removes its containers and deletes any cleanroom storage. Sessions
-have no idle timeout of their own; administrators can stop anyone's session
-from the dashboard.
+have no idle timeout of their own: an administrator may limit how long a
+session runs, and how long it runs with nobody connected, for a user, a
+group, or an [application template](administration.md#app-templates) (see
+[the limits](signin.md#groups-switches-and-limits)), and can stop anyone's
+session from the dashboard.
 
 ## Storage
 

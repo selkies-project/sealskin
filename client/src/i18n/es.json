@@ -368,6 +368,8 @@
       "deleteDisabled": "Esta plantilla no se puede eliminar.",
       "enterName": "Por favor, ingrese un nombre para la nueva plantilla.",
       "dockerAdminOnly": "Solo un administrador puede cambiar estos ajustes.",
+      "sessionLimitsTitle": "Límites de sesión",
+      "sessionLimitsHelp": "Un límite fijado aquí sustituye al del usuario o del grupo en las sesiones de esta plantilla, que conservan el valor con el que se iniciaron. -1 es sin límite, aunque un grupo fije uno; en blanco lo deja al usuario o al grupo.",
       "filterPlaceholder": "Filtrar ajustes por nombre…",
       "changedOnly": "Solo cambiados",
       "showMore": "Mostrar más",

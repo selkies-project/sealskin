@@ -146,6 +146,9 @@ class LaunchSpec:
         launch_context: What the session was opened with (URL or file).
         collaboration: Extra provider kwargs for collaboration sessions.
         vpn: The gateway the session leaves through (`vpn.acquire`), or `None`.
+        limits: The session limits the application's template sets (`config_store.template_limits`),
+            kept as `template_limits` on the application's entry of the session's `container_registry`
+            for `quota` to apply in place of the user's while the session shows the application.
     """
 
     env: dict[str, str]
@@ -157,6 +160,7 @@ class LaunchSpec:
     launch_context: dict[str, Any] | None = None
     collaboration: dict[str, Any] = field(default_factory=dict)
     vpn: dict[str, Any] | None = None
+    limits: dict[str, float] = field(default_factory=dict)
 
     def provider_kwargs(self, session_id: str) -> dict[str, Any]:
         """Return the keyword arguments for `provider.launch`."""
@@ -595,7 +599,7 @@ def build_launch_spec(
 
     Returns:
         A `LaunchSpec`, its volumes holding the files of the application's browser policy
-        (`browser_policies.mounts_for`).
+        (`browser_policies.mounts_for`) and its `limits` the template's session limits.
 
     Raises:
         HTTPException: 409 when the application names a browser policy this node lacks.
@@ -704,6 +708,7 @@ def build_launch_spec(
         shared_files_path=shared_files_path,
         launch_context=launch_context,
         collaboration=dict(collaboration or {}),
+        limits=config_store.template_limits(template) if template else {},
     )
 
 
@@ -1071,6 +1076,8 @@ async def launch_application(
                     "port": instance["port"],
                     "app_id": application_id,
                     "created_at": now,
+                    # As the template stands at the start: a later edit of it leaves this container's alone.
+                    "template_limits": spec.limits,
                 }
             },
         }
@@ -1272,6 +1279,7 @@ async def ensure_container_for_session(
         "port": instance["port"],
         "app_id": target_app_id,
         "created_at": time.time(),
+        "template_limits": spec.limits,
     }
     if spec.vpn:
         container_info["vpn"] = {**session["vpn"], **{k: spec.vpn[k] for k in ("spoke_public_key", "spoke_address") if k in spec.vpn}}

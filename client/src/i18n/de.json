@@ -368,6 +368,8 @@
       "deleteDisabled": "Diese Vorlage kann nicht gelöscht werden.",
       "enterName": "Bitte geben Sie einen Namen für die neue Vorlage ein.",
       "dockerAdminOnly": "Nur ein Administrator kann diese Einstellungen ändern.",
+      "sessionLimitsTitle": "Sitzungslimits",
+      "sessionLimitsHelp": "Ein hier gesetztes Limit tritt in den Sitzungen dieser Vorlage an die Stelle des Limits des Benutzers oder der Gruppe; eine Sitzung behält den Wert, mit dem sie gestartet wurde. -1 bedeutet kein Limit, auch wenn eine Gruppe eines setzt; ein leeres Feld überlässt es dem Benutzer oder der Gruppe.",
       "filterPlaceholder": "Einstellungen nach Name filtern…",
       "changedOnly": "Nur Geänderte",
       "showMore": "Mehr anzeigen",

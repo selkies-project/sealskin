@@ -167,7 +167,8 @@ guessing and the scrypt work it costs the server.
    the Kubernetes provider creates a pod and waits for it to be scheduled and
    pull its image. Either then polls it over HTTP with the session
    credentials until it answers, up to a minute.
-5. The session is recorded in `sessions.yml` and the one-time URL returned.
+5. The session is recorded in `sessions.yml`, with the session limits the
+   app's template sets, and the one-time URL returned.
    Rooms get a controller token and invite tokens as well, and the container
    is told the initial token table.
 

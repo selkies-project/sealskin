@@ -12,8 +12,8 @@
   applications, VPN profiles, and pools whose lists name `all`, one of their groups, or `default` for a user in
   no group, and nothing but the status route while held for an administrator); a companion app holding
   an application key (a bearer over `/companion/`); a key-file client (an RS256 JWT the client signs, under
-  `SEALSKIN_LEGACY_AUTH`); a template editor (may edit templates but not their `DOCKER_*` and `KUBERNETES_*` settings nor
-  the session's identity variables); session collaborators (controller, viewer and read-only invite tokens); an
+  `SEALSKIN_LEGACY_AUTH`); a template editor (may edit templates but not their `DOCKER_*` and `KUBERNETES_*` settings,
+  the session's identity variables, nor their session limits); session collaborators (controller, viewer and read-only invite tokens); an
   admin (who also lays out the dashboards and defines their widgets, any address the node reaches included);
   another node of the cluster (a signed peer request, acting for a user it signed in); the session
   container workload; a VPN gateway; the page inside the shell's iframe (no key material, a postMessage bridge
@@ -85,7 +85,10 @@
   alone, pinned, at every redirect, with no credential), an administrator's as given; a session's VPN spoke key
   is a Secret its pod owns, never a value in the pod's specification; a template
   editor sets none of the variables a store may not (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
-  `HOME`, `IFS`), nor deletes a template that holds one; a user's hardening switches are applied after the
+  `HOME`, `IFS`), nor deletes a template that holds one; a template's session limits take the place of its
+  sessions' users' own, so a template editor neither sets nor changes them, nor deletes a template that sets one,
+  and a session is held to those of the application it shows, a room's swap included, as its template held them
+  when that application's container started; a user's hardening switches are applied after the
   template and the application's environment, the Selkies values their base image presets derive included
   (`launch.HARDENING_ENV`), so neither turns back on what the switch turned off; a pod overlay kept in SealSkin
   takes only the fields `pod_overlays` lists, in the shapes it lists, checked where it is saved and again at

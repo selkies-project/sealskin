@@ -368,6 +368,8 @@
       "deleteDisabled": "Denne skabelon kan ikke slettes.",
       "enterName": "Indtast venligst et navn til den nye skabelon.",
       "dockerAdminOnly": "Kun en administrator kan ændre disse indstillinger.",
+      "sessionLimitsTitle": "Sessionsgrænser",
+      "sessionLimitsHelp": "En grænse angivet her træder i stedet for brugerens eller gruppens i denne skabelons sessioner, som beholder den værdi, de startede med. -1 er ingen grænse, også hvor en gruppe sætter en; et tomt felt overlader den til brugeren eller gruppen.",
       "filterPlaceholder": "Filtrer indstillinger efter navn…",
       "changedOnly": "Kun ændrede",
       "showMore": "Vis mere",

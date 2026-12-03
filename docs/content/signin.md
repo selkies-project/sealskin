@@ -327,6 +327,19 @@ only grants one thing is written.
 
 A negative limit is no limit. Administrators are under none.
 
+An [application template](administration.md#app-templates) may set
+`session_hours` and `session_idle_minutes` for the sessions of the
+applications that use it. Where it sets one, that value is the session's
+limit in place of the user's and their groups', whether smaller or larger,
+and a negative one is no limit even where a group sets one; where it sets
+none, the user's and groups' apply as above. A session keeps the values the
+template held when the application started: an edit of the template reaches
+the sessions started after it, and an application a collaboration room
+restarts. A room is held to the limits of the application it shows, so a
+swap to an application of another template brings that template's limits,
+measured from the start of the session. The other limits are the user's and
+groups' alone, and administrators stay under none.
+
 ## Behind a reverse proxy
 
 A proxy in front terminates TLS for the web app's name and the session

@@ -45,6 +45,7 @@ from ..launch import (
     valid_pod_template_name,
 )
 from ..models import (
+    TEMPLATE_LIMITS,
     ActiveSessionInfo,
     AdminStatusResponse,
     ApproveUserRequest,
@@ -829,6 +830,30 @@ def editor_settings(stored: dict[str, Any], submitted: dict[str, Any]) -> dict[s
     return {**submitted, **kept, **identity, **init}
 
 
+def keep_limits(stored: dict[str, Any], template: AppTemplate, administrator: bool) -> None:
+    """Fill in the session limits a submitted template leaves out, and hold an editor who is not an administrator to them.
+
+    A limit left out of the submission keeps its stored value, so a client
+    that knows no limits keeps them. An editor who is not an administrator
+    changes none: they take the place of the editor's own limits in the
+    sessions of the template.
+
+    Args:
+        stored: The template as stored, or `{}` for a new one.
+        template: The template submitted, whose limits are filled in.
+        administrator: Whether the editor is an administrator.
+
+    Raises:
+        HTTPException: 403 for a limit an editor who is not an administrator changed.
+    """
+    kept = config_store.template_limits(stored)
+    for name in TEMPLATE_LIMITS:
+        if name not in template.model_fields_set:
+            setattr(template, name, kept.get(name))
+        elif not administrator and getattr(template, name) != kept.get(name):
+            raise HTTPException(status_code=403, detail="Only an administrator can change a template's session limits.")
+
+
 @template_router.get("/apps/templates", response_model=list[AppTemplate])
 async def get_app_templates() -> list[dict[str, Any]]:
     """List app templates."""
@@ -844,7 +869,9 @@ async def save_app_template(
 
     A template editor who is not an administrator keeps the template's `DOCKER_*`
     and `KUBERNETES_*` settings and the session's identity variables as they are
-    (`editor_settings`). A PodTemplate the template names must be a valid name.
+    (`editor_settings`) and its session limits (`keep_limits`); a limit the
+    request leaves out keeps its value for anyone. A PodTemplate the template
+    names must be a valid name.
     """
     try:
         template = AppTemplate(**decrypted_body)
@@ -859,6 +886,7 @@ async def save_app_template(
         )
     if not user.get("is_admin"):
         template.settings = editor_settings(state.app_templates.get(template.name, {}).get("settings", {}), template.settings)
+    keep_limits(state.app_templates.get(template.name, {}), template, bool(user.get("is_admin")))
     overlay = str(template.settings.get(POD_OVERLAY_SETTING) or "")
     if overlay != str(state.app_templates.get(template.name, {}).get("settings", {}).get(POD_OVERLAY_SETTING) or ""):
         try:
@@ -883,10 +911,12 @@ async def save_app_template(
 async def delete_app_template(
     template_name: str, user: dict[str, Any] = Depends(verify_template_editor)
 ) -> Response:
-    """Delete a user template; one with settings an editor may not change only as an administrator."""
+    """Delete a user template; one with settings or limits an editor may not change only as an administrator."""
     _require_safe_name(template_name, "template")
-    stored = state.app_templates.get(template_name, {}).get("settings", {})
-    if not user.get("is_admin") and (_run_option_settings(stored) or _identity_settings(stored) or _init_settings(stored)):
+    record = state.app_templates.get(template_name, {})
+    stored = record.get("settings", {})
+    limited = config_store.template_limits(record)
+    if not user.get("is_admin") and (_run_option_settings(stored) or _identity_settings(stored) or _init_settings(stored) or limited):
         raise HTTPException(
             status_code=403, detail="Only an administrator can delete a template with settings only an administrator sets."
         )
