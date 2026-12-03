@@ -356,10 +356,15 @@ def test_a_gateway_names_itself_from_the_profiles_prefix_this_node_and_itself(mo
     assert vpn._mesh_hostname(record, endpoint) != name
     assert len(name) <= 63
 
+    # A node already named for the server does not carry the prefix twice.
+    for node, expected in (("sealskin", "sealskin"), ("sealskin-mesh", "sealskin-mesh"), ("pve03", "sealskin-pve03")):
+        monkeypatch.setattr(vpn.cluster, "NODE_ID", node)
+        assert vpn._mesh_hostname(record, endpoint).startswith(f"{expected}-")
+
     # The administrator picks the prefix, never the whole name, and it is made safe for a label.
     chosen = vpn.import_mesh("Named", "https://plane.example.com", "k", hostname="Egress FRA")
     rendered = vpn.render(chosen, chosen["endpoints"][0], "10.230.5.2")["env"]
-    assert "MESH_HOSTNAME=egress-fra-node-b-" in rendered
+    assert "MESH_HOSTNAME=egress-fra-pve03-" in rendered
 
 
 def test_tags_are_advertised_only_when_the_profile_names_them():
