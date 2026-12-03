@@ -1917,6 +1917,8 @@
       "joinKeyHelp": "A pre-authentication key from the plane. Make it reusable and ephemeral.",
       "meshTagsLabel": "Tags",
       "meshTagsHelp": "Comma separated, if the plane's policy grants them to this key. Optional.",
+      "meshExitLabel": "Exit node",
+      "meshExitHelp": "A peer the sessions leave by, for the internet as well. Empty keeps them on the mesh.",
       "meshDirectLabel": "Allow direct paths",
       "meshDirectHelp": "Faster, but lets the gateway send any outbound UDP. Off keeps it to the relays.",
       "joinKeyRotateHelp": "Replaces the kept key, for when the plane has expired it. Leave empty to keep it.",

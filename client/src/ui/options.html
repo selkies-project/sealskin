@@ -1103,6 +1103,10 @@
                             <div class="field-control"><input type="text" id="vpn-import-mesh-tags" maxlength="256" autocomplete="off" placeholder="tag:sealskin"></div>
                         </div>
                         <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-mesh-exit" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">A peer the sessions leave by, for the internet as well. Empty keeps them on the mesh.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-import-mesh-exit" maxlength="120" autocomplete="off" placeholder="exit-node-name"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
                             <div class="field-text"><label for="vpn-import-mesh-direct" data-i18n="options.vpn.meshDirectLabel">Allow direct paths</label><p class="description" data-i18n="options.vpn.meshDirectHelp">Faster, but lets the gateway send any outbound UDP. Off keeps it to the relays.</p></div>
                             <div class="field-control"><input type="checkbox" id="vpn-import-mesh-direct" checked></div>
                         </div>
@@ -1150,6 +1154,10 @@
                         <div class="field" id="vpn-plane-field">
                             <div class="field-text"><label data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.planeFixedHelp">Set when the profile was made; import another profile to point at a different one.</p></div>
                             <div class="field-control"><output id="vpn-plane" class="description"></output></div>
+                        </div>
+                        <div class="field" id="vpn-exit-field">
+                            <div class="field-text"><label for="vpn-exit-node" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">A peer the sessions leave by, for the internet as well. Empty keeps them on the mesh.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-exit-node" maxlength="120" autocomplete="off" placeholder="exit-node-name"></div>
                         </div>
                         <div class="field" id="vpn-join-key-field">
                             <div class="field-text"><label for="vpn-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyRotateHelp">Replaces the kept key, for when the plane has expired it. Leave empty to keep it.</p></div>
