@@ -40,6 +40,12 @@ Everything is written in American English. The prose under `docs/content` follow
 - A node calls another only through `cluster.call`, and a user's request reaches the node it
   concerns through the dependencies in `routing`; sessions, their credentials, and home
   directories stay with the node that holds them.
+- Every route takes a credential through its dependencies (`verify_token` and the role checks built
+  on it, `through_proxy`, `peer`, `streaming_peer`), or is listed in `PUBLIC` in
+  `server/tests/test_route_guards.py` with the reason anyone may call it and a test that its handler
+  refuses what it must; a route the proxy or the nodes alone call sits under a prefix `Caddyfile.tpl`
+  refuses to clients. That test fails on a route that is neither, so the check is made where the route
+  is added, not remembered later.
 - The web sign-in is a cookie on the web app's origin, so a session of a web sign-in is never
   served on that origin, and every route it authenticates checks `security.same_origin`.
 - The collaboration and token tables (`server/app/collaboration.py`) drive Selkies' secure mode as
