@@ -9,19 +9,19 @@
     "ios": "npm run build && npx cap sync ios && npx cap open ios"
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.2",
+    "@capacitor/android": "^8.6.3",
     "@capacitor/app": "^8.1.2",
-    "@capacitor/barcode-scanner": "^3.1.4",
+    "@capacitor/barcode-scanner": "^3.1.5",
     "@capacitor/browser": "^8.0.5",
-    "@capacitor/core": "^8.6.2",
-    "@capacitor/filesystem": "^8.1.5",
-    "@capacitor/ios": "^8.6.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/ios": "^8.6.3",
     "@capawesome-team/capacitor-file-opener": "^8.1.1",
     "capacitor-blob-writer": "^1.1.22"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.2",
-    "sharp": "^0.35.5"
+    "@capacitor/cli": "^8.6.3",
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "tar": "^8.0.4",
