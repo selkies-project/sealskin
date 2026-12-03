@@ -13,6 +13,7 @@ from app.security import hash_share_password
 from app.settings import settings
 from app.state import state
 from tests.conftest import PROXY_SECRET
+from tests.test_entry import APP_ID, make_app
 
 #: What Caddy's forward_auth sub-request carries.
 INTERNAL = {"X-SealSkin-Secret": PROXY_SECRET}
@@ -85,5 +86,37 @@ def test_forward_auth_accepts_each_token_and_nothing_else(http):
         assert http.get(url, params=query, headers=INTERNAL).status_code == 200, query
     for query in ({}, {"access_token": "wrong"}, {"token": "wrong"}, {"access_token": "é"}, {"token": "é"}):
         assert http.get(url, params=query, headers=INTERNAL).status_code == 403, query
-    for token in ("wrong", "é"):
-        assert http.get(f"/{SESSION_ID}/", params={"access_token": token}).status_code == 403, token
+    for query in ({}, {"access_token": "wrong"}, {"access_token": "é"}, {"token": "controller"}):
+        assert http.get(f"/{SESSION_ID}/", params=query).status_code == 403, query
+
+
+def test_a_protected_share_hands_its_file_to_a_one_time_token_alone(http):
+    _share("s1", "right")
+    prompt = http.get("/public/s1")
+    assert prompt.status_code == 200 and "content-disposition" not in prompt.headers and prompt.content != b"shared"
+    assert http.get("/public/download/s1").status_code == 403
+    token = http.post("/public/s1", data={"password": "right"}, follow_redirects=False).headers["location"]
+    assert http.get(token).content == b"shared"
+    assert http.get(token).status_code == 403
+
+
+def test_a_session_pages_manifest_and_icons_answer_its_cookies_alone(http):
+    state.installed_apps[APP_ID] = make_app()
+    state.sessions[SESSION_ID] = {
+        "access_token": "access",
+        "provider_app_id": APP_ID,
+        "is_collaboration": True,
+        "controller_token": "controller",
+        "viewers": [{"token": "viewer"}],
+    }
+    own, collab = f"{settings.session_cookie_name}_{SESSION_ID}", f"collab_token_{SESSION_ID}"
+    paths = [f"/{SESSION_ID}/{name}" for name in ("manifest.json", "icon.png", "icon-512.png", "favicon.ico")]
+    refused = ({}, {own: "wrong"}, {collab: "wrong"}, {settings.session_cookie_name: "access"}, {own: "controller"})
+    for cookies in refused:
+        header = {"Cookie": "; ".join(f"{name}={value}" for name, value in cookies.items())}
+        for path in paths:
+            assert http.get(path, headers=header).status_code == 403, (path, cookies)
+    for cookies in ({own: "access"}, {collab: "controller"}, {collab: "viewer"}):
+        header = {"Cookie": "; ".join(f"{name}={value}" for name, value in cookies.items())}
+        for path in paths:
+            assert http.get(path, headers=header, follow_redirects=False).status_code in (200, 302), (path, cookies)
