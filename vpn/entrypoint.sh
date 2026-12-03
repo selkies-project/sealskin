@@ -6,7 +6,8 @@
 #   env          KIND (wireguard|openvpn|tailscale), ENDPOINT_HOST, ENDPOINT_PORT, ENDPOINT_PROTO
 #                (udp|tcp), DNS_UPSTREAM (space separated, may be empty), WG_ADDRESS, WG_MTU; for a
 #                mesh kind also CONTROL_URL, MESH_HOSTNAME, MESH_TAGS (comma separated, may be
-#                empty) and MESH_DIRECT (1 to let the client hold direct paths); for a hub also
+#                empty), MESH_DIRECT (1 to let the client hold direct paths) and MESH_EXIT_NODE
+#                (a peer the sessions leave by, empty to keep them on the mesh); for a hub also
 #                HUB_ADDRESS (address/prefix of the hub interface), HUB_PORT, and LOCAL_CIDRS, the
 #                cluster's networks, which the hub reaches beside the tunnel
 #   wg0.conf     the WireGuard interface and its one peer, as `wg setconf` reads it
@@ -332,6 +333,47 @@ elif [ "$KIND" = tailscale ]; then
   MESH_IP=$(tailscale --socket="$TS_SOCK" ip -4 2>/dev/null | head -n1)
   [ -n "$MESH_IP" ] || { log "joined $CONTROL_URL and got no address"; exit 1; }
   log "joined $CONTROL_URL as ${MESH_HOSTNAME:-sealskin-gateway} ($MESH_IP)"
+  if [ -n "${MESH_EXIT_NODE:-}" ]; then
+    # An exit node carries what a tailnet-only gateway drops: everything the sessions send that the
+    # mesh itself does not answer for. LAN access stays off, since the gateway's own network is what
+    # a session on a profile is kept away from, and the client would otherwise route it there.
+    #
+    # It is asked for after the join and not with it: the client takes a node by name only once the
+    # plane has sent it the peers, and a gateway that has just joined holds none of them, so a name
+    # given to `up` is refused for a peer that is about to arrive.
+    waited=0
+    until tailscale --socket="$TS_SOCK" set --exit-node="$MESH_EXIT_NODE" \
+        --exit-node-allow-lan-access=false >"$STATE/exit.log" 2>&1; do
+      waited=$((waited + 1))
+      [ "$waited" -lt 15 ] || {
+        log "no peer on $CONTROL_URL takes the traffic as $MESH_EXIT_NODE"
+        tail -n 3 "$STATE/exit.log" || true
+        exit 1
+      }
+      sleep 2
+    done
+    # A peer that advertises no approved exit route is taken without complaint and carries nothing,
+    # so ask what the client settled on rather than trust that asking for it was enough.
+    if ! tailscale --socket="$TS_SOCK" status --json 2>/dev/null | tr -d ' ' | grep -q '"ExitNode":true'; then
+      log "the peer $MESH_EXIT_NODE on $CONTROL_URL offers no approved exit route"
+      exit 1
+    fi
+    # The client sends everything into the tunnel for an exit node, and with LAN access off it
+    # puts the interfaces' own networks there too, so that nothing of theirs can leak past it.
+    # One of those is the network the sessions are on, and a reply that goes back out of the
+    # tunnel never reaches them, so the networks this gateway serves are put back on their own
+    # interfaces in the table the client routes by. Only those: everything else still leaves by
+    # the peer.
+    for cidr in $(ip route show table main scope link dev "$SESSIONS_IF" | awk '{print $1}'); do
+      ip route replace "$cidr" dev "$SESSIONS_IF" table 52
+    done
+    if [ "$MODE" = hub ]; then
+      for cidr in $(echo "${LOCAL_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}" | tr ',' ' '); do
+        ip route replace "$cidr" via "$EGRESS_GW" dev "$EGRESS_IF" table 52
+      done
+    fi
+    log "the sessions leave by $MESH_EXIT_NODE"
+  fi
 else
   # Script security 2 is for this up script alone; the profile's own script directives were dropped at import.
   cat > "$STATE/up.sh" <<'UP'
@@ -382,7 +424,7 @@ done
 dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-interfaces --listen-address="$SESSIONS_IP" --listen-address=127.0.0.1 $SERVERS
 log "tunnel $TUN is up; sessions resolve through $UPSTREAM"
 
-if [ "$KIND" = tailscale ]; then
+if [ "$KIND" = tailscale ] && [ -z "${MESH_EXIT_NODE:-}" ]; then
   # The sessions reach the mesh's own addresses and nothing else, so no address answers through
   # the tunnel to prove it is up; the client holding a mesh address is what does.
   log "sessions reach the mesh through $TUN as $MESH_IP"
@@ -394,6 +436,9 @@ else
     sleep 5
   done
   log "traffic leaves as $exit_ip"
+  if [ -n "${MESH_EXIT_NODE:-}" ] && ! nslookup -timeout=5 one.one.one.one "$UPSTREAM" >/dev/null 2>&1; then
+    log "the mesh answers no public names; the sessions reach addresses and the mesh's own names"
+  fi
 fi
 touch "$STATE/healthy"
 

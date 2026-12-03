@@ -345,6 +345,24 @@ def test_direct_paths_are_offered_unless_the_profile_turns_them_off():
     assert vpn.view(on).mesh_direct is True and vpn.view(off).mesh_direct is False
 
 
+def test_a_mesh_profile_leaves_by_an_exit_node_only_when_it_names_one():
+    plain = vpn.import_mesh("Tailnet only", "https://plane.example.com", "k")
+    out = vpn.import_mesh("By the exit", "https://plane.example.com", "k", exit_node="egress-fra")
+    assert "MESH_EXIT_NODE=''\n" in vpn.render(plain, plain["endpoints"][0], "10.230.5.2")["env"]
+    assert "MESH_EXIT_NODE=egress-fra\n" in vpn.render(out, out["endpoints"][0], "10.230.6.2")["env"]
+    assert vpn.view(plain).mesh_exit_node == "" and vpn.view(out).mesh_exit_node == "egress-fra"
+
+
+def test_an_exit_node_is_set_and_taken_away_by_an_edit():
+    record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
+    vpn.update_profile(record, {"exit_node": "  egress-ams  "})
+    assert record["mesh_exit_node"] == "egress-ams"
+    vpn.update_profile(record, {"exit_node": ""})
+    # Back to a profile that reaches the mesh and keeps no way out of it.
+    assert record["mesh_exit_node"] == ""
+    assert "MESH_EXIT_NODE=''\n" in vpn.render(record, record["endpoints"][0], "10.230.7.2")["env"]
+
+
 def test_a_gateway_names_itself_from_the_profiles_prefix_this_node_and_itself(monkeypatch):
     record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
     endpoint = record["endpoints"][0]

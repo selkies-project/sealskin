@@ -91,7 +91,12 @@
   enrolls members of the administrator's mesh rather than one that spends a provider's connection, so a
   profile open to a user lets that user's session reach that mesh and the gateway holding the key reach
   the plane's relays on `443/tcp`, `3478/udp`, and, where the profile allows direct paths, outbound UDP
-  with the peer port open inbound, which is wider than the one endpoint the other kinds pin a gateway to;
+  with the peer port open inbound, which is wider than the one endpoint the other kinds pin a gateway to; a mesh
+  profile reaches the mesh and nothing else unless an administrator names an exit node on it, which is the one
+  way a session on a mesh profile reaches the internet, by that peer and as that peer, while the gateway's own
+  egress stays what it was, since the traffic rides the tunnel it already has; the gateway takes such a node with
+  LAN access off, so neither the exit node's network nor the gateway's own is a way around what the profile
+  grants;
   an E2EE session key a version 2
   handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
   which the server confirms before the client uses it, and a client that has completed version 2 with a server, or

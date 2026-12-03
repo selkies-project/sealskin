@@ -676,6 +676,7 @@ def import_mesh(
     hostname: str = "",
     tags: str = "",
     direct: bool = True,
+    exit_node: str = "",
     users: list[str] | None = None,
     groups: list[str] | None = None,
     kind: str = "tailscale",
@@ -695,6 +696,8 @@ def import_mesh(
             itself, since a plane keeps one member per name. `sealskin` when empty.
         tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
         direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
+        exit_node: A peer the sessions leave the mesh by, named as the mesh names it or by its
+            address; empty keeps them on the mesh, with no way out beyond its members.
         users: Usernames the profile is open to (`all` for everyone).
         groups: Groups the profile is open to.
         kind: Which mesh; `tailscale` speaks to Tailscale and to a self-hosted Headscale alike.
@@ -732,6 +735,7 @@ def import_mesh(
         "mesh_prefix": hostname.strip()[:40],
         "mesh_tags": tags.strip(),
         "mesh_direct": bool(direct),
+        "mesh_exit_node": exit_node.strip()[:120],
         "endpoints": [endpoint],
         "published": [endpoint["id"]],
         "max_tunnels": 0,
@@ -776,6 +780,8 @@ def update_profile(record: dict[str, Any], changes: dict[str, Any]) -> None:
         secret["username"] = changes["username"]
         secret["password"] = changes.get("password") or ""
         _store_secret(record, secret)
+    if changes.get("exit_node") is not None:
+        record["mesh_exit_node"] = str(changes["exit_node"]).strip()[:120]
     if changes.get("join_key") is not None:
         secret = _secret(record)
         secret["join_key"] = changes["join_key"].strip()
@@ -884,6 +890,7 @@ def view(record: dict[str, Any], tunnels: list[VpnTunnel] | None = None) -> VpnP
         endpoints=[VpnEndpoint(**{**e, "has_preshared_key": e["id"] in keys}) for e in record.get("endpoints") or []],
         control_url=str(record.get("control_url") or ""),
         mesh_direct=bool(record.get("mesh_direct")),
+        mesh_exit_node=str(record.get("mesh_exit_node") or ""),
         published=list(record.get("published") or []),
         max_tunnels=int(record.get("max_tunnels") or 0),
         users=list(record.get("users") or ["all"]),
@@ -946,6 +953,7 @@ def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) ->
         env["MESH_HOSTNAME"] = _mesh_hostname(record, endpoint)
         env["MESH_TAGS"] = str(record.get("mesh_tags") or "")
         env["MESH_DIRECT"] = "1" if record.get("mesh_direct", True) else "0"
+        env["MESH_EXIT_NODE"] = str(record.get("mesh_exit_node") or "")
         env["DNS_UPSTREAM"] = MESH_RESOLVER
         files["join.key"] = f"{secret['join_key']}\n"
     else:
