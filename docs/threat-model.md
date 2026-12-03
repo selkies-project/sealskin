@@ -96,7 +96,10 @@
   way a session on a mesh profile reaches the internet, by that peer and as that peer, while the gateway's own
   egress stays what it was, since the traffic rides the tunnel it already has; the gateway takes such a node with
   LAN access off, so neither the exit node's network nor the gateway's own is a way around what the profile
-  grants;
+  grants; a route a peer advertises and the plane approves reaches a session as the mesh's own addresses do,
+  so a profile's reach is the mesh and what that plane's administrators route, and a gateway holds the
+  networks it serves ahead of the client's own routing rule, so no route the plane approves takes the
+  network the sessions are on or a hub's cluster away from them;
   an E2EE session key a version 2
   handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
   which the server confirms before the client uses it, and a client that has completed version 2 with a server, or

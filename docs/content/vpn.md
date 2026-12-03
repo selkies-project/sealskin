@@ -161,11 +161,23 @@ no search list, so a peer answers to the full name it holds on the mesh —
 `host.tailnet.ts.net`, or the base domain a plane of one's own was given —
 and not to its bare hostname.
 
-A session that picks a mesh profile reaches that mesh and nothing else: the
-addresses its peers hold and the names the mesh answers for. This is close to
-the opposite of what the other kinds are usually for. The traffic does not
-leave by a provider's exit address; it reaches machines the mesh already
-holds, from a session that has no other way out.
+A session that picks a mesh profile reaches that mesh: the addresses its peers
+hold, the names the mesh answers for, and the networks a peer advertises as
+routes once the plane has approved them, which is how a mesh reaches machines
+that run no client of their own. This is close to the opposite of what the
+other kinds are usually for. The traffic does not leave by a provider's exit
+address; it reaches machines the mesh already holds.
+
+What the plane routes is the plane's to decide, and a gateway takes it: a
+profile's reach is the mesh plus whatever its administrators have approved,
+who need not be the administrator who set the profile up. One thing they
+cannot take is a network the gateway itself serves. The client routes by a
+table of its own that wins over the main table by priority and not by prefix,
+so a peer advertising a wide private range would otherwise capture the network
+the sessions are on, send the replies to them into the tunnel, and leave them
+without even the mesh while the gateway stayed up and healthy. The gateway
+holds the networks it serves ahead of the client's own rule and leaves every
+other destination to it.
 
 ### Leaving by an exit node
 
@@ -191,10 +203,9 @@ traffic rides the tunnel the gateway already had, so the egress a mesh gateway
 takes is the same with an exit node as without one.
 
 The client, given an exit node with LAN access off, routes every network it
-can see into the tunnel so that nothing of theirs leaks past it. One of those
-is the network the gateway's own sessions are on, and a reply that left by the
-tunnel would never arrive, so the gateway puts the networks it serves back on
-their own interfaces and leaves every other address to the peer.
+can see into the tunnel so that nothing of theirs leaks past it, the sessions'
+own network included. That is the case the rule above is there for, and the
+sessions keep the gateway while everything else leaves by the peer.
 
 What an exit node does need is a mesh that answers public names. The sessions
 resolve at the gateway, which forwards to the mesh's own resolver, and that

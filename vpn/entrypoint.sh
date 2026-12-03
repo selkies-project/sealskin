@@ -333,6 +333,25 @@ elif [ "$KIND" = tailscale ]; then
   MESH_IP=$(tailscale --socket="$TS_SOCK" ip -4 2>/dev/null | head -n1)
   [ -n "$MESH_IP" ] || { log "joined $CONTROL_URL and got no address"; exit 1; }
   log "joined $CONTROL_URL as ${MESH_HOSTNAME:-sealskin-gateway} ($MESH_IP)"
+  # The client keeps a routing table of its own and reaches it by a rule that wins over the main
+  # table by priority rather than by prefix: a destination in that table leaves by the tunnel
+  # however specific the main table's own route for it is. Into it go the mesh's addresses, the
+  # networks its peers advertise as routes, and under an exit node everything else. A peer that
+  # advertises a network this gateway serves therefore takes it: the sessions' own network, or a
+  # hub's cluster, goes into the tunnel and the sessions' replies with it, which leaves them
+  # without even the mesh while the gateway stays up and healthy. So the networks this gateway
+  # serves are held in the main table by a rule ahead of the client's, and nothing the plane
+  # approves can take them. Only those: every other destination is the client's to route.
+  CLIENT_PRIORITY=$(ip rule show | awk -F: '/lookup 52$/ {print $1; exit}')
+  OWN_NETWORKS=$(ip route show table main scope link dev "$SESSIONS_IF" | awk '{print $1}')
+  if [ "$MODE" = hub ]; then
+    OWN_NETWORKS="$OWN_NETWORKS $(echo "${LOCAL_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}" | tr ',' ' ')"
+  fi
+  for cidr in $OWN_NETWORKS; do
+    # The namespace outlives a restart of this container, and the rule in it would too.
+    ip rule del to "$cidr" lookup main priority "$(( ${CLIENT_PRIORITY:-5270} - 1 ))" 2>/dev/null || true
+    ip rule add to "$cidr" lookup main priority "$(( ${CLIENT_PRIORITY:-5270} - 1 ))"
+  done
   if [ -n "${MESH_EXIT_NODE:-}" ]; then
     # An exit node carries what a tailnet-only gateway drops: everything the sessions send that the
     # mesh itself does not answer for. LAN access stays off, since the gateway's own network is what
@@ -357,20 +376,6 @@ elif [ "$KIND" = tailscale ]; then
     if ! tailscale --socket="$TS_SOCK" status --json 2>/dev/null | tr -d ' ' | grep -q '"ExitNode":true'; then
       log "the peer $MESH_EXIT_NODE on $CONTROL_URL offers no approved exit route"
       exit 1
-    fi
-    # The client sends everything into the tunnel for an exit node, and with LAN access off it
-    # puts the interfaces' own networks there too, so that nothing of theirs can leak past it.
-    # One of those is the network the sessions are on, and a reply that goes back out of the
-    # tunnel never reaches them, so the networks this gateway serves are put back on their own
-    # interfaces in the table the client routes by. Only those: everything else still leaves by
-    # the peer.
-    for cidr in $(ip route show table main scope link dev "$SESSIONS_IF" | awk '{print $1}'); do
-      ip route replace "$cidr" dev "$SESSIONS_IF" table 52
-    done
-    if [ "$MODE" = hub ]; then
-      for cidr in $(echo "${LOCAL_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}" | tr ',' ' '); do
-        ip route replace "$cidr" via "$EGRESS_GW" dev "$EGRESS_IF" table 52
-      done
     fi
     log "the sessions leave by $MESH_EXIT_NODE"
   fi
