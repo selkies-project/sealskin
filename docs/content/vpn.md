@@ -155,9 +155,13 @@ it about its peers, so a mesh profile is those two things: **Join a mesh** in
 the dashboard takes a control URL (`https://controlplane.tailscale.com`, or a
 Headscale of one's own) and a pre-authentication key instead of an upload. The
 profile's one endpoint is the plane itself, which is what the gateway's
-firewall is pinned to, and the sessions resolve names at the gateway, which
-forwards them to where the mesh answers. A session is given that resolver and
-no search list, so a peer answers to the full name it holds on the mesh —
+firewall is pinned to.
+
+The sessions resolve names at the gateway, which splits them the way a mesh
+client splits them for the machine it runs on: the mesh's own domain, and the
+names of the mesh's own addresses, go to the mesh's resolver, and every other
+name goes wherever that session's traffic goes. A session is given no search
+list, so a peer answers to the full name it holds on the mesh —
 `host.tailnet.ts.net`, or the base domain a plane of one's own was given —
 and not to its bare hostname.
 
@@ -167,6 +171,28 @@ routes once the plane has approved them, which is how a mesh reaches machines
 that run no client of their own. This is close to the opposite of what the
 other kinds are usually for. The traffic does not leave by a provider's exit
 address; it reaches machines the mesh already holds.
+
+A mesh is a membership rather than a way out, so a profile also says where a
+session goes for everything else, under **the rest of the traffic**:
+
+- **Leaves by this node**, the default, is what a mesh client does for the
+  machine it runs on: what the mesh does not answer for leaves by the node the
+  session runs on, with that node's own address. The private ranges are not
+  part of it — the networks the node sits on are what a profile keeps a session
+  away from — so a session reaches the mesh and the internet, and nothing of
+  the node's own. On Kubernetes the private ranges never reach the hub to be
+  dropped by it, since a session pod keeps `SEALSKIN_VPN_LOCAL_CIDRS` on its
+  own route, as above. This is the one kind of profile where a session's traffic
+  leaves by the node rather than by the tunnel, which is the opposite of what
+  the other kinds are for, and it is the default because it is what a mesh is.
+- **Leaves by an exit node** gives a mesh profile the shape the other kinds
+  have: everything goes through the tunnel and out at a peer, as that peer.
+  See below.
+- **Goes nowhere** holds a session to the mesh's members and nothing else.
+  There is no way out at all, and a name the mesh does not answer for is
+  refused at once rather than waited for. This is the narrowest a profile
+  gets, and it suits a session that has business with the mesh and no business
+  with the internet.
 
 What the plane routes is the plane's to decide, and a gateway takes it: a
 profile's reach is the mesh plus whatever its administrators have approved,
@@ -197,23 +223,15 @@ Two things an exit node does not bring with it. The peer's own network is not
 one of them: an exit node carries the internet and not the machines beside it,
 and a session reaches nothing on that network even where the peer reaches it
 itself. A peer meant to offer its network advertises those subnets as routes as
-well, and a gateway, which takes the routes the plane has approved, then has
-them. The other is the gateway's firewall, which does not widen: the sessions'
-traffic rides the tunnel the gateway already had, so the egress a mesh gateway
-takes is the same with an exit node as without one.
+well, and a gateway then has them, as it has any approved route. The other is
+the gateway's firewall, which does not widen: the sessions' traffic rides the
+tunnel the gateway already had, so the egress a mesh gateway takes is the same
+with an exit node as without one.
 
 The client, given an exit node with LAN access off, routes every network it
 can see into the tunnel so that nothing of theirs leaks past it, the sessions'
 own network included. That is the case the rule above is there for, and the
 sessions keep the gateway while everything else leaves by the peer.
-
-What an exit node does need is a mesh that answers public names. The sessions
-resolve at the gateway, which forwards to the mesh's own resolver, and that
-resolver answers public names only where the mesh was given nameservers of its
-own: Tailscale's **DNS** page, or `dns.nameservers.global` in a Headscale
-configuration. Without them a session reaches addresses and the mesh's names
-and nothing it has to look up first, which is why the gateway tests the two
-separately and says in its log when the names are what is missing.
 
 Give a gateway an **ephemeral and reusable** key. A gateway keeps no state
 between runs, so it joins afresh every time it starts; ephemeral is what makes
@@ -256,10 +274,22 @@ is the endpoint it was pinned to in the first place, and the broad rule buys
 nothing. It is there for a public coordination plane, whose relays are
 elsewhere and unknown.
 
+There is a second thing a mesh profile does not keep, and it is the default:
+a session's own traffic leaves by the node, with the node's address, for
+everything the mesh does not answer for. The other kinds exist so that it
+does not. A profile whose sessions must not be seen as the node names an exit
+node, and one whose sessions have no business off the mesh sends the rest
+nowhere.
+
 A mesh profile has been exercised on Docker and on Kubernetes, where the hub
-is rendered from the same files and brings its tunnel up the same way. An exit
-node has been exercised on Docker, where a session reached the internet by the
-peer, by address and by name, while keeping the mesh and losing nothing of it. The
+is rendered from the same files and brings its tunnel up the same way. All
+three ways out have been exercised on Docker against a Headscale: by the node,
+where a session reached the internet and public names while keeping the mesh,
+its names and an approved subnet route, and reached nothing of the node's own
+network; by an exit node, where the same held and the traffic left as the peer;
+and nowhere, where the mesh and its routes answered and nothing else did. A
+route a peer advertised across the sessions' own network was approved on the
+plane while a session was up, and the session kept everything it had. The
 hub needs a namespace at the `privileged` Pod Security level, as every hub
 does: admission at `baseline` refuses a pod that adds `NET_ADMIN` or mounts
 `/dev/net/tun` from the node, and the launch fails with the API server's
