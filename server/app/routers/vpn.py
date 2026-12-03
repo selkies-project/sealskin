@@ -81,6 +81,7 @@ async def import_mesh(body: dict[str, Any] = Depends(get_decrypted_request_body)
             req.hostname,
             req.tags,
             req.direct,
+            req.egress,
             req.exit_node,
             req.users,
             req.groups,

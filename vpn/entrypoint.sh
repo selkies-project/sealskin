@@ -6,8 +6,10 @@
 #   env          KIND (wireguard|openvpn|tailscale), ENDPOINT_HOST, ENDPOINT_PORT, ENDPOINT_PROTO
 #                (udp|tcp), DNS_UPSTREAM (space separated, may be empty), WG_ADDRESS, WG_MTU; for a
 #                mesh kind also CONTROL_URL, MESH_HOSTNAME, MESH_TAGS (comma separated, may be
-#                empty), MESH_DIRECT (1 to let the client hold direct paths) and MESH_EXIT_NODE
-#                (a peer the sessions leave by, empty to keep them on the mesh); for a hub also
+#                empty), MESH_DIRECT (1 to let the client hold direct paths), MESH_EGRESS (how the
+#                sessions leave what the mesh does not answer for: direct by this node, mesh not at
+#                all, or exit by MESH_EXIT_NODE, the peer named for it) and MESH_RESOLVER (where the
+#                mesh answers its own names); for a hub also
 #                HUB_ADDRESS (address/prefix of the hub interface), HUB_PORT, and LOCAL_CIDRS, the
 #                cluster's networks, which the hub reaches beside the tunnel
 #   wg0.conf     the WireGuard interface and its one peer, as `wg setconf` reads it
@@ -187,6 +189,8 @@ fi
 [ -f "$CONF/env" ] || { log "no profile under $CONF"; exit 1; }
 # shellcheck disable=SC1091
 . "$CONF/env"
+# Only a mesh kind has a way out to choose; the others leave by their tunnel and nothing else.
+MESH_EGRESS=${MESH_EGRESS:-direct}
 
 if [ "$MODE" = hub ]; then
   # Forwarding is inherited from the node's network namespace; a cluster that turns it off needs
@@ -233,6 +237,14 @@ if [ "$MODE" = hub ]; then echo "$TUN hub0" > "$STATE/links"; else echo "$TUN" >
 HUB_IN=""
 [ "$MODE" = hub ] && HUB_IN="iifname \"$EGRESS_IF\" udp dport $HUB_PORT accept"
 
+# What a mesh does not answer for is looked up where that traffic goes, so the sessions' public
+# resolvers are settled here, before the firewall closes on what this gateway may reach. A mesh
+# profile carries none of its own; sessions held to the mesh have nowhere to look a name up.
+PUBLIC_DNS=""
+if [ "$KIND" != tailscale ] || [ "$MESH_EGRESS" != mesh ]; then
+  PUBLIC_DNS=${DNS_UPSTREAM:-1.1.1.1 1.0.0.1}
+fi
+
 # A coordination plane names its relays only once the client is talking to it, so a mesh kind
 # cannot be held to the one address the other kinds are: 443 reaches a relay, STUN tells the
 # client which path it has, and MESH_DIRECT widens that to the ports a direct path picks.
@@ -244,6 +256,25 @@ if [ "$KIND" = tailscale ]; then
   # A direct path is a peer sending to the client's own port, which the relayed path never needs.
   [ "${MESH_DIRECT:-0}" = 1 ] && MESH_OUT="$MESH_OUT
     oifname \"$EGRESS_IF\" meta l4proto udp accept" && MESH_IN="iifname \"$EGRESS_IF\" udp dport 41641 accept"
+  if [ "$MESH_EGRESS" = direct ]; then
+    # The sessions' own queries are answered by the resolver below, whose are these.
+    MESH_OUT="$MESH_OUT
+    oifname \"$EGRESS_IF\" ip daddr { $(echo "$PUBLIC_DNS" | tr ' ' ',') } udp dport 53 accept
+    oifname \"$EGRESS_IF\" ip daddr { $(echo "$PUBLIC_DNS" | tr ' ' ',') } tcp dport 53 accept"
+  fi
+fi
+
+# A mesh is a membership and not a way out, so by default what the mesh does not answer for leaves
+# as it would have without the profile: the split horizon a client gives the machine it runs on.
+# The private ranges are no part of that -- the networks this node sits on are what a profile
+# keeps a session away from -- so the sessions reach the internet and nothing of this node's.
+SESSIONS_OUT=""
+NAT_OUT=""
+if [ "$KIND" = tailscale ] && [ "$MESH_EGRESS" = direct ]; then
+  SESSIONS_NET=$(ip -4 route show table main scope link dev "$SESSIONS_IF" | awk '{print $1; exit}')
+  SESSIONS_OUT="iifname \"$SESSIONS_IF\" oifname \"$EGRESS_IF\" ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8 } accept
+    iifname \"$EGRESS_IF\" oifname \"$SESSIONS_IF\" ct state established,related accept"
+  NAT_OUT="oifname \"$EGRESS_IF\" ip saddr $SESSIONS_NET masquerade"
 fi
 nft -f - <<RULES
 flush ruleset
@@ -262,6 +293,7 @@ table inet sealskin {
     type filter hook forward priority 0; policy drop;
     iifname "$SESSIONS_IF" oifname "$TUN" accept
     iifname "$TUN" oifname "$SESSIONS_IF" ct state established,related accept
+    $SESSIONS_OUT
   }
   chain output {
     type filter hook output priority 0; policy drop;
@@ -275,6 +307,7 @@ table inet sealskin {
   chain postrouting {
     type nat hook postrouting priority 100;
     oifname "$TUN" masquerade
+    $NAT_OUT
   }
 }
 RULES
@@ -300,7 +333,7 @@ if [ "$KIND" = wireguard ]; then
   ip link set "$TUN" up
   ip route replace default dev "$TUN"
 elif [ "$KIND" = tailscale ]; then
-  : "${CONTROL_URL:?}"
+  : "${CONTROL_URL:?}" "${MESH_RESOLVER:?}"
   [ -s "$CONF/join.key" ] || { log "no join key for $CONTROL_URL"; exit 1; }
   TS_SOCK=$STATE/tailscaled.sock
   # mem: keeps no identity across restarts, which is what the key is for: it mints one per
@@ -352,10 +385,12 @@ elif [ "$KIND" = tailscale ]; then
     ip rule del to "$cidr" lookup main priority "$(( ${CLIENT_PRIORITY:-5270} - 1 ))" 2>/dev/null || true
     ip rule add to "$cidr" lookup main priority "$(( ${CLIENT_PRIORITY:-5270} - 1 ))"
   done
-  if [ -n "${MESH_EXIT_NODE:-}" ]; then
-    # An exit node carries what a tailnet-only gateway drops: everything the sessions send that the
-    # mesh itself does not answer for. LAN access stays off, since the gateway's own network is what
-    # a session on a profile is kept away from, and the client would otherwise route it there.
+  if [ "$MESH_EGRESS" = exit ]; then
+    : "${MESH_EXIT_NODE:?}"
+    # An exit node carries what the mesh itself does not answer for, and carries it as that peer,
+    # which is the mesh standing in for a provider. LAN access stays off, since the networks this
+    # node sits on are what a session on a profile is kept away from, and the client would
+    # otherwise route them into the tunnel and out at the peer's end.
     #
     # It is asked for after the join and not with it: the client takes a node by name only once the
     # plane has sent it the peers, and a gateway that has just joined holds none of them, so a name
@@ -416,23 +451,53 @@ UP
   done
 fi
 
-UPSTREAM=$(cat "$STATE/dns" 2>/dev/null | tr '\n' ' ')
-[ -n "$(echo "$UPSTREAM" | tr -d ' ')" ] || UPSTREAM="$DNS_UPSTREAM"
-[ -n "$(echo "$UPSTREAM" | tr -d ' ')" ] || UPSTREAM="1.1.1.1 1.0.0.1"
+MESH_SERVERS=""
+SUFFIX=""
+if [ "$KIND" = tailscale ]; then
+  # The split horizon a client gives the machine it runs on, given here to the sessions: the
+  # mesh's own resolver answers for the mesh's domain and for the names of its addresses, and
+  # what it does not answer for is looked up where that traffic goes. A profile holding its
+  # sessions to the mesh has nowhere to send the rest, and says so at once rather than hold a
+  # query no answer can come for. The gateway itself keeps the mesh's resolver, which is what the
+  # client gave it, for the relays and for the peers it asks the plane about.
+  UPSTREAM="$PUBLIC_DNS"
+  SUFFIX=$(tailscale --socket="$TS_SOCK" status --json 2>/dev/null | sed -n 's/.*"MagicDNSSuffix": *"\([^"]*\)".*/\1/p' | head -n1)
+  if [ -n "$SUFFIX" ]; then
+    MESH_SERVERS="--server=/$SUFFIX/$MESH_RESOLVER"
+  fi
+  MESH_SERVERS="$MESH_SERVERS --rev-server=100.64.0.0/10,$MESH_RESOLVER"
+  RESOLV="$MESH_RESOLVER"
+else
+  UPSTREAM=$(cat "$STATE/dns" 2>/dev/null | tr '\n' ' ')
+  [ -n "$(echo "$UPSTREAM" | tr -d ' ')" ] || UPSTREAM="$DNS_UPSTREAM"
+  [ -n "$(echo "$UPSTREAM" | tr -d ' ')" ] || UPSTREAM="1.1.1.1 1.0.0.1"
+  RESOLV="$UPSTREAM"
+fi
 : > /etc/resolv.conf
+for server in $RESOLV; do
+  echo "nameserver $server" >> /etc/resolv.conf
+done
 SERVERS=""
 for server in $UPSTREAM; do
-  echo "nameserver $server" >> /etc/resolv.conf
   SERVERS="$SERVERS --server=$server"
 done
 # shellcheck disable=SC2086
-dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-interfaces --listen-address="$SESSIONS_IP" --listen-address=127.0.0.1 $SERVERS
-log "tunnel $TUN is up; sessions resolve through $UPSTREAM"
+dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-interfaces --listen-address="$SESSIONS_IP" --listen-address=127.0.0.1 $MESH_SERVERS $SERVERS
+if [ -n "$MESH_SERVERS" ]; then
+  log "tunnel $TUN is up; sessions resolve ${SUFFIX:-the mesh} at $MESH_RESOLVER and the rest ${UPSTREAM:+through }${UPSTREAM:-nowhere}"
+else
+  log "tunnel $TUN is up; sessions resolve through $UPSTREAM"
+fi
 
-if [ "$KIND" = tailscale ] && [ -z "${MESH_EXIT_NODE:-}" ]; then
-  # The sessions reach the mesh's own addresses and nothing else, so no address answers through
-  # the tunnel to prove it is up; the client holding a mesh address is what does.
-  log "sessions reach the mesh through $TUN as $MESH_IP"
+if [ "$KIND" = tailscale ] && [ "$MESH_EGRESS" != exit ]; then
+  # What the sessions reach through the tunnel is the mesh, whose members are not this gateway's
+  # to answer for, so no address answers through it to prove it is up; the client holding a mesh
+  # address is what does. What leaves by this node needs no proving: the plane was reached that way.
+  if [ "$MESH_EGRESS" = mesh ]; then
+    log "sessions reach the mesh through $TUN as $MESH_IP and nothing else"
+  else
+    log "sessions reach the mesh through $TUN as $MESH_IP, and the rest by $EGRESS_IF"
+  fi
 else
   waited=0
   until exit_ip=$(curl -4 -s --max-time 10 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}') && [ -n "$exit_ip" ]; do
@@ -441,9 +506,6 @@ else
     sleep 5
   done
   log "traffic leaves as $exit_ip"
-  if [ -n "${MESH_EXIT_NODE:-}" ] && ! nslookup -timeout=5 one.one.one.one "$UPSTREAM" >/dev/null 2>&1; then
-    log "the mesh answers no public names; the sessions reach addresses and the mesh's own names"
-  fi
 fi
 touch "$STATE/healthy"
 

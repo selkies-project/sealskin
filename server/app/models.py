@@ -948,7 +948,9 @@ class VpnProfileView(BaseModel):
         endpoints: Every endpoint the import found; a mesh profile has the one its plane answers on.
         control_url: The coordination plane of a mesh profile; empty for the other kinds.
         mesh_direct: Whether a mesh profile's client may hold direct paths to its peers.
-        mesh_exit_node: The peer a mesh profile's sessions leave by; empty keeps them on the mesh.
+        mesh_egress: How a mesh profile's sessions leave what the mesh does not answer for:
+            `direct` by the node, `mesh` not at all, or `exit` by `mesh_exit_node`.
+        mesh_exit_node: The peer a mesh profile's sessions leave by where `mesh_egress` is `exit`.
         published: Ids of the endpoints users may pick, in the order offered; empty publishes the first endpoint.
         max_tunnels: Connections the deployment may have up for the profile at once; 0 for no limit.
         users: Usernames the profile is open to (`all` for everyone).
@@ -965,6 +967,7 @@ class VpnProfileView(BaseModel):
     endpoints: list[VpnEndpoint] = []
     control_url: str = ""
     mesh_direct: bool = False
+    mesh_egress: str = "direct"
     mesh_exit_node: str = ""
     published: list[str] = []
     max_tunnels: int = 0
@@ -1015,8 +1018,9 @@ class VpnMeshImport(BaseModel):
             itself. `sealskin` when empty.
         tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
         direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
-        exit_node: A peer the sessions leave the mesh by, named as the mesh names it or by its
-            address; empty keeps them on the mesh.
+        egress: How the sessions leave what the mesh does not answer for: `direct` by this node,
+            `mesh` not at all, or `exit` by the peer `exit_node` names.
+        exit_node: The peer an `egress` of `exit` leaves by.
         users: Usernames the profile is open to.
         groups: Groups the profile is open to.
     """
@@ -1028,6 +1032,7 @@ class VpnMeshImport(BaseModel):
     hostname: str = Field(default="", max_length=40)
     tags: str = Field(default="", max_length=256)
     direct: bool = True
+    egress: Literal["direct", "mesh", "exit"] = "direct"
     exit_node: str = Field(default="", max_length=120)
     users: list[str] = ["all"]
     groups: list[str] = ["all"]
@@ -1041,7 +1046,8 @@ class VpnProfileUpdate(BaseModel):
         endpoints: The whole endpoint list as edited; one left out is removed, one without an
             id is new.
         join_key: A replacement key for a mesh profile, whose key the plane may expire.
-        exit_node: The peer a mesh profile's sessions leave by; empty keeps them on the mesh.
+        egress: How a mesh profile's sessions leave what the mesh does not answer for.
+        exit_node: The peer an `egress` of `exit` leaves by.
     """
 
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -1054,6 +1060,7 @@ class VpnProfileUpdate(BaseModel):
     username: str | None = None
     password: str | None = None
     join_key: str | None = Field(default=None, min_length=1, max_length=2048)
+    egress: Literal["direct", "mesh", "exit"] | None = None
     exit_node: str | None = Field(default=None, max_length=120)
 
 
