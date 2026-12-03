@@ -213,10 +213,20 @@ else
   SESSIONS_IP=$(ip -4 -o addr show dev "$SESSIONS_IF" | awk '{print $4}' | cut -d/ -f1)
 fi
 
+# The network the sessions are on. A mesh kind decides by it what it masquerades and what it holds
+# against the routes a coordination plane hands out, and a gateway that guessed at it would quietly
+# serve the sessions less than the profile says, so it stops instead. The other kinds send
+# everything down one tunnel and never need to name it.
+SESSIONS_NET=$(ip -4 route show table main scope link dev "$SESSIONS_IF" | awk '{print $1; exit}')
+if [ "$KIND" = tailscale ] && [ -z "$SESSIONS_NET" ]; then
+  log "no network on $SESSIONS_IF for the sessions to be held to"
+  exit 1
+fi
+
 # The endpoint is resolved once, before the firewall closes, and reached by address from then on.
 ENDPOINT_IP=$(getent ahostsv4 "$ENDPOINT_HOST" | awk '{print $1; exit}')
 [ -n "$ENDPOINT_IP" ] || { log "cannot resolve $ENDPOINT_HOST"; exit 1; }
-log "endpoint $ENDPOINT_HOST is $ENDPOINT_IP:$ENDPOINT_PORT/$ENDPOINT_PROTO via $EGRESS_IF, sessions on $SESSIONS_IF ($SESSIONS_IP)"
+log "endpoint $ENDPOINT_HOST is $ENDPOINT_IP:$ENDPOINT_PORT/$ENDPOINT_PROTO via $EGRESS_IF, sessions on $SESSIONS_IF ($SESSIONS_IP${SESSIONS_NET:+ in $SESSIONS_NET})"
 
 # The other kinds dial the address resolved here and never need the name again. A mesh client
 # resolves its control plane itself, for as long as it runs, and the ruleset below replaces the
@@ -271,7 +281,6 @@ fi
 SESSIONS_OUT=""
 NAT_OUT=""
 if [ "$KIND" = tailscale ] && [ "$MESH_EGRESS" = direct ]; then
-  SESSIONS_NET=$(ip -4 route show table main scope link dev "$SESSIONS_IF" | awk '{print $1; exit}')
   SESSIONS_OUT="iifname \"$SESSIONS_IF\" oifname \"$EGRESS_IF\" ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8 } accept
     iifname \"$EGRESS_IF\" oifname \"$SESSIONS_IF\" ct state established,related accept"
   NAT_OUT="oifname \"$EGRESS_IF\" ip saddr $SESSIONS_NET masquerade"
@@ -376,7 +385,7 @@ elif [ "$KIND" = tailscale ]; then
   # serves are held in the main table by a rule ahead of the client's, and nothing the plane
   # approves can take them. Only those: every other destination is the client's to route.
   CLIENT_PRIORITY=$(ip rule show | awk -F: '/lookup 52$/ {print $1; exit}')
-  OWN_NETWORKS=$(ip route show table main scope link dev "$SESSIONS_IF" | awk '{print $1}')
+  OWN_NETWORKS=$SESSIONS_NET
   if [ "$MODE" = hub ]; then
     OWN_NETWORKS="$OWN_NETWORKS $(echo "${LOCAL_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}" | tr ',' ' ')"
   fi
