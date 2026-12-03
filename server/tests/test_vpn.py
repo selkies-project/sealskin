@@ -331,8 +331,9 @@ def test_a_mesh_gateway_is_given_the_plane_the_key_and_the_mesh_resolver():
     assert files["join.key"] == "tskey-auth-abc\n"
     assert files["resolv.conf"] == "nameserver 10.230.2.2\n"
     assert "KIND=tailscale\n" in files["env"] and "CONTROL_URL=https://headscale.example.com\n" in files["env"]
-    # The sessions resolve at the gateway, which forwards to where the mesh answers names.
-    assert f"DNS_UPSTREAM={vpn.MESH_RESOLVER}\n" in files["env"]
+    # The sessions resolve at the gateway, which sends the mesh's own names where the mesh answers
+    # them and the rest where that traffic goes, so a mesh profile sets no resolver of its own.
+    assert f"MESH_RESOLVER={vpn.MESH_RESOLVER}\n" in files["env"] and "DNS_UPSTREAM=''\n" in files["env"]
     # Nothing of the other kinds is rendered beside it.
     assert "wg0.conf" not in files and "client.ovpn" not in files and "auth.txt" not in files
 
@@ -345,22 +346,40 @@ def test_direct_paths_are_offered_unless_the_profile_turns_them_off():
     assert vpn.view(on).mesh_direct is True and vpn.view(off).mesh_direct is False
 
 
-def test_a_mesh_profile_leaves_by_an_exit_node_only_when_it_names_one():
-    plain = vpn.import_mesh("Tailnet only", "https://plane.example.com", "k")
-    out = vpn.import_mesh("By the exit", "https://plane.example.com", "k", exit_node="egress-fra")
-    assert "MESH_EXIT_NODE=''\n" in vpn.render(plain, plain["endpoints"][0], "10.230.5.2")["env"]
-    assert "MESH_EXIT_NODE=egress-fra\n" in vpn.render(out, out["endpoints"][0], "10.230.6.2")["env"]
-    assert vpn.view(plain).mesh_exit_node == "" and vpn.view(out).mesh_exit_node == "egress-fra"
+def test_a_mesh_profile_leaves_by_this_node_unless_it_was_told_otherwise():
+    # What the mesh does not answer for leaves as it would have without the profile, which is what
+    # a mesh client does for the machine it runs on.
+    plain = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
+    held = vpn.import_mesh("Mesh only", "https://plane.example.com", "k", egress="mesh")
+    out = vpn.import_mesh("By the exit", "https://plane.example.com", "k", egress="exit", exit_node="egress-fra")
+    assert "MESH_EGRESS=direct\n" in vpn.render(plain, plain["endpoints"][0], "10.230.5.2")["env"]
+    assert "MESH_EGRESS=mesh\n" in vpn.render(held, held["endpoints"][0], "10.230.6.2")["env"]
+    rendered = vpn.render(out, out["endpoints"][0], "10.230.7.2")["env"]
+    assert "MESH_EGRESS=exit\n" in rendered and "MESH_EXIT_NODE=egress-fra\n" in rendered
+    assert (vpn.view(plain).mesh_egress, vpn.view(held).mesh_egress) == ("direct", "mesh")
+    assert vpn.view(out).mesh_egress == "exit" and vpn.view(out).mesh_exit_node == "egress-fra"
 
 
-def test_an_exit_node_is_set_and_taken_away_by_an_edit():
+def test_leaving_by_a_peer_needs_a_peer_to_name():
+    with pytest.raises(ValueError):
+        vpn.import_mesh("Nameless", "https://plane.example.com", "k", egress="exit")
+    with pytest.raises(ValueError):
+        vpn.import_mesh("Unknown way", "https://plane.example.com", "k", egress="sideways")
     record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
-    vpn.update_profile(record, {"exit_node": "  egress-ams  "})
-    assert record["mesh_exit_node"] == "egress-ams"
-    vpn.update_profile(record, {"exit_node": ""})
-    # Back to a profile that reaches the mesh and keeps no way out of it.
-    assert record["mesh_exit_node"] == ""
-    assert "MESH_EXIT_NODE=''\n" in vpn.render(record, record["endpoints"][0], "10.230.7.2")["env"]
+    with pytest.raises(ValueError):
+        vpn.update_profile(record, {"egress": "exit"})
+    # Refused before anything was written, so the profile is what it was.
+    assert vpn.view(record).mesh_egress == "direct"
+
+
+def test_how_a_mesh_profiles_sessions_leave_is_changed_by_an_edit():
+    record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
+    vpn.update_profile(record, {"egress": "exit", "exit_node": "  egress-ams  "})
+    assert (record["mesh_egress"], record["mesh_exit_node"]) == ("exit", "egress-ams")
+    # The peer stays named for a later edit, and the sessions stop leaving by it all the same.
+    vpn.update_profile(record, {"egress": "mesh"})
+    rendered = vpn.render(record, record["endpoints"][0], "10.230.8.2")["env"]
+    assert "MESH_EGRESS=mesh\n" in rendered and "MESH_EXIT_NODE=egress-ams\n" in rendered
 
 
 def test_a_gateway_names_itself_from_the_profiles_prefix_this_node_and_itself(monkeypatch):

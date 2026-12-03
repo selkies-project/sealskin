@@ -92,15 +92,19 @@
   profile open to a user lets that user's session reach that mesh and the gateway holding the key reach
   the plane's relays on `443/tcp`, `3478/udp`, and, where the profile allows direct paths, outbound UDP
   with the peer port open inbound, which is wider than the one endpoint the other kinds pin a gateway to; a mesh
-  profile reaches the mesh and nothing else unless an administrator names an exit node on it, which is the one
-  way a session on a mesh profile reaches the internet, by that peer and as that peer, while the gateway's own
-  egress stays what it was, since the traffic rides the tunnel it already has; the gateway takes such a node with
-  LAN access off, so neither the exit node's network nor the gateway's own is a way around what the profile
-  grants; a route a peer advertises and the plane approves reaches a session as the mesh's own addresses do,
-  so a profile's reach is the mesh and what that plane's administrators route, and a gateway holds the
-  networks it serves ahead of the client's own routing rule, so no route the plane approves takes the
-  network the sessions are on or a hub's cluster away from them;
-  an E2EE session key a version 2
+  profile also says where a session goes for what the mesh does not answer for, and unlike the other kinds its
+  default is not the tunnel: `direct` lets that traffic leave by the node the session runs on, with the node's
+  own address, which is what a mesh client does for the machine it runs on and is the one case where a session
+  on a VPN profile is seen as the node rather than as the tunnel; the private ranges are dropped there all the
+  same, so the networks the node sits on are no more reachable than they were; `mesh` holds the session to the
+  mesh's members, with nothing to leave by and public names refused rather than answered; and `exit` sends it
+  all through the tunnel and out at a named peer, as that peer, while the gateway's own egress stays what it
+  was, since the traffic rides the tunnel it already has, and the gateway takes such a node with LAN access
+  off, so neither the exit node's network nor the gateway's own is a way around what the profile grants;
+  a route a peer advertises and the plane approves reaches a session as the mesh's own addresses do, so a
+  profile's reach is the mesh and what that plane's administrators route, and a gateway holds the networks it
+  serves ahead of the client's own routing rule, so no route the plane approves takes the network the sessions
+  are on or a hub's cluster away from them; an E2EE session key a version 2
   handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
   which the server confirms before the client uses it, and a client that has completed version 2 with a server, or
   whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.js`) until the
