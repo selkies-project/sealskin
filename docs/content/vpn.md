@@ -156,7 +156,10 @@ the dashboard takes a control URL (`https://controlplane.tailscale.com`, or a
 Headscale of one's own) and a pre-authentication key instead of an upload. The
 profile's one endpoint is the plane itself, which is what the gateway's
 firewall is pinned to, and the sessions resolve names at the gateway, which
-forwards them to where the mesh answers.
+forwards them to where the mesh answers. A session is given that resolver and
+no search list, so a peer answers to the full name it holds on the mesh —
+`host.tailnet.ts.net`, or the base domain a plane of one's own was given —
+and not to its bare hostname.
 
 A session that picks a mesh profile reaches that mesh and nothing else: the
 addresses its peers hold and the names the mesh answers for. This is close to
@@ -208,10 +211,13 @@ is the endpoint it was pinned to in the first place, and the broad rule buys
 nothing. It is there for a public coordination plane, whose relays are
 elsewhere and unknown.
 
-A mesh profile has been exercised on Docker. On Kubernetes a hub is rendered
-from the same files and brings its tunnel up the same way, so the path is
-there, but it is untested in this version; a hub that fails to join leaves its
-sessions with no route out and says so in its log, as any other hub does.
+A mesh profile has been exercised on Docker and on Kubernetes, where the hub
+is rendered from the same files and brings its tunnel up the same way. The
+hub needs a namespace at the `privileged` Pod Security level, as every hub
+does: admission at `baseline` refuses a pod that adds `NET_ADMIN` or mounts
+`/dev/net/tun` from the node, and the launch fails with the API server's
+answer. A hub that fails to join leaves its sessions with no route out and
+says so in its log, as any other hub does.
 
 ## Publishing and editing endpoints
 
