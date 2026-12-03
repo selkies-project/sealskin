@@ -296,6 +296,82 @@ def test_the_gateway_files_of_each_kind():
     assert "auth.txt" not in files
 
 
+def test_a_mesh_profile_is_the_plane_its_address_and_a_key():
+    record = vpn.import_mesh("Tailnet", "https://headscale.example.com", "tskey-auth-abc")
+    (endpoint,) = record["endpoints"]
+    assert record["kind"] == "tailscale" and record["control_url"] == "https://headscale.example.com"
+    assert (endpoint["host"], endpoint["port"], endpoint["proto"]) == ("headscale.example.com", 443, "tcp")
+    assert record["published"] == [endpoint["id"]] and record["needs_credentials"] is False
+    assert vpn.view(record).control_url == "https://headscale.example.com"
+    # The key is a secret like a provider's password: it is kept, and the view never carries it.
+    assert vpn._secret(record)["join_key"] == "tskey-auth-abc"
+    assert "join_key" not in vpn.view(record).model_dump()
+
+
+def test_a_plane_on_a_port_keeps_it_and_plain_http_falls_back_to_eighty():
+    record = vpn.import_mesh("Lab", "http://192.168.1.225:8080", "key")
+    (endpoint,) = record["endpoints"]
+    assert (endpoint["host"], endpoint["port"]) == ("192.168.1.225", 8080)
+    (plain,) = vpn.import_mesh("Plain", "http://plane.example.com", "key")["endpoints"]
+    assert plain["port"] == 80
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [("headscale.example.com", "k"), ("ftp://plane.example.com", "k"), ("https://", "k"), ("https://plane.example.com", "  ")],
+)
+def test_a_mesh_profile_refuses_an_address_that_is_no_url_or_a_missing_key(url, key):
+    with pytest.raises(ValueError):
+        vpn.import_mesh("Bad", url, key)
+
+
+def test_a_mesh_gateway_is_given_the_plane_the_key_and_the_mesh_resolver():
+    record = vpn.import_mesh("Tailnet", "https://headscale.example.com", "tskey-auth-abc")
+    files = vpn.render(record, record["endpoints"][0], "10.230.2.2")
+    assert files["join.key"] == "tskey-auth-abc\n"
+    assert files["resolv.conf"] == "nameserver 10.230.2.2\n"
+    assert "KIND=tailscale\n" in files["env"] and "CONTROL_URL=https://headscale.example.com\n" in files["env"]
+    # The sessions resolve at the gateway, which forwards to where the mesh answers names.
+    assert f"DNS_UPSTREAM={vpn.MESH_RESOLVER}\n" in files["env"]
+    # Nothing of the other kinds is rendered beside it.
+    assert "wg0.conf" not in files and "client.ovpn" not in files and "auth.txt" not in files
+
+
+def test_direct_paths_are_offered_unless_the_profile_turns_them_off():
+    on = vpn.import_mesh("Direct", "https://plane.example.com", "k")
+    off = vpn.import_mesh("Relayed", "https://plane.example.com", "k", direct=False)
+    assert "MESH_DIRECT=1\n" in vpn.render(on, on["endpoints"][0], "10.230.3.2")["env"]
+    assert "MESH_DIRECT=0\n" in vpn.render(off, off["endpoints"][0], "10.230.4.2")["env"]
+    assert vpn.view(on).mesh_direct is True and vpn.view(off).mesh_direct is False
+
+
+def test_a_gateway_joins_under_a_name_of_this_node_unless_one_was_chosen():
+    record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
+    endpoint = record["endpoints"][0]
+    name = vpn._mesh_hostname(record, endpoint)
+    # Two nodes carrying one profile and endpoint must not ask the plane for the same name.
+    assert name.startswith("sealskin-") and name.endswith(vpn.key_for(record["id"], endpoint["id"])[:6])
+    assert len(name) <= 63
+    chosen = vpn.import_mesh("Named", "https://plane.example.com", "k", hostname="egress-fra")
+    assert vpn._mesh_hostname(chosen, chosen["endpoints"][0]) == "egress-fra"
+    assert "MESH_HOSTNAME=egress-fra\n" in vpn.render(chosen, chosen["endpoints"][0], "10.230.5.2")["env"]
+
+
+def test_tags_are_advertised_only_when_the_profile_names_them():
+    plain = vpn.import_mesh("Plain", "https://plane.example.com", "k")
+    tagged = vpn.import_mesh("Tagged", "https://plane.example.com", "k", tags="tag:sealskin,tag:egress")
+    assert "MESH_TAGS=''\n" in vpn.render(plain, plain["endpoints"][0], "10.230.6.2")["env"]
+    assert "MESH_TAGS=tag:sealskin,tag:egress\n" in vpn.render(tagged, tagged["endpoints"][0], "10.230.7.2")["env"]
+
+
+def test_a_mesh_key_is_replaced_the_way_a_credential_is():
+    record = vpn.import_mesh("Tailnet", "https://plane.example.com", "tskey-old")
+    vpn.update_profile(record, {"join_key": "  tskey-new  "})
+    # A plane expires its keys, so a profile outlives the key it was imported with.
+    assert vpn.render(record, record["endpoints"][0], "10.230.8.2")["join.key"] == "tskey-new\n"
+    assert record["revision"] == 2
+
+
 class _Network:
     def __init__(self, subnet):
         self.attrs = {"IPAM": {"Config": [{"Subnet": subnet}]}}

@@ -944,8 +944,10 @@ class VpnProfileView(BaseModel):
     Attributes:
         id: Generated identifier.
         name: Name shown to users.
-        kind: `wireguard` or `openvpn`.
-        endpoints: Every endpoint the import found.
+        kind: `wireguard`, `openvpn`, or `tailscale`.
+        endpoints: Every endpoint the import found; a mesh profile has the one its plane answers on.
+        control_url: The coordination plane of a mesh profile; empty for the other kinds.
+        mesh_direct: Whether a mesh profile's client may hold direct paths to its peers.
         published: Ids of the endpoints users may pick, in the order offered; empty publishes the first endpoint.
         max_tunnels: Connections the deployment may have up for the profile at once; 0 for no limit.
         users: Usernames the profile is open to (`all` for everyone).
@@ -960,6 +962,8 @@ class VpnProfileView(BaseModel):
     name: str
     kind: str
     endpoints: list[VpnEndpoint] = []
+    control_url: str = ""
+    mesh_direct: bool = False
     published: list[str] = []
     max_tunnels: int = 0
     users: list[str] = ["all"]
@@ -997,6 +1001,32 @@ class VpnImportRequest(BaseModel):
     groups: list[str] = ["all"]
 
 
+class VpnMeshImport(BaseModel):
+    """Make a profile that joins a coordination plane, which is an address and a key rather than a file.
+
+    Attributes:
+        name: Name of the profile.
+        kind: Which mesh; `tailscale` speaks to Tailscale and to a self-hosted Headscale alike.
+        control_url: The coordination plane, as an `http` or `https` URL.
+        join_key: The pre-authentication key a gateway joins with.
+        hostname: The name to join under; by default one naming the node and the gateway.
+        tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
+        direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
+        users: Usernames the profile is open to.
+        groups: Groups the profile is open to.
+    """
+
+    name: str = Field(..., min_length=1, max_length=80)
+    kind: str = Field(default="tailscale", pattern=r"^tailscale$")
+    control_url: str = Field(..., min_length=1, max_length=512)
+    join_key: str = Field(..., min_length=1, max_length=2048)
+    hostname: str = Field(default="", max_length=63)
+    tags: str = Field(default="", max_length=256)
+    direct: bool = True
+    users: list[str] = ["all"]
+    groups: list[str] = ["all"]
+
+
 class VpnProfileUpdate(BaseModel):
     """Change a VPN profile; a field left out keeps its value, and credentials given replace the kept ones.
 
@@ -1004,6 +1034,7 @@ class VpnProfileUpdate(BaseModel):
         labels: New labels keyed by endpoint id.
         endpoints: The whole endpoint list as edited; one left out is removed, one without an
             id is new.
+        join_key: A replacement key for a mesh profile, whose key the plane may expire.
     """
 
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -1015,6 +1046,7 @@ class VpnProfileUpdate(BaseModel):
     endpoints: list[VpnEndpointEdit] | None = None
     username: str | None = None
     password: str | None = None
+    join_key: str | None = Field(default=None, min_length=1, max_length=2048)
 
 
 class BakeFile(BaseModel):

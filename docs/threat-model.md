@@ -30,8 +30,8 @@
   Kubernetes (`pod_overlays.py`: `KUBERNETES_POD_OVERLAY` in a template, `kubernetes_session_overlay` and
   `kubernetes_gpu_options` in the cluster's settings), the file manager, uploads, and public shares, the object store a cluster shares
   (`store.py`, S3 or a file emulation, with users' files under `filesync.py`/`filecrypt.py`), the peer routes
-  (`routers/peer.py`, `cluster.py`), VPN profiles an administrator uploads (`vpn.py`, `vpn_kube.py`,
-  `vpn/entrypoint.sh`), the web client exported from an image (`webclient.py`), the credential files a node
+  (`routers/peer.py`, `cluster.py`), VPN profiles an administrator uploads, and the coordination plane
+  and join key of a mesh profile they enter instead (`vpn.py`, `vpn_kube.py`, `vpn/entrypoint.sh`), the web client exported from an image (`webclient.py`), the credential files a node
   reads and the pull secrets it reads on Kubernetes (`registries.py`: a Docker `config.json` and a netrc under
   `/config`, sent to the registries and hosts they name and nowhere else, never to the store or a client),
   the Bakery (`bakery.py`, `bakekits.py`, `routers/bakery.py`: an administrator's recipe, steps or a Dockerfile of their own,
@@ -86,7 +86,13 @@
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts
   alone, pinned, at every redirect, with no credential), an administrator's as given; a session's VPN spoke key
   and preshared key are a Secret its pod owns, never a value in the pod's specification, and the hub takes a spoke's
-  preshared key from its own Secret or an exec's stdin, never from a command line; an E2EE session key a version 2
+  preshared key from its own Secret or an exec's stdin, never from a command line; a mesh profile's join key is kept
+  as a profile's other secrets are and is never shown again or sent to a client, and it is a key that
+  enrolls members of the administrator's mesh rather than one that spends a provider's connection, so a
+  profile open to a user lets that user's session reach that mesh and the gateway holding the key reach
+  the plane's relays on `443/tcp`, `3478/udp`, and, where the profile allows direct paths, outbound UDP
+  with the peer port open inbound, which is wider than the one endpoint the other kinds pin a gateway to;
+  an E2EE session key a version 2
   handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
   which the server confirms before the client uses it, and a client that has completed version 2 with a server, or
   whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.js`) until the
