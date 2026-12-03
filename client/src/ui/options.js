@@ -3986,6 +3986,7 @@ async function importVpnMesh() {
         hostname: document.getElementById('vpn-import-mesh-hostname').value.trim(),
         tags: document.getElementById('vpn-import-mesh-tags').value.trim(),
         direct: document.getElementById('vpn-import-mesh-direct').checked,
+        exit_node: document.getElementById('vpn-import-mesh-exit').value.trim(),
         users: readAccess(document.getElementById('vpn-import-users')),
         groups: readAccess(document.getElementById('vpn-import-groups')),
       }),
@@ -4068,6 +4069,9 @@ async function openVpnEditor(profile) {
   const mesh = isVpnMeshKind(profile.kind);
   document.getElementById('vpn-join-key-field').style.display = mesh ? '' : 'none';
   document.getElementById('vpn-plane-field').style.display = mesh ? '' : 'none';
+  // The plane a profile joined is fixed, but what its sessions leave by is not.
+  document.getElementById('vpn-exit-field').style.display = mesh ? '' : 'none';
+  document.getElementById('vpn-exit-node').value = profile.mesh_exit_node || '';
   document.getElementById('vpn-plane').textContent = profile.control_url || '';
   // A mesh profile's one endpoint is its plane, derived from that address: there is nothing to
   // publish, order, or edit, so the section that does those things is not shown.
@@ -4178,6 +4182,8 @@ async function saveVpnProfile(stay = false) {
   if (!mesh) {
     payload.endpoints = endpoints;
     payload.published = vpnEditor.published;
+  } else {
+    payload.exit_node = document.getElementById('vpn-exit-node').value.trim();
   }
   const username = document.getElementById('vpn-username').value.trim();
   if (username) {
