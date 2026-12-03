@@ -1009,7 +1009,8 @@ class VpnMeshImport(BaseModel):
         kind: Which mesh; `tailscale` speaks to Tailscale and to a self-hosted Headscale alike.
         control_url: The coordination plane, as an `http` or `https` URL.
         join_key: The pre-authentication key a gateway joins with.
-        hostname: The name to join under; by default one naming the node and the gateway.
+        hostname: What every gateway's name on the mesh starts with; each adds its node and
+            itself. `sealskin` when empty.
         tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
         direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
         users: Usernames the profile is open to.
@@ -1020,7 +1021,7 @@ class VpnMeshImport(BaseModel):
     kind: str = Field(default="tailscale", pattern=r"^tailscale$")
     control_url: str = Field(..., min_length=1, max_length=512)
     join_key: str = Field(..., min_length=1, max_length=2048)
-    hostname: str = Field(default="", max_length=63)
+    hostname: str = Field(default="", max_length=40)
     tags: str = Field(default="", max_length=256)
     direct: bool = True
     users: list[str] = ["all"]

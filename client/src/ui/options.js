@@ -3921,6 +3921,7 @@ function updateVpnImportForm() {
 
 async function openVpnImport() {
   closeVpnEditor();
+  // reset() restores the markup's values, which is where the mesh defaults live.
   document.getElementById('vpn-import-form').reset();
   document.getElementById('vpn-import-filename').textContent = t('options.vpn.noFile');
   await fillAccessSelects(document.getElementById('vpn-import-users'), document.getElementById('vpn-import-groups'), ['all'], ['all']);
@@ -4064,7 +4065,13 @@ async function openVpnEditor(profile) {
   document.getElementById('vpn-join-key').value = '';
   // A plane expires its keys, so the one field a mesh profile is edited for is its key.
   document.getElementById('vpn-join-key').placeholder = t('options.vpn.joinKeyKept');
-  document.getElementById('vpn-join-key-field').style.display = isVpnMeshKind(profile.kind) ? '' : 'none';
+  const mesh = isVpnMeshKind(profile.kind);
+  document.getElementById('vpn-join-key-field').style.display = mesh ? '' : 'none';
+  document.getElementById('vpn-plane-field').style.display = mesh ? '' : 'none';
+  document.getElementById('vpn-plane').textContent = profile.control_url || '';
+  // A mesh profile's one endpoint is its plane, derived from that address: there is nothing to
+  // publish, order, or edit, so the section that does those things is not shown.
+  document.getElementById('vpn-endpoints-section').style.display = mesh ? 'none' : '';
   document.getElementById('vpn-endpoint-search').value = '';
   renderVpnEndpoints();
   document.getElementById('vpn-editor').style.display = 'block';
@@ -4158,16 +4165,20 @@ async function saveVpnProfile(stay = false) {
   if (!profile) return null;
   const form = document.getElementById('vpn-editor-form');
   if (!form.reportValidity()) return null;
-  const endpoints = vpnEndpointsPayload();
-  if (!endpoints) return null;
+  // A mesh profile's endpoint follows its plane, so the editor neither shows nor sends one.
+  const mesh = isVpnMeshKind(profile.kind);
+  const endpoints = mesh ? null : vpnEndpointsPayload();
+  if (!mesh && !endpoints) return null;
   const payload = {
     name: document.getElementById('vpn-name').value.trim(),
     max_tunnels: Number(document.getElementById('vpn-max-tunnels').value) || 0,
     users: readAccess(document.getElementById('vpn-users')),
     groups: readAccess(document.getElementById('vpn-groups')),
-    endpoints,
-    published: vpnEditor.published,
   };
+  if (!mesh) {
+    payload.endpoints = endpoints;
+    payload.published = vpnEditor.published;
+  }
   const username = document.getElementById('vpn-username').value.trim();
   if (username) {
     payload.username = username;

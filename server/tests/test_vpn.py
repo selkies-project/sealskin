@@ -345,16 +345,21 @@ def test_direct_paths_are_offered_unless_the_profile_turns_them_off():
     assert vpn.view(on).mesh_direct is True and vpn.view(off).mesh_direct is False
 
 
-def test_a_gateway_joins_under_a_name_of_this_node_unless_one_was_chosen():
+def test_a_gateway_names_itself_from_the_profiles_prefix_this_node_and_itself(monkeypatch):
     record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
     endpoint = record["endpoints"][0]
+    monkeypatch.setattr(vpn.cluster, "NODE_ID", "node-a")
     name = vpn._mesh_hostname(record, endpoint)
-    # Two nodes carrying one profile and endpoint must not ask the plane for the same name.
-    assert name.startswith("sealskin-") and name.endswith(vpn.key_for(record["id"], endpoint["id"])[:6])
+    assert name == f"sealskin-node-a-{vpn.key_for(record['id'], endpoint['id'])[:6]}"
+    # A plane keeps one member per name, so the same profile on another node asks for another name.
+    monkeypatch.setattr(vpn.cluster, "NODE_ID", "node-b")
+    assert vpn._mesh_hostname(record, endpoint) != name
     assert len(name) <= 63
-    chosen = vpn.import_mesh("Named", "https://plane.example.com", "k", hostname="egress-fra")
-    assert vpn._mesh_hostname(chosen, chosen["endpoints"][0]) == "egress-fra"
-    assert "MESH_HOSTNAME=egress-fra\n" in vpn.render(chosen, chosen["endpoints"][0], "10.230.5.2")["env"]
+
+    # The administrator picks the prefix, never the whole name, and it is made safe for a label.
+    chosen = vpn.import_mesh("Named", "https://plane.example.com", "k", hostname="Egress FRA")
+    rendered = vpn.render(chosen, chosen["endpoints"][0], "10.230.5.2")["env"]
+    assert "MESH_HOSTNAME=egress-fra-node-b-" in rendered
 
 
 def test_tags_are_advertised_only_when_the_profile_names_them():
