@@ -1103,7 +1103,15 @@
                             <div class="field-control"><input type="text" id="vpn-import-mesh-tags" maxlength="256" autocomplete="off" placeholder="tag:sealskin"></div>
                         </div>
                         <div class="field vpn-mesh-only">
-                            <div class="field-text"><label for="vpn-import-mesh-exit" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">A peer the sessions leave by, for the internet as well. Empty keeps them on the mesh.</p></div>
+                            <div class="field-text"><label for="vpn-import-mesh-egress" data-i18n="options.vpn.meshEgressLabel">The rest of the traffic</label><p class="description" data-i18n="options.vpn.meshEgressHelp">Where a session goes for what the mesh does not answer for. Its own names and addresses always go to the mesh.</p></div>
+                            <div class="field-control"><select id="vpn-import-mesh-egress">
+                                <option value="direct" data-i18n="options.vpn.meshEgressDirect">Leaves by this node</option>
+                                <option value="mesh" data-i18n="options.vpn.meshEgressMesh">Goes nowhere</option>
+                                <option value="exit" data-i18n="options.vpn.meshEgressExit">Leaves by an exit node</option>
+                            </select></div>
+                        </div>
+                        <div class="field vpn-mesh-only" id="vpn-import-exit-field">
+                            <div class="field-text"><label for="vpn-import-mesh-exit" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">The peer to leave by, named as the mesh names it or by its address.</p></div>
                             <div class="field-control"><input type="text" id="vpn-import-mesh-exit" maxlength="120" autocomplete="off" placeholder="exit-node-name"></div>
                         </div>
                         <div class="field vpn-mesh-only">
@@ -1155,8 +1163,16 @@
                             <div class="field-text"><label data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.planeFixedHelp">Set when the profile was made; import another profile to point at a different one.</p></div>
                             <div class="field-control"><output id="vpn-plane" class="description"></output></div>
                         </div>
+                        <div class="field" id="vpn-egress-field">
+                            <div class="field-text"><label for="vpn-egress" data-i18n="options.vpn.meshEgressLabel">The rest of the traffic</label><p class="description" data-i18n="options.vpn.meshEgressHelp">Where a session goes for what the mesh does not answer for. Its own names and addresses always go to the mesh.</p></div>
+                            <div class="field-control"><select id="vpn-egress">
+                                <option value="direct" data-i18n="options.vpn.meshEgressDirect">Leaves by this node</option>
+                                <option value="mesh" data-i18n="options.vpn.meshEgressMesh">Goes nowhere</option>
+                                <option value="exit" data-i18n="options.vpn.meshEgressExit">Leaves by an exit node</option>
+                            </select></div>
+                        </div>
                         <div class="field" id="vpn-exit-field">
-                            <div class="field-text"><label for="vpn-exit-node" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">A peer the sessions leave by, for the internet as well. Empty keeps them on the mesh.</p></div>
+                            <div class="field-text"><label for="vpn-exit-node" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">The peer to leave by, named as the mesh names it or by its address.</p></div>
                             <div class="field-control"><input type="text" id="vpn-exit-node" maxlength="120" autocomplete="off" placeholder="exit-node-name"></div>
                         </div>
                         <div class="field" id="vpn-join-key-field">
