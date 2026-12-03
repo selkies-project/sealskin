@@ -3909,9 +3909,13 @@ function updateVpnImportForm() {
   document.querySelectorAll('#vpn-import-form .vpn-openvpn-only').forEach((row) => { row.hidden = mesh || kind !== 'openvpn'; });
   document.querySelectorAll('#vpn-import-form .vpn-file-only').forEach((row) => { row.hidden = mesh; });
   document.querySelectorAll('#vpn-import-form .vpn-mesh-only').forEach((row) => { row.hidden = !mesh; });
+  // The peer is asked for only where the sessions are to leave by one.
+  const byPeer = mesh && document.getElementById('vpn-import-mesh-egress').value === 'exit';
+  document.getElementById('vpn-import-exit-field').hidden = !byPeer;
   // A hidden field still answers reportValidity, so only the ones in use are required.
   document.getElementById('vpn-import-control-url').required = mesh;
   document.getElementById('vpn-import-join-key').required = mesh;
+  document.getElementById('vpn-import-mesh-exit').required = byPeer;
   if (mesh) return;
   const source = document.querySelector('input[name="vpn-source"]:checked').value;
   document.getElementById('vpn-source-file').hidden = source !== 'file';
@@ -3986,6 +3990,7 @@ async function importVpnMesh() {
         hostname: document.getElementById('vpn-import-mesh-hostname').value.trim(),
         tags: document.getElementById('vpn-import-mesh-tags').value.trim(),
         direct: document.getElementById('vpn-import-mesh-direct').checked,
+        egress: document.getElementById('vpn-import-mesh-egress').value,
         exit_node: document.getElementById('vpn-import-mesh-exit').value.trim(),
         users: readAccess(document.getElementById('vpn-import-users')),
         groups: readAccess(document.getElementById('vpn-import-groups')),
@@ -4069,9 +4074,11 @@ async function openVpnEditor(profile) {
   const mesh = isVpnMeshKind(profile.kind);
   document.getElementById('vpn-join-key-field').style.display = mesh ? '' : 'none';
   document.getElementById('vpn-plane-field').style.display = mesh ? '' : 'none';
-  // The plane a profile joined is fixed, but what its sessions leave by is not.
-  document.getElementById('vpn-exit-field').style.display = mesh ? '' : 'none';
+  // The plane a profile joined is fixed, but where its sessions go for the rest is not.
+  document.getElementById('vpn-egress-field').style.display = mesh ? '' : 'none';
+  document.getElementById('vpn-egress').value = profile.mesh_egress || 'direct';
   document.getElementById('vpn-exit-node').value = profile.mesh_exit_node || '';
+  showVpnExitField();
   document.getElementById('vpn-plane').textContent = profile.control_url || '';
   // A mesh profile's one endpoint is its plane, derived from that address: there is nothing to
   // publish, order, or edit, so the section that does those things is not shown.
@@ -4081,6 +4088,15 @@ async function openVpnEditor(profile) {
   document.getElementById('vpn-editor').style.display = 'block';
   document.getElementById('vpn-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+
+/** Show the peer to leave by only where a mesh profile's sessions are set to leave by one. */
+function showVpnExitField() {
+  const mesh = document.getElementById('vpn-egress-field').style.display !== 'none';
+  const byPeer = mesh && document.getElementById('vpn-egress').value === 'exit';
+  document.getElementById('vpn-exit-field').style.display = byPeer ? '' : 'none';
+  document.getElementById('vpn-exit-node').required = byPeer;
+}
+
 
 function closeVpnEditor() {
   document.getElementById('vpn-editor').style.display = 'none';
@@ -4183,6 +4199,7 @@ async function saveVpnProfile(stay = false) {
     payload.endpoints = endpoints;
     payload.published = vpnEditor.published;
   } else {
+    payload.egress = document.getElementById('vpn-egress').value;
     payload.exit_node = document.getElementById('vpn-exit-node').value.trim();
   }
   const username = document.getElementById('vpn-username').value.trim();
@@ -5149,6 +5166,8 @@ function bindEvents() {
   document.getElementById('vpn-import-save-btn').addEventListener('click', importVpnProfile);
   document.getElementById('vpn-import-form').addEventListener('submit', (e) => { e.preventDefault(); importVpnProfile(); });
   document.getElementById('vpn-import-kind').addEventListener('change', updateVpnImportForm);
+  document.getElementById('vpn-import-mesh-egress').addEventListener('change', updateVpnImportForm);
+  document.getElementById('vpn-egress').addEventListener('change', showVpnExitField);
   document.querySelectorAll('input[name="vpn-source"]').forEach((radio) => radio.addEventListener('change', updateVpnImportForm));
   document.getElementById('vpn-import-choose').addEventListener('click', () => document.getElementById('vpn-import-file').click());
   document.getElementById('vpn-import-file').addEventListener('change', (e) => {
