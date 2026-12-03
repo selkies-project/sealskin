@@ -1,9 +1,13 @@
-"""Every route takes a credential but those listed public.
+"""Every route takes a credential but those listed public, and the proxy keeps its own and the nodes' routes from clients.
 
 A route anyone may call is in `PUBLIC` with the reason it may be: a new route
 that takes no credential fails here until it is listed, and a listed one that
-is gone or takes one fails until it leaves the list.
+is gone or takes one fails until it leaves the list. A route the proxy alone
+calls (`through_proxy`) or the other nodes alone (`peer`, `streaming_peer`)
+sits under a prefix of its own that `Caddyfile.tpl` refuses to clients.
 """
+
+import re
 
 import pytest
 from fastapi.routing import APIWebSocketRoute, iter_route_contexts
@@ -13,9 +17,11 @@ from app import security
 from app.routers.internal import through_proxy
 from app.routers.peer import peer, streaming_peer
 from app.settings import settings
+from tests.test_proxy_lanes import TEMPLATE, _block
 
 #: The dependencies that take a credential: a user's (`verify_token`, which every role check builds on), the proxy's, a node's.
 GUARDS = {security.verify_token, through_proxy, peer, streaming_peer}
+PEER_GUARDS = {peer, streaming_peer}
 
 _SESSION_PAGE = "checks the session's cookie or a collaborator's itself"
 _SIGN_IN = "a step of a sign-in, which checks the provider's answer or the browser's binding itself"
@@ -106,6 +112,12 @@ def routes(tmp_path, monkeypatch):
     return list(_walk(built))
 
 
+@pytest.fixture
+def caddyfile():
+    with open(TEMPLATE, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def test_every_route_takes_a_credential_but_the_public_ones(routes):
     public = {(method, path) for method, path, calls in routes if not calls & GUARDS}
     unlisted = sorted(public - PUBLIC.keys())
@@ -113,3 +125,49 @@ def test_every_route_takes_a_credential_but_the_public_ones(routes):
     stale = sorted(PUBLIC.keys() - public)
     assert not stale, f"PUBLIC lists routes the server does not answer without a credential: {stale}"
 
+
+def _prefixes(routes, guards):
+    """Return the first path segment of every route one of `guards` guards."""
+    return {"/" + path.split("/")[1] for _method, path, calls in routes if calls & guards}
+
+
+def _assert_refused(block, prefix, where):
+    """Assert that a Caddyfile block answers every path under `prefix` with 403, and routes none of it elsewhere."""
+    lines = [line for line in block.splitlines() if not line.strip().startswith("#")]
+    text = "\n".join(lines)
+    refusal = re.search(rf'^( *)handle {re.escape(prefix)}/\* {{\n *respond "Forbidden" 403\n\1}}$', text, re.M)
+    assert refusal, f"{where} does not refuse {prefix}/* to clients."
+    # The catch-all at the refusal's own level; Caddy also tries a single path matcher before any other.
+    assert refusal.start() < text.rindex(f"\n{refusal.group(1)}handle {{\n"), f"{where} refuses {prefix}/* after its catch-all."
+    # A longer path under the prefix would be tried before the refusal.
+    others = [line.strip() for line in lines if prefix + "/" in line]
+    assert others == [f"handle {prefix}/* {{"], f"{where} routes paths under {prefix}/: {others}"
+
+
+def _site(caddyfile, address):
+    """Return the body of the site the Caddyfile serves at `address`."""
+    return caddyfile.split(f"\n{address} {{\n", 1)[1].split("\n}\n", 1)[0]
+
+
+def test_the_proxy_refuses_clients_every_prefix_of_the_proxys_and_the_nodes_routes(routes, caddyfile):
+    proxy_only = _prefixes(routes, {through_proxy})
+    peer_only = _prefixes(routes, PEER_GUARDS)
+    assert proxy_only and peer_only
+
+    entrance = _block(caddyfile, "entrance")
+    for prefix in proxy_only | peer_only:
+        _assert_refused(entrance, prefix, "The entrance")
+    # Clients reach the API through the entrance alone, on every listener but the peer one; the HTTP
+    # listener a reverse proxy calls is written in by `main`.
+    from app import main
+
+    assert "{{HTTP_SITE}}" in caddyfile and "import entrance" in main.HTTP_SITE and "reverse_proxy" not in main.HTTP_SITE
+    sites = re.findall(r"^([^\s(].*) \{$", caddyfile, re.M)
+    peer_sites = [site for site in sites if 'request_header X-SealSkin-Listener "peer"' in _site(caddyfile, site)]
+    assert len(peer_sites) == 1, sites
+    for site in set(sites) - set(peer_sites):
+        body = _site(caddyfile, site)
+        assert "import entrance" in body and "reverse_proxy" not in body and "import session_routes" not in body, site
+    # The peer listener stamps the proxy's mark too, and passes the nodes' routes on.
+    for prefix in proxy_only:
+        _assert_refused(_site(caddyfile, peer_sites[0]), prefix, "The peer listener")

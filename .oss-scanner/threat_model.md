@@ -111,7 +111,7 @@
 - `pytest server/tests` runs offline: the sign-in flows, application keys, the handshake, JWT and AES-GCM lanes
   under FastAPI's TestClient, the peer protocol and store conflicts, file sync, launch specifications on both
   providers with fake clients, VPN gateways, public routes, every route's guard against the list of public
-  ones, path traversal and scrypt checks; Docker and
+  ones and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and
   Kubernetes are never touched.
 - `cd client && npm run build` builds the three client targets.
 
