@@ -36,6 +36,8 @@ permissions:
 env:
   # The tag this run releases: the pushed one, or the one a manual run names
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  # Heads every pre-release's notes
+  PRERELEASE_NOTICE: "**Pre-releases may contain security vulnerabilities. We do not publish advisories for vulnerabilities introduced and fixed between consecutive versioned releases.**"
 
 jobs:
   check:
@@ -170,6 +172,7 @@ jobs:
         id: kind
         env:
           LATEST: ${{ inputs.latest }}
+          NOTES: ${{ needs.check.outputs.notes }}
         run: |
           # A release takes the "Latest" badge and a pre-release does not,
           # unless a manual run says otherwise; GitHub gives the badge to no
@@ -182,9 +185,17 @@ jobs:
           esac
           prerelease=false
           if [ "${latest}" = false ] && is_prerelease "${RELEASE_TAG}"; then prerelease=true; fi
+          body="${RUNNER_TEMP}/release-notes.md"
+          if [ "${prerelease}" = true ]; then
+            printf '%s\n\n' "${PRERELEASE_NOTICE}" > "${body}"
+          else
+            : > "${body}"
+          fi
+          cat "${NOTES}" >> "${body}"
           {
             echo "prerelease=${prerelease}"
             echo "make_latest=${latest}"
+            echo "notes=${body}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Create the release
@@ -193,7 +204,7 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
-          body_path: ${{ needs.check.outputs.notes }}
+          body_path: ${{ steps.kind.outputs.notes }}
           prerelease: ${{ steps.kind.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.kind.outputs.make_latest }}
           files: |

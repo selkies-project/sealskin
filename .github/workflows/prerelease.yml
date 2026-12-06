@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  # Heads every pre-release's notes
+  PRERELEASE_NOTICE: "**Pre-releases may contain security vulnerabilities. We do not publish advisories for vulnerabilities introduced and fixed between consecutive versioned releases.**"
+
 jobs:
   mobile:
     name: Mobile apps
@@ -75,6 +79,8 @@ jobs:
           # A new tag is created at this commit rather than at the default branch's head by the
           # time the builds have finished.
           target_commitish: ${{ github.sha }}
+          # Followed by GitHub's generated notes
+          body: ${{ env.PRERELEASE_NOTICE }}
           prerelease: true
           generate_release_notes: true
           files: |
