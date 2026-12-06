@@ -318,9 +318,7 @@ async function exportConfig() {
   // The anchor only ever points at the blob made here.
   if (url.startsWith('blob:')) a.href = url;
   a.download = filename;
-  document.body.appendChild(a);
   a.click();
-  a.remove();
   URL.revokeObjectURL(url);
 }
 
