@@ -16,7 +16,7 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def http(tmp_path, monkeypatch):
     dist = tmp_path / "ui"
     dist.mkdir()
-    for name in ("receive.html", "popup.html", "sw.js", "app.ABCD2345.js", "i18n/en.0A1B2C3D.json", "icons/icon128.png", "vendor/fa.0A1B2C3D/css/all.css"):
+    for name in ("receive.html", "popup.html", "sw.js", "app.ABCD2345.js", "i18n/en.0A1B2C3D.js", "icons/icon128.png", "vendor/fa.0A1B2C3D/css/all.css"):
         (dist / name).parent.mkdir(parents=True, exist_ok=True)
         (dist / name).write_text(name)
     (dist / "index.html").write_text('<link rel="manifest" href="manifest.webmanifest"><script src="app.ABCD2345.js"></script>')
@@ -55,8 +55,10 @@ def test_only_the_app_page_is_isolated(http):
     assert receive.headers["Content-Security-Policy"].startswith("frame-ancestors 'none'; script-src 'self'")
     assert http.get("/ui/sw.js").headers["Cache-Control"] == "no-cache"
     # Only a name that carries the build's content hash outlives a new build in the browser.
-    for hashed in ("app.ABCD2345.js", "i18n/en.0A1B2C3D.json", "vendor/fa.0A1B2C3D/css/all.css"):
+    for hashed in ("app.ABCD2345.js", "i18n/en.0A1B2C3D.js", "vendor/fa.0A1B2C3D/css/all.css"):
         assert "immutable" in http.get(f"/ui/{hashed}").headers["Cache-Control"]
+    # A language file is a module the pages import, which a browser runs only under a JavaScript type.
+    assert http.get("/ui/i18n/en.0A1B2C3D.js").headers["Content-Type"].split(";")[0] in ("text/javascript", "application/javascript")
     assert http.get("/ui/icons/icon128.png").headers["Cache-Control"] == "no-cache"
 
 

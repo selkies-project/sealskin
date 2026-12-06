@@ -39,7 +39,7 @@ router = APIRouter()
 
 BRIDGE_VERSION = 1
 #: A name the client build gives a file or a vendored package from its content, in esbuild's base32 or the
-#: build's own hex: `app.ABCD2345.js`, `en.0A1B2C3D.json`, `fontawesome.0A1B2C3D/`.
+#: build's own hex: `app.ABCD2345.js`, `en.0A1B2C3D.js`, `fontawesome.0A1B2C3D/`.
 CONTENT_HASHED = re.compile(r"\.(?:[A-Z2-7]{8}|[0-9A-F]{8})(?:\.[0-9a-z]+$|/)")
 #: The web app runs only its own scripts, is never framed, and sets its own `<base>` alone.
 WEB_APP_CSP = "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'"

@@ -73,6 +73,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Client tests
+        working-directory: client
+        run: npm test
+
       - name: Check version consistency
         run: |
           VERSION=$(cat VERSION)

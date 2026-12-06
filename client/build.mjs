@@ -129,6 +129,14 @@ function mergedLanguage(lang) {
 }
 
 /**
+ * A language file: an ES module whose default export is the dictionary, so a
+ * page loads it with `import()` as its own script, never as fetched data.
+ */
+function i18nModule(json) {
+  return `export default ${json};\n`;
+}
+
+/**
  * Emit the full dictionary per language for the served UI, minified and
  * content-hashed. Returns the map used for __I18N_FILES__.
  */
@@ -136,8 +144,8 @@ function emitI18n(outDir) {
   const files = {};
   mkdirp(path.join(outDir, 'i18n'));
   for (const lang of LANGS) {
-    const content = JSON.stringify(mergedLanguage(lang));
-    const name = `${lang}.${hashOf(content)}.json`;
+    const content = i18nModule(JSON.stringify(mergedLanguage(lang)));
+    const name = `${lang}.${hashOf(content)}.js`;
     fs.writeFileSync(path.join(outDir, 'i18n', name), content);
     files[lang] = `i18n/${name}`;
   }
@@ -146,7 +154,7 @@ function emitI18n(outDir) {
 
 /** Unhashed language file names for the shells; known before bundling. */
 function shellI18nFiles() {
-  return Object.fromEntries(LANGS.map((lang) => [lang, `i18n/${lang}.json`]));
+  return Object.fromEntries(LANGS.map((lang) => [lang, `i18n/${lang}.js`]));
 }
 
 function lookupKey(dict, key) {
@@ -190,7 +198,7 @@ function emitShellI18n(outDir, sources) {
   mkdirp(path.join(outDir, 'i18n'));
   for (const lang of LANGS) {
     const dict = pick(mergedLanguage(lang), keys);
-    fs.writeFileSync(path.join(outDir, 'i18n', `${lang}.json`), JSON.stringify(dict, null, 2) + '\n');
+    fs.writeFileSync(path.join(outDir, 'i18n', `${lang}.js`), i18nModule(JSON.stringify(dict, null, 2)));
   }
   log(`shell i18n: ${keys.length} key(s) for ${LANGS.length} language(s)`);
   return keys;
@@ -218,7 +226,7 @@ const GENERATED_DIR = path.join(DIST, '.generated');
 /**
  * Write the context menu titles per language as a pretty-printed ES module
  * and return the alias map for esbuild. The menus are registered before any
- * page could fetch a language file, so the table is bundled; esbuild keeps
+ * page could load a language file, so the table is bundled; esbuild keeps
  * the module's formatting, which leaves it readable in the unminified shells.
  */
 function generateContextMenuModule() {

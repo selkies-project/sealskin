@@ -134,6 +134,7 @@ npm run build                         # dist/ui, dist/extension, dist/mobile
 npm run build -- --target ui          # one target
 npm run watch                         # rebuild on change under src/
 SEALSKIN_BUILD_STRICT=1 npm run build # fail if any page or entry is missing
+npm test                              # the tests under test/, over the build
 ```
 
 | Output | Consumer | Hashed | Minified |
@@ -167,15 +168,17 @@ Bundled code can use these compile-time defines: `__UI_VERSION__` (the
 file path, hashed for the served UI). The background script imports the
 context menu titles from `sealskin-i18n/context-menu`, a module the build
 generates under `dist/.generated/` from `background.contextMenu` of every
-language, because the menus are registered before any page could fetch a
+language, because the menus are registered before any page could load a
 language file.
 
 ### Translations
 
 `src/i18n/<code>.json` holds one language and is the single source for every
-target. At build time each is deep-merged over English so the runtime fetches
-one file; a missing key falls back to English. To add a language, drop in a
-file and rebuild.
+target. At build time each is deep-merged over English and written as an ES
+module whose default export is the dictionary, so a page loads one file with
+`import()`, as a script its own policy allows, rather than as fetched data; a
+missing key falls back to English, and so does a language whose file fails to
+load. To add a language, drop in a file and rebuild.
 
 The served UI gets the full dictionaries, minified and content-hashed. The
 extension and the mobile app must read in the user's language before any
@@ -184,7 +187,7 @@ from the same source files: the build scans the HTML pages and JavaScript
 that ended up in the shell bundle for `data-i18n*` attributes and quoted
 dotted keys, adds the blocks listed whole in `src/shell/i18n-namespaces.json`
 (needed for keys assembled at runtime, such as `shell.host.*`), and writes
-one pretty-printed `i18n/<code>.json` per language holding only those keys.
+one pretty-printed `i18n/<code>.js` per language holding only those keys.
 Nothing is mirrored by hand: a string added to the connection page or the
 host panel is picked up on the next build, and strings the shells never show
 stay out of the store packages. The collaboration room keeps its own bundled

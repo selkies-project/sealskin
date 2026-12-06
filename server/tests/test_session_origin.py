@@ -131,8 +131,10 @@ def test_with_isolation_a_web_sign_in_session_stays_off_the_shared_origin(app_cl
 
 def test_a_stopped_session_page_closes_its_tab(app_client, tmp_path, monkeypatch):
     (tmp_path / "i18n").mkdir()
-    (tmp_path / "i18n" / "en.0000.json").write_text('{"options": {"status": {"sessionStopped": "Stopped."}}}')
-    (tmp_path / "i18n" / "de.1111.json").write_text('{"options": {"status": {"sessionStopped": "Beendet <b>."}}}')
+    (tmp_path / "i18n" / "en.0000.js").write_text('export default {"options": {"status": {"sessionStopped": "Stopped."}}};\n')
+    (tmp_path / "i18n" / "de.1111.js").write_text('export default {"options": {"status": {"sessionStopped": "Beendet <b>."}}};\n')
+    # A file that is not the build's module is passed over for the next language.
+    (tmp_path / "i18n" / "fr.2222.js").write_text('{"options": {"status": {"sessionStopped": "Arrêtée."}}}', encoding="utf-8")
     monkeypatch.setattr(settings, "ui_path", str(tmp_path))
     state.sessions.clear()
     client = app_client(SHARED)

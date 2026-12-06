@@ -1,10 +1,10 @@
 /**
  * Translation runtime for the served pages and the shells.
  *
- * Language files are emitted by the build as JSON, one per language, each
- * already deep-merged over English. The build injects `__I18N_FILES__`, a map
- * from language code to the emitted path relative to the page, so a page does
- * exactly one fetch:
+ * Language files are emitted by the build as ES modules, one per language,
+ * each exporting its dictionary already deep-merged over English. The build
+ * injects `__I18N_FILES__`, a map from language code to the emitted path
+ * relative to the page, so a page imports exactly one:
  *
  *   import { loadTranslator, applyTranslations } from '../lib/i18n.js';
  *   const t = await loadTranslator(navigator.language);
@@ -85,14 +85,14 @@ function makeT(dict, lang) {
   };
 }
 
-async function fetchLanguage(lang) {
+async function importLanguage(lang) {
   if (cache.has(lang)) return cache.get(lang);
   const rel = FILES[lang];
   if (!rel) throw new Error(`No translation file for '${lang}'`);
   const url = new URL(rel, document.baseURI);
-  const promise = fetch(url).then((res) => {
-    if (!res.ok) throw new Error(`Failed to load translations ${url}: ${res.status}`);
-    return res.json();
+  const promise = import(url.href).then((module) => {
+    if (typeof module.default !== 'object' || module.default === null) throw new Error(`No translations in ${url}`);
+    return module.default;
   });
   cache.set(lang, promise);
   return promise;
@@ -101,8 +101,9 @@ async function fetchLanguage(lang) {
 /**
  * Load the dictionary for a locale and return its `t` function.
  *
- * Unknown locales and fetch failures fall back to English; if English itself
- * cannot be loaded the returned `t` echoes keys so the page still renders.
+ * Unknown locales and files that fail to load fall back to English; if
+ * English itself cannot be loaded the returned `t` echoes keys so the page
+ * still renders.
  *
  * @param {string} locale
  * @returns {Promise<function(string, object=): (string|any)>}
@@ -110,12 +111,12 @@ async function fetchLanguage(lang) {
 export async function loadTranslator(locale) {
   const lang = resolveLanguage(locale);
   try {
-    return makeT(await fetchLanguage(lang), lang);
+    return makeT(await importLanguage(lang), lang);
   } catch (e) {
     console.error(e);
     if (lang !== 'en') {
       try {
-        return makeT(await fetchLanguage('en'), 'en');
+        return makeT(await importLanguage('en'), 'en');
       } catch (e2) {
         console.error(e2);
       }

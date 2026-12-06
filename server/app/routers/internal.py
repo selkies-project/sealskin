@@ -56,6 +56,9 @@ def _web_signed_in(request: Request) -> bool:
 
 
 STOPPED_PAGE = '<!doctype html><meta charset="utf-8"><title>SealSkin</title><p>{}</p><script>close()</script>'
+#: What the client build writes around a language's JSON to make it the module the pages import.
+CATALOG_PREFIX = "export default "
+CATALOG_SUFFIX = ";"
 
 
 def stopped_page(accept_language: str) -> HTMLResponse:
@@ -67,11 +70,12 @@ def stopped_page(accept_language: str) -> HTMLResponse:
     its page opens) or whose origin differs from its own after giving it no
     opener (Chrome on a session's own origin). A tab that may not close
     itself shows the launcher's line for a stopped session, in the first
-    language the browser accepts that the UI carries.
+    language the browser accepts that the UI carries, read from the UI's
+    language module as the JSON it wraps.
     """
     catalogs = {
         os.path.basename(name).split(".")[0]: name
-        for name in glob.glob(os.path.join(settings.ui_path, "i18n", "*.json"))
+        for name in glob.glob(os.path.join(settings.ui_path, "i18n", "*.js"))
     }
     wanted = [tag.split(";")[0].strip().split("-")[0].lower() for tag in accept_language.split(",")]
     text = ""
@@ -79,7 +83,10 @@ def stopped_page(accept_language: str) -> HTMLResponse:
         if lang in catalogs:
             try:
                 with open(os.path.join(settings.ui_path, "i18n", os.path.basename(catalogs[lang])), encoding="utf-8") as handle:
-                    text = json.load(handle)["options"]["status"]["sessionStopped"]
+                    module = handle.read().strip()
+                if not (module.startswith(CATALOG_PREFIX) and module.endswith(CATALOG_SUFFIX)):
+                    continue
+                text = json.loads(module[len(CATALOG_PREFIX) : -len(CATALOG_SUFFIX)])["options"]["status"]["sessionStopped"]
                 break
             except (OSError, ValueError, KeyError):
                 continue
