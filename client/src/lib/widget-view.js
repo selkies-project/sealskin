@@ -223,6 +223,20 @@ function embed(body, data) {
 }
 
 /**
+ * Draw why a widget has nothing to show into its tile's body, as text.
+ *
+ * @param {HTMLElement} body
+ * @param {string} message
+ */
+export function drawWidgetFailure(body, message) {
+  const error = document.createElement('p');
+  error.className = 'w-error';
+  error.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ';
+  error.append(message);
+  body.replaceChildren(error);
+}
+
+/**
  * Draw a widget's answer into its tile's body.
  *
  * @param {HTMLElement} body
@@ -235,11 +249,7 @@ function embed(body, data) {
  */
 export function drawWidget(body, type, answer, { t, locale, theme = {} }) {
   if (!answer || !answer.ok) {
-    const error = document.createElement('p');
-    error.className = 'w-error';
-    error.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ';
-    error.append((answer && answer.error) || t('web.board.widgetFailed'));
-    body.replaceChildren(error);
+    drawWidgetFailure(body, (answer && answer.error) || t('web.board.widgetFailed'));
     return;
   }
   const { data } = answer;

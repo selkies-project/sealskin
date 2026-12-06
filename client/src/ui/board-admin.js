@@ -20,7 +20,7 @@
 import { escapeHtml } from '../lib/dom.js';
 import { confirmDialog } from '../lib/modal.js';
 import { newId, opmlFeeds } from '../lib/board-model.js';
-import { WIDGET_ICONS, drawWidget } from '../lib/widget-view.js';
+import { WIDGET_ICONS, drawWidget, drawWidgetFailure } from '../lib/widget-view.js';
 
 const $ = (id) => document.getElementById(id);
 const copy = (value) => JSON.parse(JSON.stringify(value));
@@ -339,7 +339,7 @@ export function attachAdmin(core) {
           const made = read(win);
           drawWidget(body, made.type, await host.fetch('/api/admin/dashboards/widgets/test', { method: 'POST', body: JSON.stringify({ type: made.type, config: made.config }) }), { t, locale: host.locale });
         } catch (error) {
-          drawWidget(body, item.type, { ok: false, error: error.message }, { t, locale: host.locale });
+          drawWidgetFailure(body, error.message);
         }
       }
     });
