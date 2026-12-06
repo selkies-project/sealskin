@@ -68,22 +68,20 @@ served UI or a shell is tried in the extension or app it ships in, not only in t
 is tried against a running Selkies container, which the development page shows how to start.
 Validate in a sandbox, never in a session someone is using.
 
-## Threat model and scanner
+## Threat model
 
-`.oss-scanner/` serves Anthropic's OSS Scanner. `threat_model.md` states what SealSkin does, its
-principals from an anonymous client up to an admin, its entry points, what matters most, how to
-exercise it, and how severity is rated; `Dockerfile` builds the server and the client and runs the
-server's tests offline the way CI does. The threat model is the rule the code is held to, not a
+`docs/threat-model.md` states what SealSkin does, its principals from an anonymous client up to an
+admin, its entry points, what matters most, how to exercise it, and how severity is rated. The
+threat model is the rule the code is held to, not a
 description of it: where the code lets a principal reach what the model keeps from it, the code is
 the defect even when `docs/` and a test agree with it, and the fix corrects all three. Anyone, an
 agent included, may change the rule to harden it (a principal reaching less, a boundary it did not
 state yet); loosening it is a maintainer's call. Keep the model current in the commit that moves
 it: a new route, socket, proxy hop, or stored secret joins its entry points, a new role or
-credential its principals, and a change to what a role may reach its rules. Carry a change to what
-the build or the tests need into `Dockerfile`.
+credential its principals, and a change to what a role may reach its rules.
 
 CodeQL's code scanning and the other checkers (ruff with its docstring rules; Dependabot's alerts;
-Snyk Code's findings, `snyk.yml`; the OSS Scanner's findings) are at least stylistic recommendations: a finding is fixed in the code
+Snyk Code's findings, `snyk.yml`) are at least stylistic recommendations: a finding is fixed in the code
 and its alert closed by the next scan or update, never dismissed or closed by hand, and a lint is
 not silenced (`noqa`, `eslint-disable`) where the code can be written its way. Code that is safe
 through a check a checker cannot follow (a validator in another function, a lookup in a table the
