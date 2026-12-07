@@ -1,7 +1,8 @@
 name: VPN gateway image
 
 # The gateway image sessions leave through (vpn/), published as
-# ghcr.io/<owner>/sealskin-vpn:<VERSION> and :latest from main, and only built elsewhere.
+# ghcr.io/<owner>/sealskin-vpn:<VERSION> and :latest from main once it has passed its tests
+# against real servers, and only tested and built elsewhere.
 on:
   push:
     branches:
@@ -17,12 +18,42 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  test:
+    name: Test against real servers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image for this runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: vpn
+          platforms: linux/amd64
+          load: true
+          tags: sealskin-vpn:test
+          no-cache: true
+
+      # A gateway against OpenVPN 2.6 and 2.7 servers in server mode, and a hub and its spokes
+      # over WireGuard, on the runner's own tun device and WireGuard module
+      - name: Run the image against real servers
+        run: |
+          sudo modprobe tun
+          sudo modprobe wireguard
+          vpn/tests/image.sh sealskin-vpn:test
+
   image:
     name: Build and publish
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
