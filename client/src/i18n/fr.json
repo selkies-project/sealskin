@@ -2513,7 +2513,14 @@
       "heldBody": "Ce serveur a déjà répondu en HTTPS, donc SealSkin ne se rabat pas de lui-même sur HTTP en clair. Son certificat doit peut-être être accepté à nouveau (les navigateurs oublient un certificat auto-signé accepté au bout d'un certain temps), ou quelque chose sur ce réseau bloque le port sécurisé.",
       "continuePlain": "Continuer sans TLS",
       "plainNotice": "Chargée sans TLS : ce que vous envoyez reste chiffré de bout en bout, mais sur un réseau non fiable cette page pourrait être modifiée. Acceptez le certificat du serveur pour la sécuriser.",
-      "dismiss": "Ignorer"
+      "dismiss": "Ignorer",
+      "refusedOlderTitle": "Connexion plus faible refusée",
+      "refusedOlderBody": "Le serveur a répondu avec une négociation plus ancienne et plus faible que celle que cet appareil a déjà utilisée avec lui, ou que celle que demande son fichier de clé. SealSkin ne s'y connectera pas de cette façon.",
+      "refusedOlderCauses": "Causes probables : le serveur a été ramené à une version plus ancienne de SealSkin, ou quelque chose entre cet appareil et le serveur altère la connexion.",
+      "refusedAnswerTitle": "Réponse du serveur refusée",
+      "refusedAnswerBody": "La réponse du serveur n'a pas passé les vérifications de SealSkin : elle n'était pas signée avec la clé du serveur de cette connexion, ou elle ne correspond pas à ce que cet appareil a envoyé. SealSkin ne s'y connectera pas.",
+      "refusedAnswerCauses": "Causes probables : le serveur a été réinstallé avec une nouvelle clé, ou quelque chose entre cet appareil et le serveur altère la connexion.",
+      "refusedRecover": "Pour vous reconnecter délibérément, demandez à votre administrateur quelle version de SealSkin le serveur exécute ainsi que son fichier de clé actuel, puis choisissez « Changer de connexion » et importez ce fichier de clé."
     }
   },
   "web": {

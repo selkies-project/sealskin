@@ -2513,7 +2513,14 @@
       "heldBody": "Denne server har svaret over HTTPS før, så SealSkin falder ikke selv tilbage til almindelig HTTP. Dens certifikat skal måske accepteres igen (browsere glemmer et accepteret selvsigneret certifikat efter et stykke tid), eller noget på dette netværk blokerer den sikre port.",
       "continuePlain": "Fortsæt uden TLS",
       "plainNotice": "Indlæst uden TLS: det, du sender, forbliver end-to-end-krypteret, men på et netværk, du ikke stoler på, kan denne side blive ændret. Accepter serverens certifikat for at sikre den.",
-      "dismiss": "Luk"
+      "dismiss": "Luk",
+      "refusedOlderTitle": "Svagere forbindelse afvist",
+      "refusedOlderBody": "Serveren svarede med et ældre, svagere handshake end det, denne enhed har brugt med den før, eller end dens nøglefil kræver. SealSkin opretter ikke forbindelse til den på den måde.",
+      "refusedOlderCauses": "Sandsynlige årsager: serveren er rullet tilbage til en ældre SealSkin-udgivelse, eller noget mellem denne enhed og serveren manipulerer forbindelsen.",
+      "refusedAnswerTitle": "Serversvar afvist",
+      "refusedAnswerBody": "Serverens svar bestod ikke SealSkins kontroller: det var ikke signeret med servernøglen i denne forbindelse, eller det passer ikke med det, denne enhed sendte. SealSkin opretter ikke forbindelse til den.",
+      "refusedAnswerCauses": "Sandsynlige årsager: serveren er sat op igen med en ny nøgle, eller noget mellem denne enhed og serveren manipulerer forbindelsen.",
+      "refusedRecover": "For bevidst at oprette forbindelse igen skal du spørge din administrator, hvilken SealSkin-udgivelse serveren kører, og bede om dens aktuelle nøglefil. Vælg derefter Skift forbindelse, og importer den nøglefil."
     }
   },
   "web": {

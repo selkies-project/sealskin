@@ -2513,7 +2513,14 @@
       "heldBody": "This server has answered over HTTPS before, so SealSkin does not fall back to plain HTTP on its own. Its certificate may need accepting again (browsers forget an accepted self-signed certificate after a while), or something on this network is blocking the secure port.",
       "continuePlain": "Continue without TLS",
       "plainNotice": "Loaded without TLS: what you send stays end-to-end encrypted, but on an untrusted network this page could be altered. Accept the server's certificate to secure it.",
-      "dismiss": "Dismiss"
+      "dismiss": "Dismiss",
+      "refusedOlderTitle": "Weaker connection refused",
+      "refusedOlderBody": "The server answered with an older, weaker handshake than this device has used with it before, or than its key file asks for. SealSkin will not connect to it that way.",
+      "refusedOlderCauses": "Likely causes: the server was rolled back to an older SealSkin release, or something between this device and the server is tampering with the connection.",
+      "refusedAnswerTitle": "Server answer refused",
+      "refusedAnswerBody": "The server's answer failed SealSkin's checks: it was not signed with the server key in this connection, or it does not match what this device sent. SealSkin will not connect to it.",
+      "refusedAnswerCauses": "Likely causes: the server was set up again with a new key, or something between this device and the server is tampering with the connection.",
+      "refusedRecover": "To connect again on purpose, ask your administrator which SealSkin release the server runs and for its current key file, then choose Change connection and import that key file."
     }
   },
   "web": {

@@ -2513,7 +2513,14 @@
       "heldBody": "此服务器之前曾通过 HTTPS 应答，因此 SealSkin 不会自行回退到未加密的 HTTP。可能需要重新接受它的证书（浏览器会在一段时间后忘记已接受的自签名证书），或者此网络上有东西阻止了安全端口。",
       "continuePlain": "不使用 TLS 继续",
       "plainNotice": "未通过 TLS 加载：您发送的内容仍保持端到端加密，但在不可信的网络上，此页面可能被篡改。接受服务器的证书即可保护它。",
-      "dismiss": "关闭"
+      "dismiss": "关闭",
+      "refusedOlderTitle": "已拒绝较弱的连接",
+      "refusedOlderBody": "服务器所用的握手比此设备之前与它使用过的握手、或比其密钥文件要求的握手更旧、更弱。SealSkin 不会以这种方式连接到它。",
+      "refusedOlderCauses": "可能的原因：服务器被回退到了较旧的 SealSkin 版本，或者此设备与服务器之间的某个环节正在篡改连接。",
+      "refusedAnswerTitle": "已拒绝服务器的应答",
+      "refusedAnswerBody": "服务器的应答未通过 SealSkin 的检查：它没有用此连接中的服务器密钥签名，或者与此设备发送的内容不符。SealSkin 不会连接到它。",
+      "refusedAnswerCauses": "可能的原因：服务器已使用新密钥重新设置，或者此设备与服务器之间的某个环节正在篡改连接。",
+      "refusedRecover": "如需有意重新连接，请向您的管理员确认服务器运行的 SealSkin 版本并索取其当前的密钥文件，然后选择“更改连接”并导入该密钥文件。"
     }
   },
   "web": {

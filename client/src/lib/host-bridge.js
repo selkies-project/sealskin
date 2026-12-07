@@ -35,7 +35,12 @@ const SHELL_VERSION = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : '
 export async function callBackground(transport, type, payload = {}) {
   const reply = await transport({ type, payload });
   if (!reply) throw new Error(`No response from background for '${type}'`);
-  if (reply.success === false) throw new Error(reply.error || `Background request '${type}' failed`);
+  if (reply.success === false) {
+    const error = new Error(reply.error || `Background request '${type}' failed`);
+    // A refused E2EE handshake's code (`lib/e2ee.js`), which the host shows a panel of its own by.
+    if (typeof reply.code === 'string') error.code = reply.code;
+    throw error;
+  }
   return reply.data;
 }
 
@@ -240,12 +245,12 @@ export function createHost(options) {
       return callBackground(transport, 'updateConfig', partial || {});
     },
 
-    // Connect page only: the full config including the private key.
-    saveConfig({ config }) {
+    // Connect page only: the full config including the private key, and whether it came from a key file just imported.
+    saveConfig({ config, keyFile }) {
       if (!(options.isConnectPage && options.isConnectPage())) {
         throw new Error('saveConfig is only accepted from the connect page.');
       }
-      return callBackground(transport, 'saveConfig', { config });
+      return callBackground(transport, 'saveConfig', { config, keyFile: keyFile === true });
     },
 
     getConnectConfig() {

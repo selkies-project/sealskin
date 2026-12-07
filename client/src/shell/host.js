@@ -10,6 +10,11 @@
  *  4. the application key the shell signs in with is dormant, or no longer
  *     taken               -> a panel that sends the user to sign in on the
  *                              web, or back to the connection page
+ *  5. the E2EE handshake refused the server's answer (an older handshake
+ *     than the client takes from it, or one that fails a check)
+ *                         -> the refused panel: what happened, why it may
+ *                              have, and how to take the server back on
+ *                              purpose (no certificate advice, no "Open server")
  *
  * The served base comes from the background (`getUiBase`), which performs the
  * E2EE handshake trying the https session port first and the http API port
@@ -28,6 +33,7 @@
 import { createHost, callBackground } from '../lib/host-bridge.js';
 import { loadTranslator } from '../lib/i18n.js';
 import { apiError } from '../lib/api-error.js';
+import { REFUSED_OLDER, REFUSED_ANSWER } from '../lib/e2ee.js';
 
 /* global __SHELL_TARGET__, __UI_VERSION__ */
 
@@ -63,9 +69,18 @@ const STRINGS = {
   continuePlain: 'Continue without TLS',
   plainNotice: 'Loaded without TLS: what you send stays end-to-end encrypted, but on an untrusted network this page could be altered. Accept the server\'s certificate to secure it.',
   dismiss: 'Dismiss',
+  refusedOlderTitle: 'Weaker connection refused',
+  refusedOlderBody: 'The server answered with an older, weaker handshake than this device has used with it before, or than its key file asks for. SealSkin will not connect to it that way.',
+  refusedOlderCauses: 'Likely causes: the server was rolled back to an older SealSkin release, or something between this device and the server is tampering with the connection.',
+  refusedAnswerTitle: 'Server answer refused',
+  refusedAnswerBody: 'The server\'s answer failed SealSkin\'s checks: it was not signed with the server key in this connection, or it does not match what this device sent. SealSkin will not connect to it.',
+  refusedAnswerCauses: 'Likely causes: the server was set up again with a new key, or something between this device and the server is tampering with the connection.',
+  refusedRecover: 'To connect again on purpose, ask your administrator which SealSkin release the server runs and for its current key file, then choose Change connection and import that key file.',
 };
 // The prefix background.js puts on a handshake failure where plain http waits for the user.
 const HTTPS_HELD = 'https-held: ';
+// The panel of each refused E2EE handshake's code (`lib/e2ee.js`).
+const REFUSED_PANELS = { [REFUSED_OLDER]: 'refusedOlder', [REFUSED_ANSWER]: 'refusedAnswer' };
 // What the server answers for an application key that signs nobody in (`app.application_keys`).
 const KEY_REFUSALS = { dormant: 'dormant', unknown: 'keyUnknown', expired: 'keyExpired', disabled: 'keyDisabled', client: 'keyClient' };
 
@@ -155,6 +170,8 @@ export function initHost(overrides = {}) {
     if (!overrides.connect && message.type === 'secureFetch' && reply && reply.success === false) {
       const code = keyRefusal(reply.error);
       if (code && lastConfig && lastConfig.applicationKeyHeld) showPanel(code === 'dormant' ? 'dormant' : 'key', code);
+      // So does a refused handshake under a served page; the connect page reports its own.
+      else if (REFUSED_PANELS[reply.code] && !framedConnect) showPanel(REFUSED_PANELS[reply.code], reply.error);
     }
     return reply;
   };
@@ -244,6 +261,18 @@ export function initHost(overrides = {}) {
         await bg('allowPlainHttp').catch(() => {});
         boot();
       }));
+    } else if (kind === 'refusedOlder' || kind === 'refusedAnswer') {
+      const older = kind === 'refusedOlder';
+      addText('h2', older ? STRINGS.refusedOlderTitle : STRINGS.refusedAnswerTitle);
+      addText('p', older ? STRINGS.refusedOlderBody : STRINGS.refusedAnswerBody, 'host-muted');
+      if (lastConfig && lastConfig.serverIp) {
+        addText('code', `${lastConfig.serverIp}:${lastConfig.sessionPort || lastConfig.apiPort}`, 'host-server');
+      }
+      if (detail) addText('p', detail, 'host-error');
+      addText('p', older ? STRINGS.refusedOlderCauses : STRINGS.refusedAnswerCauses, 'host-muted');
+      addText('p', STRINGS.refusedRecover, 'host-muted host-small');
+      if (!overrides.connect) actions.appendChild(addButton(STRINGS.changeConnection, 'primary', () => openPage('connect')));
+      actions.appendChild(addButton(STRINGS.retry, overrides.connect ? 'primary' : 'secondary', () => boot()));
     } else if (kind === 'mismatch') {
       addText('h2', STRINGS.mismatchTitle);
       addText('p', STRINGS.mismatchBody, 'host-muted');
@@ -383,6 +412,7 @@ export function initHost(overrides = {}) {
       const code = keyRefusal(e);
       const message = e && e.message ? e.message : String(e);
       if (code) showPanel(code === 'dormant' ? 'dormant' : 'key', code);
+      else if (e && REFUSED_PANELS[e.code]) showPanel(REFUSED_PANELS[e.code], message);
       else if (message.startsWith(HTTPS_HELD)) showPanel('held', message.slice(HTTPS_HELD.length));
       else showPanel('unreachable', message);
       return;

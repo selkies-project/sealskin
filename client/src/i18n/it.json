@@ -2513,7 +2513,14 @@
       "heldBody": "Questo server ha già risposto tramite HTTPS, quindi SealSkin non ripiega da solo su HTTP in chiaro. Potrebbe essere necessario accettare di nuovo il suo certificato (i browser dimenticano dopo un po' un certificato autofirmato accettato), oppure qualcosa su questa rete sta bloccando la porta sicura.",
       "continuePlain": "Continua senza TLS",
       "plainNotice": "Caricata senza TLS: ciò che invii resta cifrato end-to-end, ma su una rete non attendibile questa pagina potrebbe essere alterata. Accetta il certificato del server per proteggerla.",
-      "dismiss": "Chiudi"
+      "dismiss": "Chiudi",
+      "refusedOlderTitle": "Connessione più debole rifiutata",
+      "refusedOlderBody": "Il server ha risposto con un handshake più vecchio e più debole di quello che questo dispositivo ha già usato con lui, o di quello richiesto dal suo file di chiave. SealSkin non si connetterà in questo modo.",
+      "refusedOlderCauses": "Cause probabili: il server è stato riportato a una versione precedente di SealSkin, oppure qualcosa tra questo dispositivo e il server sta manomettendo la connessione.",
+      "refusedAnswerTitle": "Risposta del server rifiutata",
+      "refusedAnswerBody": "La risposta del server non ha superato i controlli di SealSkin: non era firmata con la chiave del server di questa connessione, oppure non corrisponde a ciò che questo dispositivo ha inviato. SealSkin non si connetterà.",
+      "refusedAnswerCauses": "Cause probabili: il server è stato configurato di nuovo con una nuova chiave, oppure qualcosa tra questo dispositivo e il server sta manomettendo la connessione.",
+      "refusedRecover": "Per riconnetterti di proposito, chiedi al tuo amministratore quale versione di SealSkin esegue il server e il suo file di chiave attuale, poi scegli «Cambia connessione» e importa quel file di chiave."
     }
   },
   "web": {

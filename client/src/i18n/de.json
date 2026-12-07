@@ -2513,7 +2513,14 @@
       "heldBody": "Dieser Server hat bereits über HTTPS geantwortet, daher weicht SealSkin nicht von selbst auf einfaches HTTP aus. Sein Zertifikat muss eventuell erneut akzeptiert werden (Browser vergessen ein akzeptiertes selbstsigniertes Zertifikat nach einiger Zeit), oder etwas in diesem Netzwerk blockiert den sicheren Port.",
       "continuePlain": "Ohne TLS fortfahren",
       "plainNotice": "Ohne TLS geladen: Was Sie senden, bleibt Ende-zu-Ende-verschlüsselt, aber in einem nicht vertrauenswürdigen Netzwerk könnte diese Seite verändert werden. Akzeptieren Sie das Zertifikat des Servers, um sie abzusichern.",
-      "dismiss": "Schließen"
+      "dismiss": "Schließen",
+      "refusedOlderTitle": "Schwächere Verbindung abgelehnt",
+      "refusedOlderBody": "Der Server hat mit einem älteren, schwächeren Handshake geantwortet, als dieses Gerät zuvor mit ihm verwendet hat oder als seine Schlüsseldatei verlangt. SealSkin verbindet sich so nicht mit ihm.",
+      "refusedOlderCauses": "Wahrscheinliche Ursachen: Der Server wurde auf eine ältere SealSkin-Version zurückgesetzt, oder etwas zwischen diesem Gerät und dem Server manipuliert die Verbindung.",
+      "refusedAnswerTitle": "Serverantwort abgelehnt",
+      "refusedAnswerBody": "Die Antwort des Servers hat die Prüfungen von SealSkin nicht bestanden: Sie war nicht mit dem Serverschlüssel dieser Verbindung signiert, oder sie passt nicht zu dem, was dieses Gerät gesendet hat. SealSkin verbindet sich nicht mit ihm.",
+      "refusedAnswerCauses": "Wahrscheinliche Ursachen: Der Server wurde mit einem neuen Schlüssel neu eingerichtet, oder etwas zwischen diesem Gerät und dem Server manipuliert die Verbindung.",
+      "refusedRecover": "Um sich bewusst wieder zu verbinden, fragen Sie Ihren Administrator, welche SealSkin-Version der Server ausführt, und nach seiner aktuellen Schlüsseldatei. Wählen Sie dann „Verbindung ändern“ und importieren Sie diese Schlüsseldatei."
     }
   },
   "web": {

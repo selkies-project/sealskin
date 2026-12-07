@@ -2513,7 +2513,14 @@
       "heldBody": "Este servidor já respondeu por HTTPS antes, então o SealSkin não volta sozinho para HTTP sem criptografia. Talvez seja preciso aceitar o certificado dele de novo (os navegadores esquecem um certificado autoassinado aceito depois de algum tempo), ou algo nesta rede está bloqueando a porta segura.",
       "continuePlain": "Continuar sem TLS",
       "plainNotice": "Carregada sem TLS: o que você envia continua criptografado de ponta a ponta, mas numa rede não confiável esta página pode ser alterada. Aceite o certificado do servidor para protegê-la.",
-      "dismiss": "Dispensar"
+      "dismiss": "Dispensar",
+      "refusedOlderTitle": "Conexão mais fraca recusada",
+      "refusedOlderBody": "O servidor respondeu com um handshake mais antigo e mais fraco do que o que este dispositivo já usou com ele, ou do que o seu arquivo de chave pede. O SealSkin não vai se conectar a ele dessa forma.",
+      "refusedOlderCauses": "Causas prováveis: o servidor voltou para uma versão mais antiga do SealSkin, ou algo entre este dispositivo e o servidor está adulterando a conexão.",
+      "refusedAnswerTitle": "Resposta do servidor recusada",
+      "refusedAnswerBody": "A resposta do servidor não passou nas verificações do SealSkin: não foi assinada com a chave do servidor desta conexão, ou não corresponde ao que este dispositivo enviou. O SealSkin não vai se conectar a ele.",
+      "refusedAnswerCauses": "Causas prováveis: o servidor foi configurado de novo com uma nova chave, ou algo entre este dispositivo e o servidor está adulterando a conexão.",
+      "refusedRecover": "Para se conectar de novo de forma deliberada, pergunte ao seu administrador qual versão do SealSkin o servidor executa e peça o arquivo de chave atual dele; depois escolha \"Alterar conexão\" e importe esse arquivo de chave."
     }
   },
   "web": {

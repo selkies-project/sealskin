@@ -12,7 +12,9 @@
  * and only when `requireV2` is off: the caller sets it for a server this
  * client has completed version 2 with (`isPinned`) and for a key file that
  * says `"e2ee": 2`, so an old signature replayed cannot take such a client
- * back to RSA alone.
+ * back to RSA alone. A key file imported again for the server lifts its pin
+ * (`unpin`): the user's word, after a refusal, that the file now says what
+ * the server answers.
  *
  * `connect` is the handshake as a configured client makes it, with the pin;
  * everything it needs comes in as arguments (`fetch`, `crypto`, the pins'
@@ -34,8 +36,23 @@ const CONFIRM_KEY_INFO = encoder.encode('SealSkin E2EE v2 key confirmation');
 /** Where the servers this client has completed version 2 with are kept, by their key's SHA-256. */
 export const PIN_KEY = 'sealskinE2eeV2';
 
+/** A refusal's `code`: the server answered in version 1, which this client no longer takes from it. */
+export const REFUSED_OLDER = 'e2ee-older';
+/** A refusal's `code`: the answer failed a check (its signature, what it repeats of the opening, the confirmation). */
+export const REFUSED_ANSWER = 'e2ee-answer';
+
 /** An answer that fails a check of the handshake: this client goes no further with it, in either version. */
-export class HandshakeRefused extends Error {}
+export class HandshakeRefused extends Error {
+  /**
+   * @param {string} message
+   * @param {string} [code] `REFUSED_OLDER` or `REFUSED_ANSWER`, which the shells show a panel by
+   */
+  constructor(message, code = REFUSED_ANSWER) {
+    super(message);
+    this.name = 'HandshakeRefused';
+    this.code = code;
+  }
+}
 
 export function toBase64(bytes) {
   let binary = '';
@@ -149,6 +166,14 @@ export async function pin(storage, keyId) {
   await storage.set({ [PIN_KEY]: { ...(pins || {}), [keyId]: true } });
 }
 
+/** Forget the pin of the server of `keyId`: a key file for it was imported again, and says what it takes. */
+export async function unpin(storage, keyId) {
+  const { [PIN_KEY]: pins } = await storage.get(PIN_KEY);
+  if (!pins || !pins[keyId]) return;
+  const { [keyId]: _forgotten, ...rest } = pins;
+  await storage.set({ [PIN_KEY]: rest });
+}
+
 async function postJson(fetchImpl, url, body) {
   const init = { method: 'POST' };
   if (body !== undefined) {
@@ -193,7 +218,7 @@ export async function handshake({ baseUrl, serverPublicKey, requireV2, fetch: fe
   const parts = parseNonce(nonce);
   if (!parts) {
     if (requireV2) {
-      throw new HandshakeRefused('The server answered with the first handshake version, which this client takes no more from it: the server went back to an older release, or something is replaying its old answers.');
+      throw new HandshakeRefused('The server answered with the first handshake version, which this client takes no more from it: the server went back to an older release, or something is replaying its old answers.', REFUSED_OLDER);
     }
     const aesKey = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
     const wrapped = await subtle.encrypt({ name: 'RSA-OAEP' }, wrapKey, await subtle.exportKey('raw', aesKey));

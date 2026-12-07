@@ -21,7 +21,7 @@
  */
 
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.js';
-import { HandshakeRefused, connect as e2eeConnect } from '../lib/e2ee.js';
+import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.js';
 import { probeSessionOrigin } from '../lib/session-origin.js';
 import { detectPlatform } from '../lib/platform.js';
 // Context menu titles per language. The build generates this module from
@@ -527,10 +527,17 @@ const handlers = {
     return { config: sealskinConfig || null, pendingConfig: sealskinPendingConfig || null };
   },
 
-  async saveConfig({ config }) {
+  // `keyFile`: the connect page took the configuration from a key file just imported, which lifts the
+  // server's E2EE pin (`lib/e2ee.js`): the file's `e2ee` says what the server is taken at from now on.
+  async saveConfig({ config, keyFile }) {
     if (!config || typeof config !== 'object') throw new Error('Invalid configuration.');
     await chrome.storage.local.set({ sealskinConfig: config });
     session = { key: null, id: null, baseUrl: null };
+    if (keyFile === true && config.serverPublicKey) {
+      // A key that does not parse is reported by the handshake that follows.
+      const keyId = await serverKeyId(crypto.subtle, config.serverPublicKey).catch(() => null);
+      if (keyId) await unpin(chrome.storage.local, keyId);
+    }
     return {};
   },
 
@@ -672,7 +679,8 @@ const handleMessage = (request, sender, sendResponse) => {
       const data = await handler(request.payload || {});
       sendResponse({ success: true, data });
     } catch (error) {
-      sendResponse({ success: false, error: error.message });
+      // A refused handshake keeps its code, which the host shows a panel of its own by.
+      sendResponse({ success: false, error: error.message, ...(error instanceof HandshakeRefused ? { code: error.code } : {}) });
     }
   })();
   return true;

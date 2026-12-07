@@ -20,6 +20,26 @@ port is reachable from where you are (`curl -k https://<server>:8443/`).
 </details>
 
 <details>
+<summary>The extension says "Weaker connection refused" or "Server answer refused".</summary>
+
+The extension checks the server's answer to its end-to-end encryption
+handshake before it sends anything. **Weaker connection refused** means the
+server answered with the older handshake, the one without ML-KEM-768, though
+this browser has used the newer one with it before or its key file asks for it
+(`"e2ee": 2`): the server was rolled back to an older SealSkin release, or
+something between you and the server is replaying its old answers. **Server
+answer refused** means the answer was not signed with the server key in your
+configuration, or does not match what the extension sent: the server was set
+up again with a new key, or something is tampering with the connection.
+
+Neither goes away by accepting a certificate. Ask your administrator which
+release the server runs and for its current key file, then choose **Change
+connection** and import that file. Importing it makes the extension forget the
+handshake it had used with that server, and the file's `e2ee` decides from then
+on ([architecture](architecture.md#encryption-and-authentication)).
+</details>
+
+<details>
 <summary>Login fails with "Failed to fetch".</summary>
 
 Either nothing answers on the ports in your configuration, or the TLS

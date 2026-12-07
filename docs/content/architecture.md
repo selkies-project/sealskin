@@ -109,7 +109,9 @@ sent. The session's AES-256-GCM key is then agreed in one of two versions
   version 2's mark, and never from a server it has completed version 2 with
   (it remembers the server's key) nor from one its key file says
   `"e2ee": 2` for, so a replay of an old signature cannot bring it back to
-  RSA alone.
+  RSA alone. The client refuses such an answer on a panel of its own, and
+  importing a key file for the server again makes it forget the server's
+  key: from then on the file's `e2ee` says what it takes.
 
 Session keys live in server memory and are dropped after a day of inactivity
 (`SEALSKIN_CRYPTO_SESSION_TTL_SECONDS`); a version 2 handshake's ML-KEM key
@@ -227,7 +229,7 @@ so browsers pick up a new UI on the next load.
 
 ### Host states
 
-The host page owns one iframe and cycles through three states:
+The host page owns one iframe and cycles through these states:
 
 1. **No configuration**: the bundled connection page is framed.
 2. **Configured**: the host asks the background for the served UI base
@@ -242,6 +244,14 @@ The host page owns one iframe and cycles through three states:
    unreachable panel, with **Retry**, **Open server** (opens the web app at `<base>/` in
    a top-level tab so a self-signed certificate can be accepted), and
    **Change connection**.
+4. **The E2EE handshake refused the server's answer**, an older handshake
+   than the client takes from it or one that fails a check: a panel that
+   says so, names the likely causes (a server rolled back to an older
+   release, a new server key, or tampering on the way), and offers
+   **Change connection**, where importing the server's current key file
+   takes it back, and **Retry**. It gives no certificate advice and no
+   **Open server**: the server answered, and its answer is the problem. A
+   refusal under a served page takes the frame over the same way.
 
 If the page's bridge version differs from the shell's, the host shows an
 **Update required** panel instead of a broken UI.

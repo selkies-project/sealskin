@@ -2513,7 +2513,14 @@
       "heldBody": "Deze server heeft eerder via HTTPS geantwoord, dus SealSkin valt niet uit zichzelf terug op gewone HTTP. Het certificaat moet misschien opnieuw worden geaccepteerd (browsers vergeten een geaccepteerd zelfondertekend certificaat na een tijd), of iets op dit netwerk blokkeert de beveiligde poort.",
       "continuePlain": "Doorgaan zonder TLS",
       "plainNotice": "Geladen zonder TLS: wat u verstuurt blijft end-to-end versleuteld, maar op een niet-vertrouwd netwerk kan deze pagina worden gewijzigd. Accepteer het certificaat van de server om haar te beveiligen.",
-      "dismiss": "Sluiten"
+      "dismiss": "Sluiten",
+      "refusedOlderTitle": "Zwakkere verbinding geweigerd",
+      "refusedOlderBody": "De server antwoordde met een oudere, zwakkere handshake dan dit apparaat er eerder mee heeft gebruikt, of dan zijn sleutelbestand vraagt. SealSkin maakt op die manier geen verbinding.",
+      "refusedOlderCauses": "Waarschijnlijke oorzaken: de server is teruggezet naar een oudere SealSkin-release, of iets tussen dit apparaat en de server knoeit met de verbinding.",
+      "refusedAnswerTitle": "Serverantwoord geweigerd",
+      "refusedAnswerBody": "Het antwoord van de server doorstond de controles van SealSkin niet: het was niet ondertekend met de serversleutel van deze verbinding, of het komt niet overeen met wat dit apparaat heeft verzonden. SealSkin maakt geen verbinding.",
+      "refusedAnswerCauses": "Waarschijnlijke oorzaken: de server is opnieuw ingericht met een nieuwe sleutel, of iets tussen dit apparaat en de server knoeit met de verbinding.",
+      "refusedRecover": "Om bewust opnieuw verbinding te maken, vraagt u uw beheerder welke SealSkin-release de server draait en om zijn huidige sleutelbestand. Kies daarna Verbinding wijzigen en importeer dat sleutelbestand."
     }
   },
   "web": {

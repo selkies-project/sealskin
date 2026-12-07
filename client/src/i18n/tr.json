@@ -2513,7 +2513,14 @@
       "heldBody": "Bu sunucu daha önce HTTPS üzerinden yanıt verdi, bu yüzden SealSkin kendiliğinden şifresiz HTTP'ye geri dönmez. Sertifikasının yeniden kabul edilmesi gerekebilir (tarayıcılar kabul edilmiş kendinden imzalı bir sertifikayı bir süre sonra unutur) ya da bu ağdaki bir şey güvenli bağlantı noktasını engelliyor.",
       "continuePlain": "TLS olmadan devam et",
       "plainNotice": "TLS olmadan yüklendi: gönderdikleriniz uçtan uca şifreli kalır, ancak güvenilmeyen bir ağda bu sayfa değiştirilebilir. Güvenceye almak için sunucunun sertifikasını kabul edin.",
-      "dismiss": "Kapat"
+      "dismiss": "Kapat",
+      "refusedOlderTitle": "Daha zayıf bağlantı reddedildi",
+      "refusedOlderBody": "Sunucu, bu cihazın daha önce onunla kullandığından veya anahtar dosyasının istediğinden daha eski ve daha zayıf bir el sıkışmayla yanıt verdi. SealSkin ona bu şekilde bağlanmayacak.",
+      "refusedOlderCauses": "Olası nedenler: sunucu daha eski bir SealSkin sürümüne geri döndürüldü ya da bu cihazla sunucu arasındaki bir şey bağlantıya müdahale ediyor.",
+      "refusedAnswerTitle": "Sunucu yanıtı reddedildi",
+      "refusedAnswerBody": "Sunucunun yanıtı SealSkin'in denetimlerinden geçemedi: bu bağlantıdaki sunucu anahtarıyla imzalanmamıştı ya da bu cihazın gönderdiğiyle eşleşmiyor. SealSkin ona bağlanmayacak.",
+      "refusedAnswerCauses": "Olası nedenler: sunucu yeni bir anahtarla yeniden kuruldu ya da bu cihazla sunucu arasındaki bir şey bağlantıya müdahale ediyor.",
+      "refusedRecover": "Bilerek yeniden bağlanmak için yöneticinize sunucunun hangi SealSkin sürümünü çalıştırdığını sorun ve güncel anahtar dosyasını isteyin; ardından \"Bağlantıyı değiştir\" seçeneğini seçip bu anahtar dosyasını içe aktarın."
     }
   },
   "web": {

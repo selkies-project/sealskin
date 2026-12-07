@@ -89,10 +89,11 @@
   preshared key from its own Secret or an exec's stdin, never from a command line; an E2EE session key a version 2
   handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
   which the server confirms before the client uses it, and a client that has completed version 2 with a server, or
-  whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.js`), so neither
-  a replayed signature nor a server of an older release brings it back to RSA alone (a client's first handshake with
-  a server, from a key file written before `e2ee`, can still be answered in version 1 by a replay); a template
-  editor sets none of the variables a store may not (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
+  whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.js`) until the
+  user imports a key file for it again, so neither a replayed signature nor a server of an older release brings it
+  back to RSA alone (a client's first handshake with a server, from a key file written before `e2ee`, can still be
+  answered in version 1 by a replay); a template editor sets none of the variables a store may not (`S6_*`, `LD_*`,
+  `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
   `HOME`, `IFS`), nor deletes a template that holds one; a template's session limits take the place of its
   sessions' users' own, so a template editor neither sets nor changes them, nor deletes a template that sets one,
   and a session is held to those of the application it shows, a room's swap included, as its template held them
@@ -126,7 +127,8 @@
   ones and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and
   Kubernetes are never touched.
 - `cd client && npm run build` builds the three client targets, and `npm test` runs the handshake against a
-  server written in its test (the ML-KEM-768 cases on Node 26 or later).
+  server written in its test (the ML-KEM-768 cases on Node 26 or later) and the shell host's panels for a refused
+  one.
 
 ## How you rate severity
 - Critical: an anonymous client gaining an account, a session, files or Docker or Kubernetes authority; any path

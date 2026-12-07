@@ -51,6 +51,8 @@ let info = null;
 let currentConfig = null;
 /** The handshake version the last key file or stored configuration asked of the server key it named. */
 let e2eeFor = null;
+/** The server key of a key file imported on this page and not yet saved, whose saving lifts the server's E2EE pin. */
+let importedKeyFor = null;
 
 function displayStatus(message, isError = false) {
   statusDiv.textContent = message;
@@ -154,6 +156,7 @@ function parseAndApplyConfig(configText) {
     clientPrivateKeyInput.value = config.private_key;
     serverPublicKeyInput.value = config.server_public_key;
     e2eeFor = Number.isInteger(config.e2ee) ? { serverPublicKey: String(config.server_public_key).trim(), version: config.e2ee } : null;
+    importedKeyFor = String(config.server_public_key).trim();
 
     displayStatus(t('options.status.configApplied'), false);
     showView('advanced');
@@ -254,8 +257,11 @@ async function handleLogin() {
     ...formConfig(),
     searchEngineUrl: (currentConfig && currentConfig.searchEngineUrl) || DEFAULT_SEARCH_ENGINE,
   };
+  // A key file imported again is how a user takes a server back after a refused handshake (`lib/e2ee.js`).
+  const keyFile = importedKeyFor !== null && importedKeyFor === config.serverPublicKey;
+  importedKeyFor = null;
   try {
-    await request('saveConfig', { config });
+    await request('saveConfig', { config, keyFile });
     await bridge.storageRemove(['sealskinPendingConfig']);
     const statusData = await bridge.secureFetch('/api/admin/status', {
       method: 'POST',

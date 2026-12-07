@@ -2513,7 +2513,14 @@
       "heldBody": "Este servidor ya respondió por HTTPS antes, así que SealSkin no recurre por sí solo a HTTP sin cifrar. Puede que haya que aceptar su certificado de nuevo (los navegadores olvidan un certificado autofirmado aceptado al cabo de un tiempo), o algo en esta red está bloqueando el puerto seguro.",
       "continuePlain": "Continuar sin TLS",
       "plainNotice": "Cargada sin TLS: lo que envía sigue cifrado de extremo a extremo, pero en una red no confiable esta página podría alterarse. Acepte el certificado del servidor para protegerla.",
-      "dismiss": "Descartar"
+      "dismiss": "Descartar",
+      "refusedOlderTitle": "Conexión más débil rechazada",
+      "refusedOlderBody": "El servidor respondió con un protocolo de enlace más antiguo y débil que el que este dispositivo ha usado con él antes, o que el que pide su archivo de clave. SealSkin no se conectará a él de esa forma.",
+      "refusedOlderCauses": "Causas probables: el servidor volvió a una versión anterior de SealSkin, o algo entre este dispositivo y el servidor está manipulando la conexión.",
+      "refusedAnswerTitle": "Respuesta del servidor rechazada",
+      "refusedAnswerBody": "La respuesta del servidor no superó las comprobaciones de SealSkin: no estaba firmada con la clave del servidor de esta conexión, o no coincide con lo que envió este dispositivo. SealSkin no se conectará a él.",
+      "refusedAnswerCauses": "Causas probables: el servidor se configuró de nuevo con una clave nueva, o algo entre este dispositivo y el servidor está manipulando la conexión.",
+      "refusedRecover": "Para volver a conectarse de forma deliberada, pregunte a su administrador qué versión de SealSkin ejecuta el servidor y pídale su archivo de clave actual; luego elija «Cambiar conexión» e importe ese archivo de clave."
     }
   },
   "web": {

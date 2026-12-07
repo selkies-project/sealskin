@@ -2513,7 +2513,14 @@
       "heldBody": "Máy chủ này đã từng phản hồi qua HTTPS, nên SealSkin không tự chuyển về HTTP thường. Có thể cần chấp nhận lại chứng chỉ của máy chủ (trình duyệt sẽ quên chứng chỉ tự ký đã chấp nhận sau một thời gian), hoặc có thứ gì đó trên mạng này đang chặn cổng bảo mật.",
       "continuePlain": "Tiếp tục không dùng TLS",
       "plainNotice": "Đã tải không dùng TLS: những gì bạn gửi vẫn được mã hóa đầu cuối, nhưng trên mạng không tin cậy, trang này có thể bị thay đổi. Hãy chấp nhận chứng chỉ của máy chủ để bảo vệ trang.",
-      "dismiss": "Bỏ qua"
+      "dismiss": "Bỏ qua",
+      "refusedOlderTitle": "Đã từ chối kết nối yếu hơn",
+      "refusedOlderBody": "Máy chủ đã phản hồi bằng một bước bắt tay cũ và yếu hơn so với bước mà thiết bị này từng dùng với máy chủ, hoặc so với yêu cầu trong tệp khóa của nó. SealSkin sẽ không kết nối theo cách đó.",
+      "refusedOlderCauses": "Nguyên nhân có thể: máy chủ đã bị đưa về một bản phát hành SealSkin cũ hơn, hoặc có thứ gì đó giữa thiết bị này và máy chủ đang can thiệp vào kết nối.",
+      "refusedAnswerTitle": "Đã từ chối phản hồi của máy chủ",
+      "refusedAnswerBody": "Phản hồi của máy chủ không vượt qua các bước kiểm tra của SealSkin: nó không được ký bằng khóa máy chủ của kết nối này, hoặc không khớp với những gì thiết bị này đã gửi. SealSkin sẽ không kết nối.",
+      "refusedAnswerCauses": "Nguyên nhân có thể: máy chủ đã được thiết lập lại với khóa mới, hoặc có thứ gì đó giữa thiết bị này và máy chủ đang can thiệp vào kết nối.",
+      "refusedRecover": "Để chủ động kết nối lại, hãy hỏi quản trị viên máy chủ đang chạy bản phát hành SealSkin nào và xin tệp khóa hiện tại của máy chủ, sau đó chọn \"Đổi kết nối\" và nhập tệp khóa đó."
     }
   },
   "web": {

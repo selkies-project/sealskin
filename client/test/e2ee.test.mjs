@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 
 import {
-  HandshakeRefused, MARK, ML_KEM_768, connect, derive, fromBase64, handshake, isPinned, mlKemAvailable,
-  parseNonce, pin, serverKeyId, toBase64, transcript,
+  HandshakeRefused, MARK, ML_KEM_768, REFUSED_ANSWER, REFUSED_OLDER, connect, derive, fromBase64, handshake, isPinned,
+  mlKemAvailable, parseNonce, pin, serverKeyId, toBase64, transcript, unpin,
 } from '../src/lib/e2ee.js';
 
 const subtle = globalThis.crypto.subtle;
@@ -167,9 +167,12 @@ test('a server before version 2 is taken in version 1 by a client that has not m
   assert.ok(await server.agrees(result.id, result.key));
 });
 
+/** A refusal with the code the shells show its panel by. */
+const refused = (code) => (error) => error instanceof HandshakeRefused && error.code === code;
+
 test('a version 1 answer is refused where version 2 is required', async () => {
   const server = await Server.create({ version: 1 });
-  await assert.rejects(shake(server, { requireV2: true }), HandshakeRefused);
+  await assert.rejects(shake(server, { requireV2: true }), refused(REFUSED_OLDER));
   assert.equal(server.keys.size, 0);
 });
 
@@ -207,13 +210,13 @@ test('a nonce whose signature does not hold is refused', async () => {
     nonce[100] ^= 1;
     return { ...answer, nonce: toBase64(nonce) };
   };
-  await assert.rejects(shake(server, { kem: false }), HandshakeRefused);
+  await assert.rejects(shake(server, { kem: false }), refused(REFUSED_ANSWER));
 });
 
 test('a confirmation of another key is refused', async () => {
   const server = await Server.create();
   server.onAnswer = (path, answer) => (path.endsWith('/exchange') ? { ...answer, confirm: toBase64(new Uint8Array(32)) } : answer);
-  await assert.rejects(shake(server, { kem: false }), HandshakeRefused);
+  await assert.rejects(shake(server, { kem: false }), refused(REFUSED_ANSWER));
 });
 
 test('a missing confirmation is refused', async () => {
@@ -239,8 +242,31 @@ test('a server a client has completed version 2 with is refused when it answers 
   assert.equal(await isPinned(storage, await serverKeyId(subtle, server.pem)), true);
   // The same key, answering as a server before version 2 does, or as a replay of its old answers.
   server.version = 1;
-  await assert.rejects(configured(server, storage), HandshakeRefused);
+  await assert.rejects(configured(server, storage), refused(REFUSED_OLDER));
   assert.equal(server.keys.size, 1);
+});
+
+test('a key file imported again lifts the pin, and the file says what the server is taken at', async () => {
+  const storage = memoryStorage();
+  const server = await Server.create();
+  const other = await Server.create();
+  const id = await serverKeyId(subtle, server.pem);
+  assert.equal((await configured(server, storage)).version, 2);
+  await pin(storage, await serverKeyId(subtle, other.pem));
+  server.version = 1;
+  await assert.rejects(configured(server, storage), refused(REFUSED_OLDER));
+  // What the extension's background does when the connect page saves a key file just imported.
+  await unpin(storage, id);
+  await unpin(storage, id);
+  assert.equal(await isPinned(storage, id), false);
+  assert.equal(await isPinned(storage, await serverKeyId(subtle, other.pem)), true);
+  // A file that asks for version 2 is still refused by a server before it; one written before `e2ee` is taken.
+  await assert.rejects(configured(server, storage, { keyFileVersion: 2 }), refused(REFUSED_OLDER));
+  assert.equal((await configured(server, storage)).version, 1);
+  // And a server back on version 2 is pinned again.
+  server.version = 2;
+  assert.equal((await configured(server, storage)).version, 2);
+  assert.equal(await isPinned(storage, id), true);
 });
 
 test('a client that has not met version 2 takes version 1, and pins nothing for it', async () => {

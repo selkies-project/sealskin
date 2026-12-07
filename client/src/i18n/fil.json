@@ -2513,7 +2513,14 @@
       "heldBody": "Sumagot na ang server na ito sa HTTPS dati, kaya hindi kusang bumabalik ang SealSkin sa plain HTTP. Maaaring kailangang tanggapin muli ang certificate nito (nakakalimutan ng mga browser ang tinanggap na self-signed certificate pagkalipas ng ilang panahon), o may humaharang sa secure na port sa network na ito.",
       "continuePlain": "Magpatuloy nang walang TLS",
       "plainNotice": "Na-load nang walang TLS: nananatiling end-to-end encrypted ang ipinapadala mo, pero sa network na hindi mapagkakatiwalaan ay maaaring mabago ang pahinang ito. Tanggapin ang certificate ng server para ma-secure ito.",
-      "dismiss": "Isara"
+      "dismiss": "Isara",
+      "refusedOlderTitle": "Tinanggihan ang mas mahinang koneksyon",
+      "refusedOlderBody": "Sumagot ang server gamit ang mas luma at mas mahinang handshake kaysa sa nagamit na ng device na ito rito dati, o kaysa sa hinihingi ng key file nito. Hindi kokonekta ang SealSkin dito sa ganoong paraan.",
+      "refusedOlderCauses": "Mga posibleng dahilan: ibinalik ang server sa mas lumang release ng SealSkin, o may nasa pagitan ng device na ito at ng server na nakikialam sa koneksyon.",
+      "refusedAnswerTitle": "Tinanggihan ang sagot ng server",
+      "refusedAnswerBody": "Hindi pumasa ang sagot ng server sa mga pagsusuri ng SealSkin: hindi ito nilagdaan gamit ang server key sa koneksyong ito, o hindi ito tugma sa ipinadala ng device na ito. Hindi kokonekta ang SealSkin dito.",
+      "refusedAnswerCauses": "Mga posibleng dahilan: muling na-set up ang server gamit ang bagong key, o may nasa pagitan ng device na ito at ng server na nakikialam sa koneksyon.",
+      "refusedRecover": "Para sadyang kumonekta ulit, itanong sa iyong administrator kung aling release ng SealSkin ang tumatakbo sa server at hingin ang kasalukuyang key file nito, pagkatapos ay piliin ang Palitan ang koneksyon at i-import ang key file na iyon."
     }
   },
   "web": {
