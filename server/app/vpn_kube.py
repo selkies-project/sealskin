@@ -67,6 +67,8 @@ COMPONENT = "vpn-gateway"
 ENTRYPOINT = "/usr/local/bin/sealskin-vpn"
 #: Seconds a hub pod gets to come up, with its image pull.
 READY_TIMEOUT = 300
+#: Lines of a hub's log the server logs when the hub does not come up.
+LAST_WORDS = 20
 #: Seconds a deleted hub pod gets to go, before its name is used again.
 GONE_TIMEOUT = 60
 #: Letters of the instance name a hub's name carries; longer names are cut and hashed to fit a DNS label.
@@ -276,6 +278,27 @@ def _ready(pod: dict[str, Any]) -> bool:
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
+def _crash_looping(pod: dict[str, Any]) -> bool:
+    """Whether the hub's container failed again after a restart, which waiting longer does not mend."""
+    statuses = (pod.get("status") or {}).get("containerStatuses") or []
+    return any(((s.get("state") or {}).get("waiting") or {}).get("reason") == "CrashLoopBackOff" for s in statuses)
+
+
+async def _last_words(name: str, pod: dict[str, Any]) -> list[str]:
+    """Return the last `LAST_WORDS` lines of the hub's log: of the run that failed, when the container has restarted."""
+    api = _kube()
+    restarted = any(s.get("restartCount") for s in (pod.get("status") or {}).get("containerStatuses") or [])
+    for previous in (True, False) if restarted else (False,):
+        params = {"container": "gateway", "tailLines": str(LAST_WORDS), **({"previous": "true"} if previous else {})}
+        try:
+            log = await api.text("GET", api.path("pods", name) + "/log", params=params)
+        except _errors():
+            continue
+        if log.strip():
+            return log.strip().splitlines()
+    return []
+
+
 async def _get(resource: str, name: str) -> dict[str, Any] | None:
     api = _kube()
     try:
@@ -328,10 +351,13 @@ async def _session_template() -> dict[str, Any]:
 async def _wait_ready(key: str, record: dict[str, Any], endpoint: dict[str, Any]) -> dict[str, Any]:
     """Block until the hub pod is ready, or report why it is not.
 
+    A hub whose container is crash-looping is given up at once rather than at the deadline, and the
+    server logs the last lines of its failed run.
+
     Raises:
-        HTTPException: 502 when the hub does not come up in `READY_TIMEOUT` seconds, with its last words.
+        HTTPException: 502 when the hub does not come up in `READY_TIMEOUT` seconds, or crash-loops,
+            with its last words.
     """
-    api = _kube()
     name = _name(key)
     deadline = time.monotonic() + READY_TIMEOUT
     pod: dict[str, Any] = {}
@@ -340,17 +366,12 @@ async def _wait_ready(key: str, record: dict[str, Any], endpoint: dict[str, Any]
         if _ready(pod):
             return pod
         phase = (pod.get("status") or {}).get("phase")
-        if phase in ("Failed", "Succeeded"):
+        if phase in ("Failed", "Succeeded") or _crash_looping(pod):
             break
         await asyncio.sleep(2)
-    last = ""
-    try:
-        log = await api.text("GET", api.path("pods", name) + "/log", params={"tailLines": "3"})
-        last = log.strip().splitlines()[-1] if log.strip() else ""
-    except _errors():
-        pass
-    reason = last or (pod.get("status") or {}).get("reason") or "the hub pod did not become ready"
-    logger.error("VPN hub %s for '%s' (%s) did not come up: %s", name, record["name"], endpoint["label"], reason)
+    lines = await _last_words(name, pod)
+    reason = (lines[-1] if lines else "") or (pod.get("status") or {}).get("reason") or "the hub pod did not become ready"
+    logger.error("VPN hub %s for '%s' (%s) did not come up: %s\n%s", name, record["name"], endpoint["label"], reason, "\n".join(lines))
     if vpn.in_use(key):
         # Sessions keep their keys for the hub; the next launch or reconcile pass brings the pod back.
         await _remove_pod(key)
