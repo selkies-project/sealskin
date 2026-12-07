@@ -135,17 +135,24 @@ Docker, `/dev/net/tun` and the kernel's WireGuard:
 ```bash
 docker build -t sealskin-vpn:test vpn
 vpn/tests/image.sh sealskin-vpn:test
+# kind and kubectl on the PATH, the server's requirements in PYTHON (python3)
+vpn/tests/kind.sh sealskin-vpn:test ghcr.io/selkies-project/sealskin-vpn:0.5.3
 ```
 
 A gateway connects to an OpenVPN 2.6 and an OpenVPN 2.7 server and serves a
 session behind it, and a hub carries spokes over WireGuard, with a preshared
-key and without one. The VPN gateway image workflow runs them on every change
-to `vpn/` and publishes the image only once they pass: as `main` and
-`main-<commit>` from every push to `main`, the image to name in
-`SEALSKIN_VPN_IMAGE` when trying a server built from `main`, and as
-`<version>` and `latest` from the push that brings a new version alone (`vpn/tags.sh`, tested by `server/tests/test_vpn_image_tags.py`).
-`server/tests/test_vpn_entrypoint.py` checks the entrypoint's commands with
-stand-ins and needs none of this.
+key and without one. On a kind cluster, the server's own code, signed in as
+the service account `kubernetes/sealskin.yml` grants, starts hubs of the
+image and of the release before it, adds spokes over `pods/exec` with their
+preshared keys, and starts a deleted hub again (`test_vpn_kind.py`, which
+skips anywhere else). The VPN gateway image workflow runs both on every
+change to `vpn/` or to the server's code that runs the image on Kubernetes,
+and publishes the image only once they pass: as `main` and `main-<commit>`
+from every push to `main`, the image to name in `SEALSKIN_VPN_IMAGE` when
+trying a server built from `main`, and as `<version>` and `latest` from the
+push that brings a new version alone (`vpn/tags.sh`, tested by
+`server/tests/test_vpn_image_tags.py`). `server/tests/test_vpn_entrypoint.py`
+checks the entrypoint's commands with stand-ins and needs none of this.
 
 ## The client
 

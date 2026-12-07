@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Runs the server's own Kubernetes code for VPN hubs and spokes (server/tests/test_vpn_kind.py)
+# against a kind cluster, on a host with Docker, kind, kubectl, the kernel's WireGuard and the
+# server's Python requirements; the VPN gateway image workflow runs it before the image is published.
+#
+# The cluster runs the image under test, loaded into it, and pulls the previous release's by
+# digest. Its hubs leave through an OpenVPN 2.7 server on the cluster's Docker network (lib.sh).
+# A namespace gets the server's service account and Role from kubernetes/sealskin.yml, and the
+# tests sign in with that account's token, so they do what the server is granted and no more.
+# The token, the server's password and the keys stay in files and off the output.
+#
+# Usage: kind.sh <image> <previous image>; PYTHON names the interpreter with the server's
+# requirements (python3).
+set -euo pipefail
+
+IMAGE=${1:?usage: kind.sh <image> <previous image>}
+PREVIOUS=${2:?usage: kind.sh <image> <previous image>}
+TAG=sealskin-vpn-kind
+CLUSTER=sealskin-vpn
+NAMESPACE=sealskin
+# kind v0.33.0's node image of Kubernetes 1.37.0, as its release lists it.
+NODE_IMAGE="kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+# kind's pod and Service networks, and its Docker network's range: what a session pod and a hub
+# reach beside the tunnel (`vpn_local_cidrs`). The OpenVPN server's tunnel is not among them.
+LOCAL_CIDRS=10.244.0.0/16,10.96.0.0/12,172.16.0.0/12
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=$(mktemp -d)
+# shellcheck source=vpn/tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+diagnose() {
+  local pod container
+  kubectl -n "$NAMESPACE" get pods -o wide || true
+  for pod in $(kubectl -n "$NAMESPACE" get pods -o name 2> /dev/null); do
+    echo "::group::${pod#pod/}"
+    kubectl -n "$NAMESPACE" describe "$pod" | tail -n 30 || true
+    kubectl -n "$NAMESPACE" logs "$pod" --all-containers --prefix --tail 60 || true
+    for container in gateway vpn; do
+      kubectl -n "$NAMESPACE" exec "$pod" -c "$container" -- sh -c '
+        if [ -f /run/sealskin-vpn-state/openvpn.log ]; then echo "--- openvpn.log"; tail -n 40 /run/sealskin-vpn-state/openvpn.log; fi
+        echo "--- ip route"; ip route 2>&1
+        echo "--- nft"; nft list ruleset 2>&1
+        echo "--- wg"; wg show 2>&1' 2> /dev/null || true
+    done
+    echo "::endgroup::"
+  done
+  echo "::group::the OpenVPN server"
+  docker logs --tail 60 "$TAG-server" 2>&1 || true
+  echo "::endgroup::"
+}
+
+cleanup() {
+  local rc=$?
+  [ "$rc" -eq 0 ] || diagnose
+  kind delete cluster --name "$CLUSTER" > /dev/null 2>&1 || true
+  docker rm -f "$TAG-server" > /dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+say "A kind cluster with the image under test"
+kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --wait 180s
+kind load docker-image "$IMAGE" --name "$CLUSTER"
+
+say "The OpenVPN server its hubs leave through"
+pki
+server_files
+start_server 2.7 "$ALPINE_324" kind
+{
+  echo "remote $SERVER_IP 1194 udp"
+  client_template
+} > "$WORK/provider.ovpn"
+
+say "The server's service account and Role"
+kubectl create namespace "$NAMESPACE"
+"${PYTHON:-python3}" - "$ROOT/kubernetes/sealskin.yml" << 'PY' | kubectl -n "$NAMESPACE" apply -f -
+import sys
+
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    documents = [d for d in yaml.safe_load_all(handle) if d and d.get("kind") in ("ServiceAccount", "Role", "RoleBinding")]
+print(yaml.safe_dump_all(documents))
+PY
+kubectl -n "$NAMESPACE" create token sealskin --duration 1h > "$WORK/token"
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$WORK/ca.crt"
+
+say "The server's code against it"
+cd "$ROOT/server"
+SEALSKIN_KIND_TESTS=required \
+  SEALSKIN_KIND_API=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}') \
+  SEALSKIN_KIND_CA="$WORK/ca.crt" \
+  SEALSKIN_KIND_TOKEN="$WORK/token" \
+  SEALSKIN_KIND_NAMESPACE="$NAMESPACE" \
+  SEALSKIN_KIND_IMAGE="$IMAGE" \
+  SEALSKIN_KIND_PREVIOUS_IMAGE="$PREVIOUS" \
+  SEALSKIN_KIND_PROFILE="$WORK/provider.ovpn" \
+  SEALSKIN_KIND_PASSWORD="$WORK/pki/password" \
+  SEALSKIN_KIND_LOCAL_CIDRS="$LOCAL_CIDRS" \
+  SEALSKIN_KIND_SERVER_TUN_IP="$SERVER_TUN_IP" \
+  "${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py
+say "All passed"
