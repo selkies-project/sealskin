@@ -32,20 +32,33 @@
 # and `psks`, as the hub does when it starts.
 # `route <address>` replaces the default route of the current network namespace.
 # `health` is the container health check.
+#
+# wg reads every key and config it is given from a file of its own under /etc/wireguard, written
+# from a pipe just before and removed once wg has it: the AppArmor profile Ubuntu 26.04 and later
+# ship for /usr/bin/wg lets it read no other file, and it confines this image's wg as well wherever
+# the container runs unconfined (a kind cluster's pods, a rootless runtime).
 set -eu
 trap 'rc=$?; [ "$rc" -eq 0 ] || echo "[sealskin-vpn] failed with status $rc at line $LINENO"' EXIT
 
 CONF=${SEALSKIN_VPN_CONF:-/run/sealskin-vpn}
 STATE=${SEALSKIN_VPN_STATE:-/run/sealskin-vpn-state}
+WG_KEYS=${SEALSKIN_VPN_WG_KEYS:-/etc/wireguard}
 mkdir -p "$STATE"
 MODE=${1:-gateway}
 
 log() { echo "[sealskin-vpn] $*"; }
 
-# Add a spoke to the hub, with its preshared key when it has one, passed on a pipe.
+# Write stdin to a new file under WG_KEYS that root alone may read, named after $1, and print its path.
+key_file() {
+  (umask 077 && mkdir -p "$WG_KEYS" && path=$(mktemp "$WG_KEYS/$1.XXXXXX") && cat > "$path" && echo "$path")
+}
+
+# Add a spoke to the hub, with its preshared key when it has one.
 add_peer() {
   if [ -n "${3:-}" ]; then
-    printf '%s\n' "$3" | wg set hub0 peer "$1" preshared-key /dev/stdin allowed-ips "$2"
+    psk_file=$(printf '%s\n' "$3" | key_file psk)
+    wg set hub0 peer "$1" preshared-key "$psk_file" allowed-ips "$2" || { rm -f "$psk_file"; return 1; }
+    rm -f "$psk_file"
   else
     wg set hub0 peer "$1" allowed-ips "$2"
   fi
@@ -117,14 +130,16 @@ if [ "$MODE" = spoke ]; then
   LOCAL_CIDRS=$(echo "${LOCAL_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}" | tr ',' ' ')
   HUB_IP=${HUB_ENDPOINT%:*}
   HUB_UDP=${HUB_ENDPOINT##*:}
-  umask 077
-  echo "$SPOKE_PRIVATE_KEY" > "$STATE/spoke.key"
   # The pod's namespace outlives a restart of this container.
   ip link del wg0 2>/dev/null || true
   ip link add wg0 type wireguard
-  wg set wg0 private-key "$STATE/spoke.key" peer "$HUB_PUBLIC_KEY" endpoint "$HUB_ENDPOINT" allowed-ips 0.0.0.0/0 persistent-keepalive 25
+  key=$(printf '%s\n' "$SPOKE_PRIVATE_KEY" | key_file spoke-key)
+  wg set wg0 private-key "$key" peer "$HUB_PUBLIC_KEY" endpoint "$HUB_ENDPOINT" allowed-ips 0.0.0.0/0 persistent-keepalive 25 || { rm -f "$key"; exit 1; }
+  rm -f "$key"
   if [ -n "${SPOKE_PRESHARED_KEY:-}" ]; then
-    printf '%s\n' "$SPOKE_PRESHARED_KEY" | wg set wg0 peer "$HUB_PUBLIC_KEY" preshared-key /dev/stdin
+    key=$(printf '%s\n' "$SPOKE_PRESHARED_KEY" | key_file spoke-psk)
+    wg set wg0 peer "$HUB_PUBLIC_KEY" preshared-key "$key" || { rm -f "$key"; exit 1; }
+    rm -f "$key"
   fi
   ip -4 addr add "$SPOKE_ADDRESS" dev wg0
   ip link set wg0 mtu "${WG_MTU:-1340}" up
@@ -178,7 +193,9 @@ if [ "$MODE" = hub ]; then
   SESSIONS_IP=${HUB_ADDRESS%/*}
   ip link del hub0 2>/dev/null || true
   ip link add hub0 type wireguard
-  wg set hub0 private-key "$CONF/hub.key" listen-port "$HUB_PORT"
+  key=$(key_file hub-key < "$CONF/hub.key")
+  wg set hub0 private-key "$key" listen-port "$HUB_PORT" || { rm -f "$key"; exit 1; }
+  rm -f "$key"
   load_peers
   ip -4 addr add "$HUB_ADDRESS" dev hub0
   ip link set hub0 mtu 1340 up
@@ -245,8 +262,9 @@ fi
 if [ "$KIND" = wireguard ]; then
   ip link del "$TUN" 2>/dev/null || true
   ip link add "$TUN" type wireguard
-  sed "s|^Endpoint *=.*|Endpoint = $ENDPOINT_IP:$ENDPOINT_PORT|" "$CONF/wg0.conf" > "$STATE/wg0.conf"
-  wg setconf "$TUN" "$STATE/wg0.conf"
+  conf=$(sed "s|^Endpoint *=.*|Endpoint = $ENDPOINT_IP:$ENDPOINT_PORT|" "$CONF/wg0.conf" | key_file wg0-conf)
+  wg setconf "$TUN" "$conf" || { rm -f "$conf"; exit 1; }
+  rm -f "$conf"
   for address in $(echo "$WG_ADDRESS" | tr ',' ' '); do
     case "$address" in *:*) ;; *) ip -4 addr add "$address" dev "$TUN" ;; esac
   done

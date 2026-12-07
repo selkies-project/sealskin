@@ -150,8 +150,12 @@ gateway_against() {
 
 keypair() { docker run --rm "$IMAGE" sh -c 'k=$(wg genkey); printf "%s %s\n" "$k" "$(printf "%s\n" "$k" | wg pubkey)"'; }
 
+# The hub and spokes run unconfined, as a kind cluster's pods and a rootless runtime's containers
+# do, so a host profile for /usr/bin/wg (Ubuntu 26.04's) confines their wg as it would there.
+UNCONFINED=(--security-opt apparmor=unconfined)
+
 start_hub() {
-  docker run -d --name "$TAG-hub" --label "$TAG" --network "$NET" --ip "$HUB_IP" \
+  docker run -d --name "$TAG-hub" --label "$TAG" --network "$NET" --ip "$HUB_IP" "${UNCONFINED[@]}" \
     --cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 \
     -v "$WORK/hub:/run/sealskin-vpn:ro" "$IMAGE" hub > /dev/null
   healthy "$TAG-hub"
@@ -174,7 +178,7 @@ ENV
 }
 
 start_spoke() {
-  docker run -d --name "$TAG-$1" --label "$TAG" --network "$NET" --cap-add NET_ADMIN \
+  docker run -d --name "$TAG-$1" --label "$TAG" --network "$NET" "${UNCONFINED[@]}" --cap-add NET_ADMIN \
     --env-file "$WORK/$1.env" "$IMAGE" spoke > /dev/null
 }
 
