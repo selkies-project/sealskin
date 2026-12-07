@@ -52,6 +52,10 @@ case "$MODE" in
     ;;
 esac
 
+# Docker starts a stopped container again over its files: what the run before marked up and
+# healthy, and the DNS servers its tunnel was given, say nothing of this run's.
+rm -f "$STATE/healthy" "$STATE/tun-up" "$STATE/dns" "$STATE/openvpn.pid"
+
 # The egress network may be attached a moment after the container starts.
 waited=0
 until ip -4 route show default | grep -q .; do
@@ -199,7 +203,6 @@ if [ "$MODE" = hub ]; then
     ip route replace "$cidr" via "$EGRESS_GW" dev "$EGRESS_IF"
   done
 fi
-rm -f "$STATE/dns"
 
 if [ "$KIND" = wireguard ]; then
   ip link del "$TUN" 2>/dev/null || true
