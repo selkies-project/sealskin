@@ -1,7 +1,8 @@
 """Authentication and end-to-end encryption.
 
 * The E2EE handshake: the server signs a nonce with its RSA key so the client
-  can verify it, then the client sends an RSA-OAEP wrapped AES-256-GCM key.
+  can verify it, then the client sends a secret only the server can read:
+  RSA-OAEP alone, or beside ML-KEM-768 (`app.e2ee`).
 * `EncryptedRoute` encrypts every JSON response with the session key and
   `get_decrypted_request_body` decrypts request bodies.
 * `verify_token` authenticates a request: another node acting for a user,
@@ -73,23 +74,8 @@ def init_server_keys() -> None:
     user_manager.set_server_public_key(state.server_public_key_pem)
 
 
-def sign_nonce() -> tuple[str, str]:
-    """Create a random nonce and sign it with the server key.
-
-    Returns:
-        `(nonce_b64, signature_b64)` using RSA-PSS with SHA-256.
-    """
-    nonce = os.urandom(32)
-    signature = state.server_private_key.sign(
-        nonce,
-        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
-        hashes.SHA256(),
-    )
-    return base64.b64encode(nonce).decode("utf-8"), base64.b64encode(signature).decode("utf-8")
-
-
 def unwrap_session_key(encrypted_session_key_b64: str) -> bytes:
-    """Decrypt a client-provided AES key wrapped with the server public key.
+    """Decrypt the AES key a version 1 handshake's client wrapped with the server public key.
 
     Args:
         encrypted_session_key_b64: Base64 RSA-OAEP ciphertext.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -114,27 +114,66 @@ class LaunchResponse(BaseModel):
     session_id: str
 
 
+class HandshakeInitiateRequest(BaseModel):
+    """First E2EE handshake step of a version 2 client (`app.e2ee`); a version 1 client sends no body.
+
+    Attributes:
+        client_random: The client's 32 random bytes, base64.
+        kem: The key encapsulation mechanisms the client can use, `ML-KEM-768` the one the
+            server knows.
+    """
+
+    client_random: str | None = Field(default=None, min_length=44, max_length=44)
+    kem: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=8)
+
+
 class HandshakeInitiateResponse(BaseModel):
-    """First E2EE handshake step: a signed nonce."""
+    """First E2EE handshake step: a signed nonce; for a version 2 client also its handshake.
+
+    Attributes:
+        nonce: The nonce, base64.
+        signature: Its RSA-PSS (SHA-256) signature, base64.
+        handshake_id: The handshake the exchange names, for a version 2 client.
+        kem_public_key: The handshake's ML-KEM-768 public key, raw and base64, when the client
+            offered ML-KEM-768.
+    """
 
     nonce: str
     signature: str
+    handshake_id: str | None = None
+    kem_public_key: str | None = None
 
 
 class HandshakeExchangeRequest(BaseModel):
-    """Second E2EE handshake step: the client's wrapped AES key.
+    """Second E2EE handshake step: the client's wrapped secret, and for version 2 its handshake.
 
-    RSA-OAEP of a 32-byte key is one modulus long, 684 Base64 characters for a
-    4096-bit key, so 1024 bounds every key the server may hold.
+    RSA-OAEP of a 32-byte secret is one modulus long, 684 Base64 characters for a
+    4096-bit key, so 1024 bounds every key the server may hold; an ML-KEM-768
+    ciphertext is 1088 bytes, 1452 Base64 characters.
+
+    Attributes:
+        encrypted_session_key: The RSA-OAEP (SHA-256) ciphertext: of the session's AES key in
+            version 1, of the client's 32-byte secret in version 2.
+        handshake_id: The handshake the initiate gave a version 2 client.
+        kem_ciphertext: The client's ML-KEM-768 ciphertext, when the handshake took ML-KEM-768.
     """
 
     encrypted_session_key: str = Field(max_length=1024)
+    handshake_id: str | None = Field(default=None, max_length=24)
+    kem_ciphertext: str | None = Field(default=None, max_length=1452)
 
 
 class HandshakeExchangeResponse(BaseModel):
-    """Identifier of the established E2EE session."""
+    """The established E2EE session.
+
+    Attributes:
+        session_id: Its identifier.
+        confirm: For version 2, the HMAC-SHA256 the client checks to know the server holds the
+            same key, base64.
+    """
 
     session_id: str
+    confirm: str | None = None
 
 
 class SignInConfig(BaseModel):

@@ -36,7 +36,7 @@ import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from . import audit, persistence, storage_usage, store
+from . import audit, e2ee, persistence, storage_usage, store
 from .fsutil import safe_join
 from .models import APP_KEY_CLIENTS, GroupSettings
 from .settings import settings
@@ -308,6 +308,7 @@ def _generate_default_admin() -> None:
         "username": ADMIN,
         "private_key": private_pem,
         "server_public_key": SERVER_PUBLIC_KEY_PEM or "",
+        "e2ee": e2ee.VERSION,
     }
     try:
         _atomic_write(config_path, json.dumps(admin_config, indent=2))

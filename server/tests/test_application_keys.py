@@ -74,6 +74,8 @@ def test_the_first_start_gives_the_one_administrator_a_key_file_and_the_root_key
     with TestClient(api_module.api_app) as http:
         key_file = json.loads((tmp_path / "config" / "admin.json").read_text())
         assert key_file["username"] == user_manager.ADMIN == "admin"
+        # A client that imports it takes no version 1 handshake from the server (`app.e2ee`).
+        assert key_file["e2ee"] == 2
         assert user_manager.get_user("admin")["is_admin"] is True and user_manager.get_user("admin")["public_key"]
         # The key file's token, as the extension signs it, over the proxy and so with no session named.
         now = int(time.time())

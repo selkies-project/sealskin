@@ -40,6 +40,21 @@ class CryptoSession:
 
 
 @dataclass
+class PendingHandshake:
+    """A second-version E2EE handshake waiting for its exchange (`app.e2ee`).
+
+    Attributes:
+        nonce: The nonce the server signed for it.
+        kem_seed: The seed of its ML-KEM-768 key, empty when the client offered none.
+        created: `time.monotonic()` when it began.
+    """
+
+    nonce: bytes
+    kem_seed: bytes
+    created: float = field(default_factory=time.monotonic)
+
+
+@dataclass
 class RuntimeState:
     """Container for everything the server keeps in memory.
 
@@ -48,6 +63,8 @@ class RuntimeState:
             `sessions.yml`.
         sessions_lock: Guards writes of the sessions file.
         crypto_sessions: E2EE sessions keyed by session id.
+        pending_handshakes: Second-version E2EE handshakes waiting for their
+            exchange, keyed by handshake id, oldest first.
         installed_records: Installed app records (reference plus overrides)
             keyed by app id, exactly as stored on disk.
         installed_apps: Resolved installed apps keyed by app id.
@@ -88,6 +105,7 @@ class RuntimeState:
     sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
     sessions_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     crypto_sessions: dict[str, CryptoSession] = field(default_factory=dict)
+    pending_handshakes: dict[str, PendingHandshake] = field(default_factory=dict)
     installed_records: dict[str, InstalledAppRecord] = field(default_factory=dict)
     installed_apps: dict[str, InstalledApp] = field(default_factory=dict)
     app_stores: list[AppStore] = field(default_factory=list)
