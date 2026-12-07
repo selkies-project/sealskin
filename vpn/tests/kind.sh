@@ -9,6 +9,13 @@
 # tests sign in with that account's token, so they do what the server is granted and no more.
 # The token, the server's password and the keys stay in files and off the output.
 #
+# kind runs its pods unconfined, so where the host has an AppArmor profile for /usr/bin/wg (Ubuntu
+# 26.04 and later), that profile confines the hubs' and spokes' wg, which then reads no key outside
+# /etc/wireguard. The image under test runs with the profile in place. The previous release hands
+# wg its key at the Secret's path, so with SEALSKIN_KIND_UNLOAD_WG_PROFILE=1 (CI's runner) the
+# profile is unloaded before its test; elsewhere that test fails on such a host. A cluster's own
+# runtime confines its pods by a profile of its own, which no host profile reaches.
+#
 # Usage: kind.sh <image> <previous image>; PYTHON names the interpreter with the server's
 # requirements (python3).
 set -euo pipefail
@@ -35,6 +42,7 @@ diagnose() {
     echo "::group::${pod#pod/}"
     kubectl -n "$NAMESPACE" describe "$pod" | tail -n 30 || true
     kubectl -n "$NAMESPACE" logs "$pod" --all-containers --prefix --tail 60 || true
+    kubectl -n "$NAMESPACE" logs "$pod" --all-containers --prefix --previous --tail 60 2> /dev/null || true
     for container in gateway vpn; do
       kubectl -n "$NAMESPACE" exec "$pod" -c "$container" -- sh -c '
         if [ -f /run/sealskin-vpn-state/openvpn.log ]; then echo "--- openvpn.log"; tail -n 40 /run/sealskin-vpn-state/openvpn.log; fi
@@ -86,18 +94,21 @@ PY
 kubectl -n "$NAMESPACE" create token sealskin --duration 1h > "$WORK/token"
 kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$WORK/ca.crt"
 
-say "The server's code against it"
+SEALSKIN_KIND_API=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+export SEALSKIN_KIND_TESTS=required \
+  SEALSKIN_KIND_API SEALSKIN_KIND_CA="$WORK/ca.crt" SEALSKIN_KIND_TOKEN="$WORK/token" \
+  SEALSKIN_KIND_NAMESPACE="$NAMESPACE" SEALSKIN_KIND_IMAGE="$IMAGE" SEALSKIN_KIND_PREVIOUS_IMAGE="$PREVIOUS" \
+  SEALSKIN_KIND_PROFILE="$WORK/provider.ovpn" SEALSKIN_KIND_PASSWORD="$WORK/pki/password" \
+  SEALSKIN_KIND_LOCAL_CIDRS="$LOCAL_CIDRS" SEALSKIN_KIND_SERVER_TUN_IP="$SERVER_TUN_IP"
 cd "$ROOT/server"
-SEALSKIN_KIND_TESTS=required \
-  SEALSKIN_KIND_API=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}') \
-  SEALSKIN_KIND_CA="$WORK/ca.crt" \
-  SEALSKIN_KIND_TOKEN="$WORK/token" \
-  SEALSKIN_KIND_NAMESPACE="$NAMESPACE" \
-  SEALSKIN_KIND_IMAGE="$IMAGE" \
-  SEALSKIN_KIND_PREVIOUS_IMAGE="$PREVIOUS" \
-  SEALSKIN_KIND_PROFILE="$WORK/provider.ovpn" \
-  SEALSKIN_KIND_PASSWORD="$WORK/pki/password" \
-  SEALSKIN_KIND_LOCAL_CIDRS="$LOCAL_CIDRS" \
-  SEALSKIN_KIND_SERVER_TUN_IP="$SERVER_TUN_IP" \
-  "${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py
+
+say "The server's code against it, with the image under test"
+"${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py -k "not previous"
+
+say "The server's code against it, with the previous release"
+if [ "${SEALSKIN_KIND_UNLOAD_WG_PROFILE:-}" = 1 ] && [ -f /etc/apparmor.d/wg ]; then
+  sudo apparmor_parser -R /etc/apparmor.d/wg
+  say "unloaded the host's AppArmor profile for /usr/bin/wg"
+fi
+"${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py -k previous
 say "All passed"
