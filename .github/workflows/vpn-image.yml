@@ -104,6 +104,9 @@ jobs:
         env:
           # 0.5.3, the release before preshared keys, whose hub answers that it takes none
           PREVIOUS_IMAGE: ghcr.io/selkies-project/sealskin-vpn@sha256:7dc042344a2820a156c4cbb8858d2b7de090ea34a306881d04fc1783a39701f0
+          # kind's pods run unconfined, so the runner's AppArmor profile for its own wg confines
+          # theirs; the release before reads its key where that profile forbids (vpn/tests/kind.sh)
+          SEALSKIN_KIND_UNLOAD_WG_PROFILE: "1"
         run: |
           sudo modprobe tun
           sudo modprobe wireguard
