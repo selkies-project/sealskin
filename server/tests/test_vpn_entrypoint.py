@@ -2,7 +2,8 @@
 
 `ip`, `nft`, `ping`, `getent` and `openvpn` are stand-ins on PATH that log what they were asked,
 so the commands the gateway runs are checked here: OpenVPN takes a profile with a static key,
-which OpenVPN 2.7 refuses unless told, and runs without its kernel data channel (DCO).
+which OpenVPN 2.7 refuses unless told, and runs without its kernel data channel (DCO); and a
+gateway Docker starts again waits for a tunnel of its own rather than the last run's.
 """
 
 import os
@@ -80,3 +81,16 @@ def test_openvpn_lets_a_static_key_through_and_keeps_dco_off(gateway, template, 
     assert "--disable-dco" in args
     assert ("--allow-deprecated-insecure-static-crypto" in args) == static
     assert args[args.index("--remote") + 1 : args.index("--remote") + 4] == ["192.0.2.10", "1194", "udp"]
+
+
+def test_a_gateway_docker_starts_again_waits_for_a_tunnel_of_its_own(gateway, tmp_path):
+    # Docker starts a stopped container over the files of its last run, which marked its tunnel up.
+    _openvpn_profile(gateway, "client\ndev tun\n")
+    state = tmp_path / "state"
+    state.mkdir()
+    for name in ("tun-up", "healthy"):
+        (state / name).touch()
+    (state / "dns").write_text("10.8.0.1\n")
+    done, _ = gateway("gateway")
+    assert "OpenVPN did not come up" in done.stdout, done.stdout + done.stderr
+    assert not (state / "healthy").exists()
