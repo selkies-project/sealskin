@@ -18,8 +18,14 @@ NEW = "bmV3c3Bva2UtbmV3c3Bva2UtbmV3c3Bva2UtbmV3c3Bv"
 PSK = "cHJlc2hhcmVkLXByZXNoYXJlZC1wcmVzaGFyZWQtcHJl"
 
 FAKES = {
-    # Each call is a line of arguments, and a key read from stdin a line of its own.
-    "wg": '#!/bin/sh\necho "wg $*" >> "$LOG"\ncase " $* " in *" /dev/stdin "*) echo "stdin $(cat)" >> "$LOG" ;; esac\n',
+    # Each call is a line of arguments, a file under the key directory named `KEYS/<its name>`, and
+    # then a line `read <name> <content>` for each such file, its lines joined.
+    "wg": (
+        '#!/bin/sh\nline=wg\nreads=""\nfor arg in "$@"; do\n  case "$arg" in\n'
+        '    "$SEALSKIN_VPN_WG_KEYS"/*) base=${arg##*/}; line="$line KEYS/${base%%.*}"; reads="$reads|read ${base%%.*} $(paste -sd " " "$arg")" ;;\n'
+        '    *) line="$line $arg" ;;\n  esac\ndone\necho "$line" >> "$LOG"\n'
+        '[ -z "$reads" ] || printf "%s\\n" "${reads#|}" | tr "|" "\\n" >> "$LOG"\n'
+    ),
     "ip": (
         '#!/bin/sh\ncase "$*" in\n  "-4 route show default") echo "default via 10.0.0.1 dev eth0" ;;\n  "link show"*) exit 1 ;;\n'
         '  "-o link show") printf "1: lo: <LOOPBACK>\\n2: eth0@if9: <UP>\\n3: eth1@if10: <UP>\\n" ;;\n'
@@ -50,6 +56,7 @@ def gateway(tmp_path):
             "LOG": str(log),
             "SEALSKIN_VPN_CONF": str(conf),
             "SEALSKIN_VPN_STATE": str(tmp_path / "state"),
+            "SEALSKIN_VPN_WG_KEYS": str(tmp_path / "wg"),
             **env,
         }
         done = subprocess.run(["sh", ENTRYPOINT, *args], input=stdin, capture_output=True, text=True, env=environment, timeout=30)
@@ -58,14 +65,21 @@ def gateway(tmp_path):
         return done, calls
 
     run.conf = conf
+    run.keys = tmp_path / "wg"
     return run
+
+
+def _left(gateway):
+    """The key files left in the key directory, which wg's every call removes."""
+    return sorted(p.name for p in gateway.keys.iterdir()) if gateway.keys.exists() else []
 
 
 def test_a_spoke_added_to_a_running_hub_gets_its_preshared_key_from_stdin(gateway):
     done, calls = gateway("peer", NEW, "10.231.0.9/32", stdin=PSK + "\n")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert calls == [f"wg set hub0 peer {NEW} preshared-key /dev/stdin allowed-ips 10.231.0.9/32", f"stdin {PSK}"]
+    assert calls == [f"wg set hub0 peer {NEW} preshared-key KEYS/psk allowed-ips 10.231.0.9/32", f"read psk {PSK}"]
     assert PSK not in done.stdout + done.stderr
+    assert _left(gateway) == []
 
 
 def test_a_spoke_without_a_key_is_added_without_one(gateway):
@@ -85,9 +99,10 @@ def test_a_hub_that_starts_again_holds_each_spokes_key_and_none_for_one_without(
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls == [
         f"wg set hub0 peer {OLD} allowed-ips 10.231.0.8/32",
-        f"wg set hub0 peer {NEW} preshared-key /dev/stdin allowed-ips 10.231.0.9/32",
-        f"stdin {PSK}",
+        f"wg set hub0 peer {NEW} preshared-key KEYS/psk allowed-ips 10.231.0.9/32",
+        f"read psk {PSK}",
     ]
+    assert _left(gateway) == []
 
 
 def test_a_hub_secret_from_an_earlier_server_has_no_psks_and_its_spokes_no_keys(gateway):
@@ -112,11 +127,26 @@ def test_a_spoke_holds_the_preshared_key_the_server_gave_it_or_none(gateway, psk
     # The stand-in `ip` has no wg0 for the spoke to watch, so it stops there, its setup done.
     assert "the spoke interface is gone" in done.stdout, done.stdout + done.stderr
     hub = SPOKE["HUB_PUBLIC_KEY"]
-    expected = [f"wg set wg0 private-key {gateway.conf.parent}/state/spoke.key peer {hub} endpoint 10.96.0.50:51820 allowed-ips 0.0.0.0/0 persistent-keepalive 25"]
+    expected = [
+        f"wg set wg0 private-key KEYS/spoke-key peer {hub} endpoint 10.96.0.50:51820 allowed-ips 0.0.0.0/0 persistent-keepalive 25",
+        f"read spoke-key {SPOKE['SPOKE_PRIVATE_KEY']}",
+    ]
     if psk:
-        expected += [f"wg set wg0 peer {hub} preshared-key /dev/stdin", f"stdin {psk}"]
+        expected += [f"wg set wg0 peer {hub} preshared-key KEYS/spoke-psk", f"read spoke-psk {psk}"]
     assert calls == expected
     assert PSK not in done.stdout + done.stderr
+    assert _left(gateway) == []
+
+
+def test_a_wireguard_profile_reaches_wg_in_a_file_of_its_own_removed_after(gateway):
+    (gateway.conf / "env").write_text("KIND=wireguard\nENDPOINT_HOST=192.0.2.10\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\nDNS_UPSTREAM=\nWG_ADDRESS=10.2.0.2/32\nWG_MTU=\n")
+    (gateway.conf / "wg0.conf").write_text(f"[Interface]\nPrivateKey = {OLD}\n\n[Peer]\nPublicKey = {NEW}\nEndpoint = vpn.example:51820\n")
+    done, calls = gateway("gateway")
+    (setconf,) = [i for i, c in enumerate(calls) if c.startswith("wg setconf")]
+    assert calls[setconf] == "wg setconf wg0 KEYS/wg0-conf"
+    assert calls[setconf + 1] == f"read wg0-conf [Interface] PrivateKey = {OLD}  [Peer] PublicKey = {NEW} Endpoint = 192.0.2.10:51820"
+    assert _left(gateway) == []
+    assert OLD not in done.stdout + done.stderr
 
 
 def _openvpn_profile(gateway, template):
