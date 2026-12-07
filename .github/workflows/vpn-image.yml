@@ -4,7 +4,8 @@ name: VPN gateway image
 # tests against real servers, and only tested and built elsewhere. Every push to main publishes
 # ghcr.io/<owner>/sealskin-vpn:main and :main-<short commit>; :<VERSION> and :latest are published
 # once, by the push that brings a VERSION the registry has no image of yet (vpn/tags.sh), so a
-# release's image never changes after it is out and :latest is the newest release.
+# release's image never changes after it is out and :latest is the newest release. The server's
+# code that runs the image on Kubernetes is tested with it, on a kind cluster.
 on:
   push:
     branches:
@@ -13,10 +14,20 @@ on:
       - "vpn/**"
       - VERSION
       - .github/workflows/vpn-image.yml
+      - kubernetes/sealskin.yml
+      - server/app/vpn.py
+      - server/app/vpn_kube.py
+      - server/app/providers/kubernetes_provider.py
+      - server/tests/test_vpn_kind.py
   pull_request:
     paths:
       - "vpn/**"
       - .github/workflows/vpn-image.yml
+      - kubernetes/sealskin.yml
+      - server/app/vpn.py
+      - server/app/vpn_kube.py
+      - server/app/providers/kubernetes_provider.py
+      - server/tests/test_vpn_kind.py
 
 permissions:
   contents: read
@@ -49,9 +60,58 @@ jobs:
           sudo modprobe wireguard
           vpn/tests/image.sh sealskin-vpn:test
 
+  kind:
+    name: Hubs and spokes on a kind cluster
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install server dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt pytest pytest-asyncio
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image for this runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: vpn
+          platforms: linux/amd64
+          load: true
+          tags: sealskin-vpn:test
+          no-cache: true
+
+      - name: Install kind
+        # Checked against the SHA-256 its release publishes (a version bump takes the hash with it)
+        env:
+          KIND_VERSION: "0.33.0"
+          KIND_SHA256: "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
+        run: |
+          curl -fsSL --retry 5 -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
+          printf '%s  %s\n' "${KIND_SHA256}" kind | sha256sum -c -
+          sudo install -m 0755 kind /usr/local/bin/kind
+
+      # The server's own code starts hubs of this image and of the release before it, adds spokes
+      # with their preshared keys, and starts a deleted hub again, against a real API server
+      - name: Run the server's hubs and spokes on a kind cluster
+        env:
+          # 0.5.3, the release before preshared keys, whose hub answers that it takes none
+          PREVIOUS_IMAGE: ghcr.io/selkies-project/sealskin-vpn@sha256:7dc042344a2820a156c4cbb8858d2b7de090ea34a306881d04fc1783a39701f0
+        run: |
+          sudo modprobe tun
+          sudo modprobe wireguard
+          vpn/tests/kind.sh sealskin-vpn:test "${PREVIOUS_IMAGE}"
+
   image:
     name: Build and publish
-    needs: test
+    needs: [test, kind]
     runs-on: ubuntu-latest
     # One publish at a time, so two pushes never both find a new version missing and publish it
     concurrency:
