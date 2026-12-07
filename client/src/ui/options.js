@@ -3233,6 +3233,8 @@ function showUserConfigModal(user, privateKey, isNewUser = false) {
     username: user.username,
     private_key: privateKey,
     server_public_key: adminData.server_public_key || '',
+    // The client that imports it takes the second E2EE handshake version, which this server answers, and no less.
+    e2ee: 2,
   }, null, 2);
   generatedConfigText.value = configJson;
   downloadConfigBtn.dataset.username = user.username;

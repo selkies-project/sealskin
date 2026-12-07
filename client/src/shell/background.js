@@ -20,7 +20,8 @@
  * on mobile). Every handler always answers with `{success, data|error}`.
  */
 
-import { pemToArrayBuffer, arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.js';
+import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.js';
+import { HandshakeRefused, connect as e2eeConnect } from '../lib/e2ee.js';
 import { probeSessionOrigin } from '../lib/session-origin.js';
 import { detectPlatform } from '../lib/platform.js';
 // Context menu titles per language. The build generates this module from
@@ -110,18 +111,6 @@ async function saveSessionTabMap(map) {
   await chrome.storage.local.set({ sessionTabMap: map });
 }
 
-async function importRsaPublicKey(pem) {
-  const buffer = pemToArrayBuffer(pem);
-  return crypto.subtle.importKey('spki', buffer, {
-      name: 'RSA-PSS',
-      hash: 'SHA-256'
-    }, true, ['verify'])
-    .catch(() => crypto.subtle.importKey('spki', buffer, {
-      name: 'RSA-OAEP',
-      hash: 'SHA-256'
-    }, true, ['encrypt']));
-}
-
 async function encryptAesGcm(key, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encodedData = new TextEncoder().encode(data);
@@ -146,11 +135,15 @@ async function decryptAesGcm(key, iv, ciphertext) {
 }
 
 /**
- * Establish the E2EE session. Tries the https session port first and falls
- * back to the plain http API port (Chrome allows E2EE over http for servers
- * with a self-signed certificate that has not been accepted yet), except for
- * a server that has answered over https before (`HTTPS_SEEN_KEY`): its
- * failure is reported with the HTTPS_HELD prefix instead.
+ * Establish the E2EE session (`lib/e2ee.js`). Tries the https session port
+ * first and falls back to the plain http API port (Chrome allows E2EE over
+ * http for servers with a self-signed certificate that has not been accepted
+ * yet), except for a server that has answered over https before
+ * (`HTTPS_SEEN_KEY`): its failure is reported with the HTTPS_HELD prefix
+ * instead. A server this client has completed the second handshake version
+ * with is pinned by its key in `chrome.storage.local`, out of the bridge's
+ * reach, and from then on, like a server whose key file says `"e2ee": 2`,
+ * must answer in that version.
  */
 async function performHandshake(config) {
   console.log('[SealSkin E2EE] Performing handshake...');
@@ -161,31 +154,16 @@ async function performHandshake(config) {
   }
 
   const tryHandshake = async (baseUrl) => {
-    const initResponse = await fetch(`${baseUrl}/api/handshake/initiate`, { method: 'POST' });
-    if (!initResponse.ok) throw new Error(`Handshake initiation failed: ${await initResponse.text()}`);
-    const { nonce, signature } = await initResponse.json();
-
-    const serverPubKey = await importRsaPublicKey(serverPublicKey);
-    const nonceBuffer = Uint8Array.from(atob(nonce), c => c.charCodeAt(0));
-    const signatureBuffer = Uint8Array.from(atob(signature), c => c.charCodeAt(0));
-    const isValid = await crypto.subtle.verify({ name: 'RSA-PSS', saltLength: 32 }, serverPubKey, signatureBuffer, nonceBuffer);
-
-    if (!isValid) throw new Error('Handshake failed: Server signature verification failed.');
-
-    const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-    const exportedKey = await crypto.subtle.exportKey('raw', aesKey);
-    const serverEncryptKey = await crypto.subtle.importKey('spki', pemToArrayBuffer(serverPublicKey), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-    const encryptedSessionKey = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, serverEncryptKey, exportedKey);
-
-    const exchangeResponse = await fetch(`${baseUrl}/api/handshake/exchange`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ encrypted_session_key: arrayBufferToBase64(encryptedSessionKey) }),
+    const agreed = await e2eeConnect({
+      baseUrl,
+      serverPublicKey,
+      keyFileVersion: config.e2ee,
+      storage: chrome.storage.local,
+      fetch: (url, init) => fetch(url, init),
+      crypto,
     });
-
-    if (!exchangeResponse.ok) throw new Error(`Handshake key exchange failed: ${await exchangeResponse.text()}`);
-    const { session_id } = await exchangeResponse.json();
-    return { key: aesKey, id: session_id, baseUrl };
+    console.log(`[SealSkin E2EE] Handshake version ${agreed.version}${agreed.kem ? ' with ML-KEM-768 and RSA' : ' with RSA'}.`);
+    return { key: agreed.key, id: agreed.id, baseUrl };
   };
 
   const server = serverOf(config);
@@ -195,6 +173,7 @@ async function performHandshake(config) {
   if (!held) endpoints.push(`http://${serverIp}:${apiPort}`);
 
   let lastError;
+  let refused = null;
   const failures = [];
   for (const url of endpoints) {
     try {
@@ -205,9 +184,12 @@ async function performHandshake(config) {
     } catch (e) {
       console.warn(`[SealSkin E2EE] Handshake failed on ${url}:`, e);
       lastError = e;
+      if (e instanceof HandshakeRefused) refused = e;
       failures.push(describeNetworkError(url, e));
     }
   }
+  // A refused answer is the server's (or something posing as it), not the connection's: no plain-HTTP offer for it.
+  if (refused) throw refused;
   if (failures.length) throw new Error(`${held ? HTTPS_HELD : ''}${failures.join(' ')}`);
   throw lastError || new Error('Handshake failed on all attempted ports.');
 }

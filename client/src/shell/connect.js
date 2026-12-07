@@ -12,7 +12,9 @@
  *
  * The stored `sealskinConfig` keeps its historical shape:
  * `{serverIp, apiPort, sessionPort, username, clientPrivateKey,
- *   serverPublicKey, searchEngineUrl, userSettings}`; with an application
+ *   serverPublicKey, e2ee, searchEngineUrl, userSettings}`, `e2ee` the
+ * handshake version the key file asked for (`lib/e2ee.js`), kept while the
+ * server key stays the file's; with an application
  * key it holds `applicationKey` and `signIn: 'app_key'` in place of the two
  * key fields, and both ports name the session port. The web app frames no
  * connection page: it signs in with the server's cookie (`ui/app.js`).
@@ -47,6 +49,8 @@ const serverPublicKeyInput = $('serverPublicKey');
 let t = (key) => key;
 let info = null;
 let currentConfig = null;
+/** The handshake version the last key file or stored configuration asked of the server key it named. */
+let e2eeFor = null;
 
 function displayStatus(message, isError = false) {
   statusDiv.textContent = message;
@@ -109,6 +113,7 @@ function fillForm(config) {
   usernameInput.value = config.username || '';
   clientPrivateKeyInput.value = config.clientPrivateKey || '';
   serverPublicKeyInput.value = config.serverPublicKey || '';
+  e2eeFor = config.e2ee ? { serverPublicKey: (config.serverPublicKey || '').trim(), version: Number(config.e2ee) } : null;
 }
 
 function formConfig() {
@@ -119,6 +124,7 @@ function formConfig() {
     username: usernameInput.value.trim(),
     clientPrivateKey: clientPrivateKeyInput.value.trim(),
     serverPublicKey: serverPublicKeyInput.value.trim(),
+    ...(e2eeFor && e2eeFor.serverPublicKey === serverPublicKeyInput.value.trim() ? { e2ee: e2eeFor.version } : {}),
   };
 }
 
@@ -147,6 +153,7 @@ function parseAndApplyConfig(configText) {
     usernameInput.value = config.username;
     clientPrivateKeyInput.value = config.private_key;
     serverPublicKeyInput.value = config.server_public_key;
+    e2eeFor = Number.isInteger(config.e2ee) ? { serverPublicKey: String(config.server_public_key).trim(), version: config.e2ee } : null;
 
     displayStatus(t('options.status.configApplied'), false);
     showView('advanced');
@@ -301,6 +308,7 @@ async function exportConfig() {
       username: source.username,
       private_key: source.clientPrivateKey,
       server_public_key: source.serverPublicKey,
+      ...(source.e2ee ? { e2ee: source.e2ee } : {}),
     };
   const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
   // The name is a suggestion for the saved file, so it keeps no path or control characters.
