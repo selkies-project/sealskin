@@ -12,6 +12,7 @@ client/              web UI source and the esbuild pipeline (dist/ui, dist/exten
 browser_extension/   manifests, icons and the zip script for the extension shell
 mobile/              Capacitor project for the iOS and Android shells
 kubernetes/          the manifest that installs the server in a namespace
+vpn/                 the VPN gateway image, and its tests against real servers
 docs/                this site (Fumadocs) with the pages under docs/content
 release-notes/       one Markdown file per stable release
 .github/workflows/   CI, Pre-release, Release, Mobile, Mobile Unsigned Validation and Docs
@@ -124,6 +125,23 @@ RUN apk add --no-cache --virtual=build-dependencies py3-pip && \
 python -m build --wheel server/` makes the wheel, as the release workflow
 does.) A change to what nodes say to each other is tried as a
 [cluster](cluster.md#a-lab-on-one-machine), with two nodes at least.
+
+### The VPN gateway image
+
+`vpn/` is the image of the [VPN](vpn.md) gateway, hub and spoke. Its tests
+run it as the server does, against real servers, on a Linux host with
+Docker, `/dev/net/tun` and the kernel's WireGuard:
+
+```bash
+docker build -t sealskin-vpn:test vpn
+vpn/tests/image.sh sealskin-vpn:test
+```
+
+A gateway connects to an OpenVPN 2.6 and an OpenVPN 2.7 server and serves a
+session behind it, and a hub carries a spoke over WireGuard. The VPN gateway
+image workflow runs them on every change to `vpn/` and publishes the image
+only once they pass. `server/tests/test_vpn_entrypoint.py` checks the
+entrypoint's commands with stand-ins and needs none of this.
 
 ## The client
 
