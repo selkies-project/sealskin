@@ -28,7 +28,10 @@ class HubApi:
         self.services = {}
         self.pod_templates = {}
         self.ready = True
+        # A hub's container that failed and is waiting out the kubelet's back-off.
+        self.crash_looping = False
         self.log = "[sealskin-vpn] traffic leaves as 1.2.3.4"
+        self.log_requests = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -44,6 +47,8 @@ class HubApi:
                 name = body["metadata"]["name"]
                 if resource == "pods":
                     body["status"] = {"phase": "Running", "podIP": "10.244.1.9", "conditions": [{"type": "Ready", "status": "True" if self.ready else "False"}]}
+                    if self.crash_looping:
+                        body["status"]["containerStatuses"] = [{"name": "gateway", "restartCount": 2, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}]
                     body["metadata"]["creationTimestamp"] = "2026-10-14T00:00:00Z"
                 if resource == "services":
                     body["spec"]["clusterIP"] = "10.96.0.50"
@@ -55,6 +60,7 @@ class HubApi:
                 return httpx.Response(200, json={"items": items})
             name = path.split(marker + "/", 1)[1].split("/")[0]
             if path.endswith("/log"):
+                self.log_requests.append(dict(request.url.params))
                 return httpx.Response(200, text=self.log)
             if request.method == "DELETE":
                 return httpx.Response(200 if store.pop(name, None) else 404, json={"message": "gone"})
@@ -174,6 +180,27 @@ async def test_a_hub_that_does_not_come_up_is_taken_down_with_its_last_words(hub
         vpn_kube.READY_TIMEOUT = monkey
     assert refused.value.status_code == 502 and "cannot resolve vpn.example.com" in refused.value.detail
     assert len(hub_api.pods) == 1 and not hub_api.secrets and not hub_api.services
+
+
+async def test_a_crash_looping_hub_is_given_up_at_once_with_the_log_of_its_failed_run(hub_api, caplog, monkeypatch):
+    hub_api.ready = False
+    hub_api.crash_looping = True
+    hub_api.log = "[sealskin-vpn] endpoint vpn.example.com is 192.0.2.7:51820/udp\nfopen: Permission denied\n[sealskin-vpn] failed with status 1 at line 181"
+    waits = []
+
+    async def wait(seconds):
+        waits.append(seconds)
+        assert len(waits) < 3, "still waiting on a hub that crash-loops"
+
+    # The deadline stands at its five minutes; only the crash loop ends the wait.
+    monkeypatch.setattr(vpn_kube.asyncio, "sleep", wait)
+    record, endpoint = _wg_profile()
+    with pytest.raises(Exception) as refused:
+        await vpn.acquire(record, endpoint, "session-a")
+    assert refused.value.status_code == 502 and "failed with status 1 at line 181" in refused.value.detail
+    assert hub_api.log_requests[0] == {"container": "gateway", "tailLines": "20", "previous": "true"}
+    assert "fopen: Permission denied" in caplog.text
+    assert len(hub_api.pods) == 1 and not hub_api.secrets
 
 
 async def test_the_cap_counts_hubs_across_the_deployment(hub_api, monkeypatch):
