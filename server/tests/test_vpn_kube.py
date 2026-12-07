@@ -79,16 +79,26 @@ def hub_api(tmp_path, monkeypatch):
     monkeypatch.setattr(vpn, "_on_docker", lambda: False)
     monkeypatch.setattr(state, "instance_name", "sealskin")
     executed = []
+    stdin = []
+    #: Whether the hub's image has the `peer` command; one before it answers the check as a missing program.
+    fake.takes_psk = True
 
-    async def exec_(self, pod, container, command, timeout=30.0):
+    async def exec_(self, pod, container, command, timeout=30.0, stdin=None):
         executed.append((pod, container, command))
+        if stdin is not None:
+            fake.stdin.append(stdin)
+        if command[:2] == [vpn_kube.ENTRYPOINT, "peer"] and not fake.takes_psk:
+            raise kp.KubeError(500, "exec: peer: not found")
         return ""
 
     monkeypatch.setattr(kp.KubeClient, "exec", exec_)
     fake.executed = executed
+    fake.stdin = stdin
     vpn._in_flight.clear()
+    vpn_kube._takes_psk.clear()
     yield fake
     vpn._in_flight.clear()
+    vpn_kube._takes_psk.clear()
 
 
 async def _no_sleep(_seconds):
@@ -127,7 +137,11 @@ async def test_a_session_starts_the_hub_and_joins_it_as_a_spoke(hub_api):
     assert files["hub.pub"].strip() == got["spoke"]["HUB_PUBLIC_KEY"] and "PrivateKey = cGVl" in files["wg0.conf"]
     assert got["spoke"]["HUB_ENDPOINT"] == "10.96.0.50:51820" and got["spoke"]["SPOKE_ADDRESS"] == f"{got['spoke_address']}/32"
     assert files["peers"] == f"{got['spoke_public_key']} {got['spoke_address']}/32\n"
-    assert hub_api.executed == [(name, "gateway", ["wg", "set", "hub0", "peer", got["spoke_public_key"], "allowed-ips", f"{got['spoke_address']}/32"])]
+    assert files["psks"] == f"{got['spoke_public_key']} {got['spoke']['SPOKE_PRESHARED_KEY']}\n"
+    assert hub_api.executed == [
+        (name, "gateway", [vpn_kube.ENTRYPOINT, "peer"]),
+        (name, "gateway", [vpn_kube.ENTRYPOINT, "peer", got["spoke_public_key"], f"{got['spoke_address']}/32"]),
+    ]
     assert hub_api.services[name]["spec"]["selector"] == {vpn.KEY_LABEL: key, "app.kubernetes.io/instance": "sealskin"}
 
     # A second session shares the hub and takes an address of its own.
@@ -135,7 +149,7 @@ async def test_a_session_starts_the_hub_and_joins_it_as_a_spoke(hub_api):
     second = await vpn.acquire(record, endpoint, "session-b")
     vpn.launched(key)
     assert len(hub_api.pods) == 2 and second["spoke_address"] != got["spoke_address"]
-    assert len(hub_api.executed) == 2
+    assert len(hub_api.executed) == 3, "the hub's image is asked once whether it takes preshared keys"
     tunnels = await vpn.tunnels(record["id"])
     assert [(t.endpoint, t.sessions, t.state) for t in tunnels] == [(endpoint["id"], 1, "healthy")]
 
@@ -244,6 +258,9 @@ async def test_a_failed_hub_pod_comes_back_over_its_secret(hub_api):
     peers = base64.b64decode(hub_api.secrets[name]["data"]["peers"]).decode()
     assert got["spoke_public_key"] in peers and second["spoke_public_key"] in peers
     assert hub_api.secrets[name]["data"]["hub.key"] == secret_before["hub.key"]
+    # The hub that starts again from the Secret holds each spoke's own preshared key, as the spoke does.
+    psks = dict(line.split(" ") for line in base64.b64decode(hub_api.secrets[name]["data"]["psks"]).decode().splitlines())
+    assert psks == {got["spoke_public_key"]: got["spoke"]["SPOKE_PRESHARED_KEY"], second["spoke_public_key"]: second["spoke"]["SPOKE_PRESHARED_KEY"]}
 
     # With the profile gone, reconcile leaves what is there.
     state.vpn_profiles.clear()
@@ -283,17 +300,78 @@ async def test_the_hub_pod_takes_the_session_overlays_placement_too(hub_api, mon
 
 
 def test_the_session_pod_gets_the_spoke_sidecar_and_resolves_at_the_hub(api):
-    spoke = {"SPOKE_PRIVATE_KEY": "k", "SPOKE_ADDRESS": "10.231.4.5/32", "HUB_PUBLIC_KEY": "h", "HUB_ENDPOINT": "10.96.0.50:51820", "HUB_ADDRESS": "10.231.0.1", "LOCAL_CIDRS": "10.0.0.0/8"}
+    spoke = {"SPOKE_PRIVATE_KEY": "k", "SPOKE_ADDRESS": "10.231.4.5/32", "HUB_PUBLIC_KEY": "h", "HUB_ENDPOINT": "10.96.0.50:51820", "HUB_ADDRESS": "10.231.0.1", "LOCAL_CIDRS": "10.0.0.0/8", "SPOKE_PRESHARED_KEY": "p"}
     manifest = _provider()._pod_manifest("sess", {}, {}, None, None, {"key": "k", "spoke": spoke})
     (sidecar,) = manifest["spec"]["initContainers"]
     assert sidecar["name"] == "vpn" and sidecar["image"] == settings.vpn_image and sidecar["args"] == ["spoke"]
     assert sidecar["restartPolicy"] == "Always" and sidecar["securityContext"] == {"capabilities": {"add": ["NET_ADMIN"]}}
     plain_env = {e["name"]: e["value"] for e in sidecar["env"] if "value" in e}
-    assert plain_env == {k: v for k, v in spoke.items() if k != "SPOKE_PRIVATE_KEY"}
-    (key_entry,) = [e for e in sidecar["env"] if e["name"] == "SPOKE_PRIVATE_KEY"]
-    assert key_entry == {"name": "SPOKE_PRIVATE_KEY", "valueFrom": {"secretKeyRef": {"name": "sealskin-spoke-sess", "key": "SPOKE_PRIVATE_KEY"}}}
+    assert plain_env == {k: v for k, v in spoke.items() if k not in ("SPOKE_PRIVATE_KEY", "SPOKE_PRESHARED_KEY")}
+    for secret_name in ("SPOKE_PRIVATE_KEY", "SPOKE_PRESHARED_KEY"):
+        (key_entry,) = [e for e in sidecar["env"] if e["name"] == secret_name]
+        assert key_entry == {"name": secret_name, "valueFrom": {"secretKeyRef": {"name": "sealskin-spoke-sess", "key": secret_name}}}
     assert sidecar["startupProbe"]["exec"]["command"] == ["/usr/local/bin/sealskin-vpn", "health"]
     assert manifest["spec"]["dnsPolicy"] == "None" and manifest["spec"]["dnsConfig"] == {"nameservers": ["10.231.0.1"]}
     assert manifest["spec"]["containers"][0]["name"] == "app" and "securityContext" not in manifest["spec"]["containers"][0]
     plain = _provider()._pod_manifest("sess", {}, {}, None, None)
     assert "initContainers" not in plain["spec"] and "dnsPolicy" not in plain["spec"]
+
+
+def _secret_files(hub_api, name):
+    return {k: base64.b64decode(v).decode() for k, v in hub_api.secrets[name]["data"].items()}
+
+
+async def test_a_new_spoke_and_its_hub_hold_one_preshared_key_of_its_own_off_every_command_line(hub_api):
+    record, endpoint = _wg_profile()
+    key = vpn.key_for(record["id"], endpoint["id"])
+    name = vpn_kube._name(key)
+    first = await vpn.acquire(record, endpoint, "session-a")
+    vpn.launched(key)
+    second = await vpn.acquire(record, endpoint, "session-b")
+    vpn.launched(key)
+    keys = [first["spoke"]["SPOKE_PRESHARED_KEY"], second["spoke"]["SPOKE_PRESHARED_KEY"]]
+    assert all(len(base64.b64decode(k)) == 32 for k in keys) and keys[0] != keys[1]
+    # The hub was handed each key on the exec's stdin, never in its command, which the API's URL carries.
+    assert hub_api.stdin == [k + "\n" for k in keys]
+    assert not any(k in part for k in keys for _pod, _container, command in hub_api.executed for part in command)
+    assert _secret_files(hub_api, name)["psks"] == "".join(
+        f"{public} {psk}\n" for public, psk in sorted([(first["spoke_public_key"], keys[0]), (second["spoke_public_key"], keys[1])])
+    )
+    # A spoke that leaves takes its key off the hub's Secret with it.
+    state.sessions["s-a"] = {"vpn": {"key": key, "spoke_public_key": first["spoke_public_key"], "spoke_address": first["spoke_address"]}}
+    await vpn.release(second)
+    assert _secret_files(hub_api, name)["psks"] == f"{first['spoke_public_key']} {keys[0]}\n"
+
+
+async def test_a_hub_of_an_earlier_image_has_spokes_without_keys_on_either_end(hub_api):
+    hub_api.takes_psk = False
+    record, endpoint = _wg_profile()
+    name = vpn_kube._name(vpn.key_for(record["id"], endpoint["id"]))
+    got = await vpn.acquire(record, endpoint, "session-a")
+    assert "SPOKE_PRESHARED_KEY" not in got["spoke"] and not hub_api.stdin
+    assert hub_api.executed[-1] == (name, "gateway", ["wg", "set", "hub0", "peer", got["spoke_public_key"], "allowed-ips", f"{got['spoke_address']}/32"])
+    assert _secret_files(hub_api, name)["psks"] == ""
+    # A no is not kept: once the hub's `peer` answers (an image that takes keys, or an exec that
+    # failed for another reason), the next spoke gets a key on both ends.
+    vpn.launched(vpn.key_for(record["id"], endpoint["id"]))
+    state.sessions["s-a"] = {"vpn": {"key": vpn.key_for(record["id"], endpoint["id"]), "spoke_public_key": got["spoke_public_key"], "spoke_address": got["spoke_address"]}}
+    hub_api.takes_psk = True
+    second = await vpn.acquire(record, endpoint, "session-b")
+    assert hub_api.stdin == [second["spoke"]["SPOKE_PRESHARED_KEY"] + "\n"]
+    assert _secret_files(hub_api, name)["psks"] == f"{second['spoke_public_key']} {second['spoke']['SPOKE_PRESHARED_KEY']}\n"
+
+
+async def test_a_spoke_an_earlier_server_started_keeps_no_key_beside_new_spokes_with_theirs(hub_api):
+    record, endpoint = _wg_profile()
+    key = vpn.key_for(record["id"], endpoint["id"])
+    name = vpn_kube._name(key)
+    await vpn.acquire(record, endpoint, "session-a")
+    vpn.launched(key)
+    # The hub's Secret as an earlier server left it: a spoke in `peers` and no `psks` at all.
+    old_public = vpn_kube.keypair()[1]
+    del hub_api.secrets[name]["data"]["psks"]
+    hub_api.secrets[name]["data"]["peers"] = base64.b64encode(f"{old_public} 10.231.9.9/32\n".encode()).decode()
+    new = await vpn.acquire(record, endpoint, "session-b")
+    files = _secret_files(hub_api, name)
+    assert f"{old_public} 10.231.9.9/32\n" in files["peers"] and old_public not in files["psks"]
+    assert files["psks"] == f"{new['spoke_public_key']} {new['spoke']['SPOKE_PRESHARED_KEY']}\n"

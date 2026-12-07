@@ -202,8 +202,16 @@ class KubeClient:
         base = f"/apis/{group}" if group else "/api/v1"
         return f"{base}/namespaces/{self.namespace}/{resource}{'/' + name if name else ''}"
 
-    async def exec(self, pod: str, container: str, command: list[str], timeout: float = 30.0) -> str:
+    async def exec(self, pod: str, container: str, command: list[str], timeout: float = 30.0, stdin: str | None = None) -> str:
         """Run a command in a container and return its output, over the API's WebSocket exec channel.
+
+        Args:
+            pod: The pod.
+            container: Its container.
+            command: The command and its arguments, which the API's URL carries.
+            timeout: Seconds the command gets.
+            stdin: What the command reads, sent on the stream and so never part of the URL or a
+                log; the stream is not closed, so the command reads the lines it expects and no more.
 
         Raises:
             KubeError: When the command fails, with what it wrote to stderr.
@@ -212,7 +220,8 @@ class KubeClient:
 
         with open(self.token_path, encoding="utf-8") as handle:
             token = handle.read().strip()
-        query = urlencode([("container", container), ("stdout", "true"), ("stderr", "true")] + [("command", part) for part in command])
+        streams = [("container", container), ("stdout", "true"), ("stderr", "true")] + ([("stdin", "true")] if stdin is not None else [])
+        query = urlencode(streams + [("command", part) for part in command])
         base = str(self.http.base_url).rstrip("/")
         url = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + self.path("pods", pod) + "/exec?" + query
         ssl_context = self.verify if isinstance(self.verify, ssl.SSLContext) and url.startswith("wss://") else None
@@ -228,6 +237,8 @@ class KubeClient:
                 open_timeout=timeout,
                 max_size=None,
             ) as socket_:
+                if stdin is not None:
+                    await socket_.send(b"\x00" + stdin.encode())
                 async with asyncio.timeout(timeout):
                     async for frame in socket_:
                         if not isinstance(frame, bytes) or not frame:
@@ -497,6 +508,10 @@ async def registry_digest(image: str, auths: dict[str, tuple[str, str]] | None =
 def spoke_secret_name(session_id: str) -> str:
     """Return the name of the Secret that holds a session's VPN spoke key."""
     return f"sealskin-spoke-{session_id}".lower()[:253]
+
+
+#: The spoke's environment that is secret, taken from its Secret rather than written in the pod.
+SPOKE_SECRETS = ("SPOKE_PRIVATE_KEY", "SPOKE_PRESHARED_KEY")
 
 
 class KubernetesProvider(BaseProvider):
@@ -1060,11 +1075,11 @@ class KubernetesProvider(BaseProvider):
                     "image": registries.mirror(settings.vpn_image),
                     "args": ["spoke"],
                     "restartPolicy": "Always",
-                    # The spoke's private key from the session's own Secret: whoever may read the pod
-                    # may not read that (`_spoke_secret`).
+                    # The spoke's private and preshared keys from the session's own Secret: whoever may
+                    # read the pod may not read that (`_spoke_secret`).
                     "env": [
                         {"name": name, "valueFrom": {"secretKeyRef": {"name": spoke_secret_name(session_id), "key": name}}}
-                        if name == "SPOKE_PRIVATE_KEY"
+                        if name in SPOKE_SECRETS
                         else {"name": name, "value": str(value)}
                         for name, value in vpn["spoke"].items()
                     ],
@@ -1102,22 +1117,25 @@ class KubernetesProvider(BaseProvider):
         """Return the pod template of the PodTemplate `name`, or `None` without one."""
         return await read_pod_template(name)
 
-    async def _spoke_secret(self, session_id: str, private_key: str) -> None:
-        """Keep a session's VPN spoke key in a Secret of its own, owned by the server until its pod owns it."""
+    async def _spoke_secret(self, session_id: str, spoke: dict[str, Any]) -> None:
+        """Keep a session's VPN spoke keys (`SPOKE_SECRETS` of `spoke`) in a Secret of its own, owned by the server until its pod owns it."""
         api = kube()
+        values = {name: str(spoke[name]) for name in SPOKE_SECRETS if name in spoke}
         metadata: dict[str, Any] = {"name": spoke_secret_name(session_id), "labels": instance_labels(session_id)}
         if api.owner:
             metadata["ownerReferences"] = [api.owner]
-        body = {"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "type": "Opaque", "stringData": {"SPOKE_PRIVATE_KEY": private_key}}
+        body = {"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "type": "Opaque", "stringData": values}
         try:
             await api.request("POST", api.path("secrets"), json=body)
         except KubeError as exc:
             if exc.status != 409:
                 raise
+            # A key the new spoke has not, as the preshared key of a spoke before it, goes with the rest.
+            stale = {name: None for name in SPOKE_SECRETS if name not in values}
             await api.request(
                 "PATCH",
                 api.path("secrets", spoke_secret_name(session_id)),
-                json={"stringData": {"SPOKE_PRIVATE_KEY": private_key}},
+                json={"stringData": values, "data": stale} if stale else {"stringData": values},
                 headers={"Content-Type": "application/merge-patch+json"},
             )
 
@@ -1267,7 +1285,7 @@ class KubernetesProvider(BaseProvider):
                 template = _overlay(template, gpu_template)
             manifest = self._pod_manifest(session_id, env_vars, volumes, gpu_config, template, vpn)
             if vpn:
-                await self._spoke_secret(session_id, vpn["spoke"]["SPOKE_PRIVATE_KEY"])
+                await self._spoke_secret(session_id, vpn["spoke"])
             try:
                 pod = await self._create(session_id, manifest)
             except BaseException:

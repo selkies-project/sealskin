@@ -83,7 +83,8 @@
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts
   alone, pinned, at every redirect, with no credential), an administrator's as given; a session's VPN spoke key
-  is a Secret its pod owns, never a value in the pod's specification; a template
+  and preshared key are a Secret its pod owns, never a value in the pod's specification, and the hub takes a
+  spoke's preshared key from its own Secret or an exec's stdin, never from a command line; a template
   editor sets none of the variables a store may not (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
   `HOME`, `IFS`), nor deletes a template that holds one; a template's session limits take the place of its
   sessions' users' own, so a template editor neither sets nor changes them, nor deletes a template that sets one,

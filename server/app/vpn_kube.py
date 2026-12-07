@@ -16,7 +16,18 @@ provider's connection is spent once per endpoint in use.
 The hub's rendered files are a Secret the pod mounts: the profile's files,
 the hub's private key, and the spokes' peers, which the server also adds to
 the running hub through `pods/exec` so a session does not wait on the
-kubelet's Secret sync. A hub that restarts reads its peers from the file,
+kubelet's Secret sync.
+
+Each spoke and the hub also share a WireGuard preshared key of the spoke's
+own, mixed into the handshake, so a recording of the pod network stays
+sealed against a quantum computer that breaks X25519. The spoke takes it
+from the Secret that holds its private key; the hub from its Secret's
+`psks`, and from stdin of the `pods/exec` that adds the spoke, never from a
+command line. A spoke gets a key only when the hub's image takes one (the
+`peer` command answers), so a hub of an earlier image, or one that restarts
+from the Secret, never holds a key its spoke lacks, nor a spoke one its hub
+lacks; spokes an earlier server started have none, on either end, until
+their sessions end. A hub that restarts reads its peers from the file,
 and a hub pod that failed or was evicted is created again over the same
 Secret and Service, so the spokes of its sessions reconnect with the keys
 they have. The hub's objects carry the server's instance in their names and
@@ -33,6 +44,7 @@ import hashlib
 import ipaddress
 import logging
 import re
+import secrets
 import time
 from typing import Any
 
@@ -51,6 +63,8 @@ logger = logging.getLogger(__name__)
 
 HUB_PORT = 51820
 COMPONENT = "vpn-gateway"
+#: The image's entrypoint, whose `peer` command adds a spoke with its preshared key on stdin.
+ENTRYPOINT = "/usr/local/bin/sealskin-vpn"
 #: Seconds a hub pod gets to come up, with its image pull.
 READY_TIMEOUT = 300
 #: Seconds a deleted hub pod gets to go, before its name is used again.
@@ -120,6 +134,33 @@ def keypair() -> tuple[str, str]:
     raw = private.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
     public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     return base64.b64encode(raw).decode(), base64.b64encode(public).decode()
+
+
+def preshared_key() -> str:
+    """Return a new WireGuard preshared key, base64 as `wg genpsk` writes it."""
+    return base64.b64encode(secrets.token_bytes(32)).decode()
+
+
+#: The hub pods, by uid, whose image takes preshared keys.
+_takes_psk: set[str] = set()
+
+
+async def _hub_takes_psk(key: str, pod: dict[str, Any]) -> bool:
+    """Whether the hub pod's image adds a spoke with a preshared key: its `peer` command answers.
+
+    Only a yes is kept: an exec that failed for another reason than an earlier image (a timeout, a
+    dropped socket) leaves that spoke without a key and the next one asks again.
+    """
+    uid = pod.get("metadata", {}).get("uid") or _name(key)
+    if uid in _takes_psk:
+        return True
+    try:
+        await _kube().exec(_name(key), "gateway", [ENTRYPOINT, "peer"])
+    except _errors()[0]:
+        logger.info("The VPN hub %s did not take a preshared key; its new spoke has none.", _name(key))
+        return False
+    _takes_psk.add(uid)
+    return True
 
 
 def hub_subnet() -> ipaddress.IPv4Network:
@@ -364,14 +405,15 @@ async def _ensure_hub(record: dict[str, Any], endpoint: dict[str, Any], key: str
     return secret, service["spec"]["clusterIP"], _decode(secret.get("data") or {}, "hub.pub").strip()
 
 
-async def _set_peers(key: str, secret: dict[str, Any], peers: dict[str, str]) -> None:
-    """Keep the hub's peers in its Secret, for the next time it starts."""
+async def _set_peers(key: str, peers: dict[str, str], psks: dict[str, str]) -> None:
+    """Keep the hub's peers and their preshared keys in its Secret, for the next time it starts."""
     api = _kube()
     content = "".join(f"{public} {address}/32\n" for public, address in sorted(peers.items()))
+    keys = "".join(f"{public} {psk}\n" for public, psk in sorted(psks.items()) if public in peers)
     await api.request(
         "PATCH",
         api.path("secrets", _name(key)),
-        json={"data": {"peers": base64.b64encode(content.encode()).decode()}},
+        json={"data": {"peers": base64.b64encode(content.encode()).decode(), "psks": base64.b64encode(keys.encode()).decode()}},
         headers={"Content-Type": "application/merge-patch+json"},
     )
 
@@ -385,6 +427,16 @@ def _peers_of(secret: dict[str, Any]) -> dict[str, str]:
     return peers
 
 
+def _psks_of(secret: dict[str, Any]) -> dict[str, str]:
+    """Return the preshared keys of the hub's spokes that have one, by public key."""
+    psks: dict[str, str] = {}
+    for line in _decode(secret.get("data") or {}, "psks").splitlines():
+        public, _, psk = line.partition(" ")
+        if public and psk:
+            psks[public] = psk.strip()
+    return psks
+
+
 async def acquire(record: dict[str, Any], endpoint: dict[str, Any], who: str) -> dict[str, Any]:
     """Return what a session pod's spoke needs, starting the hub when it is not running.
 
@@ -395,7 +447,8 @@ async def acquire(record: dict[str, Any], endpoint: dict[str, Any], who: str) ->
             and the application for another container of a room.
 
     Returns:
-        `key`, `spoke_public_key`, `spoke_address`, and `spoke`, the environment of the sidecar.
+        `key`, `spoke_public_key`, `spoke_address`, and `spoke`, the environment of the sidecar,
+        with `SPOKE_PRESHARED_KEY` when the hub takes one.
 
     Raises:
         HTTPException: 409 at the profile's cap or when another server's object holds the hub's
@@ -404,32 +457,38 @@ async def acquire(record: dict[str, Any], endpoint: dict[str, Any], who: str) ->
     key = vpn.key_for(record["id"], endpoint["id"])
     try:
         secret, service_ip, hub_public = await _ensure_hub(record, endpoint, key)
-        await _wait_ready(key, record, endpoint)
+        pod = await _wait_ready(key, record, endpoint)
         private, public = keypair()
         peers = _peers_of(secret)
+        psks = _psks_of(secret)
         address = spoke_address(who, spokes_in_use(key) | set(peers.values()))
         peers[public] = address
-        await _set_peers(key, secret, peers)
-        await _kube().exec(_name(key), "gateway", ["wg", "set", "hub0", "peer", public, "allowed-ips", f"{address}/32"])
+        psk = preshared_key() if await _hub_takes_psk(key, pod) else ""
+        if psk:
+            psks[public] = psk
+        # The Secret first, so a hub that restarts before the spoke is added live still has it, with its key.
+        await _set_peers(key, peers, psks)
+        if psk:
+            await _kube().exec(_name(key), "gateway", [ENTRYPOINT, "peer", public, f"{address}/32"], stdin=psk + "\n")
+        else:
+            await _kube().exec(_name(key), "gateway", ["wg", "set", "hub0", "peer", public, "allowed-ips", f"{address}/32"])
     except vpn.Unusable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Foreign as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except _errors() as exc:
         raise HTTPException(status_code=500, detail=f"Kubernetes error at the VPN hub: {exc}") from exc
-    return {
-        "key": key,
-        "spoke_public_key": public,
-        "spoke_address": address,
-        "spoke": {
-            "SPOKE_PRIVATE_KEY": private,
-            "SPOKE_ADDRESS": f"{address}/32",
-            "HUB_PUBLIC_KEY": hub_public,
-            "HUB_ENDPOINT": f"{service_ip}:{HUB_PORT}",
-            "HUB_ADDRESS": hub_address(),
-            "LOCAL_CIDRS": settings.vpn_local_cidrs,
-        },
+    spoke = {
+        "SPOKE_PRIVATE_KEY": private,
+        "SPOKE_ADDRESS": f"{address}/32",
+        "HUB_PUBLIC_KEY": hub_public,
+        "HUB_ENDPOINT": f"{service_ip}:{HUB_PORT}",
+        "HUB_ADDRESS": hub_address(),
+        "LOCAL_CIDRS": settings.vpn_local_cidrs,
     }
+    if psk:
+        spoke["SPOKE_PRESHARED_KEY"] = psk
+    return {"key": key, "spoke_public_key": public, "spoke_address": address, "spoke": spoke}
 
 
 async def release(info: dict[str, Any]) -> None:
@@ -444,7 +503,7 @@ async def release(info: dict[str, Any]) -> None:
             if secret:
                 peers = _peers_of(secret)
                 peers.pop(public, None)
-                await _set_peers(key, secret, peers)
+                await _set_peers(key, peers, _psks_of(secret))
             await _kube().exec(_name(key), "gateway", ["wg", "set", "hub0", "peer", public, "remove"])
         except (Foreign, *_errors()) as exc:
             logger.info("Could not take the spoke off the VPN hub %s: %s", _name(key), exc)

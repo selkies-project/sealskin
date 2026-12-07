@@ -12,6 +12,8 @@
 #   auth.txt     the OpenVPN username and password, when the profile has them
 #   hub.key      a hub's own WireGuard private key
 #   peers        a hub's spokes, one `<public key> <address>` per line, as the server last wrote them
+#   psks         the preshared keys of the spokes that have one, one `<public key> <key>` per line; a
+#                spoke without a line has none, as every spoke an earlier server started
 # The container has an egress interface, the one with the default route, which reaches the
 # endpoint. A gateway has a second interface on the internal network the sessions sit on; a hub
 # has instead a WireGuard interface the sessions' spokes connect to. Only the sessions' traffic
@@ -19,9 +21,15 @@
 # and the gateway answers the sessions' DNS through the tunnel.
 #
 # `spoke` runs beside a session on Kubernetes, in its pod: it connects to the hub named by
-# HUB_ENDPOINT and HUB_PUBLIC_KEY with SPOKE_PRIVATE_KEY and SPOKE_ADDRESS, makes that the pod's
-# default route, keeps LOCAL_CIDRS (the cluster's private networks) on the pod's own route, and
-# lets nothing else out.
+# HUB_ENDPOINT and HUB_PUBLIC_KEY with SPOKE_PRIVATE_KEY and SPOKE_ADDRESS, and the preshared key
+# SPOKE_PRESHARED_KEY when the server gave it one, makes that the pod's default route, keeps
+# LOCAL_CIDRS (the cluster's private networks) on the pod's own route, and lets nothing else out.
+# A preshared key is mixed into WireGuard's handshake, so a recording of the tunnel stays sealed
+# against a quantum computer that breaks its X25519; the hub holds the same key for the spoke.
+# `peer <public key> <address>` adds a spoke to a running hub, its preshared key, if any, the line
+# read from stdin, so the key never sits on a command line; `peer` alone answers that the hub takes
+# preshared keys, which an earlier image does not. `peers` sets the hub's spokes from `peers`
+# and `psks`, as the hub does when it starts.
 # `route <address>` replaces the default route of the current network namespace.
 # `health` is the container health check.
 set -eu
@@ -34,7 +42,38 @@ MODE=${1:-gateway}
 
 log() { echo "[sealskin-vpn] $*"; }
 
+# Add a spoke to the hub, with its preshared key when it has one, passed on a pipe.
+add_peer() {
+  if [ -n "${3:-}" ]; then
+    printf '%s\n' "$3" | wg set hub0 peer "$1" preshared-key /dev/stdin allowed-ips "$2"
+  else
+    wg set hub0 peer "$1" allowed-ips "$2"
+  fi
+}
+
+# The hub's spokes from the files the server last wrote, each with its preshared key if it has one.
+load_peers() {
+  [ -f "$CONF/peers" ] || return 0
+  while read -r peer address; do
+    [ -n "$peer" ] || continue
+    psk=""
+    [ -f "$CONF/psks" ] && psk=$(awk -v peer="$peer" '$1 == peer {print $2; exit}' "$CONF/psks")
+    add_peer "$peer" "$address" "$psk"
+  done < "$CONF/peers"
+}
+
 case "$MODE" in
+  peer)
+    [ "$#" -ge 3 ] || exit 0
+    psk=""
+    IFS= read -r psk || true
+    add_peer "$2" "$3" "$psk"
+    exit 0
+    ;;
+  peers)
+    load_peers
+    exit 0
+    ;;
   route)
     exec ip route replace default via "$2"
     ;;
@@ -84,6 +123,9 @@ if [ "$MODE" = spoke ]; then
   ip link del wg0 2>/dev/null || true
   ip link add wg0 type wireguard
   wg set wg0 private-key "$STATE/spoke.key" peer "$HUB_PUBLIC_KEY" endpoint "$HUB_ENDPOINT" allowed-ips 0.0.0.0/0 persistent-keepalive 25
+  if [ -n "${SPOKE_PRESHARED_KEY:-}" ]; then
+    printf '%s\n' "$SPOKE_PRESHARED_KEY" | wg set wg0 peer "$HUB_PUBLIC_KEY" preshared-key /dev/stdin
+  fi
   ip -4 addr add "$SPOKE_ADDRESS" dev wg0
   ip link set wg0 mtu "${WG_MTU:-1340}" up
   log "spoke interface up; hub $HUB_ENDPOINT via $EGRESS_IF ($EGRESS_GW)"
@@ -137,11 +179,7 @@ if [ "$MODE" = hub ]; then
   ip link del hub0 2>/dev/null || true
   ip link add hub0 type wireguard
   wg set hub0 private-key "$CONF/hub.key" listen-port "$HUB_PORT"
-  if [ -f "$CONF/peers" ]; then
-    while read -r peer address; do
-      [ -n "$peer" ] && wg set hub0 peer "$peer" allowed-ips "$address"
-    done < "$CONF/peers"
-  fi
+  load_peers
   ip -4 addr add "$HUB_ADDRESS" dev hub0
   ip link set hub0 mtu 1340 up
 else

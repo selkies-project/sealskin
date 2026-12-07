@@ -69,7 +69,14 @@ The hub's profile is a Secret the pod mounts, which the server also updates
 with the spokes, and the server adds each session's spoke to the running hub
 through `pods/exec`. A session's spoke key is a Secret of its own, which the
 sidecar reads and the session pod owns, so the cluster removes the two
-together; the pod's specification names the Secret, never the key. The Role in `kubernetes/sealskin.yml` grants the
+together; the pod's specification names the Secret, never the key. Each
+spoke also shares a WireGuard preshared key of its own with the hub, kept in
+that Secret and in the hub's, and handed to the running hub on the exec's
+stdin rather than its command line. WireGuard mixes it into the handshake,
+so a recording of the pod network stays sealed even against a quantum
+computer that breaks the X25519 key exchange. A hub started from an image
+without preshared keys gets spokes without one, and a spoke started before
+the server gave keys keeps none, on both ends, for as long as its session runs. The Role in `kubernetes/sealskin.yml` grants the
 Secrets, Services, and exec this takes; a deployment that will not use
 profiles can leave those rules out, and a launch with a profile is then
 refused with the API server's answer. The hub needs `NET_ADMIN`,

@@ -934,11 +934,18 @@ async def test_a_vpn_session_keeps_its_spoke_key_in_a_secret_its_pod_owns(api, m
 
     monkeypatch.setattr(kp.KubernetesProvider, "_wait_until_ready", ready)
     spoke = {"SPOKE_PRIVATE_KEY": "private-key", "SPOKE_ADDRESS": "10.231.4.5/32", "HUB_PUBLIC_KEY": "h",
-             "HUB_ENDPOINT": "10.96.0.50:51820", "HUB_ADDRESS": "10.231.0.1", "LOCAL_CIDRS": "10.0.0.0/8"}  # fmt: skip
+             "HUB_ENDPOINT": "10.96.0.50:51820", "HUB_ADDRESS": "10.231.0.1", "LOCAL_CIDRS": "10.0.0.0/8",
+             "SPOKE_PRESHARED_KEY": "preshared-key"}  # fmt: skip
     await _provider().launch("s" * 36, {}, {}, None, vpn={"key": "k", "spoke": spoke})
-    assert "private-key" not in json.dumps(api.posted[0]), "the pod names the key nowhere"
+    posted = json.dumps(api.posted[0])
+    assert "private-key" not in posted and "preshared-key" not in posted, "the pod names the keys nowhere"
+    (sidecar,) = api.posted[0]["spec"]["initContainers"]
+    assert {e["name"]: e["valueFrom"]["secretKeyRef"]["key"] for e in sidecar["env"] if "valueFrom" in e} == {
+        "SPOKE_PRIVATE_KEY": "SPOKE_PRIVATE_KEY",
+        "SPOKE_PRESHARED_KEY": "SPOKE_PRESHARED_KEY",
+    }
     secret = api.secrets[kp.spoke_secret_name("s" * 36)]
-    assert secret["stringData"] == {"SPOKE_PRIVATE_KEY": "private-key"}
+    assert secret["stringData"] == {"SPOKE_PRIVATE_KEY": "private-key", "SPOKE_PRESHARED_KEY": "preshared-key"}
     assert secret["metadata"]["ownerReferences"] == [
         {"apiVersion": "v1", "kind": "Pod", "name": "sealskin-ssssssss-x1y2z", "uid": "uid-sealskin-ssssssss-x1y2z"}
     ], "the cluster removes it with the pod"
@@ -949,3 +956,25 @@ async def test_a_vpn_session_keeps_its_spoke_key_in_a_secret_its_pod_owns(api, m
     with pytest.raises(HTTPException):
         await _provider().launch("t" * 36, {}, {}, None, vpn={"key": "k", "spoke": spoke})
     assert kp.spoke_secret_name("t" * 36) not in api.secrets, "a pod never made leaves no key behind"
+
+
+async def test_exec_sends_stdin_on_the_stream_and_never_in_the_url(tmp_path):
+    from websockets.asyncio.server import serve
+
+    seen = {}
+
+    async def handler(connection):
+        seen["path"] = connection.request.path
+        seen["stdin"] = await connection.recv()
+        await connection.send(b"\x01done")
+        await connection.send(b'\x03{"status": "Success"}')
+
+    token = tmp_path / "token"
+    token.write_text("t0k3n")
+    async with serve(handler, "127.0.0.1", 0, subprotocols=["v4.channel.k8s.io"]) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = kp.KubeClient(f"http://127.0.0.1:{port}", "team-a", token_path=str(token))
+        out = await client.exec("hub", "gateway", ["/usr/local/bin/sealskin-vpn", "peer", "pub", "10.231.0.9/32"], stdin="secret-key\n")
+    assert out == "done"
+    assert seen["stdin"] == b"\x00secret-key\n"
+    assert "stdin=true" in seen["path"] and "secret-key" not in seen["path"] and "command=peer" in seen["path"]
