@@ -83,13 +83,37 @@ that names a crypto session takes it; a request to the API port always does.
 ## Encryption and authentication
 
 **Handshake.** A client starts a crypto session with two unauthenticated
-calls. `POST /api/handshake/initiate` returns a random nonce and its RSA-PSS
+calls. `POST /api/handshake/initiate` returns a nonce and its RSA-PSS
 signature, which the client verifies with the stored server public key, so a
 server that does not hold the private key is rejected before anything is
-sent. The client then generates an AES-256-GCM key, wraps it with RSA-OAEP
-under the server public key, and sends it to `POST /api/handshake/exchange`,
-receiving a crypto session id. Session keys live in server memory and are
-dropped after a day of inactivity (`SEALSKIN_CRYPTO_SESSION_TTL_SECONDS`).
+sent. The session's AES-256-GCM key is then agreed in one of two versions
+(`server/app/e2ee.py`):
+
+* **Version 2.** The client opens the initiate with 32 random bytes and the
+  key encapsulation mechanisms it can use, ML-KEM-768 where the browser's
+  WebCrypto has it. The signed nonce binds that opening, the server's own
+  random, a handshake id, what the server took, and the hash of an
+  ML-KEM-768 key made for this handshake alone, which comes beside it. The
+  client wraps a 32-byte secret with RSA-OAEP, encapsulates a second to the
+  ML-KEM key, and sends both to `POST /api/handshake/exchange`. Both ends
+  derive the session key with HKDF-SHA256 over the two secrets, salted with
+  the hash of a transcript of the whole exchange, and the server answers with
+  a confirmation the client checks before it uses the session. A recording
+  of the session opens only to someone who breaks both RSA and ML-KEM-768. A
+  browser without ML-KEM-768 (Safari and iOS, Firefox unless its
+  `dom.webcrypto.encapsulation.enabled` preference is on) takes version 2
+  over RSA alone.
+* **Version 1.** The client wraps an AES-256 key of its own with RSA-OAEP and
+  sends it; that key is the session's. Older clients keep using it. A
+  version 2 client takes it only from a server whose nonce does not carry
+  version 2's mark, and never from a server it has completed version 2 with
+  (it remembers the server's key) nor from one its key file says
+  `"e2ee": 2` for, so a replay of an old signature cannot bring it back to
+  RSA alone.
+
+Session keys live in server memory and are dropped after a day of inactivity
+(`SEALSKIN_CRYPTO_SESSION_TTL_SECONDS`); a version 2 handshake's ML-KEM key
+lives there for a minute at most and serves one exchange.
 
 **Encrypted routes.** Every other JSON endpoint is served by an
 `EncryptedRoute`. Requests carry the crypto session id in `X-Session-ID` and

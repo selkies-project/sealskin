@@ -20,7 +20,9 @@
   only); an administrator's frame widget and the site an embed widget shows (a sandboxed frame inside the home
   page, an origin of its own, one message channel that carries the widget's data in); the documents widgets read
   (feeds, calendars, API answers: a stranger's text).
-- Entry points: the sign-in routes (`routers/sso.py`, `proxy_auth.py`, `application_keys.py`), every other
+- Entry points: the sign-in routes (`routers/sso.py`, `proxy_auth.py`, `application_keys.py`), the key-file
+  handshake (`routers/handshake.py`, `e2ee.py`: an anonymous opening and exchange, each body bounded, the
+  waiting handshakes capped and kept a minute at most), every other
   `/api` route behind `verify_token` (`security.py`, which decides the lane: web cookie, application key, proxy
   header, key file, or peer), the admin and template routes (`admin.py`), app stores and PRoot Apps catalogs
   fetched from configured URLs and parsed as YAML (`config_store.py`, `prootapps.py`), session launch
@@ -83,8 +85,13 @@
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts
   alone, pinned, at every redirect, with no credential), an administrator's as given; a session's VPN spoke key
-  and preshared key are a Secret its pod owns, never a value in the pod's specification, and the hub takes a
-  spoke's preshared key from its own Secret or an exec's stdin, never from a command line; a template
+  and preshared key are a Secret its pod owns, never a value in the pod's specification, and the hub takes a spoke's
+  preshared key from its own Secret or an exec's stdin, never from a command line; an E2EE session key a version 2
+  handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
+  which the server confirms before the client uses it, and a client that has completed version 2 with a server, or
+  whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.js`), so neither
+  a replayed signature nor a server of an older release brings it back to RSA alone (a client's first handshake with
+  a server, from a key file written before `e2ee`, can still be answered in version 1 by a replay); a template
   editor sets none of the variables a store may not (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
   `HOME`, `IFS`), nor deletes a template that holds one; a template's session limits take the place of its
   sessions' users' own, so a template editor neither sets nor changes them, nor deletes a template that sets one,
@@ -103,7 +110,8 @@
   or a share; a user reaching another user's home, sessions, files in the store, or keys; a session page or
   container reaching the web sign-in's cookie, a proxy's cookie, or the control plane; a template editor or a
   store's YAML reaching Docker or Kubernetes authority (mounts, privileges, devices, networks, the session's
-  user); a node, or something posing as one, acting for users or reading the store's secrets; a VPN profile's
+  user); a node, or something posing as one, acting for users or reading the store's secrets; a key-file client
+  taken back to an E2EE key RSA alone protects where it and the server both do better; a VPN profile's
   file reaching the gateway's shell; a page in the iframe reaching the key or the extension's privileges; a
   user's link, widget, or imported page, a widget's frame, or a document a widget read running script on the web
   app's origin or reaching its storage; a user's widget making the server fetch an address inside its network; a
@@ -117,7 +125,8 @@
   providers with fake clients, VPN gateways, public routes, every route's guard against the list of public
   ones and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and
   Kubernetes are never touched.
-- `cd client && npm run build` builds the three client targets.
+- `cd client && npm run build` builds the three client targets, and `npm test` runs the handshake against a
+  server written in its test (the ML-KEM-768 cases on Node 26 or later).
 
 ## How you rate severity
 - Critical: an anonymous client gaining an account, a session, files or Docker or Kubernetes authority; any path

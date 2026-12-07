@@ -154,10 +154,15 @@ connection page's **Export Config** writes:
   "session_port": 8443,
   "username": "admin",
   "private_key": "-----BEGIN PRIVATE KEY-----\n...",
-  "server_public_key": "-----BEGIN PUBLIC KEY-----\n..."
+  "server_public_key": "-----BEGIN PUBLIC KEY-----\n...",
+  "e2ee": 2
 }
 ```
 
+`e2ee` asks the client to take nothing less than the second version of the
+encrypted lane's handshake, the one that agrees on the session key over
+ML-KEM-768 beside RSA ([architecture](architecture.md#encryption-and-authentication)),
+from this server; a file without it, written before, is taken as it was.
 `server_endpoint` is the value of `HOST_URL`, or the literal string
 `HOST_URL` when that variable was not set. The ports are the ones the
 container was started with, as discovered from Docker, unless `HOST_URL`

@@ -24,6 +24,26 @@ POST /api/handshake/exchange         {"encrypted_session_key": b64}
                                      -> {"session_id": hex}
 ```
 
+That is the first version, which the server keeps answering. The second
+agrees on the key over ML-KEM-768 beside RSA (`server/app/e2ee.py` describes
+it, and `client/src/lib/e2ee.js` is a client of it):
+
+```
+POST /api/handshake/initiate         {"client_random": b64(32 bytes), "kem": ["ML-KEM-768"]}
+   -> {"nonce": b64, "signature": b64, "handshake_id": b64, "kem_public_key": b64}
+   the nonce: "SealSkin E2EE v2" | client_random | server random (32) |
+   handshake id (16) | offered (1 byte) | selected (1 byte) | SHA-256(kem_public_key)
+POST /api/handshake/exchange         {"handshake_id": b64, "encrypted_session_key": b64,
+                                      "kem_ciphertext": b64}
+   RSA-OAEP(SHA-256) of a 32-byte secret, and ML-KEM-768 encapsulated to the key
+                                     -> {"session_id": hex, "confirm": b64}
+   key = HKDF-SHA256(ML-KEM secret | RSA secret, salt = SHA-256(transcript),
+                     info = "SealSkin E2EE v2 session key")
+```
+
+Every nonce the server signs starts with `SealSkin E2EE v2`; a client that
+offers no mechanism gets no `kem_public_key` and sends no `kem_ciphertext`.
+
 **Envelope.** Every endpoint marked *encrypted* below expects the header
 `X-Session-ID: <session_id>` and, for requests with a body,
 `{"iv": b64, "ciphertext": b64}` where the ciphertext is AES-256-GCM of the
@@ -64,8 +84,8 @@ validation, `500` for provider errors.
 
 | Method and path | Auth | Purpose |
 | --- | --- | --- |
-| `POST /api/handshake/initiate` | none | Signed nonce for server verification. |
-| `POST /api/handshake/exchange` | none | Register the wrapped AES key; returns the crypto session id. |
+| `POST /api/handshake/initiate` | none | Signed nonce for server verification; with a client's opening, its handshake and ML-KEM-768 key. |
+| `POST /api/handshake/exchange` | none | Register the wrapped AES key, or a handshake's wrapped secret and ML-KEM ciphertext; returns the crypto session id, and for the second version the server's confirmation. |
 | `POST /api/admin/status` | encrypted, user | The caller's role, effective settings, detected GPUs, CPU model, disk usage, and proxy certificate expiry. |
 | `GET /api/ui/version` | none | `{"version", "bridge"}`: server version and bridge protocol version. |
 | `GET /api/ui/template_schema` | none | The template editor's variable definitions. |
