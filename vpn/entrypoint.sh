@@ -27,8 +27,8 @@
 set -eu
 trap 'rc=$?; [ "$rc" -eq 0 ] || echo "[sealskin-vpn] failed with status $rc at line $LINENO"' EXIT
 
-CONF=/run/sealskin-vpn
-STATE=/run/sealskin-vpn-state
+CONF=${SEALSKIN_VPN_CONF:-/run/sealskin-vpn}
+STATE=${SEALSKIN_VPN_STATE:-/run/sealskin-vpn-state}
 mkdir -p "$STATE"
 MODE=${1:-gateway}
 
@@ -228,9 +228,13 @@ UP
   chmod 0755 "$STATE/up.sh"
   AUTH=""
   [ -f "$CONF/auth.txt" ] && AUTH="--auth-user-pass $CONF/auth.txt"
+  # Every profile keeps connecting: OpenVPN 2.7 refuses a static key (`secret`) unless told, and
+  # its kernel data channel (DCO) is a data path no profile was proven on here, so it stays off.
+  COMPAT="--disable-dco"
+  grep -q -E '^(<secret>|secret)([[:space:]]|$)' "$CONF/client.ovpn" && COMPAT="$COMPAT --allow-deprecated-insecure-static-crypto"
   # shellcheck disable=SC2086
   openvpn --config "$CONF/client.ovpn" --remote "$ENDPOINT_IP" "$ENDPOINT_PORT" "$ENDPOINT_PROTO" \
-    --dev "$TUN" --dev-type tun $AUTH --auth-nocache --redirect-gateway def1 \
+    --dev "$TUN" --dev-type tun $AUTH $COMPAT --auth-nocache --redirect-gateway def1 \
     --pull-filter ignore "route-ipv6" --pull-filter ignore "ifconfig-ipv6" --pull-filter ignore "redirect-gateway ipv6" \
     --script-security 2 --up "$STATE/up.sh" --log "$STATE/openvpn.log" --daemon --writepid "$STATE/openvpn.pid"
   waited=0
