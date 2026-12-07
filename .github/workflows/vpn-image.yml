@@ -1,8 +1,10 @@
 name: VPN gateway image
 
-# The gateway image sessions leave through (vpn/), published as
-# ghcr.io/<owner>/sealskin-vpn:<VERSION> and :latest from main once it has passed its tests
-# against real servers, and only tested and built elsewhere.
+# The gateway image sessions leave through (vpn/), published from main once it has passed its
+# tests against real servers, and only tested and built elsewhere. Every push to main publishes
+# ghcr.io/<owner>/sealskin-vpn:main and :main-<short commit>; :<VERSION> and :latest are published
+# once, by the push that brings a VERSION the registry has no image of yet (vpn/tags.sh), so a
+# release's image never changes after it is out and :latest is the newest release.
 on:
   push:
     branches:
@@ -51,6 +53,10 @@ jobs:
     name: Build and publish
     needs: test
     runs-on: ubuntu-latest
+    # One publish at a time, so two pushes never both find a new version missing and publish it
+    concurrency:
+      group: vpn-image-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -69,11 +75,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Image name and version
+      - name: Choose the tags
         id: meta
+        if: github.event_name == 'push'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sealskin-vpn" >> "$GITHUB_OUTPUT"
-          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+          tags=$(sh vpn/tags.sh "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sealskin-vpn" "$(cat VERSION)" "${GITHUB_SHA}")
+          {
+            echo "tags<<TAGS"
+            echo "${tags}"
+            echo "TAGS"
+          } >> "${GITHUB_OUTPUT}"
+          {
+            echo "Publishing:"
+            echo '```'
+            echo "${tags}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Build and publish
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -81,9 +101,7 @@ jobs:
           context: vpn
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' }}
-          tags: |
-            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
-            ${{ steps.meta.outputs.image }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
           # Alpine and a few packages build whole in seconds, so every build
           # takes the packages and base image upstream serves instead of a
           # cached layer of an earlier build's
