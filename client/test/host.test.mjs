@@ -26,7 +26,12 @@ class Element {
   }
 
   appendChild(child) { this.children.push(child); return child; }
-  append(...children) { for (const child of children) this.appendChild(child); }
+  // As the DOM's `append`: a string becomes a text node, never markup.
+  append(...children) {
+    for (const child of children) {
+      this.children.push(typeof child === 'string' ? Object.assign(new Element('#text'), { textContent: child }) : child);
+    }
+  }
   before() {}
   remove() {}
   setAttribute() {}
