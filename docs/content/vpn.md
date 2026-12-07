@@ -98,6 +98,12 @@ template; files that share a template become one profile with an endpoint per
 server, and a file whose template differs becomes a profile of its own, named
 after the upload and what sets it apart.
 
+The gateway runs OpenVPN 2.7 on OpenSSL 3.5, whose TLS offers the hybrid
+post-quantum key exchange X25519MLKEM768 first and settles on a classical one
+with a provider whose server lacks it. A profile with a static key (`secret`),
+which OpenVPN 2.7 refuses unless told, is let through, and OpenVPN's kernel
+data channel (DCO) stays off.
+
 For OpenVPN, the server lines (`remote`, `proto`, `port`, `remote-random`)
 become the endpoints, the certificates stay inline in the template, and a
 config that refers to separate `ca`, `cert`, `key`, or `tls-auth` files has
