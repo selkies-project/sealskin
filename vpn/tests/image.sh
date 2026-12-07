@@ -10,11 +10,14 @@
 # gateway anew; the key exchange is X25519MLKEM768 with the 2.7 server and X25519 with the 2.6.
 #
 # A Kubernetes hub and its spokes run as containers on one network that stands for the pod network,
-# the hub leaving through the 2.7 server: a spoke the hub was given while running handshakes and
-# reaches the server through the hub, and a hub started anew from its files, as a pod from its
-# Secret, takes the spoke back.
+# the hub leaving through the 2.7 server. A spoke with a preshared key, added to the running hub
+# with the key on stdin as the server adds it, and a spoke without one, as an earlier server
+# started, both handshake and reach the server through the hub, each end holding a key or neither;
+# a spoke whose hub lacks its key never completes a handshake; and a hub started anew from its
+# files, as a pod from its Secret, takes both spokes back, with the key and without it.
 #
-# Keys stay off the output: `wg show` prints them hidden, and the spokes take theirs from a file.
+# Keys stay off the output and off command lines: `wg show` prints them hidden, the hub takes a
+# spoke's key on stdin, and the spokes take theirs from a file.
 #
 # Usage: image.sh <image>
 set -euo pipefail
@@ -290,9 +293,10 @@ start_hub() {
   healthy "$TAG-hub"
 }
 
-# A spoke's environment, as the session pod's sidecar gets it (`vpn_kube.acquire`).
+# A spoke's environment, as the session pod's sidecar gets it (`vpn_kube.acquire`), with its
+# preshared key when it has one.
 spoke_env() {
-  local name=$1 private=$2 address=$3
+  local name=$1 private=$2 address=$3 psk=${4:-}
   umask 077
   cat > "$WORK/$name.env" << ENV
 SPOKE_PRIVATE_KEY=$private
@@ -302,6 +306,7 @@ HUB_ENDPOINT=$HUB_IP:51820
 HUB_ADDRESS=$HUB_ADDRESS
 LOCAL_CIDRS=$LOCAL_CIDRS
 ENV
+  if [ -n "$psk" ]; then echo "SPOKE_PRESHARED_KEY=$psk" >> "$WORK/$name.env"; fi
 }
 
 start_spoke() {
@@ -317,17 +322,36 @@ handshaken() {
   [ "${when:-0}" -gt 0 ]
 }
 
+# Whether an interface has an endpoint for a peer: a handshake initiation of the peer's arrived.
+has_endpoint() {
+  local shown
+  shown=$(docker exec "$1" wg show "$2" endpoints)
+  awk -v peer="$3" '$1 == peer && $2 != "(none)" {found = 1} END {exit !found}' <<< "$shown"
+}
+
+# Whether an interface holds a preshared key for a peer, which `wg show` prints as hidden.
+holds_key() {
+  local shown
+  shown=$(docker exec "$1" wg show "$2")
+  awk -v peer="$3" '$1 == "peer:" {current = $2} current == peer && /preshared key: \(hidden\)/ {found = 1} END {exit !found}' <<< "$shown"
+}
+
+# A spoke reaches the hub and the server behind it, both ends having had a handshake, and holds a
+# preshared key with the hub when $3 is `key`, on both ends, or none on either.
 spoke_reaches_the_server() {
-  local name=$1 public=$2
+  local name=$1 public=$2 key=$3 hub=no spoke=no
   within 60 docker exec "$TAG-$name" ping -c 1 -W 2 "$HUB_ADDRESS" || fail "$name does not reach the hub"
   docker exec "$TAG-$name" ping -c 2 -W 3 "$SERVER_TUN_IP" > /dev/null || fail "$name does not reach the server through the hub"
   handshaken "$TAG-hub" hub0 "$public" || fail "the hub has had no handshake with $name"
   handshaken "$TAG-$name" wg0 "$HUB_PUBLIC" || fail "$name has had no handshake with the hub"
+  if holds_key "$TAG-hub" hub0 "$public"; then hub=key; fi
+  if holds_key "$TAG-$name" wg0 "$HUB_PUBLIC"; then spoke=key; fi
+  [ "$hub $spoke" = "$key $key" ] || fail "with $name, the hub holds a preshared key: $hub, the spoke: $spoke; both should: $key"
 }
 
 hub_and_spokes() {
-  local hub_private spoke_private spoke_public
-  say "A hub and a spoke"
+  local hub_private old_private old_public new_private new_public new_psk lacking_private lacking_public lacking_psk
+  say "A hub and its spokes"
   read -r hub_private HUB_PUBLIC < <(keypair)
   profile_files "$WORK/hub"
   {
@@ -340,21 +364,50 @@ hub_and_spokes() {
   : > "$WORK/hub/peers"
   start_hub
 
-  # The server writes the spoke into the hub's Secret, then adds it to the running hub.
-  read -r spoke_private spoke_public < <(keypair)
-  printf '%s %s/32\n' "$spoke_public" 10.231.0.11 > "$WORK/hub/peers"
-  docker exec "$TAG-hub" wg set hub0 peer "$spoke_public" allowed-ips 10.231.0.11/32
-  spoke_env spoke "$spoke_private" 10.231.0.11
-  start_spoke spoke
-  healthy "$TAG-spoke" 120
-  spoke_reaches_the_server spoke "$spoke_public"
-  say "ok: the spoke reaches the server through the hub"
+  # As an earlier server adds a spoke: into the hub's Secret, then to the running hub, without a key.
+  read -r old_private old_public < <(keypair)
+  printf '%s %s/32\n' "$old_public" 10.231.0.12 > "$WORK/hub/peers"
+  docker exec "$TAG-hub" wg set hub0 peer "$old_public" allowed-ips 10.231.0.12/32
+  spoke_env old "$old_private" 10.231.0.12
+  start_spoke old
+
+  # As this server adds one: into the Secret with its key, then to the running hub, the key on stdin.
+  read -r new_private new_public < <(keypair)
+  new_psk=$(docker run --rm "$IMAGE" wg genpsk)
+  printf '%s %s/32\n' "$old_public" 10.231.0.12 "$new_public" 10.231.0.11 > "$WORK/hub/peers"
+  printf '%s %s\n' "$new_public" "$new_psk" > "$WORK/hub/psks"
+  printf '%s\n' "$new_psk" | docker exec -i "$TAG-hub" /usr/local/bin/sealskin-vpn peer "$new_public" 10.231.0.11/32
+  spoke_env new "$new_private" 10.231.0.11 "$new_psk"
+  start_spoke new
+
+  healthy "$TAG-old" 120
+  healthy "$TAG-new" 120
+  spoke_reaches_the_server old "$old_public" no
+  say "ok: a spoke without a preshared key, and its hub, hold none"
+  spoke_reaches_the_server new "$new_public" key
+  say "ok: a spoke with a preshared key, and its hub, both hold it"
+
+  # A key one end lacks fails the handshake the hub otherwise takes, which the server never lets be.
+  read -r lacking_private lacking_public < <(keypair)
+  lacking_psk=$(docker run --rm "$IMAGE" wg genpsk)
+  docker exec "$TAG-hub" wg set hub0 peer "$lacking_public" allowed-ips 10.231.0.13/32
+  spoke_env lacking "$lacking_private" 10.231.0.13 "$lacking_psk"
+  start_spoke lacking
+  within 30 has_endpoint "$TAG-hub" hub0 "$lacking_public" || fail "the hub had no initiation from the spoke whose key it lacks"
+  sleep 6
+  if handshaken "$TAG-hub" hub0 "$lacking_public" || handshaken "$TAG-lacking" wg0 "$HUB_PUBLIC"; then
+    fail "a spoke with a preshared key its hub lacks completed a handshake"
+  fi
+  docker rm -f "$TAG-lacking" > /dev/null
+  docker exec "$TAG-hub" wg set hub0 peer "$lacking_public" remove
+  say "ok: a spoke whose hub lacks its key does not complete a handshake"
 
   say "The hub starts anew from its files"
   docker rm -f "$TAG-hub" > /dev/null
   start_hub
-  spoke_reaches_the_server spoke "$spoke_public"
-  say "ok: the hub took the spoke back"
+  spoke_reaches_the_server old "$old_public" no
+  spoke_reaches_the_server new "$new_public" key
+  say "ok: the hub took both spokes back, with the key and without it"
 }
 
 docker network create --subnet "$SUBNET" --label "$TAG" "$NET" > /dev/null

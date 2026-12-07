@@ -1,7 +1,8 @@
-"""The VPN gateway image's entrypoint and the OpenVPN it starts.
+"""The VPN gateway image's entrypoint: the spokes' preshared keys, and the OpenVPN it starts.
 
-`ip`, `nft`, `ping`, `getent` and `openvpn` are stand-ins on PATH that log what they were asked,
-so the commands the gateway runs are checked here: OpenVPN takes a profile with a static key,
+`wg`, `ip`, `nft`, `ping`, `getent` and `openvpn` are stand-ins on PATH that log what they were
+asked, so the commands the hub, the spoke and the gateway run are checked here: a preshared key
+reaches `wg` on its stdin, never on a command line; OpenVPN takes a profile with a static key,
 which OpenVPN 2.7 refuses unless told, and runs without its kernel data channel (DCO); and a
 gateway Docker starts again waits for a tunnel of its own rather than the last run's.
 """
@@ -12,7 +13,13 @@ import subprocess
 import pytest
 
 ENTRYPOINT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "vpn", "entrypoint.sh")
+OLD = "b2xkc3Bva2Utb2xkc3Bva2Utb2xkc3Bva2Utb2xkc3Bv"
+NEW = "bmV3c3Bva2UtbmV3c3Bva2UtbmV3c3Bva2UtbmV3c3Bv"
+PSK = "cHJlc2hhcmVkLXByZXNoYXJlZC1wcmVzaGFyZWQtcHJl"
+
 FAKES = {
+    # Each call is a line of arguments, and a key read from stdin a line of its own.
+    "wg": '#!/bin/sh\necho "wg $*" >> "$LOG"\ncase " $* " in *" /dev/stdin "*) echo "stdin $(cat)" >> "$LOG" ;; esac\n',
     "ip": (
         '#!/bin/sh\ncase "$*" in\n  "-4 route show default") echo "default via 10.0.0.1 dev eth0" ;;\n  "link show"*) exit 1 ;;\n'
         '  "-o link show") printf "1: lo: <LOOPBACK>\\n2: eth0@if9: <UP>\\n3: eth1@if10: <UP>\\n" ;;\n'
@@ -52,6 +59,64 @@ def gateway(tmp_path):
 
     run.conf = conf
     return run
+
+
+def test_a_spoke_added_to_a_running_hub_gets_its_preshared_key_from_stdin(gateway):
+    done, calls = gateway("peer", NEW, "10.231.0.9/32", stdin=PSK + "\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls == [f"wg set hub0 peer {NEW} preshared-key /dev/stdin allowed-ips 10.231.0.9/32", f"stdin {PSK}"]
+    assert PSK not in done.stdout + done.stderr
+
+
+def test_a_spoke_without_a_key_is_added_without_one(gateway):
+    done, calls = gateway("peer", OLD, "10.231.0.8/32")
+    assert done.returncode == 0 and calls == [f"wg set hub0 peer {OLD} allowed-ips 10.231.0.8/32"]
+
+
+def test_peer_alone_answers_that_the_hub_takes_preshared_keys(gateway):
+    done, calls = gateway("peer")
+    assert done.returncode == 0 and calls == []
+
+
+def test_a_hub_that_starts_again_holds_each_spokes_key_and_none_for_one_without(gateway):
+    (gateway.conf / "peers").write_text(f"{OLD} 10.231.0.8/32\n{NEW} 10.231.0.9/32\n")
+    (gateway.conf / "psks").write_text(f"{NEW} {PSK}\n")
+    done, calls = gateway("peers")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls == [
+        f"wg set hub0 peer {OLD} allowed-ips 10.231.0.8/32",
+        f"wg set hub0 peer {NEW} preshared-key /dev/stdin allowed-ips 10.231.0.9/32",
+        f"stdin {PSK}",
+    ]
+
+
+def test_a_hub_secret_from_an_earlier_server_has_no_psks_and_its_spokes_no_keys(gateway):
+    (gateway.conf / "peers").write_text(f"{OLD} 10.231.0.8/32\n")
+    done, calls = gateway("peers")
+    assert done.returncode == 0 and calls == [f"wg set hub0 peer {OLD} allowed-ips 10.231.0.8/32"]
+
+
+SPOKE = {
+    "SPOKE_PRIVATE_KEY": "c3Bva2UtcHJpdmF0ZS1rZXktc3Bva2UtcHJpdmF0ZS0=",
+    "SPOKE_ADDRESS": "10.231.0.9/32",
+    "HUB_PUBLIC_KEY": "aHViLXB1YmxpYy1rZXktaHViLXB1YmxpYy1rZXktaHU=",
+    "HUB_ENDPOINT": "10.96.0.50:51820",
+    "HUB_ADDRESS": "10.231.0.1",
+}
+
+
+@pytest.mark.parametrize("psk", [PSK, None])
+def test_a_spoke_holds_the_preshared_key_the_server_gave_it_or_none(gateway, psk):
+    env = {**SPOKE, **({"SPOKE_PRESHARED_KEY": psk} if psk else {})}
+    done, calls = gateway("spoke", **env)
+    # The stand-in `ip` has no wg0 for the spoke to watch, so it stops there, its setup done.
+    assert "the spoke interface is gone" in done.stdout, done.stdout + done.stderr
+    hub = SPOKE["HUB_PUBLIC_KEY"]
+    expected = [f"wg set wg0 private-key {gateway.conf.parent}/state/spoke.key peer {hub} endpoint 10.96.0.50:51820 allowed-ips 0.0.0.0/0 persistent-keepalive 25"]
+    if psk:
+        expected += [f"wg set wg0 peer {hub} preshared-key /dev/stdin", f"stdin {psk}"]
+    assert calls == expected
+    assert PSK not in done.stdout + done.stderr
 
 
 def _openvpn_profile(gateway, template):
