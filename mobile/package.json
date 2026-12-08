@@ -17,7 +17,7 @@
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/ios": "^9.1.0",
     "@capawesome-team/capacitor-file-opener": "^8.1.1",
-    "capacitor-blob-writer": "^1.1.22"
+    "capacitor-blob-writer": "^2.0.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.1.0",
