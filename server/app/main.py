@@ -122,6 +122,7 @@ def run_caddy() -> None:
             ("{{PEER_PORT}}", str(settings.peer_port)),
             ("{{PROXY_CERT_PATH}}", settings.proxy_cert_path),
             ("{{PROXY_KEY_PATH}}", settings.proxy_key_path),
+            ("{{PEER_PQ_TLS}}", cluster.pq_tls_line()),
             ("{{PEER_CERT_PATH}}", peer_cert),
             ("{{PEER_KEY_PATH}}", peer_key),
             ("{{PEER_TRUST_PATH}}", peer_trust),

@@ -74,8 +74,17 @@ jobs:
           flags: server
 
   tls-groups:
-    name: TLS key exchange on the image's Alpine
+    name: TLS on Alpine ${{ matrix.alpine }}
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The image's base, and the release after it. Its Caddy is built with Go 1.26, which loads no
+        # ML-DSA key, and the next one's with Go 1.27, which does; the node serves each as it can
+        include:
+          - alpine: "3.24"
+            ml_dsa: 0
+          - alpine: "3.25"
+            ml_dsa: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,10 +92,11 @@ jobs:
 
       # The runner's OpenSSL predates the hybrid post-quantum group, so the handshake tests run on
       # the base of the LinuxServer.io image, with its Caddy, Python and OpenSSL, and may not skip.
-      - name: Handshake tests on Alpine 3.24
+      - name: Handshake tests on Alpine ${{ matrix.alpine }}
         run: |
           docker run --rm -v "${PWD}:/src:ro" -w /src/server \
-            -e SEALSKIN_TLS_TESTS=required -e PYTHONDONTWRITEBYTECODE=1 alpine:3.24 sh -euc '
+            -e SEALSKIN_TLS_TESTS=required -e SEALSKIN_EXPECT_PQ_CERT=${{ matrix.ml_dsa }} \
+            -e PYTHONDONTWRITEBYTECODE=1 alpine:${{ matrix.alpine }} sh -euc '
               apk add --no-cache caddy openssl python3 py3-pip > /dev/null
               python3 -m venv /tmp/venv
               /tmp/venv/bin/pip install -q -r requirements.txt pytest pytest-asyncio

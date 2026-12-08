@@ -56,10 +56,16 @@ node advertises leads to a different node, as when a port forward points
 elsewhere than expected: correct `SEALSKIN_NODE_ADDRESS` and restart it.
 
 The peer listener carries the nodes' calls to each other and the session
-traffic a frontend proxies. Each node issues itself a certificate for it, and
-a node trusts exactly the certificates in the records of the approved nodes.
-Every call is signed with the calling node's server key. Do not publish the
-peer listener beyond the nodes.
+traffic a frontend proxies. Each node issues itself an ECDSA certificate for
+it, and an ML-DSA one beside it where its Caddy loads that key (Caddy built
+with Go 1.27 or later; the node tries it at each start). The listener serves
+the ML-DSA certificate to a client that offers ML-DSA signatures, another
+node's current Caddy or Python's TLS, and the ECDSA one to every other, such as
+a node on an older Caddy, so nodes upgrade in any order. A node trusts exactly
+the certificates in the records of the approved nodes. Every call is signed
+with the calling node's server key. Do not publish the peer listener beyond
+the nodes. The certificate browsers see on the session and API ports is the
+one `SEALSKIN_PROXY_CERT_PATH` names, which no browser takes in ML-DSA yet.
 
 ## The shared store
 

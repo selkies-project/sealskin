@@ -262,7 +262,10 @@ https://:{{SESSION_PORT}} {
 
 {{HTTP_SITE}}
 # The peer listener: the other nodes' calls, and the session traffic the frontends proxy here.
+# Caddy serves the first certificate a client's signature schemes allow, so the ML-DSA one, where
+# the node has one, goes first.
 https://:{{PEER_PORT}} {
+        {{PEER_PQ_TLS}}
         tls {{PEER_CERT_PATH}} {{PEER_KEY_PATH}}
 
         import marks

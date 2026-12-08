@@ -368,7 +368,8 @@ bookmarklet sends a page or a selection.
   writes it on the condition that it is as this node last read it, and
   reloads what another node changed.
 * **Peer calls** go to a node's peer listener, a second Caddy site that
-  serves a certificate the node issued itself. A caller trusts the
+  serves the certificates the node issued itself, an ML-DSA one first where its
+  Caddy loads the key and an ECDSA one for every client without ML-DSA. A caller trusts the
   certificates in the approved nodes' records and signs each request with its
   server key, binding method, path, and body; a frontend's signature may
   carry the user the call acts for.

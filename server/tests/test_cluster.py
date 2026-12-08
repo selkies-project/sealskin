@@ -1,12 +1,14 @@
 """The cluster: peer signatures, joining, placement, limits, and the web sign-in of the plain lane."""
 
 import hashlib
+import re
 import time
 
 import httpx
 import pytest
 import yaml
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
@@ -924,3 +926,19 @@ def test_a_secret_cluster_setting_is_sealed_under_the_store_key(node, monkeypatc
     monkeypatch.setattr(settings, "store_key", "")
     node.put("/api/admin/cluster/settings", json={"oidc_client_secret": "hunter3"}, headers=cookie)
     assert persistence.read_yaml(path)["oidc_client_secret"] == "hunter3"
+
+
+def _certificates_of(text):
+    return re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", text, re.S)
+
+
+def test_a_trust_bundle_kept_from_the_last_run_survives_the_node_taking_up_a_certificate(node, monkeypatch):
+    other = cluster._self_signed(ec.generate_private_key(ec.SECP256R1()), hashes.SHA256()).strip()
+    monkeypatch.setattr(cluster, "_trust_text", "")
+    _cert, _key, trust_path = cluster.peer_certificate_paths()
+    cluster._write_trust(other + "\n")
+    monkeypatch.setattr(cluster, "_caddy_loads", lambda *_paths: True)
+    cluster.init()
+    bundle = open(trust_path, encoding="utf-8").read()
+    assert other in bundle
+    assert all(block in bundle for block in _certificates_of(cluster.own_peer_certificates())) and len(_certificates_of(bundle)) == 3

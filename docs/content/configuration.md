@@ -61,8 +61,8 @@ watcher only fires for edits made by someone else.
     cluster/settings.yml           sign-in settings written for the whole cluster
     cluster/homes/<user>.yml       which node holds each home directory
     cluster/usage/<day>/<id>.yml   session time each node ran, per user
-    node/                          this node's own: peer certificate and key, the trust
-                                   bundle, the cluster it joined, shared-file sync state,
+    node/                          this node's own: peer certificates (ECDSA and ML-DSA) and
+                                   keys, the trust bundle, the cluster it joined, shared-file sync state,
                                    and the state of its copy of each PRoot Apps catalog
     sso_keys.yml                   this node's web sign-ins
     sessions.yml                   live sessions, rewritten by the server

@@ -58,7 +58,12 @@ PATH_SETTINGS = [
 
 @pytest.fixture(autouse=True)
 def isolated_settings(tmp_path, monkeypatch):
-    """Redirect every filesystem setting into ``tmp_path`` and reset state."""
+    """Redirect every filesystem setting into ``tmp_path`` and reset state.
+
+    The node never asks the Caddy on PATH whether it loads an ML-DSA key unless a test sets `cluster._caddy_loads` back.
+    """
+    monkeypatch.setattr(cluster, "_caddy_loads", lambda *_paths: False)
+    monkeypatch.setattr(cluster, "_pq_certificate", "")
     base = tmp_path / "config"
     layout = {
         "installed_apps_path": base / "installed_apps.yml",

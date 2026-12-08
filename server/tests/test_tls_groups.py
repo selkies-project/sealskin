@@ -4,10 +4,13 @@ A connection recorded today can be read the day a quantum computer breaks its ke
 proxy's listeners and the calls between nodes settle on X25519MLKEM768 wherever both ends offer it,
 and still take a client that offers a classical group alone. Nothing in the node picks the groups:
 Caddy's defaults put the hybrid first on its listeners, Go's on its connections to other nodes, and
-OpenSSL's (3.5 and later) on Python's peer client. These tests hold that against the `openssl`
-command line tool on loopback. They need OpenSSL 3.5 or later in Python and on PATH, and Caddy on
+OpenSSL's (3.5 and later) on Python's peer client. The peer listener also serves an ML-DSA
+certificate before its ECDSA one where Caddy, built with Go 1.27, loads that key, and the ECDSA
+one to every client that offers no ML-DSA signature, such as a node on an older Caddy. These tests
+hold both against the `openssl` command line tool on loopback. They need OpenSSL 3.5 or later in Python and on PATH, and Caddy on
 PATH for the proxy's, and skip without them; `SEALSKIN_TLS_TESTS=required` makes a missing tool a
-failure, for a run on the image's own Alpine.
+failure, for a run on the image's own Alpine. `SEALSKIN_EXPECT_PQ_CERT` (1 or 0) names whether
+that Caddy loads an ML-DSA key.
 """
 
 import contextlib
@@ -23,12 +26,16 @@ import time
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from app import cluster
 from tests.conftest import PROXY_SECRET
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "Caddyfile.tpl")
 HYBRID = "X25519MLKEM768"
+#: Before the conftest turns the Caddy probe off for every test.
+CADDY_LOADS = cluster._caddy_loads
 SID = "3487533d-0e2d-47e1-a1a9-9620aee90512"
 
 
@@ -59,11 +66,13 @@ def openssl():
 
 @pytest.fixture
 def peer_pair(monkeypatch):
-    """This node's peer certificate and key, and the trust bundle naming it alone."""
+    """This node's peer certificate and key, and the trust bundle naming its certificates alone."""
     for name, value in (("_trust_text", ""), ("_client", None), ("_sync_client", None)):
         monkeypatch.setattr(cluster, name, value)
-    own = cluster._ensure_peer_certificate()
-    cluster._write_trust(own.strip() + "\n")
+    monkeypatch.setattr(cluster, "_caddy_loads", CADDY_LOADS)
+    cluster._ensure_peer_certificate()
+    monkeypatch.setattr(cluster, "_pq_certificate", cluster._ensure_pq_certificate())
+    cluster._write_trust(cluster.own_peer_certificates())
     return cluster.peer_certificate_paths()
 
 
@@ -157,6 +166,13 @@ def proxy(openssl, peer_pair, tmp_path):
     caddy = shutil.which("caddy")
     _require(caddy, "no caddy on PATH")
     cert, key, trust = peer_pair
+    # The session site's own certificate, as a deployment's is not the peer one: one pool holds every site's
+    # certificates, and a certificate both sites name is listed where it was loaded first.
+    session_key = ec.generate_private_key(ec.SECP256R1())
+    session_cert = cluster._self_signed(session_key, hashes.SHA256())
+    served_cert, served_key = str(tmp_path / "session_cert.pem"), str(tmp_path / "session_key.pem")
+    cluster._write_pair(served_cert, served_key, session_key, session_cert)
+    cluster._write_trust(cluster._trust_text + session_cert)
     api = http.server.HTTPServer(("127.0.0.1", 0), _Route)
     threading.Thread(target=api.serve_forever, daemon=True).start()
     ports = {"session": _free_port(), "peer": _free_port()}
@@ -166,8 +182,9 @@ def proxy(openssl, peer_pair, tmp_path):
         ("{{API_PORT}}", str(api.server_address[1])),
         ("{{SESSION_PORT}}", str(ports["session"])),
         ("{{PEER_PORT}}", str(ports["peer"])),
-        ("{{PROXY_CERT_PATH}}", cert),
-        ("{{PROXY_KEY_PATH}}", key),
+        ("{{PEER_PQ_TLS}}", cluster.pq_tls_line()),
+        ("{{PROXY_CERT_PATH}}", served_cert),
+        ("{{PROXY_KEY_PATH}}", served_key),
         ("{{PEER_CERT_PATH}}", cert),
         ("{{PEER_KEY_PATH}}", key),
         ("{{PEER_TRUST_PATH}}", trust),
@@ -211,3 +228,34 @@ def test_the_proxy_reaches_the_node_of_a_session_over_the_hybrid_group(openssl, 
         answer = client.get(f"https://127.0.0.1:{proxy['session']}/room/{SID}/", extensions={"sni_hostname": cluster.PEER_NAME})
     assert answer.status_code == 200, answer.text
     assert f"Shared groups: {HYBRID}\n" in answer.text, answer.text
+
+
+def _signature(openssl, port, *options):
+    """Return the signature type the server's certificate verified with in a TLS 1.3 handshake of `openssl s_client`."""
+    done = subprocess.run(
+        [openssl, "s_client", "-connect", f"127.0.0.1:{port}", "-servername", cluster.PEER_NAME, "-tls1_3", "-CAfile",
+         cluster.peer_certificate_paths()[2], *options],
+        input="", capture_output=True, text=True, timeout=10,
+    )  # fmt: skip
+    found = re.search(r"^Peer signature type: (\S+)$", done.stdout, re.M)
+    return found[1] if found else None
+
+
+def test_caddy_loads_an_ml_dsa_key_where_it_is_built_with_go_1_27(peer_pair):
+    expected = os.environ.get("SEALSKIN_EXPECT_PQ_CERT")
+    _require(expected in ("0", "1"), "SEALSKIN_EXPECT_PQ_CERT names no expectation")
+    _require(shutil.which("caddy"), "no caddy on PATH")
+    assert bool(cluster._pq_certificate) is (expected == "1")
+
+
+def test_the_peer_listener_serves_ml_dsa_to_clients_that_offer_it_and_ecdsa_to_the_rest(openssl, proxy):
+    ecdsa = "ecdsa_secp256r1_sha256"
+    assert _signature(openssl, proxy["peer"], "-sigalgs", ecdsa) == ecdsa
+    assert _signature(openssl, proxy["peer"]) == ("mldsa65" if cluster._pq_certificate else ecdsa)
+
+
+def test_the_peer_client_trusts_the_certificate_the_listener_serves(openssl, proxy):
+    _require(ssl.OPENSSL_VERSION_INFO[:2] >= (3, 5), f"Python's ssl is on {ssl.OPENSSL_VERSION}")
+    with httpx.Client(verify=cluster._ssl_context()) as client:
+        answer = client.get(f"https://127.0.0.1:{proxy['peer']}/internal/x", extensions={"sni_hostname": cluster.PEER_NAME})
+    assert answer.status_code == 403

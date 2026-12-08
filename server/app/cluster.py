@@ -8,8 +8,9 @@ sessions. Nothing is a master; what the nodes share is the object store
 * **Identity.** A node is its name (`node_name`; by default its container's
   name in Docker, else the host name): its record,
   `cluster/nodes/<name>.yml`, publishes its current server key, the address
-  of its peer listener, and the certificate that listener serves. A node
-  started again with an empty configuration directory but the same name and
+  of its peer listener, and the certificates that listener serves: one
+  ECDSA, and an ML-DSA one beside it where the node's Caddy can load that
+  key (`_ensure_pq_certificate`). A node started again with an empty configuration directory but the same name and
   storage takes its record over with a new key and is the same node. With a
   bucket, a node that can write it is a member as soon as it registers, since
   the bucket's keys admit to everything anyway; a node of a file store takes
@@ -48,7 +49,9 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import ssl
+import subprocess
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Collection
@@ -58,8 +61,9 @@ import httpx
 import jwt
 import yaml
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 from cryptography.x509.oid import NameOID
 from fastapi import HTTPException, Request, Response
 
@@ -102,6 +106,8 @@ store_wake = asyncio.Event()
 _client: httpx.AsyncClient | None = None
 _sync_client: httpx.Client | None = None
 _trust_text = ""
+#: The PEM of this node's ML-DSA peer certificate while its Caddy loads the key, else empty.
+_pq_certificate = ""
 _seen_tokens: dict[str, float] = {}
 _lease_locks: dict[str, asyncio.Lock] = {}
 
@@ -162,15 +168,8 @@ def public_url() -> str:
 # --- Identity ------------------------------------------------------------------
 
 
-def _ensure_peer_certificate() -> str:
-    """Return the PEM of this node's peer certificate, issuing key and certificate once."""
-    cert_path = os.path.join(settings.node_state_path, "peer_cert.pem")
-    key_path = os.path.join(settings.node_state_path, "peer_key.pem")
-    if os.path.exists(cert_path) and os.path.exists(key_path):
-        with open(cert_path, encoding="utf-8") as handle:
-            return handle.read()
-    os.makedirs(settings.node_state_path, exist_ok=True, mode=0o700)
-    key = ec.generate_private_key(ec.SECP256R1())
+def _self_signed(key: ec.EllipticCurvePrivateKey | mldsa.MLDSA65PrivateKey, algorithm: hashes.HashAlgorithm | None) -> str:
+    """Return the PEM of a certificate `key` signs for itself, a ten-year trust anchor for `PEER_NAME`."""
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, PEER_NAME)])
     now = datetime.datetime.now(datetime.UTC)
     cert = (
@@ -183,21 +182,72 @@ def _ensure_peer_certificate() -> str:
         .not_valid_after(now + datetime.timedelta(days=3650))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(PEER_NAME)]), critical=False)
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-        .sign(key, hashes.SHA256())
+        .sign(key, algorithm)
     )
-    pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def _write_pair(cert_path: str, key_path: str, key: ec.EllipticCurvePrivateKey | mldsa.MLDSA65PrivateKey, pem: str) -> None:
+    """Write a certificate and its private key, which only this process may read."""
+    os.makedirs(settings.node_state_path, exist_ok=True, mode=0o700)
     fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as handle:
-        handle.write(
-            key.private_bytes(
-                serialization.Encoding.PEM,
-                serialization.PrivateFormat.PKCS8,
-                serialization.NoEncryption(),
-            )
-        )
+        handle.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     with open(cert_path, "w", encoding="utf-8") as handle:
         handle.write(pem)
+
+
+def _ensure_peer_certificate() -> str:
+    """Return the PEM of this node's peer certificate, issuing key and certificate once."""
+    cert_path, key_path, _trust = peer_certificate_paths()
+    if os.path.exists(cert_path) and os.path.exists(key_path):
+        with open(cert_path, encoding="utf-8") as handle:
+            return handle.read()
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = _self_signed(key, hashes.SHA256())
+    _write_pair(cert_path, key_path, key, pem)
     return pem
+
+
+def _caddy_loads(cert_path: str, key_path: str) -> bool:
+    """Whether the Caddy on PATH accepts a site served with this certificate and key.
+
+    Caddy built with Go 1.26 or older cannot parse an ML-DSA key and refuses its whole
+    configuration, so the key is tried on a configuration of its own before any real one names it.
+    """
+    caddy = shutil.which("caddy")
+    if not caddy:
+        return False
+    probe = os.path.join(settings.node_state_path, "peer_pq_probe.Caddyfile")
+    fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(f"{{\n\tadmin off\n\tauto_https off\n}}\nhttps://127.0.0.1 {{\n\ttls {cert_path} {key_path}\n\trespond ok\n}}\n")
+    try:
+        done = subprocess.run([caddy, "validate", "--config", probe, "--adapter", "caddyfile"], capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def _ensure_pq_certificate() -> str:
+    """Return the PEM of this node's ML-DSA peer certificate where its Caddy can serve it, else an empty string.
+
+    The certificate is served beside the ECDSA one, first, so that a client whose TLS stack offers
+    ML-DSA signatures takes it and every other client takes the ECDSA one: a node whose Caddy is
+    older than the others' needs no coordination, and one upgraded later takes the certificate up
+    on its next start. The key is issued once, whether or not Caddy loads it yet.
+    """
+    cert_path, key_path = pq_certificate_paths()
+    if not (os.path.exists(cert_path) and os.path.exists(key_path)):
+        try:
+            key = mldsa.MLDSA65PrivateKey.generate()
+        except UnsupportedAlgorithm:
+            return ""
+        _write_pair(cert_path, key_path, key, _self_signed(key, None))
+    if not _caddy_loads(cert_path, key_path):
+        return ""
+    with open(cert_path, encoding="utf-8") as handle:
+        return handle.read()
 
 
 def peer_certificate_paths() -> tuple[str, str, str]:
@@ -210,19 +260,43 @@ def peer_certificate_paths() -> tuple[str, str, str]:
     )
 
 
+def pq_certificate_paths() -> tuple[str, str]:
+    """Return the paths of the ML-DSA peer certificate and its key."""
+    base = settings.node_state_path
+    return os.path.join(base, "peer_pq_cert.pem"), os.path.join(base, "peer_pq_key.pem")
+
+
+def pq_tls_line() -> str:
+    """Return the Caddyfile line that serves the ML-DSA peer certificate, empty where the node has none to serve."""
+    if not _pq_certificate:
+        return ""
+    cert_path, key_path = pq_certificate_paths()
+    return f"tls {cert_path} {key_path}"
+
+
+def own_peer_certificates() -> str:
+    """Return the PEM of every peer certificate this node serves, the ML-DSA one last."""
+    cert_path, _key, _trust = peer_certificate_paths()
+    with open(cert_path, encoding="utf-8") as handle:
+        certificates = handle.read().strip()
+    return f"{certificates}\n{_pq_certificate.strip()}\n" if _pq_certificate else certificates + "\n"
+
+
 def init() -> None:
-    """Take this node's id from its name, issue its peer certificate, and resume a cluster it joined."""
-    global NODE_ID
+    """Take this node's id from its name, issue its peer certificates, and resume a cluster it joined."""
+    global NODE_ID, _pq_certificate
     NODE_ID = node_id_for(settings.node_name or docker_utils.own_container_name() or os.uname()[1])
     global _trust_text
-    own = _ensure_peer_certificate()
+    _ensure_peer_certificate()
+    _pq_certificate = _ensure_pq_certificate()
+    own = own_peer_certificates()
     _cert, _key, trust_path = peer_certificate_paths()
     if os.path.exists(trust_path):
         # The proxy starts on the bundle of the last run, before the registry is read.
         with open(trust_path, encoding="utf-8") as handle:
             _trust_text = handle.read()
     if own.strip() not in _trust_text:
-        _write_trust(own)
+        _write_trust((_trust_text.strip() + "\n" + own).lstrip())
     joined = persistence.read_yaml(_state_file("join.yml"), {}) or {}
     if joined.get("store_node"):
         _use_store_node(joined["store_node"])
@@ -230,14 +304,11 @@ def init() -> None:
 
 def self_record() -> dict[str, Any]:
     """Return what this node publishes about itself."""
-    cert_path, _key, _trust = peer_certificate_paths()
-    with open(cert_path, encoding="utf-8") as handle:
-        certificate = handle.read()
     return {
         "id": NODE_ID,
         "name": node_name(),
         "public_key": state.server_public_key_pem,
-        "peer_cert": certificate,
+        "peer_cert": own_peer_certificates(),
         "address": peer_address(),
         "public_url": public_url(),
         "session_domain": settings.session_domain,
