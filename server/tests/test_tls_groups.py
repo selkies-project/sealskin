@@ -168,8 +168,8 @@ def proxy(openssl, peer_pair, tmp_path):
     cert, key, trust = peer_pair
     # The session site's own certificate, as a deployment's is not the peer one: one pool holds every site's
     # certificates, and a certificate both sites name is listed where it was loaded first.
-    session_key = ec.generate_private_key(ec.SECP256R1())
-    session_cert = cluster._self_signed(session_key, hashes.SHA256())
+    session_key = ec.generate_private_key(ec.SECP384R1())
+    session_cert = cluster._self_signed(session_key, hashes.SHA384())
     served_cert, served_key = str(tmp_path / "session_cert.pem"), str(tmp_path / "session_key.pem")
     cluster._write_pair(served_cert, served_key, session_key, session_cert)
     cluster._write_trust(cluster._trust_text + session_cert)
@@ -249,7 +249,7 @@ def test_caddy_loads_an_ml_dsa_key_where_it_is_built_with_go_1_27(peer_pair):
 
 
 def test_the_peer_listener_serves_ml_dsa_to_clients_that_offer_it_and_ecdsa_to_the_rest(openssl, proxy):
-    ecdsa = "ecdsa_secp256r1_sha256"
+    ecdsa = "ecdsa_secp384r1_sha384"
     assert _signature(openssl, proxy["peer"], "-sigalgs", ecdsa) == ecdsa
     assert _signature(openssl, proxy["peer"]) == ("mldsa65" if cluster._pq_certificate else ecdsa)
 

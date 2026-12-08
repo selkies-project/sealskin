@@ -198,13 +198,17 @@ def _write_pair(cert_path: str, key_path: str, key: ec.EllipticCurvePrivateKey |
 
 
 def _ensure_peer_certificate() -> str:
-    """Return the PEM of this node's peer certificate, issuing key and certificate once."""
+    """Return the PEM of this node's ECDSA peer certificate, issuing key and certificate once.
+
+    New nodes take P-384 with SHA-384, the curve CNSA keeps where it drops P-256; a certificate issued
+    earlier, on P-256, stays until its files are deleted and the node restarted.
+    """
     cert_path, key_path, _trust = peer_certificate_paths()
     if os.path.exists(cert_path) and os.path.exists(key_path):
         with open(cert_path, encoding="utf-8") as handle:
             return handle.read()
-    key = ec.generate_private_key(ec.SECP256R1())
-    pem = _self_signed(key, hashes.SHA256())
+    key = ec.generate_private_key(ec.SECP384R1())
+    pem = _self_signed(key, hashes.SHA384())
     _write_pair(cert_path, key_path, key, pem)
     return pem
 
@@ -266,12 +270,18 @@ def pq_certificate_paths() -> tuple[str, str]:
     return os.path.join(base, "peer_pq_cert.pem"), os.path.join(base, "peer_pq_key.pem")
 
 
+# Caddy's default groups, with P-384 for the ECDSA certificate. Where two certificates are listed, Go offers a
+# TLS 1.2 client one only if the server's groups include its curve, and falls back to the first, the ML-DSA one,
+# which TLS 1.2 cannot use.
+PEER_GROUPS = ("x25519mlkem768", "x25519", "secp256r1", "secp384r1")
+
+
 def pq_tls_line() -> str:
-    """Return the Caddyfile line that serves the ML-DSA peer certificate, empty where the node has none to serve."""
+    """Return the Caddyfile block that serves the ML-DSA peer certificate, empty where the node has none to serve."""
     if not _pq_certificate:
         return ""
     cert_path, key_path = pq_certificate_paths()
-    return f"tls {cert_path} {key_path}"
+    return f"tls {cert_path} {key_path} {{\n                curves {' '.join(PEER_GROUPS)}\n        }}"
 
 
 def own_peer_certificates() -> str:

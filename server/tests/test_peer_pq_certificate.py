@@ -11,7 +11,7 @@ handshakes against a real Caddy.
 import os
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 
 from app import cluster
@@ -45,9 +45,15 @@ def test_the_node_publishes_both_certificates_once_caddy_loads_the_key(monkeypat
     monkeypatch.setattr(cluster, "_pq_certificate", cluster._ensure_pq_certificate())
     published = x509.load_pem_x509_certificates(cluster.own_peer_certificates().encode())
     assert isinstance(published[0].public_key(), ec.EllipticCurvePublicKey)
+    assert published[0].public_key().curve.name == "secp384r1"
+    assert published[0].signature_hash_algorithm.name == "sha384"
     assert isinstance(published[1].public_key(), mldsa.MLDSA65PublicKey)
     cert_path, key_path = cluster.pq_certificate_paths()
-    assert cluster.pq_tls_line() == f"tls {cert_path} {key_path}"
+    line = cluster.pq_tls_line()
+    assert line.startswith(f"tls {cert_path} {key_path} {{")
+    # Go lists a TLS 1.2 certificate only where the server's groups hold its curve: Caddy's defaults and P-384.
+    assert set(cluster.PEER_GROUPS) == {"x25519mlkem768", "x25519", "secp256r1", "secp384r1"}
+    assert f"curves {' '.join(cluster.PEER_GROUPS)}" in line
 
 
 def test_the_ml_dsa_certificate_is_listed_before_the_ecdsa_one_in_the_peer_site():
@@ -55,3 +61,11 @@ def test_the_ml_dsa_certificate_is_listed_before_the_ecdsa_one_in_the_peer_site(
         template = handle.read()
     site = template[template.index("https://:{{PEER_PORT}} {"):]
     assert site.index("{{PEER_PQ_TLS}}") < site.index("tls {{PEER_CERT_PATH}} {{PEER_KEY_PATH}}")
+
+
+def test_a_certificate_issued_on_p_256_is_kept(monkeypatch):
+    cert_path, key_path, _trust = cluster.peer_certificate_paths()
+    key = ec.generate_private_key(ec.SECP256R1())
+    earlier = cluster._self_signed(key, hashes.SHA256())
+    cluster._write_pair(cert_path, key_path, key, earlier)
+    assert cluster._ensure_peer_certificate() == earlier
