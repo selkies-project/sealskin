@@ -30,6 +30,13 @@ updates:
       # The aliased package takes one Next major
       - dependency-name: next
         update-types: ["version-update:semver-major"]
+      # Capacitor 9 takes iOS 16 as the shells' floor, where they build for iOS 15, and
+      # capacitor-blob-writer 2, the only release of it that supports 9: the shells stay on 8
+      # until the floor is raised on purpose (Android builds on 9 with both)
+      - dependency-name: "@capacitor/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: capacitor-blob-writer
+        update-types: ["version-update:semver-major"]
 
   # The server pins exact versions in both requirements.txt and pyproject.toml
   - package-ecosystem: pip
