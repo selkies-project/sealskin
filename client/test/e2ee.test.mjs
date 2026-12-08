@@ -5,7 +5,8 @@
  * server's tests share (`server/tests/e2ee_v2_vector.json`).
  *
  * The ML-KEM-768 cases need a Node whose WebCrypto has it (26 and later) and
- * are skipped elsewhere; CI runs this file on Node 22 and on Node 26.
+ * are skipped elsewhere; CI runs this file on Node 22 and on Node 26, and
+ * `browserstack/` bundles it for the real browsers BrowserStack runs.
  */
 
 import assert from 'node:assert/strict';
@@ -20,10 +21,10 @@ import {
 const subtle = globalThis.crypto.subtle;
 const VECTOR = JSON.parse(fs.readFileSync(new URL('../../server/tests/e2ee_v2_vector.json', import.meta.url), 'utf8'));
 const HAS_ML_KEM = await mlKemAvailable(subtle);
-const needsMlKem = { skip: HAS_ML_KEM ? false : 'this Node has no ML-KEM-768 in WebCrypto' };
+const needsMlKem = { skip: HAS_ML_KEM ? false : 'this runtime has no ML-KEM-768 in WebCrypto' };
 const BASE = 'https://sealskin.test';
 
-const hex = (bytes) => Buffer.from(bytes).toString('hex');
+const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 const concat = (...parts) => Uint8Array.from(parts.flatMap((part) => [...part]));
 
 /** A server of one RSA key that answers version 1, or version 2 with ML-KEM-768 where Node has it. */

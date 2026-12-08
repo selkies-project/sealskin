@@ -10,11 +10,11 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Served UI, the documentation site, and the Capacitor mobile shells. The
-  # shells' Swift packages resolve to these same node modules, so npm is where
-  # they are bumped.
+  # Served UI, the documentation site, the Capacitor mobile shells, and the
+  # BrowserStack driver of the E2EE tests. The shells' Swift packages resolve
+  # to these same node modules, so npm is where they are bumped.
   - package-ecosystem: npm
-    directories: ["/client", "/docs", "/mobile"]
+    directories: ["/client", "/client/test/browserstack", "/docs", "/mobile"]
     schedule:
       interval: weekly
     groups:

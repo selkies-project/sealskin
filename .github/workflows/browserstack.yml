@@ -1,0 +1,78 @@
+name: BrowserStack
+
+# The E2EE handshake's tests (client/test/e2ee.test.mjs) in the real browsers BrowserStack runs, each against its own
+# WebCrypto: nightly, on a change to the handshake or its tests, and on request. The BrowserStack credentials are the
+# organization's, which a fork does not get: the run then says so and skips.
+
+on:
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - client/src/lib/e2ee.js
+      - client/test/e2ee.test.mjs
+      - client/test/browserstack/**
+      - server/tests/e2ee_v2_vector.json
+      - .github/workflows/browserstack.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browserstack
+  cancel-in-progress: false
+
+jobs:
+  credentials:
+    name: Credentials
+    if: github.event_name != 'schedule' || github.repository == 'selkies-project/sealskin'
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - id: check
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+        run: |
+          if [ -n "${BROWSERSTACK_USERNAME}" ] && [ -n "${BROWSERSTACK_ACCESS_KEY}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No BrowserStack credentials here (a fork of the repository): the browsers are skipped"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  browsers:
+    name: Real browsers
+    needs: [credentials]
+    if: needs.credentials.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # esbuild bundles the tests; the driver brings its own dependencies
+      - name: Install the client's and the driver's packages
+        run: |
+          npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client
+          npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client/test/browserstack
+      - name: Run the tests in the browsers
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          BROWSERSTACK_OUT: browserstack-out
+        run: node client/test/browserstack/run.mjs
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browserstack
+          path: browserstack-out/
+          if-no-files-found: ignore

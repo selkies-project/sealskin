@@ -1,0 +1,21 @@
+// Bundle the E2EE tests for a page: Node's test runner, assert and fs come from the shims beside this file.
+import { fileURLToPath } from 'node:url';
+
+import { build } from 'esbuild';
+
+const shim = (name) => fileURLToPath(new URL(`./shims/${name}.mjs`, import.meta.url));
+
+/** The tests as one ES module (the file awaits at its top level, so it is not a classic script). */
+export async function bundleTests() {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL('./entry.mjs', import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    alias: { 'node:test': shim('node-test'), 'node:assert/strict': shim('node-assert'), 'node:fs': shim('node-fs') },
+    logLevel: 'warning',
+  });
+  return result.outputFiles[0].text;
+}

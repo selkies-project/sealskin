@@ -66,6 +66,8 @@ change to a path the benchmarks in `server/benchmarks` cover (`codspeed.yml`) ru
 `pytest server/benchmarks`, with `--codspeed` once `pytest-codspeed` is installed. A change to the
 served UI or a shell is tried in the extension or app it ships in, not only in the build; a change to a session
 is tried against a running Selkies container, which the development page shows how to start.
+`client/test/e2ee.test.mjs` also runs in real browsers (`browserstack.yml`, `client/test/browserstack/`):
+keep it to the Node APIs that directory's shims cover (`node:test`, `node:assert/strict`, `node:fs`).
 Validate in a sandbox, never in a session someone is using.
 
 ## Threat model

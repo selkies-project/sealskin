@@ -170,6 +170,15 @@ npm test                              # the tests under test/, over the build
 npm run test:ci                       # the same with lcov.info and junit.xml, which CI uploads
 ```
 
+The E2EE tests (`test/e2ee.test.mjs`) also run in the real browsers BrowserStack provides, each against its
+own WebCrypto: nightly, and on a change to the handshake, its tests or the vector it shares with the server
+(`.github/workflows/browserstack.yml`; the credentials are the organization's, so a fork skips it).
+`test/browserstack/` bundles the file for a page with esbuild, stands in for Node's test runner, `assert` and
+`fs`, and drives Edge and Firefox on Windows, Safari on macOS and Chrome on Android. The ML-KEM-768 cases skip
+in a browser whose WebCrypto has none, and the report says so. After `npm ci` in `client/` and in
+`client/test/browserstack/`, with `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` set,
+`node test/browserstack/run.mjs` runs it (`BROWSERSTACK_CASES=safari-macos` picks platforms).
+
 | Output | Consumer | Hashed | Minified |
 | --- | --- | --- | --- |
 | `dist/ui` | served by the server under `/ui/`, the web app's page at `/` | yes | yes |
