@@ -43,6 +43,9 @@ pytest
 The tests redirect every path setting into a temporary directory and never
 touch Docker, so they run anywhere.
 
+CI runs them from the repository root with `--cov=server/app --cov-report=xml --junitxml=junit.xml` and uploads the
+coverage and the results of the server's and the client's tests to Codecov.
+
 ### Running it locally
 
 The defaults assume the container's `/config` and `/storage`. To run on a
@@ -164,6 +167,7 @@ npm run build -- --target ui          # one target
 npm run watch                         # rebuild on change under src/
 SEALSKIN_BUILD_STRICT=1 npm run build # fail if any page or entry is missing
 npm test                              # the tests under test/, over the build
+npm run test:ci                       # the same with lcov.info and junit.xml, which CI uploads
 ```
 
 | Output | Consumer | Hashed | Minified |

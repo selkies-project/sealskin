@@ -49,13 +49,29 @@ jobs:
       - name: Install server dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r server/requirements.txt ruff pytest pytest-asyncio
+          pip install -r server/requirements.txt ruff pytest pytest-asyncio pytest-cov
 
       - name: Lint
         run: ruff check server
 
       - name: Tests
-        run: pytest server/tests
+        run: pytest server/tests --cov=server/app --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
+
+      - name: Upload the coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          flags: server
+
+      - name: Upload the test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: junit.xml
+          flags: server
 
   tls-groups:
     name: TLS key exchange on the image's Alpine
@@ -100,7 +116,25 @@ jobs:
 
       - name: Client tests
         working-directory: client
-        run: npm test
+        run: npm run test:ci
+
+      # One leg's coverage is the client's; both legs report their results
+      - name: Upload the coverage to Codecov
+        if: ${{ matrix.node == 26 }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: client/lcov.info
+          flags: client
+
+      - name: Upload the test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: client/junit.xml
+          flags: client-node-${{ matrix.node }}
 
       - name: Check version consistency
         run: |

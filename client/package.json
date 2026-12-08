@@ -7,6 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:ci": "node --test --experimental-test-coverage --test-coverage-exclude='dist/**' --test-coverage-exclude='test/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test-reporter=junit --test-reporter-destination=junit.xml test/*.test.mjs",
     "watch": "node build.mjs --watch"
   },
   "devDependencies": {
