@@ -5,9 +5,10 @@
  * Version 2 agrees on the session key over RSA and, where this browser's
  * WebCrypto has it, ML-KEM-768: the key is HKDF-SHA256 over both secrets,
  * salted with the transcript's SHA-256, and the server proves it holds the
- * same key before the session is used. A browser without ML-KEM-768 (Safari
- * and iOS's WKWebView, Firefox unless `dom.webcrypto.encapsulation.enabled`)
- * takes version 2 over RSA alone. Version 1, the AES key wrapped with
+ * same key before the session is used. The ML-KEM is the browser's own and
+ * this client carries none: a browser without ML-KEM-768 (Safari and iOS's
+ * WKWebView, Chrome on Android, Firefox unless `dom.webcrypto.encapsulation.enabled`)
+ * takes version 2 over RSA alone, and offers ML-KEM from the day its WebCrypto has it. Version 1, the AES key wrapped with
  * RSA-OAEP, is taken only from a server whose nonce lacks version 2's mark,
  * and only when `requireV2` is off: the caller sets it for a server this
  * client has completed version 2 with (`isPinned`) and for a key file that

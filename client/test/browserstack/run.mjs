@@ -5,9 +5,10 @@
 //
 // BROWSERSTACK_CASES names a subset ("edge-windows,safari-macos"), BROWSERSTACK_OUT where the report goes
 // (browserstack-out), BROWSERSTACK_BUILD the build the sessions are grouped under. The ML-KEM-768 cases skip in a
-// browser whose WebCrypto has none, which the report says.
+// browser whose WebCrypto has none, which the report says: the client uses the browser's own ML-KEM and carries none,
+// so this run is how a browser gaining it shows up, in the stable channel, the beta, or behind a preference.
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 
@@ -19,11 +20,23 @@ import { ORIGIN, POLL, SECURE, inject } from './page.mjs';
 const PLATFORMS = {
   'edge-windows': { browserName: 'MicrosoftEdge', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
   'firefox-windows': { browserName: 'Firefox', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
+  // Firefox's own ML-KEM, which its preference turns on, and its beta: the native implementation tried before it is the default
+  'firefox-windows-mlkem': {
+    browserName: 'Firefox',
+    browserVersion: 'latest',
+    'moz:firefoxOptions': { prefs: { 'dom.webcrypto.encapsulation.enabled': true } },
+    'bstack:options': { os: 'Windows', osVersion: '11' },
+  },
+  'firefox-windows-beta': { browserName: 'Firefox', browserVersion: 'latest-beta', 'bstack:options': { os: 'Windows', osVersion: '11' } },
   'safari-macos': { browserName: 'safari', 'bstack:options': { os: 'OS X', osVersion: 'Golden Gate' } },
   'chrome-android': { browserName: 'chrome', 'bstack:options': { deviceName: 'Google Pixel 11', osVersion: '17.0', realMobile: true } },
 };
 
 const RUN_MS = 90_000;
+
+// The platforms whose WebCrypto has ML-KEM-768 as of the last look: a run that finds it where it was not, or not where it
+// was, says so in the log and the summary (it does not fail: the tests that run then decide)
+const HAS_ML_KEM = new Set(['edge-windows', 'firefox-windows-mlkem']);
 
 const user = process.env.BROWSERSTACK_USERNAME;
 const key = process.env.BROWSERSTACK_ACCESS_KEY;
@@ -101,5 +114,21 @@ for (const name of names) {
     if (result.status === 'skip') console.log(`     skip ${result.name}: ${result.reason}`);
   }
   writeFileSync(join(out, 'report.json'), JSON.stringify(outcomes, null, 2));
+  if (outcome.mlKem !== undefined && outcome.mlKem !== HAS_ML_KEM.has(name)) {
+    console.log(outcome.mlKem
+      ? `::notice title=ML-KEM-768 in WebCrypto::${name} has ML-KEM-768 now (${outcome.runtime}); its ML-KEM cases ran`
+      : `::warning title=ML-KEM-768 in WebCrypto::${name} no longer has ML-KEM-768 (${outcome.runtime})`);
+  }
+}
+
+// What a browser is, from its user agent: the token that names it
+const browserOf = (runtime) => /Edg\/[\d.]+/.exec(runtime)?.[0] ?? /(?:Firefox|Version|Chrome)\/[\d.]+/.exec(runtime)?.[0] ?? runtime.slice(0, 40);
+const summary = process.env.GITHUB_STEP_SUMMARY;
+if (summary) {
+  const rows = outcomes.map((outcome) => {
+    const count = (status) => outcome.results.filter((result) => result.status === status).length;
+    return `| ${outcome.ok ? 'ok' : 'FAIL'} | ${outcome.platform} | ${browserOf(outcome.runtime)} | ${count('pass')} | ${count('fail')} | ${count('skip')} | ${outcome.mlKem ?? '-'} |`;
+  });
+  appendFileSync(summary, ['## E2EE tests in real browsers', '', '| | Platform | Browser | Pass | Fail | Skip | ML-KEM-768 |', '| --- | --- | --- | ---: | ---: | ---: | --- |', ...rows, ''].join('\n'));
 }
 if (outcomes.some((outcome) => !outcome.ok)) process.exit(1);

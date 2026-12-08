@@ -174,8 +174,10 @@ The E2EE tests (`test/e2ee.test.mjs`) also run in the real browsers BrowserStack
 own WebCrypto: nightly, and on a change to the handshake, its tests or the vector it shares with the server
 (`.github/workflows/browserstack.yml`; the credentials are the organization's, so a fork skips it).
 `test/browserstack/` bundles the file for a page with esbuild, stands in for Node's test runner, `assert` and
-`fs`, and drives Edge and Firefox on Windows, Safari on macOS and Chrome on Android. The ML-KEM-768 cases skip
-in a browser whose WebCrypto has none, and the report says so. After `npm ci` in `client/` and in
+`fs`, and drives Edge and Firefox on Windows, Safari on macOS and Chrome on Android, and Firefox with its
+`dom.webcrypto.encapsulation.enabled` preference on and in its beta channel. The ML-KEM-768 cases skip in a
+browser whose WebCrypto has none; the run's summary and annotations say which browsers have it, so a browser
+gaining it, in release, beta or behind a preference, shows there with its ML-KEM cases already run. After `npm ci` in `client/` and in
 `client/test/browserstack/`, with `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` set,
 `node test/browserstack/run.mjs` runs it (`BROWSERSTACK_CASES=safari-macos` picks platforms).
 

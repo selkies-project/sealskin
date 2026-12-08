@@ -99,10 +99,12 @@ sent. The session's AES-256-GCM key is then agreed in one of two versions
   derive the session key with HKDF-SHA256 over the two secrets, salted with
   the hash of a transcript of the whole exchange, and the server answers with
   a confirmation the client checks before it uses the session. A recording
-  of the session opens only to someone who breaks both RSA and ML-KEM-768. A
-  browser without ML-KEM-768 (Safari and iOS, Firefox unless its
-  `dom.webcrypto.encapsulation.enabled` preference is on) takes version 2
-  over RSA alone.
+  of the session opens only to someone who breaks both RSA and ML-KEM-768. The
+  ML-KEM is the browser's own, which the client asks WebCrypto to prove it has
+  before offering it, and the client carries no implementation of its own: a
+  browser without ML-KEM-768 (Safari and iOS, Chrome on Android, Firefox unless
+  its `dom.webcrypto.encapsulation.enabled` preference is on) takes version 2
+  over RSA alone, and takes ML-KEM from the day its WebCrypto has it.
 * **Version 1.** The client wraps an AES-256 key of its own with RSA-OAEP and
   sends it; that key is the session's. Older clients keep using it. A
   version 2 client takes it only from a server whose nonce does not carry
