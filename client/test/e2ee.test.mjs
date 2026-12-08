@@ -108,7 +108,7 @@ class Server {
 
   /** Whether the session `id` holds the same key as the client's `key`: what one seals, the other opens. */
   async agrees(id, key) {
-    const iv = new Uint8Array(12);
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
     const sealed = await subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode('same key'));
     const mine = await subtle.importKey('raw', this.keys.get(id), 'AES-GCM', false, ['decrypt']);
     return new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv }, mine, sealed)) === 'same key';

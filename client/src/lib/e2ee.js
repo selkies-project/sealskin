@@ -231,7 +231,7 @@ export async function handshake({ baseUrl, serverPublicKey, requireV2, fetch: fe
   if (parts.offered !== (offerKem ? ML_KEM_BIT : 0)) throw new HandshakeRefused('The server signed another offer than this client\'s.');
   if (opened.handshake_id !== toBase64(parts.handshakeId)) throw new HandshakeRefused('The handshake id is not the one the server signed.');
   if (parts.selected !== 0 && !(parts.selected === ML_KEM_BIT && offerKem)) throw new HandshakeRefused('The server took a mechanism this client did not offer.');
-  const kemKey = parts.selected ? fromBase64(opened.kem_public_key || '') : new Uint8Array(0);
+  const kemKey = fromBase64(parts.selected ? opened.kem_public_key || '' : '');
   const kemKeyHash = parts.selected ? new Uint8Array(await subtle.digest('SHA-256', kemKey)) : new Uint8Array(32);
   if (!equal(kemKeyHash, parts.kemKeyHash)) throw new HandshakeRefused('The ML-KEM key is not the one the server signed.');
 
