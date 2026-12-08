@@ -351,7 +351,11 @@
       "searchPlaceholder": "بحث في التطبيقات المتاحة...",
       "noAppsFound": "لم يتم العثور على تطبيقات.",
       "availableFrom": "التطبيقات المتاحة من {storeName}",
-      "couldNotLoad": "تعذر تحميل التطبيقات من هذا المتجر."
+      "couldNotLoad": "تعذر تحميل التطبيقات من هذا المتجر.",
+      "urlLabel": "عنوان المتجر المحدد",
+      "removeTitle": "إزالة متجر التطبيقات",
+      "confirmRemove": "هل تريد إزالة متجر التطبيقات '{name}'؟ لن تُعرض تطبيقاته بعد الآن للتثبيت.",
+      "noStores": "لم يتم إعداد أي متجر تطبيقات. أضف واحدًا أدناه."
     },
     "appTemplates": {
       "title": "محرر قوالب التطبيقات",
@@ -1432,7 +1436,11 @@
         "locked": "محاولات كثيرة بمفاتيح خاطئة. انتظر دقيقة ثم أعد المحاولة."
       },
       "scanFailed": "تعذّرت قراءة الرمز: {error}",
-      "scanNotKey": "رمز QR هذا ليس مفتاح تطبيق SealSkin."
+      "scanNotKey": "رمز QR هذا ليس مفتاح تطبيق SealSkin.",
+      "appStoreUpdated": "أصبح متجر التطبيقات '{name}' يشير الآن إلى العنوان الجديد.",
+      "appStoreUpdateFailed": "خطأ في تغيير عنوان المتجر: {error}",
+      "appStoreRemoved": "تمت إزالة متجر التطبيقات '{name}'.",
+      "appStoreRemoveFailed": "خطأ في إزالة المتجر: {error}"
     },
     "placeholders": {
       "noAdmins": "لم يتم العثور على مسؤولين.",

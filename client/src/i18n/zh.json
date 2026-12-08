@@ -351,7 +351,11 @@
       "searchPlaceholder": "搜索可用应用...",
       "noAppsFound": "未找到应用程序。",
       "availableFrom": "来自 {storeName} 的可用应用",
-      "couldNotLoad": "无法从此商店加载应用。"
+      "couldNotLoad": "无法从此商店加载应用。",
+      "urlLabel": "所选商店的地址",
+      "removeTitle": "移除应用商店",
+      "confirmRemove": "移除应用商店“{name}”？其应用将不再提供安装。",
+      "noStores": "尚未配置应用商店。请在下方添加。"
     },
     "appTemplates": {
       "title": "应用程序模板编辑器",
@@ -1432,7 +1436,11 @@
         "locked": "错误的密钥尝试次数过多。请等待一分钟，然后重试。"
       },
       "scanFailed": "无法读取该码：{error}",
-      "scanNotKey": "该二维码不是 SealSkin 应用密钥。"
+      "scanNotKey": "该二维码不是 SealSkin 应用密钥。",
+      "appStoreUpdated": "应用商店“{name}”现已指向新地址。",
+      "appStoreUpdateFailed": "更改商店地址时出错: {error}",
+      "appStoreRemoved": "应用商店“{name}”已移除。",
+      "appStoreRemoveFailed": "移除商店时出错: {error}"
     },
     "placeholders": {
       "noAdmins": "未找到管理员。",

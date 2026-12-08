@@ -351,7 +351,11 @@
       "searchPlaceholder": "利用可能なアプリを検索...",
       "noAppsFound": "アプリケーションが見つかりません。",
       "availableFrom": "{storeName} から利用可能なアプリ",
-      "couldNotLoad": "このストアからアプリを読み込めませんでした。"
+      "couldNotLoad": "このストアからアプリを読み込めませんでした。",
+      "urlLabel": "選択したストアのアドレス",
+      "removeTitle": "アプリストアを削除",
+      "confirmRemove": "アプリストア '{name}' を削除しますか？ このストアのアプリはインストール候補に表示されなくなります。",
+      "noStores": "アプリストアが設定されていません。下から追加してください。"
     },
     "appTemplates": {
       "title": "アプリケーションテンプレートエディタ",
@@ -1432,7 +1436,11 @@
         "locked": "誤ったキーの入力が多すぎます。1分待ってから、もう一度お試しください。"
       },
       "scanFailed": "コードを読み取れませんでした: {error}",
-      "scanNotKey": "このQRコードはSealSkinのアプリケーションキーではありません。"
+      "scanNotKey": "このQRコードはSealSkinのアプリケーションキーではありません。",
+      "appStoreUpdated": "アプリストア '{name}' の参照先を新しいアドレスに変更しました。",
+      "appStoreUpdateFailed": "ストアのアドレスの変更中にエラーが発生しました: {error}",
+      "appStoreRemoved": "アプリストア '{name}' が削除されました。",
+      "appStoreRemoveFailed": "ストアの削除中にエラーが発生しました: {error}"
     },
     "placeholders": {
       "noAdmins": "管理が見つかりません。",

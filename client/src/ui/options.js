@@ -89,6 +89,9 @@ const appInstallModal = document.getElementById('app-install-modal');
 const appInstallForm = document.getElementById('app-install-form');
 const appStoreSelect = document.getElementById('app-store-select');
 const refreshAppStoreBtn = document.getElementById('refresh-app-store-btn');
+const appStoreUrlInput = document.getElementById('app-store-url');
+const saveAppStoreUrlBtn = document.getElementById('save-app-store-url-btn');
+const removeAppStoreBtn = document.getElementById('remove-app-store-btn');
 const addAppStoreForm = document.getElementById('add-app-store-form');
 const addManualAppBtn = document.getElementById('add-manual-app-btn');
 const availableAppsContainer = document.getElementById('available-apps-container');
@@ -3618,13 +3621,24 @@ async function refreshInstalledApps() {
 }
 
 function renderAppStoreSelect() {
-  const currentVal = appStoreSelect.value;
+  const keptName = appStoreSelect.selectedOptions[0]?.text;
   appStoreSelect.innerHTML = '';
   adminData.appStores.forEach((store) => {
     appStoreSelect.add(new Option(store.name, store.url));
   });
-  if ([...appStoreSelect.options].some((o) => o.value === currentVal)) {
-    appStoreSelect.value = currentVal;
+  const kept = adminData.appStores.findIndex((store) => store.name === keptName);
+  if (kept >= 0) appStoreSelect.selectedIndex = kept;
+  syncAppStoreControls();
+}
+
+/** Show the selected store's address beside the select, and what to show where no store is left. */
+function syncAppStoreControls() {
+  const selected = appStoreSelect.value;
+  appStoreUrlInput.value = selected;
+  for (const control of [appStoreUrlInput, saveAppStoreUrlBtn, removeAppStoreBtn, refreshAppStoreBtn]) control.disabled = !selected;
+  if (!selected) {
+    document.getElementById('available-apps-title').textContent = t('options.appStore.availableTitle');
+    availableAppsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${t('options.appStore.noStores')}</p>`;
   }
 }
 
@@ -4939,7 +4953,45 @@ function bindEvents() {
     await refreshSessions();
   });
 
-  appStoreSelect.addEventListener('change', (e) => fetchAndRenderAvailableApps(e.target.value));
+  appStoreSelect.addEventListener('change', (e) => {
+    syncAppStoreControls();
+    fetchAndRenderAvailableApps(e.target.value);
+  });
+
+  saveAppStoreUrlBtn.addEventListener('click', async () => {
+    const name = appStoreSelect.selectedOptions[0]?.text;
+    const url = appStoreUrlInput.value.trim();
+    if (!name || !url || url === appStoreSelect.value) return;
+    saveAppStoreUrlBtn.disabled = true;
+    try {
+      await secureFetch(`/api/admin/apps/stores/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ url }) });
+      displayStatus(t('options.status.appStoreUpdated', { name }));
+      await refreshAppData();
+    } catch (error) {
+      displayStatus(t('options.status.appStoreUpdateFailed', { error: error.message }), true);
+    } finally {
+      saveAppStoreUrlBtn.disabled = !appStoreSelect.value;
+    }
+  });
+
+  removeAppStoreBtn.addEventListener('click', async () => {
+    const name = appStoreSelect.selectedOptions[0]?.text;
+    if (!name) return;
+    const remove = await confirmDialog(t, {
+      title: t('options.appStore.removeTitle'),
+      message: t('options.appStore.confirmRemove', { name }),
+      confirm: t('common.delete'),
+      danger: true,
+    });
+    if (!remove) return;
+    try {
+      await secureFetch(`/api/admin/apps/stores/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      displayStatus(t('options.status.appStoreRemoved', { name }));
+      await refreshAppData();
+    } catch (error) {
+      displayStatus(t('options.status.appStoreRemoveFailed', { error: error.message }), true);
+    }
+  });
 
   refreshAppStoreBtn.addEventListener('click', () => {
     const selectedStoreUrl = appStoreSelect.value;

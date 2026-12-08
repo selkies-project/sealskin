@@ -351,7 +351,11 @@
       "searchPlaceholder": "Søg efter tilgængelige apps...",
       "noAppsFound": "Ingen applikationer fundet.",
       "availableFrom": "Tilgængelige Apps fra {storeName}",
-      "couldNotLoad": "Kunne ikke indlæse apps fra denne store."
+      "couldNotLoad": "Kunne ikke indlæse apps fra denne store.",
+      "urlLabel": "Adressen på den valgte store",
+      "removeTitle": "Fjern app store",
+      "confirmRemove": "Fjern app store '{name}'? Dets apps tilbydes ikke længere til installation.",
+      "noStores": "Ingen app store er konfigureret. Tilføj en nedenfor."
     },
     "appTemplates": {
       "title": "Applikationsskabelon-editor",
@@ -1432,7 +1436,11 @@
         "locked": "For mange forkerte nøgler. Vent et minut, og prøv igen."
       },
       "scanFailed": "Koden kunne ikke læses: {error}",
-      "scanNotKey": "Denne QR-kode er ikke en SealSkin-applikationsnøgle."
+      "scanNotKey": "Denne QR-kode er ikke en SealSkin-applikationsnøgle.",
+      "appStoreUpdated": "App store '{name}' peger nu på den nye adresse.",
+      "appStoreUpdateFailed": "Fejl ved ændring af storens adresse: {error}",
+      "appStoreRemoved": "App store '{name}' fjernet.",
+      "appStoreRemoveFailed": "Fejl ved fjernelse af store: {error}"
     },
     "placeholders": {
       "noAdmins": "Ingen administratorer fundet.",

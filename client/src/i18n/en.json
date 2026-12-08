@@ -351,7 +351,11 @@
       "searchPlaceholder": "Search available apps...",
       "noAppsFound": "No applications found.",
       "availableFrom": "Available Apps from {storeName}",
-      "couldNotLoad": "Could not load apps from this store."
+      "couldNotLoad": "Could not load apps from this store.",
+      "urlLabel": "Address of the selected store",
+      "removeTitle": "Remove app store",
+      "confirmRemove": "Remove the app store '{name}'? Its apps are no longer offered for installation.",
+      "noStores": "No app store is configured. Add one below."
     },
     "appTemplates": {
       "title": "Application Template Editor",
@@ -1432,7 +1436,11 @@
         "locked": "Too many wrong keys. Wait a minute, then try again."
       },
       "scanFailed": "Could not read the code: {error}",
-      "scanNotKey": "That QR code is not a SealSkin application key."
+      "scanNotKey": "That QR code is not a SealSkin application key.",
+      "appStoreUpdated": "App store '{name}' now points to the new address.",
+      "appStoreUpdateFailed": "Error changing the store's address: {error}",
+      "appStoreRemoved": "App store '{name}' removed.",
+      "appStoreRemoveFailed": "Error removing store: {error}"
     },
     "placeholders": {
       "noAdmins": "No admins found.",

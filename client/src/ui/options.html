@@ -787,6 +787,14 @@
                             <label for="app-store-select" data-i18n="options.appStore.selectLabel">Select App Store</label>
                             <select id="app-store-select"></select>
                         </div>
+                        <div class="form-group">
+                            <label for="app-store-url" data-i18n="options.appStore.urlLabel">Address of the selected store</label>
+                            <div style="display: flex; gap: 1rem;">
+                                <input type="url" id="app-store-url" style="flex: 1;">
+                                <button type="button" id="save-app-store-url-btn" class="primary"><i class="fas fa-save"></i> <span data-i18n="common.save">Save</span></button>
+                                <button type="button" id="remove-app-store-btn" class="danger"><i class="fas fa-trash"></i> <span data-i18n="common.delete">Delete</span></button>
+                            </div>
+                        </div>
                         <form id="add-app-store-form" class="form-group">
                             <label data-i18n="options.appStore.addLabel">Add New App Store</label>
                             <div style="display: flex; gap: 1rem;">

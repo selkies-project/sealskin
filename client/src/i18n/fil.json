@@ -351,7 +351,11 @@
       "searchPlaceholder": "Maghanap ng mga magagamit na app...",
       "noAppsFound": "Walang nahanap na aplikasyon.",
       "availableFrom": "Mga Magagamit na App mula sa {storeName}",
-      "couldNotLoad": "Hindi ma-load ang mga app mula sa tindahang ito."
+      "couldNotLoad": "Hindi ma-load ang mga app mula sa tindahang ito.",
+      "urlLabel": "Address ng napiling tindahan",
+      "removeTitle": "Alisin ang tindahan ng app",
+      "confirmRemove": "Alisin ang tindahan ng app na '{name}'? Hindi na iaalok ang mga app nito para i-install.",
+      "noStores": "Walang naka-configure na tindahan ng app. Magdagdag ng isa sa ibaba."
     },
     "appTemplates": {
       "title": "Editor ng Template ng Aplikasyon",
@@ -1432,7 +1436,11 @@
         "locked": "Masyadong maraming maling key. Maghintay ng isang minuto, pagkatapos subukang muli."
       },
       "scanFailed": "Hindi mabasa ang code: {error}",
-      "scanNotKey": "Ang QR code na iyon ay hindi isang SealSkin application key."
+      "scanNotKey": "Ang QR code na iyon ay hindi isang SealSkin application key.",
+      "appStoreUpdated": "Ang tindahan ng app na '{name}' ay tumutukoy na ngayon sa bagong address.",
+      "appStoreUpdateFailed": "Error sa pagpalit ng address ng tindahan: {error}",
+      "appStoreRemoved": "Naalis ang tindahan ng app na '{name}'.",
+      "appStoreRemoveFailed": "Error sa pag-alis ng tindahan: {error}"
     },
     "placeholders": {
       "noAdmins": "Walang nahanap na admin.",

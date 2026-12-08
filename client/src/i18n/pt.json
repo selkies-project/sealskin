@@ -351,7 +351,11 @@
       "searchPlaceholder": "Pesquisar aplicativos disponíveis...",
       "noAppsFound": "Nenhum aplicativo encontrado.",
       "availableFrom": "Aplicativos Disponíveis de {storeName}",
-      "couldNotLoad": "Não foi possível carregar os aplicativos desta loja."
+      "couldNotLoad": "Não foi possível carregar os aplicativos desta loja.",
+      "urlLabel": "Endereço da loja selecionada",
+      "removeTitle": "Remover loja de aplicativos",
+      "confirmRemove": "Remover a loja de aplicativos '{name}'? Seus aplicativos deixarão de ser oferecidos para instalação.",
+      "noStores": "Nenhuma loja de aplicativos configurada. Adicione uma abaixo."
     },
     "appTemplates": {
       "title": "Editor de Modelos de Aplicativo",
@@ -1432,7 +1436,11 @@
         "locked": "Chaves incorretas demais. Aguarde um minuto e tente de novo."
       },
       "scanFailed": "Não foi possível ler o código: {error}",
-      "scanNotKey": "Esse código QR não é uma chave de aplicação do SealSkin."
+      "scanNotKey": "Esse código QR não é uma chave de aplicação do SealSkin.",
+      "appStoreUpdated": "A loja de aplicativos '{name}' agora aponta para o novo endereço.",
+      "appStoreUpdateFailed": "Erro ao alterar o endereço da loja: {error}",
+      "appStoreRemoved": "Loja de aplicativos '{name}' removida.",
+      "appStoreRemoveFailed": "Erro ao remover loja: {error}"
     },
     "placeholders": {
       "noAdmins": "Nenhum admin encontrado.",

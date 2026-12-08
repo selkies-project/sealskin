@@ -351,7 +351,11 @@
       "searchPlaceholder": "사용 가능한 앱 검색...",
       "noAppsFound": "애플리케이션을 찾을 수 없습니다.",
       "availableFrom": "{storeName}에서 사용 가능한 앱",
-      "couldNotLoad": "이 스토어에서 앱을 로드할 수 없습니다."
+      "couldNotLoad": "이 스토어에서 앱을 로드할 수 없습니다.",
+      "urlLabel": "선택한 스토어의 주소",
+      "removeTitle": "앱 스토어 제거",
+      "confirmRemove": "앱 스토어 '{name}'을(를) 제거하시겠습니까? 이 스토어의 앱은 더 이상 설치 목록에 표시되지 않습니다.",
+      "noStores": "구성된 앱 스토어가 없습니다. 아래에서 추가하세요."
     },
     "appTemplates": {
       "title": "애플리케이션 템플릿 편집기",
@@ -1432,7 +1436,11 @@
         "locked": "잘못된 키 입력이 너무 많습니다. 1분 기다린 다음 다시 시도하세요."
       },
       "scanFailed": "코드를 읽을 수 없습니다: {error}",
-      "scanNotKey": "이 QR 코드는 SealSkin 애플리케이션 키가 아닙니다."
+      "scanNotKey": "이 QR 코드는 SealSkin 애플리케이션 키가 아닙니다.",
+      "appStoreUpdated": "앱 스토어 '{name}'이(가) 이제 새 주소를 가리킵니다.",
+      "appStoreUpdateFailed": "스토어 주소 변경 오류: {error}",
+      "appStoreRemoved": "앱 스토어 '{name}'이(가) 제거되었습니다.",
+      "appStoreRemoveFailed": "스토어 제거 오류: {error}"
     },
     "placeholders": {
       "noAdmins": "관리자를 찾을 수 없습니다.",

@@ -178,6 +178,51 @@ def get_store(store_name: str) -> AppStore | None:
     return next((s for s in state.app_stores if s.name == store_name), None)
 
 
+def forget_store_cache(store_name: str) -> None:
+    """Delete a store's cached catalogue and the validators saved beside it, so the next fetch starts afresh."""
+    cache_path = store_cache_file(store_name)
+    for path in (cache_path, cache_path + ".meta"):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("Could not delete %s: %s", path, exc)
+
+
+async def repoint_store(store: AppStore, url: str) -> None:
+    """Point a store at `url` and fetch its catalogue from there.
+
+    The apps installed from the store keep resolving: where the new address cannot be fetched or
+    does not hold a catalogue, the store keeps its address and its catalogue and the error is raised.
+    """
+    cache_path = store_cache_file(store.name)
+    previous_url = store.url
+    previous = None
+    if os.path.exists(cache_path):
+        with open(cache_path, "rb") as handle:
+            previous = handle.read()
+    store.url = url
+    try:
+        await fetch_store_apps(store, True)
+    except Exception:
+        store.url = previous_url
+        if previous is None:
+            if os.path.exists(cache_path):
+                os.remove(cache_path)
+        else:
+            with open(cache_path, "wb") as handle:
+                handle.write(previous)
+        load_store_entries()
+        resolve_all_apps()
+        raise
+    # The validators saved beside the catalogue belong to the old address
+    try:
+        os.remove(cache_path + ".meta")
+    except FileNotFoundError:
+        pass
+
+
 def store_cache_file(store_name: str) -> str:
     """Return the cache file path of a store.
 

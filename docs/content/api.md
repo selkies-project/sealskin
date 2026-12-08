@@ -218,7 +218,7 @@ All *encrypted, admin*.
 | `GET`/`POST`/`DELETE /api/admin/users/{username}/homedirs[/{home}]` | A user's home directories. |
 | `GET`/`POST`/`DELETE /api/admin/admins/{username}/homedirs[/{home}]` | An administrator's home directories. |
 | `POST /api/admin/groups`, `PUT /api/admin/groups/{name}`, `DELETE /api/admin/groups/{name}` | Groups. `default`, the built-in group of users in no other, is listed with the rest but takes none of these (`409`), nor does the name `all` or `none`. |
-| `GET`/`POST /api/admin/apps/stores`, `DELETE /api/admin/apps/stores/{name}` | App stores. |
+| `GET`/`POST /api/admin/apps/stores`, `PUT`/`DELETE /api/admin/apps/stores/{name}` | App stores. `PUT` takes the new `url`, fetched before it is kept (`400` where it fails, `422` where it holds no catalogue); `DELETE` answers `409` while an installed app comes from the store. |
 | `GET /api/admin/apps/available?url=&store_name=&refresh=` | A store's catalogue, cached unless `refresh`. |
 | `GET /api/admin/apps/installed` | Installed apps with image status. |
 | `POST /api/admin/apps/installed` | Install from a store entry, or a manual one. A `logo` of base64 picture data, bare or as a `data` URL, is kept as the application's icon, `/api/app_icon/<id>`. |

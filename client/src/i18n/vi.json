@@ -351,7 +351,11 @@
       "searchPlaceholder": "Tìm kiếm ứng dụng có sẵn...",
       "noAppsFound": "Không tìm thấy ứng dụng nào.",
       "availableFrom": "Ứng dụng có sẵn từ {storeName}",
-      "couldNotLoad": "Không thể tải ứng dụng từ cửa hàng này."
+      "couldNotLoad": "Không thể tải ứng dụng từ cửa hàng này.",
+      "urlLabel": "Địa chỉ của cửa hàng đã chọn",
+      "removeTitle": "Gỡ cửa hàng ứng dụng",
+      "confirmRemove": "Gỡ cửa hàng ứng dụng '{name}'? Các ứng dụng của cửa hàng này sẽ không còn được đề xuất để cài đặt.",
+      "noStores": "Chưa cấu hình cửa hàng ứng dụng nào. Hãy thêm một cửa hàng bên dưới."
     },
     "appTemplates": {
       "title": "Trình chỉnh sửa mẫu ứng dụng",
@@ -1432,7 +1436,11 @@
         "locked": "Quá nhiều khóa sai. Hãy đợi một phút, rồi thử lại."
       },
       "scanFailed": "Không đọc được mã: {error}",
-      "scanNotKey": "Mã QR đó không phải là khóa ứng dụng SealSkin."
+      "scanNotKey": "Mã QR đó không phải là khóa ứng dụng SealSkin.",
+      "appStoreUpdated": "Cửa hàng ứng dụng '{name}' hiện trỏ đến địa chỉ mới.",
+      "appStoreUpdateFailed": "Lỗi khi đổi địa chỉ cửa hàng: {error}",
+      "appStoreRemoved": "Đã gỡ cửa hàng ứng dụng '{name}'.",
+      "appStoreRemoveFailed": "Lỗi khi gỡ cửa hàng: {error}"
     },
     "placeholders": {
       "noAdmins": "Không tìm thấy quản trị viên nào.",

@@ -351,7 +351,11 @@
       "searchPlaceholder": "उपलब्ध ऐप्स खोजें...",
       "noAppsFound": "कोई एप्लिकेशन नहीं मिला।",
       "availableFrom": "{storeName} से उपलब्ध ऐप्स",
-      "couldNotLoad": "इस स्टोर से ऐप्स लोड नहीं किए जा सके।"
+      "couldNotLoad": "इस स्टोर से ऐप्स लोड नहीं किए जा सके।",
+      "urlLabel": "चयनित स्टोर का पता",
+      "removeTitle": "ऐप स्टोर हटाएं",
+      "confirmRemove": "ऐप स्टोर '{name}' हटाएं? इसके ऐप अब इंस्टॉल के लिए नहीं दिखाए जाएंगे।",
+      "noStores": "कोई ऐप स्टोर कॉन्फ़िगर नहीं है। नीचे एक जोड़ें।"
     },
     "appTemplates": {
       "title": "एप्लिकेशन टेम्पलेट संपादक",
@@ -1432,7 +1436,11 @@
         "locked": "बहुत अधिक गलत कुंजियाँ। एक मिनट प्रतीक्षा करें, फिर पुनः प्रयास करें।"
       },
       "scanFailed": "कोड पढ़ा नहीं जा सका: {error}",
-      "scanNotKey": "यह QR कोड SealSkin एप्लिकेशन कुंजी नहीं है।"
+      "scanNotKey": "यह QR कोड SealSkin एप्लिकेशन कुंजी नहीं है।",
+      "appStoreUpdated": "ऐप स्टोर '{name}' अब नए पते पर संकेत करता है।",
+      "appStoreUpdateFailed": "स्टोर का पता बदलने में त्रुटि: {error}",
+      "appStoreRemoved": "ऐप स्टोर '{name}' हटाया गया।",
+      "appStoreRemoveFailed": "स्टोर हटाने में त्रुटि: {error}"
     },
     "placeholders": {
       "noAdmins": "कोई व्यवस्थापक नहीं मिला।",

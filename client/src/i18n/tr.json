@@ -351,7 +351,11 @@
       "searchPlaceholder": "Mevcut uygulamaları ara...",
       "noAppsFound": "Uygulama bulunamadı.",
       "availableFrom": "{storeName} mağazasındaki Mevcut Uygulamalar",
-      "couldNotLoad": "Bu mağazadan uygulamalar yüklenemedi."
+      "couldNotLoad": "Bu mağazadan uygulamalar yüklenemedi.",
+      "urlLabel": "Seçili mağazanın adresi",
+      "removeTitle": "Uygulama mağazasını kaldır",
+      "confirmRemove": "'{name}' uygulama mağazası kaldırılsın mı? Uygulamaları artık yükleme için sunulmayacak.",
+      "noStores": "Yapılandırılmış uygulama mağazası yok. Aşağıdan bir tane ekleyin."
     },
     "appTemplates": {
       "title": "Uygulama Şablonu Düzenleyici",
@@ -1432,7 +1436,11 @@
         "locked": "Çok fazla yanlış anahtar. Bir dakika bekleyip yeniden deneyin."
       },
       "scanFailed": "Kod okunamadı: {error}",
-      "scanNotKey": "Bu QR kodu bir SealSkin uygulama anahtarı değil."
+      "scanNotKey": "Bu QR kodu bir SealSkin uygulama anahtarı değil.",
+      "appStoreUpdated": "'{name}' uygulama mağazası artık yeni adresi işaret ediyor.",
+      "appStoreUpdateFailed": "Mağaza adresi değiştirilirken hata: {error}",
+      "appStoreRemoved": "'{name}' uygulama mağazası kaldırıldı.",
+      "appStoreRemoveFailed": "Mağaza kaldırılırken hata: {error}"
     },
     "placeholders": {
       "noAdmins": "Yönetici bulunamadı.",

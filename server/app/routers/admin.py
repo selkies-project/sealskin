@@ -214,13 +214,52 @@ async def add_app_store(decrypted_body: dict[str, Any] = Depends(get_decrypted_r
     return store
 
 
-@router.delete("/apps/stores/{store_name}", status_code=204)
-async def delete_app_store(store_name: str) -> Response:
-    """Remove an app store."""
+@router.put("/apps/stores/{store_name}", response_model=AppStore)
+async def update_app_store(
+    store_name: str, decrypted_body: dict[str, Any] = Depends(get_decrypted_request_body)
+) -> AppStore:
+    """Point an app store at another address.
+
+    The name stays, so the apps installed from the store keep their reference. The catalogue is
+    fetched from the new address first, and a store whose new address fails keeps the old one.
+    """
+    _require_safe_name(store_name, "app store")
     store = config_store.get_store(store_name)
     if not store:
         raise HTTPException(status_code=404, detail="App store not found.")
+    try:
+        url = AppStore(name=store_name, url=decrypted_body.get("url")).url.strip()
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not url:
+        raise HTTPException(status_code=422, detail="The store needs an address.")
+    if url != store.url:
+        try:
+            await config_store.repoint_store(store, url)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to fetch app store from URL '{url}': {exc}") from exc
+        except (yaml.YAMLError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Not an app store document: {exc}") from exc
+        await config_store.save_app_stores()
+    return store
+
+
+@router.delete("/apps/stores/{store_name}", status_code=204)
+async def delete_app_store(store_name: str) -> Response:
+    """Remove an app store, the default one included, unless an installed app comes from it."""
+    _require_safe_name(store_name, "app store")
+    store = config_store.get_store(store_name)
+    if not store:
+        raise HTTPException(status_code=404, detail="App store not found.")
+    installed = sum(1 for record in state.installed_records.values() if record.source == store_name)
+    if installed:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{installed} installed app(s) come from this store; remove them, or point the store elsewhere, first.",
+        )
     state.app_stores.remove(store)
+    config_store.forget_store_cache(store_name)
+    config_store.load_store_entries()
     await config_store.save_app_stores()
     return Response(status_code=204)
 

@@ -351,7 +351,11 @@
       "searchPlaceholder": "Verfügbare Apps suchen...",
       "noAppsFound": "Keine Anwendungen gefunden.",
       "availableFrom": "Verfügbare Apps von {storeName}",
-      "couldNotLoad": "Apps aus diesem Store konnten nicht geladen werden."
+      "couldNotLoad": "Apps aus diesem Store konnten nicht geladen werden.",
+      "urlLabel": "Adresse des ausgewählten Stores",
+      "removeTitle": "App Store entfernen",
+      "confirmRemove": "App Store '{name}' entfernen? Seine Apps werden nicht mehr zur Installation angeboten.",
+      "noStores": "Es ist kein App Store eingerichtet. Fügen Sie unten einen hinzu."
     },
     "appTemplates": {
       "title": "Anwendungsvorlagen-Editor",
@@ -1432,7 +1436,11 @@
         "locked": "Zu viele falsche Schlüssel. Warten Sie eine Minute und versuchen Sie es dann erneut."
       },
       "scanFailed": "Der Code konnte nicht gelesen werden: {error}",
-      "scanNotKey": "Dieser QR-Code ist kein SealSkin-Anwendungsschlüssel."
+      "scanNotKey": "Dieser QR-Code ist kein SealSkin-Anwendungsschlüssel.",
+      "appStoreUpdated": "App Store '{name}' zeigt jetzt auf die neue Adresse.",
+      "appStoreUpdateFailed": "Fehler beim Ändern der Adresse des Stores: {error}",
+      "appStoreRemoved": "App Store '{name}' entfernt.",
+      "appStoreRemoveFailed": "Fehler beim Entfernen des Stores: {error}"
     },
     "placeholders": {
       "noAdmins": "Keine Admins gefunden.",

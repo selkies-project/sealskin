@@ -351,7 +351,11 @@
       "searchPlaceholder": "Cerca app disponibili...",
       "noAppsFound": "Nessuna applicazione trovata.",
       "availableFrom": "App Disponibili da {storeName}",
-      "couldNotLoad": "Impossibile caricare le app da questo store."
+      "couldNotLoad": "Impossibile caricare le app da questo store.",
+      "urlLabel": "Indirizzo dello store selezionato",
+      "removeTitle": "Rimuovi app store",
+      "confirmRemove": "Rimuovere l'app store '{name}'? Le sue app non verranno più proposte per l'installazione.",
+      "noStores": "Nessun app store configurato. Aggiungine uno qui sotto."
     },
     "appTemplates": {
       "title": "Editor Modelli di Applicazione",
@@ -1432,7 +1436,11 @@
         "locked": "Troppe chiavi errate. Attendi un minuto, poi riprova."
       },
       "scanFailed": "Impossibile leggere il codice: {error}",
-      "scanNotKey": "Questo codice QR non è una chiave applicazione SealSkin."
+      "scanNotKey": "Questo codice QR non è una chiave applicazione SealSkin.",
+      "appStoreUpdated": "L'app store '{name}' ora punta al nuovo indirizzo.",
+      "appStoreUpdateFailed": "Errore durante la modifica dell'indirizzo dello store: {error}",
+      "appStoreRemoved": "App store '{name}' rimosso.",
+      "appStoreRemoveFailed": "Errore durante la rimozione dello store: {error}"
     },
     "placeholders": {
       "noAdmins": "Nessun amministratore trovato.",

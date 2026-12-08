@@ -351,7 +351,11 @@
       "searchPlaceholder": "Zoek beschikbare apps...",
       "noAppsFound": "Geen applicaties gevonden.",
       "availableFrom": "Beschikbare Apps van {storeName}",
-      "couldNotLoad": "Kon apps van deze store niet laden."
+      "couldNotLoad": "Kon apps van deze store niet laden.",
+      "urlLabel": "Adres van de geselecteerde store",
+      "removeTitle": "App store verwijderen",
+      "confirmRemove": "App store '{name}' verwijderen? De apps ervan worden niet meer aangeboden voor installatie.",
+      "noStores": "Er is geen app store geconfigureerd. Voeg hieronder een toe."
     },
     "appTemplates": {
       "title": "Applicatie Sjabloon Editor",
@@ -1432,7 +1436,11 @@
         "locked": "Te veel verkeerde sleutels. Wacht een minuut en probeer het daarna opnieuw."
       },
       "scanFailed": "De code kon niet worden gelezen: {error}",
-      "scanNotKey": "Die QR-code is geen SealSkin-toepassingssleutel."
+      "scanNotKey": "Die QR-code is geen SealSkin-toepassingssleutel.",
+      "appStoreUpdated": "App store '{name}' verwijst nu naar het nieuwe adres.",
+      "appStoreUpdateFailed": "Fout bij wijzigen van het adres van de store: {error}",
+      "appStoreRemoved": "App store '{name}' verwijderd.",
+      "appStoreRemoveFailed": "Fout bij verwijderen store: {error}"
     },
     "placeholders": {
       "noAdmins": "Geen beheerders gevonden.",

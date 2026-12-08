@@ -351,7 +351,11 @@
       "searchPlaceholder": "Rechercher des applications disponibles...",
       "noAppsFound": "Aucune application trouvée.",
       "availableFrom": "Applications Disponibles de {storeName}",
-      "couldNotLoad": "Impossible de charger les applications de ce magasin."
+      "couldNotLoad": "Impossible de charger les applications de ce magasin.",
+      "urlLabel": "Adresse du magasin sélectionné",
+      "removeTitle": "Supprimer le magasin d'apps",
+      "confirmRemove": "Supprimer le magasin d'apps '{name}' ? Ses apps ne seront plus proposées à l'installation.",
+      "noStores": "Aucun magasin d'apps n'est configuré. Ajoutez-en un ci-dessous."
     },
     "appTemplates": {
       "title": "Éditeur de Modèles d'Application",
@@ -1432,7 +1436,11 @@
         "locked": "Trop de clés incorrectes. Patientez une minute, puis réessayez."
       },
       "scanFailed": "Impossible de lire le code : {error}",
-      "scanNotKey": "Ce code QR n'est pas une clé d'application SealSkin."
+      "scanNotKey": "Ce code QR n'est pas une clé d'application SealSkin.",
+      "appStoreUpdated": "Le magasin d'apps '{name}' pointe désormais vers la nouvelle adresse.",
+      "appStoreUpdateFailed": "Erreur lors du changement d'adresse du magasin : {error}",
+      "appStoreRemoved": "Magasin d'apps '{name}' supprimé.",
+      "appStoreRemoveFailed": "Erreur lors de la suppression du magasin : {error}"
     },
     "placeholders": {
       "noAdmins": "Aucun admin trouvé.",

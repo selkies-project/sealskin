@@ -5,6 +5,7 @@ import json
 import os
 import time
 
+import httpx
 import jwt
 import pytest
 import yaml
@@ -15,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.settings import settings
 from app.state import state
-from tests.conftest import PROXY_SECRET
+from tests.conftest import PROXY_SECRET, STORE_APP
 
 #: What Caddy's forward_auth sub-request carries.
 INTERNAL = {"X-SealSkin-Secret": PROXY_SECRET}
@@ -379,3 +380,86 @@ def test_crypto_sessions_are_capped(monkeypatch):
     assert len(state.crypto_sessions) == 8
     assert set(state.crypto_sessions) == set(ids[-8:])
     state.crypto_sessions.clear()
+
+
+def test_an_app_store_is_repointed_and_removed_by_administrators(role_clients, monkeypatch):
+    from app import config_store
+
+    boss, editor = role_clients["boss"], role_clients["editor"]
+    stores = "/api/admin/apps/stores"
+    first = "https://mirror.invalid/apps.yml"
+    document = yaml.safe_dump({"apps": [STORE_APP]})
+
+    class Fetched:
+        text = document
+
+        def raise_for_status(self):
+            return None
+
+    class Failing(Fetched):
+        def raise_for_status(self):
+            raise httpx.HTTPStatusError("404", request=httpx.Request("GET", first), response=httpx.Response(404))
+
+    answers = {"response": Fetched()}
+    asked = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, **kwargs):
+            asked.append(url)
+            return answers["response"]
+
+    monkeypatch.setattr(config_store.httpx, "AsyncClient", FakeClient)
+
+    # Only an administrator may change a store
+    assert editor.call("PUT", f"{stores}/Test%20Store", {"url": first})[0] == 403
+    assert editor.call("DELETE", f"{stores}/Test%20Store")[0] == 403
+    assert boss.call("PUT", f"{stores}/Nowhere", {"url": first})[0] == 404
+    assert boss.call("DELETE", f"{stores}/Nowhere")[0] == 404
+    assert boss.call("PUT", f"{stores}/Test%20Store", {})[0] == 422
+    assert boss.call("PUT", f"{stores}/Test%20Store", {"url": "  "})[0] == 422
+
+    # A new address is fetched before it is taken, and the name stays
+    status, store = boss.call("PUT", f"{stores}/Test%20Store", {"url": first})
+    assert (status, store) == (200, {"name": "Test Store", "url": first})
+    assert asked == [first]
+    assert boss.call("GET", stores)[1] == [{"name": "Test Store", "url": first}]
+
+    # An address that fails, or holds no catalogue, leaves the store and its catalogue as they were
+    answers["response"] = Failing()
+    status, error = boss.call("PUT", f"{stores}/Test%20Store", {"url": "https://down.invalid/apps.yml"})
+    assert status == 400 and "down.invalid" in error["detail"]
+    answers["response"] = type("Other", (Fetched,), {"text": "not: [a, catalogue"})()
+    assert boss.call("PUT", f"{stores}/Test%20Store", {"url": "https://other.invalid/apps.yml"})[0] == 422
+    assert boss.call("GET", stores)[1] == [{"name": "Test Store", "url": first}]
+    assert config_store.get_store_entry("Test Store", "firefox") is not None
+
+    # A store an installed app comes from stays until the app goes
+    status, available = boss.call("GET", "/api/admin/apps/available?store_name=Test%20Store")
+    assert status == 200, available
+    body = {
+        **available[0],
+        "id": "inst-1",
+        "source": "Test Store",
+        "source_app_id": "firefox",
+        "home_directories": True,
+        "users": ["all"],
+        "groups": [],
+        "app_template": "Default",
+    }
+    status, installed = boss.call("POST", "/api/admin/apps/installed", body)
+    assert status == 201, installed
+    status, refused = boss.call("DELETE", f"{stores}/Test%20Store")
+    assert status == 409 and "1 installed app" in refused["detail"]
+    assert boss.call("DELETE", "/api/admin/apps/installed/inst-1")[0] == 204
+    assert boss.call("DELETE", f"{stores}/Test%20Store")[0] == 204
+    assert boss.call("GET", stores)[1] == []
+    assert not os.path.exists(config_store.store_cache_file("Test Store"))

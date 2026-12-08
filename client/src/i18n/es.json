@@ -351,7 +351,11 @@
       "searchPlaceholder": "Buscar apps disponibles...",
       "noAppsFound": "No se encontraron aplicaciones.",
       "availableFrom": "Apps Disponibles de {storeName}",
-      "couldNotLoad": "No se pudieron cargar las apps de esta tienda."
+      "couldNotLoad": "No se pudieron cargar las apps de esta tienda.",
+      "urlLabel": "Dirección de la tienda seleccionada",
+      "removeTitle": "Eliminar tienda de apps",
+      "confirmRemove": "¿Eliminar la tienda de apps '{name}'? Sus apps dejarán de ofrecerse para instalar.",
+      "noStores": "No hay ninguna tienda de apps configurada. Añada una abajo."
     },
     "appTemplates": {
       "title": "Editor de Plantillas de Aplicación",
@@ -1432,7 +1436,11 @@
         "locked": "Demasiadas claves incorrectas. Espere un minuto y vuelva a intentarlo."
       },
       "scanFailed": "No se pudo leer el código: {error}",
-      "scanNotKey": "Ese código QR no es una clave de aplicación de SealSkin."
+      "scanNotKey": "Ese código QR no es una clave de aplicación de SealSkin.",
+      "appStoreUpdated": "La tienda de apps '{name}' apunta ahora a la nueva dirección.",
+      "appStoreUpdateFailed": "Error al cambiar la dirección de la tienda: {error}",
+      "appStoreRemoved": "Tienda de apps '{name}' eliminada.",
+      "appStoreRemoveFailed": "Error al eliminar la tienda: {error}"
     },
     "placeholders": {
       "noAdmins": "No se encontraron administradores.",

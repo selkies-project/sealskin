@@ -206,6 +206,14 @@ described in [Configuration](configuration.md#app-store-catalogues), and a
 host that asks for a sign-in is served by the node's
 [netrc file](registries.md#hosts).
 
+The address of the selected store is editable beside the list: **Save** points
+the store at the new address, which the server fetches first, so an address
+that fails or holds no catalogue changes nothing, and the apps installed from
+the store keep working because the name stays. **Delete** removes the store,
+the default one included (a host with no route to the internet or one that
+installs only from its own registry has no use for it), unless an installed app
+comes from it: remove the app, or point the store at a mirror, first.
+
 **Available Apps** shows the selected store. Installing opens the app's
 settings:
 
