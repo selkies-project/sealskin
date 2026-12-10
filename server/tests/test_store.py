@@ -125,6 +125,88 @@ def test_a_remote_store_takes_shared_paths_and_is_mirrored_for_when_it_is_away(b
         persistence.write_yaml_sync(path, {"gpu": False})
 
 
+def _unplug(monkeypatch):
+    """Take the remote store away and return what puts it back."""
+    remote = store.get_store().remote
+    live = remote._client
+
+    def down(request):
+        raise httpx.ConnectError("unreachable")
+
+    monkeypatch.setattr(remote, "_client", httpx.Client(transport=httpx.MockTransport(down)))
+
+    def back():
+        monkeypatch.setattr(remote, "_client", live)
+        mirror = store.get_store()
+        mirror.reachable = True
+        mirror._retry_at = 0.0
+        mirror._listed.clear()
+
+    return back
+
+
+def test_the_mirror_does_not_pass_its_own_tag_off_as_the_stores(bucket, monkeypatch):
+    """A copy the mirror serves carries the store's tag for it, or none: never the mirror's own."""
+    path = f"{settings.groups_base_path}/staff"
+    persistence._READ_TAGS.clear()
+    persistence.write_yaml_sync(path, {"gpu": False})
+    mirror = store.get_store()
+    held = mirror.local.get("groups/staff")
+    _unplug(monkeypatch)
+    mirror._tags.clear()
+
+    # The store's tag for the object is known: the copy carries it, not the mirror's content hash.
+    assert mirror.get("groups/staff") == (held[0], f'"{len(bucket.objects["prod/groups/staff"])}"')
+    assert mirror.get("groups/staff")[1] != held[1]
+
+    # It is not known, as on a node that started up while the store was away: the copy carries none.
+    mirror._mirrored.clear()
+    assert mirror.get("groups/staff") == (held[0], "")
+    assert persistence.read_yaml(path) == {"gpu": False}
+    assert store.key_for(path) not in persistence._READ_TAGS
+
+    # The mirror holds no copy at all: what it answers is no word on whether the store has one.
+    assert mirror.get("groups/elsewhere") is None
+    assert mirror.take_stale() == {"groups/staff", "groups/elsewhere"}
+
+
+def test_an_object_served_from_the_mirror_is_read_anew_before_it_is_written(bucket, monkeypatch):
+    """A node that started up while the store was away reads an object again, rather than never writing it.
+
+    The node has read nothing of the store but the mirror, so it holds the
+    mirror's tag for the object and nothing else. Once the store answers, its
+    first listing is the one that primes `changed`, which reports no change
+    of its own and leaves the node holding a tag the store will refuse: the
+    object cannot change, because the only write to it is the one being
+    refused, so no later listing brings it up either.
+    """
+    path = f"{settings.groups_base_path}/staff"
+    persistence._READ_TAGS.clear()
+    persistence.write_yaml_sync(path, {"gpu": False})
+    mirror = store.get_store()
+
+    # Startup with the store away: nothing of it has been read or listed.
+    back = _unplug(monkeypatch)
+    mirror._tags.clear()
+    mirror._mirrored.clear()
+    store.reset()
+    monkeypatch.setattr(store, "_store", mirror)
+    persistence._READ_TAGS.pop(store.key_for(path), None)
+    assert store.changed() == set()
+    assert persistence.read_yaml(path) == {"gpu": False}
+    assert not store.is_reachable()
+
+    # The store answers again, and its first listing is the priming one.
+    back()
+    assert store.changed() == {"groups/staff"}
+
+    # Read anew, as the reload a reported change sets off does, the write lands.
+    assert persistence.read_yaml(path) == {"gpu": False}
+    persistence.write_yaml_sync(path, {"gpu": True})
+    assert b"gpu: true" in bucket.objects["prod/groups/staff"]
+    assert store.changed() == set()
+
+
 def test_changed_reports_what_another_node_wrote_and_not_this_one(bucket):
     assert store.changed() == set()
     store.put("groups/mine", b"a: 1\n")

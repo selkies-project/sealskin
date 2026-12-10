@@ -498,6 +498,7 @@ class MirroredStore(ObjectStore):
         self._listed: dict[str, tuple[float, dict[str, str]]] = {}
         self._tags: dict[str, tuple[str, float]] = {}
         self._mirrored: dict[str, str] = {}
+        self._stale: set[str] = set()
 
     def _away(self, exc: Exception) -> None:
         """Note that the remote store stopped answering."""
@@ -510,10 +511,38 @@ class MirroredStore(ObjectStore):
         """Whether the remote store failed too recently to be asked again."""
         return not self.reachable and time.monotonic() < self._retry_at
 
+    def _held(self, key: str) -> tuple[bytes, str] | None:
+        """Return the mirror's copy of an object under the remote store's own tag for it.
+
+        The mirror tags a file by its content, which is not the tag the
+        remote store keeps for the same bytes, so handing the mirror's out as
+        the remote's would have every later conditional write on the object
+        refused: the remote compares a tag of its own making, the write looks
+        like one another node got in ahead of, and nothing the node does
+        afterwards tells it otherwise. Where it has not seen the remote's tag
+        for an object it serves the copy with none, and where the mirror
+        holds no copy at all it answers that there is none. Either way it
+        notes the object as stale, which `changed` reports once the store
+        answers again so the node reads it anew: an object the mirror never
+        held looks absent here, and a node that went on to write it as a new
+        one would be refused just the same.
+        """
+        held = self.local.get(key)
+        tag = None if held is None else self._mirrored.get(key)
+        if tag is None:
+            self._stale.add(key)
+            return None if held is None else (held[0], "")
+        return held[0], tag
+
+    def take_stale(self) -> set[str]:
+        """Return the objects served from the mirror under no tag of the remote's, and forget them."""
+        stale, self._stale = self._stale, set()
+        return stale
+
     def get(self, key: str) -> tuple[bytes, str] | None:
         """Read through to the remote store, falling back to the mirror."""
         if self._resting():
-            return self.local.get(key)
+            return self._held(key)
         known = self._tags.get(key)
         if known and self._mirrored.get(key) == known[0] and time.monotonic() - known[1] < self.FRESH_SECONDS:
             held = self.local.get(key)
@@ -523,8 +552,9 @@ class MirroredStore(ObjectStore):
             found = self.remote.get(key)
         except StoreUnavailable as exc:
             self._away(exc)
-            return self.local.get(key)
+            return self._held(key)
         self.reachable = True
+        self._stale.discard(key)
         try:
             if found is None:
                 self.local.delete(key)
@@ -547,6 +577,7 @@ class MirroredStore(ObjectStore):
             raise
         self.reachable = True
         self._listed.clear()
+        self._stale.discard(key)
         self.local.put(key, data)
         self._mirrored[key] = tag
         self._tags[key] = (tag, time.monotonic())
@@ -557,6 +588,7 @@ class MirroredStore(ObjectStore):
         self.remote.delete(key, if_match=if_match)
         self.reachable = True
         self._listed.clear()
+        self._stale.discard(key)
         self._mirrored.pop(key, None)
         self._tags.pop(key, None)
         self.local.delete(key)
@@ -681,7 +713,11 @@ def children(prefix: str) -> list[str]:
 def changed() -> set[str]:
     """Return the keys written, replaced, or removed by anyone else since the last call.
 
-    A remote store's changes are copied into the mirror on the way.
+    A remote store's changes are copied into the mirror on the way. An object
+    the mirror served while the store was away, under no tag of the store's,
+    is reported too, however the store holds it now: the node cannot write
+    the object again until it has read it, and a first call reports it as
+    readily as a later one.
     """
     global _primed
     current = get_store()
@@ -692,10 +728,11 @@ def changed() -> set[str]:
     if isinstance(current, MirroredStore) and not current.reachable:
         return set()
     first, _primed = not _primed, True
+    stale = current.take_stale() if isinstance(current, MirroredStore) else set()
     differing = {key for key, tag in listing.items() if _seen.get(key) != tag}
     gone = set(_seen) - set(listing)
     if isinstance(current, MirroredStore):
-        for key in differing:
+        for key in differing | (stale & set(listing)):
             current.get(key)
         for key in gone:
             try:
@@ -704,7 +741,7 @@ def changed() -> set[str]:
                 pass
     _seen.clear()
     _seen.update(listing)
-    return set() if first else differing | gone
+    return (set() if first else differing | gone) | stale
 
 
 def verify() -> None:
