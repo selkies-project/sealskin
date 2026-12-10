@@ -178,8 +178,9 @@ async def inspect_self_container() -> None:
     """Discover mount mappings, ports, and network of the server's own container.
 
     Populates `state.path_prefix_map`, `state.discovered_api_port`,
-    `state.discovered_session_port`, `state.discovered_network`, and
-    `state.instance_name` (the container's name, else the host name). The
+    `state.discovered_session_port`, `state.discovered_network`,
+    `state.host_address`, and `state.instance_name` (the container's name,
+    else the host name). The
     container is the one `_own_container` finds.
 
     Raises:
@@ -231,6 +232,7 @@ async def inspect_self_container() -> None:
     networks = network_settings.get("Networks", {})
     if networks:
         state.discovered_network = list(networks.keys())[0]
+        state.host_address = networks[state.discovered_network].get("Gateway") or state.host_address
         logger.info("Discovered self-container network: %s", state.discovered_network)
     else:
         # Rootless Podman's default, `pasta`, gives a container no network another container can join.

@@ -209,6 +209,56 @@ async def test_docker_session_containers_are_named_after_the_session(monkeypatch
     assert names[0] != names[1]
 
 
+async def test_a_session_on_the_hosts_network_is_reached_at_the_hosts_address(monkeypatch):
+    """A template's network mode replaces the server's network, a session on the host's network is
+    reached where the server reaches the host, and one whose port is taken there is refused."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.providers import docker_provider
+    from app.state import state
+
+    runs = []
+
+    def run(**kwargs):
+        runs.append(kwargs)
+        attrs = {"HostConfig": {"NetworkMode": "host"}, "NetworkSettings": {"Networks": {"host": {"IPAddress": ""}}}}
+        return SimpleNamespace(id="c1", short_id="c1", attrs=attrs, reload=lambda: None)
+
+    client = SimpleNamespace(images=SimpleNamespace(get=lambda _image: None), containers=SimpleNamespace(run=run))
+    monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
+
+    async def ready(self, _session_id, current_ip, *_args, **_kwargs):
+        return await current_ip()
+
+    monkeypatch.setattr(docker_provider.DockerProvider, "_wait_until_ready", ready)
+    taken = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+    free = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+    free_port = free.sockets[0].getsockname()[1]
+    free.close()
+    await free.wait_closed()
+    monkeypatch.setattr(state, "host_address", "127.0.0.1")
+    config = {"image": "img:latest", "port": free_port, "docker_overrides": {"network_mode": "host"}}
+    provider = docker_provider.DockerProvider({"provider_config": config})
+
+    launched = await provider.launch("0123abcd-4567-89ef-0123-456789abcdef", {}, network="sealskin")
+    assert "network" not in runs[-1] and runs[-1]["network_mode"] == "host"
+    assert launched["ip"] == "127.0.0.1" and launched["port"] == free_port
+
+    config["port"] = taken.sockets[0].getsockname()[1]
+    with pytest.raises(HTTPException) as refused:
+        await provider.launch("0123abcd-4567-89ef-0123-456789abcdef", {}, network="sealskin")
+    assert refused.value.status_code == 409 and len(runs) == 1
+    taken.close()
+    await taken.wait_closed()
+
+    del config["docker_overrides"]
+    await provider.launch("0123abcd-4567-89ef-0123-456789abcdef", {}, network="sealskin")
+    assert runs[-1]["network"] == "sealskin" and "network_mode" not in runs[-1]
+
+
 async def test_an_nvidia_session_asks_podman_for_its_gpu_as_a_cdi_device(monkeypatch):
     """Podman ignores Docker's `nvidia` runtime and an index request; it gives a GPU only as a CDI device."""
     import threading

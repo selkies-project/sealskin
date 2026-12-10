@@ -54,6 +54,16 @@ def _bind_volumes(bind_mounts: Any) -> dict[str, dict[str, str]]:
     return result
 
 
+async def _answers(host: str, port: int) -> bool:
+    """Whether something accepts a TCP connection at `host`:`port` within a second."""
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=1)
+    except (TimeoutError, OSError):
+        return False
+    writer.close()
+    return True
+
+
 class DockerProvider(BaseProvider):
     """Launches applications as Docker containers on the local daemon."""
 
@@ -335,6 +345,13 @@ class DockerProvider(BaseProvider):
             "network": network,
         }
         run_kwargs.update(overrides)
+        if run_kwargs.get("network_mode"):
+            del run_kwargs["network"]
+        if run_kwargs.get("network_mode") == "host" and await _answers(state.host_address, config["port"]):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Port {config['port']} is taken on this host, as by another session of this application on the host's network.",
+            )
         run_kwargs["devices"] = list(run_kwargs["devices"])
         run_kwargs["labels"] = {**(run_kwargs.get("labels") or {}), **instance_labels(session_id)}
         run_kwargs["volumes"] = {
@@ -553,7 +570,12 @@ class DockerProvider(BaseProvider):
 
     @staticmethod
     def _get_container_ip(container_attrs: dict[str, Any]) -> str | None:
-        """Extract the first usable IP address from container attributes."""
+        """Extract the first usable IP address from container attributes.
+
+        A container on the host's network has none of its own: it answers at the host's address.
+        """
+        if container_attrs.get("HostConfig", {}).get("NetworkMode") == "host":
+            return state.host_address
         networks = container_attrs.get("NetworkSettings", {}).get("Networks", {})
         if not networks:
             return None

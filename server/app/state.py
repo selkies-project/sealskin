@@ -91,6 +91,9 @@ class RuntimeState:
         discovered_api_port: Externally mapped API port.
         discovered_session_port: Externally mapped session port.
         discovered_network: Docker network the server container is attached to.
+        host_address: The host's address as this server reaches it, where a session on the
+            host's network listens: loopback where the server shares that network, else its
+            network's gateway.
         instance_name: Name that labels this server's session instances: its
             container's, or its Kubernetes Deployment's or StatefulSet's.
         download_tokens: One-shot public download tokens.
@@ -133,6 +136,7 @@ class RuntimeState:
     discovered_api_port: int = 0
     discovered_session_port: int = 0
     discovered_network: str | None = None
+    host_address: str = "127.0.0.1"
     instance_name: str = ""
     download_tokens: dict[str, dict[str, Any]] = field(default_factory=dict)
     share_password_failures: dict[str, deque[float]] = field(default_factory=dict)
