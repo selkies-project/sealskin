@@ -259,6 +259,52 @@ async def test_a_session_on_the_hosts_network_is_reached_at_the_hosts_address(mo
     assert runs[-1]["network"] == "sealskin" and "network_mode" not in runs[-1]
 
 
+async def test_launches_on_the_hosts_network_take_its_port_one_at_a_time(monkeypatch):
+    """Sessions on the host's network, by the template or by the server's own network, take the port in turn:
+    of two launched at once one starts and the other is refused once the first answers there."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.providers import docker_provider
+    from app.state import state
+
+    runs = []
+
+    def run(**kwargs):
+        runs.append(kwargs)
+        attrs = {"HostConfig": {"NetworkMode": "host"}, "NetworkSettings": {"Networks": {"host": {"IPAddress": ""}}}}
+        return SimpleNamespace(id="c1", short_id="c1", attrs=attrs, reload=lambda: None)
+
+    client = SimpleNamespace(images=SimpleNamespace(get=lambda _image: None), containers=SimpleNamespace(run=run))
+    monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
+    probe = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+    port = probe.sockets[0].getsockname()[1]
+    probe.close()
+    await probe.wait_closed()
+    servers = []
+
+    async def ready(self, _session_id, current_ip, *_args, **_kwargs):
+        await asyncio.sleep(0.2)
+        servers.append(await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", port))
+        return await current_ip()
+
+    monkeypatch.setattr(docker_provider.DockerProvider, "_wait_until_ready", ready)
+    monkeypatch.setattr(state, "host_address", "127.0.0.1")
+    for overrides, network in (({"network_mode": "host"}, "sealskin"), ({}, "host")):
+        provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": port, "docker_overrides": overrides}})
+        launched = await asyncio.gather(
+            provider.launch("0123abcd-4567-89ef-0123-456789abcdef", {}, network=network),
+            provider.launch("4567abcd-4567-89ef-0123-456789abcdef", {}, network=network),
+            return_exceptions=True,
+        )
+        assert launched[0]["ip"] == "127.0.0.1" and launched[0]["port"] == port
+        assert isinstance(launched[1], HTTPException) and launched[1].status_code == 409
+        servers.pop().close()
+    assert len(runs) == 2
+
+
 async def test_an_nvidia_session_asks_podman_for_its_gpu_as_a_cdi_device(monkeypatch):
     """Podman ignores Docker's `nvidia` runtime and an index request; it gives a GPU only as a CDI device."""
     import threading

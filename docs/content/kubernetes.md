@@ -283,7 +283,7 @@ run options; the Kubernetes backend maps each onto the session pod:
 | `cpu_shares` | `DOCKER_CPU_SHARES` | `requests.cpu` (1024 shares are one CPU) |
 | `devices`, `volumes` | `DOCKER_DEVICES`, `DOCKER_BIND_MOUNTS` | `hostPath` volumes on the node (see below for devices) |
 | `tmpfs` | `DOCKER_TMPFS` | memory volumes |
-| `network_mode`, `ipc_mode`, `pid_mode` of `host` | `DOCKER_NETWORK_MODE`, `DOCKER_IPC_MODE`, `DOCKER_PID_MODE` | `hostNetwork`, `hostIPC`, `hostPID` (on Docker, a session on the host's network is reached at the host's address: loopback where the server shares that network, its network's gateway otherwise; it serves its port on the host, so a launch whose port is taken there is refused) |
+| `network_mode`, `ipc_mode`, `pid_mode` of `host` | `DOCKER_NETWORK_MODE`, `DOCKER_IPC_MODE`, `DOCKER_PID_MODE` | `hostNetwork`, `hostIPC`, `hostPID` (on Docker, a session on the host's network is reached at the host's address: loopback where the server shares that network, its network's gateway otherwise; it serves its port on the host, one session at a time, so a launch whose port is taken there is refused, as for every template while the server itself runs on the host's network) |
 | `dns` | `DOCKER_DNS` | `dnsPolicy: None` with those nameservers |
 | `extra_hosts` | `DOCKER_EXTRA_HOSTS` | `hostAliases` |
 | `sysctls` | `DOCKER_SYSCTLS` | `securityContext.sysctls` |

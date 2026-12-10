@@ -64,6 +64,10 @@ async def _answers(host: str, port: int) -> bool:
     return True
 
 
+#: One lock per host port that sessions on the host's network serve, so launches on a port run one at a time.
+_HOST_PORT_LOCKS: dict[int, asyncio.Lock] = {}
+
+
 class DockerProvider(BaseProvider):
     """Launches applications as Docker containers on the local daemon."""
 
@@ -297,7 +301,29 @@ class DockerProvider(BaseProvider):
         except (APIError, DockerException, OSError) as exc:
             raise RuntimeError(f"Docker could not run '{image}': {exc}") from exc
 
-    async def launch(
+    async def launch(self, session_id: str, env_vars: dict[str, str], **kwargs: Any) -> dict[str, Any]:
+        """Run the application container and wait until it answers HTTP (`_launch`).
+
+        A session on the host's network, by the template's network mode or the server's own network, serves its
+        port on the host: launches on one port run one at a time, and one whose port already answers there is
+        refused, rather than proxied to whatever holds it.
+
+        Raises:
+            HTTPException: 409 when the port is taken on the host, else as `_launch` raises.
+        """
+        config = self.app_config["provider_config"]
+        overrides = config.get("docker_overrides") or {}
+        if (overrides.get("network_mode") or overrides.get("network", kwargs.get("network"))) != "host":
+            return await self._launch(session_id, env_vars, **kwargs)
+        async with _HOST_PORT_LOCKS.setdefault(config["port"], asyncio.Lock()):
+            if await _answers(state.host_address, config["port"]):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Port {config['port']} is taken on this host, as by another session of this application on the host's network.",
+                )
+            return await self._launch(session_id, env_vars, **kwargs)
+
+    async def _launch(
         self,
         session_id: str,
         env_vars: dict[str, str],
@@ -347,11 +373,6 @@ class DockerProvider(BaseProvider):
         run_kwargs.update(overrides)
         if run_kwargs.get("network_mode"):
             del run_kwargs["network"]
-        if run_kwargs.get("network_mode") == "host" and await _answers(state.host_address, config["port"]):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Port {config['port']} is taken on this host, as by another session of this application on the host's network.",
-            )
         run_kwargs["devices"] = list(run_kwargs["devices"])
         run_kwargs["labels"] = {**(run_kwargs.get("labels") or {}), **instance_labels(session_id)}
         run_kwargs["volumes"] = {
