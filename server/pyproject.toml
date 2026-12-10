@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MPL-2.0"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi==0.165.1",
+    "fastapi==0.165.2",
     "uvicorn[standard]==0.55.0",
     "uvloop==0.23.0",
     "PyJWT[crypto]==2.15.1",
