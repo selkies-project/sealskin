@@ -72,7 +72,8 @@ def read_bytes(path: str) -> bytes | None:
         _READ_TAGS.pop(key, None)
         if found is None:
             return None
-        _READ_TAGS[key] = found[1]
+        if found[1]:
+            _READ_TAGS[key] = found[1]
         return found[0]
     try:
         with open(path, "rb") as handle:
@@ -90,7 +91,12 @@ def write_bytes(path: str, data: bytes) -> None:
     key = _shared_key(path)
     if key:
         known = _READ_TAGS.get(key)
-        _READ_TAGS[key] = store.put(key, data, if_match=known, if_absent=known is None)
+        try:
+            _READ_TAGS[key] = store.put(key, data, if_match=known, if_absent=known is None)
+        except store.Conflict:
+            # What this node holds of the object is stale: the next write reads it first.
+            _READ_TAGS.pop(key, None)
+            raise
         _LAST_WRITTEN[os.path.abspath(path)] = content_hash(data)
         return
     _write_file(path, data)
@@ -118,9 +124,11 @@ def remove_as_read(path: str) -> None:
     key = _shared_key(path)
     if key:
         known = _READ_TAGS.get(key)
-        if known is not None:
-            store.delete(key, if_match=known)
-        _READ_TAGS.pop(key, None)
+        try:
+            if known is not None:
+                store.delete(key, if_match=known)
+        finally:
+            _READ_TAGS.pop(key, None)
         return
     remove(path)
 
