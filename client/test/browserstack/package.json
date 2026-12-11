@@ -10,6 +10,7 @@
     "webdriverio": "^10.2.0"
   },
   "overrides": {
+    "css-what": "^8.1.0",
     "readdir-glob": "^4.0.0"
   }
 }
