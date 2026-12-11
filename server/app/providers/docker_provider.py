@@ -319,7 +319,7 @@ class DockerProvider(BaseProvider):
             if await _answers(state.host_address, config["port"]):
                 raise HTTPException(
                     status_code=409,
-                    detail=f"Port {config['port']} is taken on this host, as by another session of this application on the host's network.",
+                    detail=f"Port {config['port']} is already in use on this host. Another session on the host's network may be using it.",
                 )
             return await self._launch(session_id, env_vars, **kwargs)
 
