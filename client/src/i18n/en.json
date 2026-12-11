@@ -354,7 +354,7 @@
       "couldNotLoad": "Could not load apps from this store.",
       "urlLabel": "Address of the selected store",
       "removeTitle": "Remove app store",
-      "confirmRemove": "Remove the app store '{name}'? Its apps are no longer offered for installation.",
+      "confirmRemove": "Remove the app store '{name}'? Its apps will no longer be offered for installation.",
       "noStores": "No app store is configured. Add one below."
     },
     "appTemplates": {
