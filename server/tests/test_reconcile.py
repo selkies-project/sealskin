@@ -131,6 +131,26 @@ async def test_a_server_on_no_network_says_its_sessions_will_be_out_of_reach(mon
     assert "'pasta'" in out_of_reach[0].getMessage()
 
 
+async def test_a_server_takes_its_own_network_over_a_gateways_left_from_before(monkeypatch):
+    import os
+    from types import SimpleNamespace
+
+    from app import docker_utils
+
+    networks = {
+        "sealskin-vpn-433c02a0e64c": {"Gateway": "10.230.0.1"},
+        "sealskin_default": {"Gateway": "172.18.0.1"},
+    }
+    attrs = {"Config": {"Hostname": os.uname()[1]}, "NetworkSettings": {"Networks": networks}}
+    found = SimpleNamespace(name="sealskin", id="f" * 64, status="running", attrs=attrs)
+    monkeypatch.setattr(os.path, "exists", lambda path: True)
+    monkeypatch.setattr(docker_utils, "_own_id", lambda: "f" * 64)
+    monkeypatch.setattr(docker_utils, "get_docker_client", lambda: SimpleNamespace(containers=SimpleNamespace(get=lambda name: found)))
+    monkeypatch.setattr(state, "discovered_network", None)
+    await docker_utils.inspect_self_container()
+    assert (state.discovered_network, state.host_address) == ("sealskin_default", "172.18.0.1")
+
+
 def test_a_server_finds_its_container_id_in_docker_and_podman_mounts(monkeypatch, tmp_path):
     from app import docker_utils
 

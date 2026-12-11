@@ -228,8 +228,16 @@ async def inspect_self_container() -> None:
         logger.error("An unexpected error occurred during Docker self-inspection: %s", exc)
         return
 
+    from .vpn import NAME_PREFIX
+
     network_settings = container.attrs.get("NetworkSettings", {})
-    networks = network_settings.get("Networks", {})
+    # The server joins its gateways' networks to reach their sessions, and stays on one left over from before a
+    # restart; none of them is a way out.
+    networks = {
+        name: network
+        for name, network in (network_settings.get("Networks") or {}).items()
+        if not name.startswith(NAME_PREFIX)
+    }
     if networks:
         state.discovered_network = list(networks.keys())[0]
         state.host_address = networks[state.discovered_network].get("Gateway") or state.host_address

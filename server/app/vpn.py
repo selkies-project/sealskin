@@ -854,8 +854,12 @@ def key_for(profile_id: str, endpoint_id: str) -> str:
     return hashlib.sha256(f"{profile_id}/{endpoint_id}".encode()).hexdigest()[:12]
 
 
+#: The start of the name of every gateway's container and network.
+NAME_PREFIX = "sealskin-vpn-"
+
+
 def _name(key: str) -> str:
-    return f"sealskin-vpn-{key}"
+    return f"{NAME_PREFIX}{key}"
 
 
 def _files_dir(key: str) -> str:
