@@ -40,7 +40,9 @@ import { REFUSED_OLDER, REFUSED_ANSWER } from '../lib/e2ee.js';
 const SHELL = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
 const SHELL_VERSION = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
 const READY_TIMEOUT_MS = 8000;
-const SERVED_PAGES = new Set(['popup', 'home', 'options', 'files', 'upload']);
+const SERVED_PAGES = ['popup', 'home', 'options', 'files', 'upload'];
+/** The served page of that name: the list's own string, so a frame's address never holds the name asked for. */
+const servedPage = (name) => SERVED_PAGES.find((known) => known === name);
 
 // English fallbacks; replaced by the shell i18n subset (`shell.host.*`) when it loads.
 const STRINGS = {
@@ -417,7 +419,7 @@ export function initHost(overrides = {}) {
       else showPanel('unreachable', message);
       return;
     }
-    loadServed(base, SERVED_PAGES.has(page) ? page : launcher);
+    loadServed(base, servedPage(page) ?? launcher);
   }
 
   /**
@@ -439,7 +441,7 @@ export function initHost(overrides = {}) {
       return;
     }
     pageParams = nextParams;
-    page = target === 'connect' || SERVED_PAGES.has(target) ? target : launcher;
+    page = target === 'connect' ? 'connect' : servedPage(target) ?? launcher;
     if (page === 'popup') page = launcher;
     boot();
   }

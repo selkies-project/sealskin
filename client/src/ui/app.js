@@ -111,7 +111,10 @@ function nextAddress() {
     params.delete('next');
     const search = params.toString();
     history.replaceState(null, '', location.pathname + (search ? `?${search}` : '') + location.hash);
-    try { sessionStorage.setItem(NEXT_KEY, next); } catch (e) { /* no storage */ }
+    try {
+      if (NEXT_ADDRESS.test(next)) sessionStorage.setItem(NEXT_KEY, next);
+      else sessionStorage.removeItem(NEXT_KEY);
+    } catch (e) { /* no storage */ }
   } else {
     try { next = sessionStorage.getItem(NEXT_KEY); } catch (e) { next = null; }
   }

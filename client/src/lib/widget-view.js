@@ -196,7 +196,9 @@ function frame(body, data, theme) {
       window.removeEventListener('message', ready);
       return;
     }
-    if (event.source !== holder.contentWindow || !event.data || event.data.type !== 'sealskin-widget-ready') return;
+    // A sandboxed frame's origin is opaque, which a message names as 'null'.
+    if (event.origin !== 'null' || event.source !== holder.contentWindow) return;
+    if (!event.data || event.data.type !== 'sealskin-widget-ready') return;
     window.removeEventListener('message', ready);
     holder.contentWindow.postMessage({ type: 'sealskin-widget', html: data.html, data: data.data, theme }, '*');
   };

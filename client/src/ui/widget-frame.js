@@ -14,15 +14,19 @@
     const state = ${JSON.stringify(state).replace(/</g, '\\u003c')};
     window.sealskin = { data: state.data, theme: state.theme, onData(callback) { listeners.push(callback); } };
     window.addEventListener('message', (event) => {
-      if (event.source !== window.parent || !event.data || event.data.type !== 'sealskin-widget-data') return;
+      if (event.origin !== location.origin || event.source !== window.parent) return;
+      if (!event.data || event.data.type !== 'sealskin-widget-data') return;
       window.sealskin.data = event.data.data;
       listeners.forEach((callback) => callback(event.data.data));
     });
   })();</script>`;
   const BASE = `<style>html{color-scheme:dark}body{margin:0;padding:12px;font:14px/1.45 Inter,system-ui,sans-serif;color:#eaf0f8;background:transparent}a{color:inherit}</style>`;
 
+  // The sandbox gives this page an opaque origin, but its address is the home page's: the parent
+  // is the one window of that origin that holds it.
   function take(event) {
-    if (event.source !== window.parent || !event.data || event.data.type !== 'sealskin-widget') return;
+    if (event.origin !== window.location.origin || event.source !== window.parent) return;
+    if (!event.data || event.data.type !== 'sealskin-widget') return;
     window.removeEventListener('message', take);
     const { html, data, theme } = event.data;
     document.open();
@@ -30,5 +34,5 @@
     document.close();
   }
   window.addEventListener('message', take);
-  window.parent.postMessage({ type: 'sealskin-widget-ready' }, '*');
+  window.parent.postMessage({ type: 'sealskin-widget-ready' }, window.location.origin);
 })();

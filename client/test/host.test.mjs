@@ -131,6 +131,16 @@ test('a server that cannot be reached keeps the unreachable panel and its certif
   assert.deepEqual(buttons, [EN.retry, EN.openServer, EN.changeConnection]);
 });
 
+test('a page name the host does not serve opens the launcher, and never reaches the frame', async () => {
+  document.body.dataset.page = '../../api/admin/status';
+  try {
+    await host({ uiBase: { success: true, data: 'https://127.0.0.1:8443' } });
+    assert.match(iframe.src, /^https:\/\/127\.0\.0\.1:8443\/ui\/popup\.html/);
+  } finally {
+    document.body.dataset.page = 'options';
+  }
+});
+
 test('a refused handshake under a served page takes the frame over', async () => {
   await host({ uiBase: { success: true, data: 'https://127.0.0.1:8443' }, fetched: failed(OLDER) });
   assert.equal(iframe.hidden, false);

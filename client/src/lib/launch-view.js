@@ -8,6 +8,9 @@
  * `steps`, `spinner`, `error`, `close`, and `app-logo`.
  */
 
+// An installed icon's PNG, as the server sends it: base64 alone, nothing to end the data: URL.
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
 /**
  * @param {function} t The translator.
  * @param {function(string): HTMLElement} $ Element lookup by id.
@@ -98,7 +101,7 @@ export function createLaunchView(t, $) {
       // An installed icon comes as JSON behind the sign-in.
       const response = await fetch(logo, { credentials: 'same-origin' });
       const icon = response.ok ? await response.json() : {};
-      if (icon.icon_data_b64) $('app-logo').src = `data:image/png;base64,${icon.icon_data_b64}`;
+      if (BASE64.test(icon.icon_data_b64 || '')) $('app-logo').src = `data:image/png;base64,${icon.icon_data_b64}`;
     }
   }
 

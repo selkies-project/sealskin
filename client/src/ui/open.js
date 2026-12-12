@@ -188,7 +188,8 @@ async function launch(app, status, home) {
     vpn_endpoint: vpn && vpn.endpoints.some((e) => e.id === params.get('vpn_endpoint')) ? params.get('vpn_endpoint') : null,
   };
   const [whereKind, whereName] = (params.get('where') || '').split(/:(.*)/);
-  if ((whereKind === 'pool' || whereKind === 'node') && whereName) payload[whereKind] = whereName;
+  if (whereKind === 'pool' && whereName) payload.pool = whereName;
+  else if (whereKind === 'node' && whereName) payload.node = whereName;
   // A plain device is one of this node's, in a cluster as on one node; the node that holds any other GPU checks it.
   const known = (status.gpus || []).some((item) => item.device === gpu) || (status.clustered && /^auto(:|$)|@/.test(gpu));
   Object.assign(payload, gpuRequest(known ? gpu : null));
