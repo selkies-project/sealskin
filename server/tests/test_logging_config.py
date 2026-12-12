@@ -17,6 +17,8 @@ def test_a_logged_value_cannot_start_a_line_of_its_own(capsys):
             raise ValueError("boom")
         except ValueError:
             log.exception("Failed for %s", "x")
+        # A malformed call is the handler's to report, as without the escaping, not its caller's to catch.
+        log.warning("%s %s", "x")
         lines = capsys.readouterr().out.splitlines()
     finally:
         root.handlers[:], _ = kept
