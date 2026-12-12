@@ -1015,7 +1015,7 @@ def _teardown_sync(key: str) -> None:
     client = _client()
     try:
         container = client.containers.get(_name(key))
-        container.remove(force=True)
+        container.remove(force=True, v=True)
     except NotFound:
         pass
     try:

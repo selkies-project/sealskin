@@ -356,7 +356,8 @@ class _Gateway:
     def restart(self, timeout=None):
         self.start("restart")
 
-    def remove(self, force=False):
+    def remove(self, force=False, v=False):
+        assert v is True
         self.actions.append("remove")
         self.daemon.containers.pop(self.name, None)
 
