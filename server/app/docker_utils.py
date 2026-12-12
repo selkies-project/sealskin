@@ -475,9 +475,12 @@ async def get_and_cache_image_metadata(image_name: str, force_refresh: bool = Fa
 
     entry = state.image_metadata.setdefault(image_name, {})
     if info:
+        # `id` is what `webclient.digests_in_use` keeps the exported client by.
+        entry["id"] = info["id"]
         entry["sha"] = info["short_id"]
         entry["digests"] = info["digests"]
     else:
+        entry["id"] = None
         entry["sha"] = None
         entry["digests"] = []
 

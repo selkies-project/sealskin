@@ -126,3 +126,18 @@ async def test_the_export_container_is_removed_with_its_anonymous_volumes(monkey
     provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": 3000}})
     assert await provider.export_web_client("img:latest", "/usr/share/selkies") == b"tar"
     assert removals == [{"force": True, "v": True}]
+
+
+async def test_the_scheduled_prune_keeps_the_client_of_a_pulled_image(provider, monkeypatch):
+    """The hourly update caches each image's metadata and then prunes; the client of an installed
+    image is kept, so the next update does not export it again."""
+    from app import docker_utils
+    from app.state import state
+
+    monkeypatch.setattr(state, "image_metadata", {})
+    await docker_utils.get_and_cache_image_metadata("img:latest", force_refresh=True)
+    bundle = await webclient.ensure("img:latest")
+    webclient.prune(webclient.digests_in_use())
+    assert os.path.isdir(bundle)
+    await webclient.ensure("img:latest")
+    assert provider.exports == 1
