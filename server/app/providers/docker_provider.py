@@ -189,7 +189,8 @@ class DockerProvider(BaseProvider):
                 return b"".join(chunks)
             finally:
                 try:
-                    container.remove(force=True)
+                    # `v`: an image's `VOLUME` gives the container an anonymous volume that outlives it.
+                    container.remove(force=True, v=True)
                 except (APIError, DockerException) as exc:
                     logger.warning("Could not remove the export container of '%s': %s", image, exc)
 

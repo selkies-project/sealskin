@@ -107,3 +107,22 @@ def test_prune_keeps_the_digests_in_use(tmp_path):
         os.makedirs(os.path.join(root, name))
     webclient.prune({"sha256:aaa"})
     assert sorted(os.listdir(root)) == [".export-tmp", "aaa"]
+
+
+async def test_the_export_container_is_removed_with_its_anonymous_volumes(monkeypatch):
+    """An image that declares a `VOLUME` gives the export container an anonymous volume, which
+    outlives the container unless the removal asks for it, and fills the backend's locks."""
+    from types import SimpleNamespace
+
+    from app.providers import docker_provider
+
+    removals = []
+    container = SimpleNamespace(
+        get_archive=lambda _path: ([b"tar"], {}),
+        remove=lambda **kwargs: removals.append(kwargs),
+    )
+    client = SimpleNamespace(containers=SimpleNamespace(create=lambda *_args, **_kwargs: container))
+    monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
+    provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": 3000}})
+    assert await provider.export_web_client("img:latest", "/usr/share/selkies") == b"tar"
+    assert removals == [{"force": True, "v": True}]
