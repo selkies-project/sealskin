@@ -240,6 +240,11 @@ def hub_manifests(
                     "image": registries.mirror(settings.vpn_image),
                     "args": ["hub"],
                     "securityContext": {"capabilities": {"add": ["NET_ADMIN"]}},
+                    # A packet a session sends to the address of the node this hub runs on never
+                    # leaves it, so `direct` egress is held off it as it is off the private ranges.
+                    # A hub lands on a node of the cluster's choosing and the Secret is written
+                    # once, so the cluster names the node rather than the rendered profile.
+                    "env": [{"name": "NODE_ADDRESSES", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}}],
                     "readinessProbe": {
                         "exec": {"command": ["/usr/local/bin/sealskin-vpn", "health"]},
                         "periodSeconds": 5,

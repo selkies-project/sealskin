@@ -46,6 +46,7 @@ import time
 import urllib.parse
 import uuid
 import zipfile
+from collections.abc import Iterable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -951,8 +952,66 @@ def _mesh_hostname(record: dict[str, Any], endpoint: dict[str, Any]) -> str:
     return f"{stem}-{key_for(record['id'], endpoint['id'])[:6]}"[:63]
 
 
-def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) -> dict[str, str]:
+def own_addresses(client: Any) -> list[str]:
+    """Return the addresses of the node this server runs on, for a gateway to hold its sessions off.
+
+    A gateway sees only the addresses of its own network namespace, and a packet a session sends to
+    one of the node's own never leaves the node: the node delivers it to itself, so a mesh
+    profile's `direct` egress would reach every service the node listens on, including the ones a
+    firewall in front of the node keeps from the internet. They are read by running the gateway
+    image in the node's own namespace, the one place they can be read from. What `node_address`
+    names is added to them, and answered alone where that run fails, so a node that knows no more
+    than the address it is reached on still holds its sessions off that one.
+
+    Args:
+        client: The Docker client.
+
+    Returns:
+        The node's IPv4 addresses, sorted.
+    """
+    from .docker_utils import local_image
+    from .providers.base_provider import MANAGED_BY_LABEL
+
+    found: set[str] = set()
+    try:
+        output = client.containers.run(
+            local_image(client, settings.vpn_image),
+            ["addresses"],
+            network_mode="host",
+            remove=True,
+            labels={MANAGED_BY_LABEL: "sealskin-vpn-helper"},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Could not read this node's own addresses (%s), so a mesh profile that leaves by this node holds "
+            "its sessions off the private ranges and %s alone. A service this node listens on at another "
+            "address outside them is reachable from such a session.",
+            exc,
+            settings.node_address or "no address of its own",
+        )
+    else:
+        text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output)
+        found = {line.strip() for line in text.splitlines() if _is_address(line.strip())}
+    # `node_address` is the `host:port` other nodes reach this one on; a name says nothing here.
+    host = (settings.node_address or "").rsplit(":", 1)[0].strip("[]")
+    if _is_address(host):
+        found.add(host)
+    return sorted(address for address in found if ":" not in address)
+
+
+def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str, node_addresses: Iterable[str] = ()) -> dict[str, str]:
     """Return the files a gateway reads for a profile and an endpoint, keyed by name.
+
+    Args:
+        record: The profile.
+        endpoint: Its endpoint.
+        gateway_ip: The address the gateway holds on the sessions' network, which answers their DNS.
+        node_addresses: The addresses of the node itself, which a mesh profile's `direct` egress
+            holds its sessions off; `own_addresses` reads them. Anything that is no IPv4 address
+            is left out, and the other kinds have no use for them.
+
+    Returns:
+        The files, keyed by the name the gateway reads them under.
 
     Raises:
         Unusable: When the profile's secrets cannot be read.
@@ -988,6 +1047,15 @@ def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) ->
         env["MESH_EGRESS"] = mesh_egress(record)
         env["MESH_EXIT_NODE"] = str(record.get("mesh_exit_node") or "")
         env["MESH_RESOLVER"] = MESH_RESOLVER
+        # A gateway sees the addresses of its own namespace alone, and a packet a session sends to
+        # one of the node's own never leaves the node, so `direct` egress is told them to hold its
+        # sessions off them as it holds them off the private ranges.
+        held: list[str] = []
+        for address in node_addresses:
+            address = address.strip()
+            if _is_address(address) and ":" not in address and address not in held:
+                held.append(address)
+        env["NODE_ADDRESSES"] = ",".join(held)
         files["join.key"] = f"{secret['join_key']}\n"
     else:
         files["client.ovpn"] = secret["template"]
@@ -1290,7 +1358,10 @@ def _start_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> d
 
     subnet = _free_subnet(client)
     gateway_ip = str(subnet[GATEWAY_HOST])
-    files = render(record, endpoint, gateway_ip)
+    # Reading the node's addresses starts a container, and only a mesh profile that leaves by this
+    # node has anything to hold its sessions off; the other kinds send every address down a tunnel.
+    held = own_addresses(client) if record["kind"] in MESH_KINDS and mesh_egress(record) == "direct" else ()
+    files = render(record, endpoint, gateway_ip, held)
     folder = _write_files(key, files)
     labels = _labels(key, record["id"], endpoint["id"])
     network = client.networks.create(

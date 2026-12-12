@@ -346,6 +346,44 @@ def test_direct_paths_are_offered_unless_the_profile_turns_them_off():
     assert vpn.view(on).mesh_direct is True and vpn.view(off).mesh_direct is False
 
 
+def test_direct_egress_is_told_the_nodes_own_addresses_to_hold_the_sessions_off():
+    # A destination that is one of the node's own addresses never leaves the node: the node
+    # delivers it to itself. So a session leaving by the node would reach every service the node
+    # listens on, the ones a firewall in front of it keeps from the internet included, and be seen
+    # there as the node. The gateway cannot see those addresses from its own namespace, so they are
+    # named for it and dropped beside the private ranges.
+    record = vpn.import_mesh("Tailnet", "https://plane.example.com", "k")
+    env = vpn.render(record, record["endpoints"][0], "10.230.8.2", ["198.51.100.7", "10.52.3.146"])["env"]
+    assert "NODE_ADDRESSES=198.51.100.7,10.52.3.146\n" in env
+    # Nothing that is no IPv4 address is passed on: the rules that hold them read `ip daddr`, and a
+    # value nft cannot read would take the whole ruleset with it.
+    held = vpn.render(record, record["endpoints"][0], "10.230.8.2", ["198.51.100.7", "", "node.example.com", "fd00::1", "198.51.100.7"])
+    assert "NODE_ADDRESSES=198.51.100.7\n" in held["env"]
+    # A gateway that was told none is no worse off than before, and says so itself.
+    assert "NODE_ADDRESSES=''\n" in vpn.render(record, record["endpoints"][0], "10.230.8.2")["env"]
+
+
+def test_the_nodes_addresses_are_read_in_its_own_namespace_and_keep_the_address_it_is_reached_on(daemon, monkeypatch):
+    monkeypatch.setattr(settings, "node_address", "198.51.100.7:8444")
+    monkeypatch.setattr(vpn, "_client", lambda: daemon.client)
+    assert vpn.own_addresses(daemon.client) == ["10.52.3.146", "198.51.100.7"]
+    (image, command, kwargs) = daemon.ran[-1]
+    # Only the node's own namespace holds its addresses, so that is where the image is run.
+    assert command == ["addresses"] and kwargs["network_mode"] == "host" and kwargs["remove"] is True
+    assert image == settings.vpn_image
+    # A run that cannot be made leaves the address the node is reached on, which the server knows
+    # without asking anything, rather than nothing at all.
+    def refuse(*args, **kwargs):
+        raise RuntimeError("host networking is not available")
+
+    monkeypatch.setattr(daemon.containers_api, "run", refuse)
+    assert vpn.own_addresses(daemon.client) == ["198.51.100.7"]
+    # And a node reached by a name alone has nothing to add to what the run found.
+    monkeypatch.setattr(settings, "node_address", "node.example.com:8444")
+    monkeypatch.setattr(daemon.containers_api, "run", lambda *a, **k: b"198.51.100.7\n")
+    assert vpn.own_addresses(daemon.client) == ["198.51.100.7"]
+
+
 def test_a_mesh_profile_leaves_by_this_node_unless_it_was_told_otherwise():
     # What the mesh does not answer for leaves as it would have without the profile, which is what
     # a mesh client does for the machine it runs on.
@@ -510,6 +548,9 @@ class _Daemon:
         self.containers = {}
         self.networks = {"bridge": _Net(self, "bridge")}
         self.not_found = NotFound
+        #: What a one-shot helper was run with, and what the `addresses` run answers.
+        self.ran: list[tuple[str, list[str], dict]] = []
+        self.addresses = b"198.51.100.7\n10.52.3.146\n"
         daemon = self
 
         class Containers:
@@ -525,6 +566,10 @@ class _Daemon:
                 daemon.containers[name] = _Gateway(daemon, name, status="created", health=None)
                 daemon.containers[name].attrs["NetworkSettings"]["Networks"][name]["IPAddress"] = kwargs["networking_config"][name]
                 return daemon.containers[name]
+
+            def run(self, image, command, **kwargs):
+                daemon.ran.append((image, command, kwargs))
+                return daemon.addresses
 
         class Networks:
             def get(self, name):

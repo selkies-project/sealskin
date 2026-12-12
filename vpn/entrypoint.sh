@@ -8,10 +8,13 @@
 #                mesh kind also CONTROL_URL, MESH_HOSTNAME, MESH_TAGS (comma separated, may be
 #                empty), MESH_DIRECT (1 to let the client hold direct paths), MESH_EGRESS (how the
 #                sessions leave what the mesh does not answer for: direct by this node, mesh not at
-#                all, or exit by MESH_EXIT_NODE, the peer named for it) and MESH_RESOLVER (where the
-#                mesh answers its own names); for a hub also
-#                HUB_ADDRESS (address/prefix of the hub interface), HUB_PORT, and LOCAL_CIDRS, the
-#                cluster's networks, which the hub reaches beside the tunnel
+#                all, or exit by MESH_EXIT_NODE, the peer named for it), MESH_RESOLVER (where the
+#                mesh answers its own names) and NODE_ADDRESSES (the addresses of the node itself,
+#                comma separated, which direct egress holds the sessions off; a gateway sees only
+#                its own namespace's, so the server reads the node's and names them here, and a hub
+#                is told its node's address by the cluster in its environment instead); for a hub
+#                also HUB_ADDRESS (address/prefix of the hub interface), HUB_PORT, and LOCAL_CIDRS,
+#                the cluster's networks, which the hub reaches beside the tunnel
 #   wg0.conf     the WireGuard interface and its one peer, as `wg setconf` reads it
 #   client.ovpn  the OpenVPN client config without its remote lines
 #   auth.txt     the OpenVPN username and password, when the profile has them
@@ -37,6 +40,9 @@
 # preshared keys, which an earlier image does not. `peers` sets the hub's spokes from `peers`
 # and `psks`, as the hub does when it starts.
 # `route <address>` replaces the default route of the current network namespace.
+# `addresses` prints the addresses of the namespace it runs in, one per line, which is how the
+# server reads the node's own: a gateway cannot see them, and a session's packet to one of them
+# never leaves the node, so direct egress has to be told them to hold the sessions off them.
 # `health` is the container health check.
 #
 # wg reads every key and config it is given from a file of its own under /etc/wireguard, written
@@ -95,6 +101,10 @@ case "$MODE" in
     ;;
   route)
     exec ip route replace default via "$2"
+    ;;
+  addresses)
+    ip -4 -o addr show scope global | awk '{split($4, address, "/"); print address[1]}'
+    exit 0
     ;;
   health)
     [ -f "$STATE/healthy" ] || exit 1
@@ -187,8 +197,13 @@ fi
 
 # --- A gateway or a hub: the tunnel to the provider, and the sessions' way into it -----------
 [ -f "$CONF/env" ] || { log "no profile under $CONF"; exit 1; }
+# A gateway reads the node's own addresses from the file the server wrote; a hub is told its node's
+# by the cluster, in its environment. Sourcing the file would clear what the environment holds, so
+# the file's value stands only where it has one.
+NODE_FROM_RUNTIME=${NODE_ADDRESSES:-}
 # shellcheck disable=SC1091
 . "$CONF/env"
+NODE_ADDRESSES=${NODE_ADDRESSES:-$NODE_FROM_RUNTIME}
 # Only a mesh kind has a way out to choose; the others leave by their tunnel and nothing else.
 MESH_EGRESS=${MESH_EGRESS:-direct}
 
@@ -277,13 +292,50 @@ fi
 # A mesh is a membership and not a way out, so by default what the mesh does not answer for leaves
 # as it would have without the profile: the split horizon a client gives the machine it runs on.
 # The private ranges are no part of that -- the networks this node sits on are what a profile
-# keeps a session away from -- so the sessions reach the internet and nothing of this node's.
+# keeps a session away from -- and no more are the node's own addresses: a packet to one of those
+# never leaves the node, which delivers it to itself, so a session would otherwise reach every
+# service the node listens on, including the ones a firewall in front of it keeps from the
+# internet, and be seen there as the node. So the sessions reach the internet and nothing of this
+# node's. The node's addresses are NODE_ADDRESSES, read where they can be read; this gateway sees
+# the addresses of its own namespace alone and would hold the sessions off nothing by looking.
+
+# Whether the private ranges above already hold an address. nft takes no two overlapping intervals
+# in one set, so an address inside them is left out rather than named twice.
+held_already() {
+  case "$1" in
+    10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+  esac
+  return 1
+}
+
 SESSIONS_OUT=""
 NAT_OUT=""
 if [ "$KIND" = tailscale ] && [ "$MESH_EGRESS" = direct ]; then
-  SESSIONS_OUT="iifname \"$SESSIONS_IF\" oifname \"$EGRESS_IF\" ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8 } accept
+  HELD="10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8"
+  NODE_HELD=""
+  NODE_NAMED=0
+  for address in $(echo "${NODE_ADDRESSES:-}" | tr ',' ' '); do
+    # An IPv4 literal and nothing else: these rules hold `ip daddr`, and a value nft cannot read
+    # would take the whole ruleset with it and leave the sessions with no gateway at all.
+    case "$address" in '' | *[!0-9.]*) continue ;; esac
+    NODE_NAMED=1
+    held_already "$address" && continue
+    case " $NODE_HELD " in *" $address "*) continue ;; esac
+    NODE_HELD="${NODE_HELD:+$NODE_HELD }$address"
+    HELD="$HELD, $address"
+  done
+  SESSIONS_OUT="iifname \"$SESSIONS_IF\" oifname \"$EGRESS_IF\" ip daddr != { $HELD } accept
     iifname \"$EGRESS_IF\" oifname \"$SESSIONS_IF\" ct state established,related accept"
   NAT_OUT="oifname \"$EGRESS_IF\" ip saddr $SESSIONS_NET masquerade"
+  if [ -n "$NODE_HELD" ]; then
+    log "the sessions leave by this node, held off the private ranges and its own $NODE_HELD"
+  elif [ "$NODE_NAMED" = 1 ]; then
+    # Every address the node carries is inside the ranges already held, which is the ordinary case
+    # for a node on a private network: there is nothing left to name.
+    log "the sessions leave by this node, held off the private ranges, which already hold every address of the node itself"
+  else
+    log "the sessions leave by this node, held off the private ranges; no address of the node itself was named, so what it listens on outside them is reachable from a session"
+  fi
 fi
 nft -f - <<RULES
 flush ruleset
