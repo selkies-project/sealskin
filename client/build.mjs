@@ -460,7 +460,7 @@ async function buildMobile() {
   ];
   if (!fs.existsSync(MOBILE_NODE_MODULES)) {
     log('installing mobile node_modules for Capacitor packages');
-    try { execSync('npm ci --no-audit --no-fund', { cwd: path.join(REPO_DIR, 'mobile'), stdio: 'inherit' }); }
+    try { execSync('npm ci --ignore-scripts --no-audit --no-fund', { cwd: path.join(REPO_DIR, 'mobile'), stdio: 'inherit' }); }
     catch (e) { warn('npm ci in mobile/ failed; Capacitor imports will not resolve'); }
   }
   const { sources } = await buildTarget('mobile', {
