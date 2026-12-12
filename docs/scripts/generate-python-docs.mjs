@@ -10,14 +10,12 @@
  * dependencies are never imported). It runs from a private venv in
  * docs/.venv-docs that this script bootstraps on first use with python3;
  * delete that directory to force a clean bootstrap, e.g. after upgrading the
- * fumadocs-python npm package. Passing the path of a JSON file inside the
- * repository as the first argument skips extraction and converts that file
- * instead.
+ * fumadocs-python npm package.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Python from 'fumadocs-python';
 
@@ -56,26 +54,19 @@ function extract() {
   return join(cache, `${PACKAGE}.json`);
 }
 
-let jsonPath = process.argv[2] && resolve(process.argv[2]);
-// A JSON file given in place of the extraction is one inside the repository, like the extractor's own.
-if (jsonPath && !jsonPath.startsWith(repoRoot + sep)) {
-  console.error(`generate-python-docs: ${jsonPath} is not inside ${repoRoot}`);
-  process.exit(1);
-}
-if (!jsonPath) {
-  try {
-    jsonPath = extract();
-  } catch (err) {
-    // A site contributor without a working python3 can still build the rest
-    // of the site against a previously generated reference; a from-scratch
-    // build has nothing to fall back on.
-    if (existsSync(join(outDir, 'index.mdx'))) {
-      console.warn(`generate-python-docs: extraction failed (${err.message}); reusing the existing content/reference`);
-      process.exit(0);
-    }
-    console.error(`generate-python-docs: extraction failed and no previous content/reference exists.\n${err.message}\npython3 with the venv module is required to build the Developer Reference.`);
-    process.exit(1);
+let jsonPath;
+try {
+  jsonPath = extract();
+} catch (err) {
+  // A site contributor without a working python3 can still build the rest
+  // of the site against a previously generated reference; a from-scratch
+  // build has nothing to fall back on.
+  if (existsSync(join(outDir, 'index.mdx'))) {
+    console.warn(`generate-python-docs: extraction failed (${err.message}); reusing the existing content/reference`);
+    process.exit(0);
   }
+  console.error(`generate-python-docs: extraction failed and no previous content/reference exists.\n${err.message}\npython3 with the venv module is required to build the Developer Reference.`);
+  process.exit(1);
 }
 
 const pkg = JSON.parse(await fs.readFile(jsonPath, 'utf8'));

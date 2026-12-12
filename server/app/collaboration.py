@@ -21,7 +21,6 @@ import json
 import logging
 import os
 import posixpath
-import random
 import re
 import secrets
 import time
@@ -265,7 +264,7 @@ async def collaborative_room(
                 "token": new_viewer_token,
                 "slot": None,
                 "mk_control": False,
-                "username": f"User-{random.randint(100, 999)}",
+                "username": f"User-{100 + secrets.randbelow(900)}",
                 "permission": permission,
                 "admitted": rules["max_viewers"] < 0,
             }

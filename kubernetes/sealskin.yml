@@ -160,6 +160,8 @@ spec:
           limits:
             cpu: "4"
             memory: 2Gi
+            # The container's own writes, its logs and Caddy's; the data is on the volumes below
+            ephemeral-storage: 8Gi
         volumeMounts:
         - name: config
           mountPath: /config
