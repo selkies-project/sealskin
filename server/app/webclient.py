@@ -142,6 +142,7 @@ async def _export(image: str, digest: str) -> str:
 
 async def _digest(image: str) -> str | None:
     """Return the digest of the image sessions of `image` run now, pulling or pinning it when none is known."""
+    from .docker_utils import record_image_metadata
     from .providers import get_provider
 
     provider = get_provider()
@@ -149,6 +150,9 @@ async def _digest(image: str) -> str | None:
     if not info:
         await provider.pull_image(image)
         info = await provider.get_local_image_info(image)
+    if info and any(app.provider_config.image == image for app in state.installed_apps.values()):
+        # Keep the cached id current for non-auto-updating apps pulled on first launch so `prune` spares their bundle.
+        record_image_metadata(image, info)
     return info["id"] if info else None
 
 
@@ -211,7 +215,7 @@ def prune(keep: set[str]) -> None:
 def digests_in_use() -> set[str]:
     """Return the digests of the installed applications' images, the baked ones, and the running sessions' bundles."""
     digests = {
-        str(entry.get("id") or entry.get("pinned") or "")
+        str(entry.get("pinned") or entry.get("id") or "")
         for entry in state.image_metadata.values()
     }
     from . import bakery
@@ -222,6 +226,34 @@ def digests_in_use() -> set[str]:
         if root.startswith(bundles_root() + os.sep):
             digests.add(root[len(bundles_root()) + 1 :].split(os.sep)[0])
     return {digest for digest in digests if digest}
+
+
+async def prune_unused() -> None:
+    """Drop stale image metadata, fill missing ids for installed apps, and prune unused bundles."""
+    from .docker_utils import record_image_metadata
+    from .providers import get_provider
+
+    if state.pull_status:
+        return
+    installed = {app.provider_config.image for app in state.installed_apps.values()}
+    for stale in set(state.image_metadata) - installed:
+        state.image_metadata.pop(stale, None)
+    provider = get_provider()
+    for image_name in installed:
+        entry = state.image_metadata.get(image_name, {})
+        pinned = entry.get("pinned")
+        if entry.get("id") and (not pinned or entry.get("id") == pinned):
+            continue
+        try:
+            info = await provider.get_local_image_info(image_name)
+        except Exception as exc:  # noqa: BLE001 - a daemon outage skips pruning rather than stopping the update loop
+            logger.warning("Could not inspect image '%s' before pruning web clients: %s", image_name, exc)
+            return
+        if info and any(app.provider_config.image == image_name for app in state.installed_apps.values()):
+            record_image_metadata(image_name, info)
+    if state.pull_status:
+        return
+    await asyncio.to_thread(prune, digests_in_use())
 
 
 async def root_for_session(app_image: str, env: dict[str, Any], required: bool) -> str | None:

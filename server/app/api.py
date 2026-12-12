@@ -107,7 +107,7 @@ async def background_update_job() -> None:
 
         logger.info("Cleaning up dangling images...")
         await get_provider().prune_images()
-        await asyncio.to_thread(webclient.prune, webclient.digests_in_use())
+        await webclient.prune_unused()
         await prootapps.auto_update()
 
 
