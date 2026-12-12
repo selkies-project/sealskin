@@ -7,8 +7,9 @@ import tarfile
 import pytest
 from fastapi import HTTPException
 
-from app import webclient
+from app import docker_utils, webclient
 from app.settings import settings
+from app.state import state
 
 
 def archive(files: dict[str, str], mode: str = "w:gz") -> bytes:
@@ -99,6 +100,14 @@ async def test_a_session_that_needs_the_client_fails_without_it(provider):
     assert refused.value.status_code == 500 and "no web client" in refused.value.detail
     # A key-file session, or one on its own origin, falls back to the container's page.
     assert await webclient.root_for_session("img:latest", {}, required=False) is None
+
+
+async def test_an_update_keeps_the_client_of_an_installed_image(provider, monkeypatch):
+    monkeypatch.setattr(state, "image_metadata", {})
+    bundle = await webclient.ensure("img:latest")
+    await docker_utils.get_and_cache_image_metadata("img:latest", force_refresh=True)
+    webclient.prune(webclient.digests_in_use())
+    assert os.path.isdir(bundle)
 
 
 def test_prune_keeps_the_digests_in_use(tmp_path):

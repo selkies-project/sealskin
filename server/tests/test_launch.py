@@ -361,14 +361,14 @@ async def test_an_nvidia_session_asks_podman_for_its_gpu_as_a_cdi_device(monkeyp
 
     def get(name):
         labels = {docker_provider.SESSION_LABEL: unstarted["session"]}
-        return SimpleNamespace(status=unstarted["status"], labels=labels, remove=lambda: removed.append(name))
+        return SimpleNamespace(status=unstarted["status"], labels=labels, remove=lambda v=False: removed.append((name, v)))
 
     client.containers.get = get
     with pytest.raises(HTTPException) as missing:
         await provider.launch("0123abcd-4567-89ef-0123-456789abcdef", {}, gpu_config=gpu)
     assert "nvidia-ctk cdi generate" in missing.value.detail
     # Podman leaves the container it created before the start failed, and it goes with the launch.
-    assert len(removed) == 1 and removed[0].startswith("sealskin-0123abcd-")
+    assert len(removed) == 1 and removed[0][0].startswith("sealskin-0123abcd-") and removed[0][1]
 
     # A launch that fails on a name `docker_overrides` fixed finds another session's container under it, which stays,
     # running or not.
@@ -923,10 +923,10 @@ async def test_a_container_that_does_not_stop_is_removed_by_force_or_its_session
     def refuse(**_kwargs):
         raise APIError("500 Server Error", explanation="cannot stop container")
 
-    def remove(force=False):
+    def remove(v=False, force=False):
         if not force or removed == ["fails"]:
             raise APIError("500 Server Error", explanation="cannot remove container")
-        removed.append("forced")
+        removed.append("forced" if v else "forced, keeping its volumes")
 
     container = SimpleNamespace(status="running", short_id="c1", stop=refuse, remove=remove)
     client = SimpleNamespace(containers=SimpleNamespace(get=lambda _id: container))

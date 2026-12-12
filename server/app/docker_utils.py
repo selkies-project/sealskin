@@ -456,7 +456,7 @@ def scan_render_nodes() -> list[dict[str, Any]]:
 
 
 async def get_and_cache_image_metadata(image_name: str, force_refresh: bool = False) -> None:
-    """Record the local digest of an image in `state.image_metadata`.
+    """Record the local id and digests of an image in `state.image_metadata`.
 
     Args:
         image_name: Image reference such as `ghcr.io/org/app:latest`.
@@ -475,9 +475,11 @@ async def get_and_cache_image_metadata(image_name: str, force_refresh: bool = Fa
 
     entry = state.image_metadata.setdefault(image_name, {})
     if info:
+        entry["id"] = info["id"]
         entry["sha"] = info["short_id"]
         entry["digests"] = info["digests"]
     else:
+        entry["id"] = None
         entry["sha"] = None
         entry["digests"] = []
 

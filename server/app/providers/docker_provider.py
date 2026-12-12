@@ -189,7 +189,7 @@ class DockerProvider(BaseProvider):
                 return b"".join(chunks)
             finally:
                 try:
-                    container.remove(force=True)
+                    container.remove(v=True, force=True)
                 except (APIError, DockerException) as exc:
                     logger.warning("Could not remove the export container of '%s': %s", image, exc)
 
@@ -292,7 +292,7 @@ class DockerProvider(BaseProvider):
                 return code, container.logs(stdout=True, stderr=False).decode("utf-8", "replace")
             finally:
                 try:
-                    container.remove(force=True)
+                    container.remove(v=True, force=True)
                 except (APIError, DockerException) as exc:
                     logger.warning("Could not remove the throwaway container of '%s': %s", image, exc)
 
@@ -502,7 +502,7 @@ class DockerProvider(BaseProvider):
             container = await asyncio.to_thread(self.client.containers.get, name)
             if container.status != "created" or (container.labels or {}).get(SESSION_LABEL) != session_id:
                 return
-            await asyncio.to_thread(container.remove)
+            await asyncio.to_thread(container.remove, v=True)
         except NotFound:
             return
         except (APIError, DockerException) as exc:
@@ -546,7 +546,7 @@ class DockerProvider(BaseProvider):
             else:
                 logger.info("Container %s is not running, removing it.", container.short_id)
                 try:
-                    await asyncio.to_thread(container.remove)
+                    await asyncio.to_thread(container.remove, v=True)
                 except APIError as exc:
                     if exc.response is None or exc.response.status_code != 409:
                         raise
@@ -558,7 +558,7 @@ class DockerProvider(BaseProvider):
             logger.error("Error stopping container %s: %s; removing it by force.", instance_id, exc)
             try:
                 container = await asyncio.to_thread(self.client.containers.get, instance_id)
-                await asyncio.to_thread(container.remove, force=True)
+                await asyncio.to_thread(container.remove, v=True, force=True)
             except NotFound:
                 pass
 

@@ -356,8 +356,8 @@ class _Gateway:
     def restart(self, timeout=None):
         self.start("restart")
 
-    def remove(self, force=False):
-        self.actions.append("remove")
+    def remove(self, v=False, force=False):
+        self.actions.append("remove" if v else "remove, keeping its volumes")
         self.daemon.containers.pop(self.name, None)
 
     def logs(self, tail=3):
