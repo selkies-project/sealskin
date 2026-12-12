@@ -115,6 +115,7 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(docker_utils.docker, "from_env", _no_docker)
     state.installed_records.clear()
     state.installed_apps.clear()
+    state.image_metadata.clear()
     state.app_stores.clear()
     state.store_entries.clear()
     state.app_templates.clear()
@@ -134,6 +135,7 @@ def isolated_settings(tmp_path, monkeypatch):
     yield
     state.installed_records.clear()
     state.installed_apps.clear()
+    state.image_metadata.clear()
     state.app_stores.clear()
     state.store_entries.clear()
     state.app_templates.clear()
