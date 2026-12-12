@@ -455,6 +455,19 @@ def scan_render_nodes() -> list[dict[str, Any]]:
     return gpus
 
 
+def record_image_metadata(image_name: str, info: dict[str, Any] | None) -> None:
+    """Write local image digest fields from `info` into `state.image_metadata`."""
+    entry = state.image_metadata.setdefault(image_name, {})
+    if info:
+        entry["id"] = info["id"]
+        entry["sha"] = info["short_id"]
+        entry["digests"] = info["digests"]
+    else:
+        entry["id"] = None
+        entry["sha"] = None
+        entry["digests"] = []
+
+
 async def get_and_cache_image_metadata(image_name: str, force_refresh: bool = False) -> None:
     """Record the local digest of an image in `state.image_metadata`.
 
@@ -466,20 +479,14 @@ async def get_and_cache_image_metadata(image_name: str, force_refresh: bool = Fa
         not force_refresh
         and image_name in state.image_metadata
         and "sha" in state.image_metadata[image_name]
+        and "id" in state.image_metadata[image_name]
     ):
         return
 
     from .providers import get_provider
 
     info = await get_provider().get_local_image_info(image_name)
-
-    entry = state.image_metadata.setdefault(image_name, {})
-    if info:
-        entry["sha"] = info["short_id"]
-        entry["digests"] = info["digests"]
-    else:
-        entry["sha"] = None
-        entry["digests"] = []
+    record_image_metadata(image_name, info)
 
 
 async def pull_and_cache_image(image_name: str) -> None:

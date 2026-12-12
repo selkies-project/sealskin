@@ -361,14 +361,18 @@ async def test_an_nvidia_session_asks_podman_for_its_gpu_as_a_cdi_device(monkeyp
 
     def get(name):
         labels = {docker_provider.SESSION_LABEL: unstarted["session"]}
-        return SimpleNamespace(status=unstarted["status"], labels=labels, remove=lambda: removed.append(name))
+        return SimpleNamespace(
+            status=unstarted["status"],
+            labels=labels,
+            remove=lambda *, v=False: removed.append((name, v)),
+        )
 
     client.containers.get = get
     with pytest.raises(HTTPException) as missing:
         await provider.launch("0123abcd-4567-89ef-0123-456789abcdef", {}, gpu_config=gpu)
     assert "nvidia-ctk cdi generate" in missing.value.detail
-    # Podman leaves the container it created before the start failed, and it goes with the launch.
-    assert len(removed) == 1 and removed[0].startswith("sealskin-0123abcd-")
+    # Podman leaves the container it created before the start failed, and it goes with the launch along with its volumes.
+    assert len(removed) == 1 and removed[0][0].startswith("sealskin-0123abcd-") and removed[0][1] is True
 
     # A launch that fails on a name `docker_overrides` fixed finds another session's container under it, which stays,
     # running or not.
@@ -923,17 +927,17 @@ async def test_a_container_that_does_not_stop_is_removed_by_force_or_its_session
     def refuse(**_kwargs):
         raise APIError("500 Server Error", explanation="cannot stop container")
 
-    def remove(force=False):
+    def remove(force=False, v=False):
         if not force or removed == ["fails"]:
             raise APIError("500 Server Error", explanation="cannot remove container")
-        removed.append("forced")
+        removed.append(("forced", v))
 
     container = SimpleNamespace(status="running", short_id="c1", stop=refuse, remove=remove)
     client = SimpleNamespace(containers=SimpleNamespace(get=lambda _id: container))
     monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
     provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": 3000}})
     await provider.stop("c1")
-    assert removed == ["forced"]
+    assert removed == [("forced", True)]
 
     removed[:] = ["fails"]
     with pytest.raises(APIError):
@@ -970,3 +974,67 @@ async def test_a_room_app_that_starts_after_its_session_stopped_goes_and_brings_
         await launch.ensure_container_for_session("s", "app-2")
     assert ended.value.status_code == 409 and stopped == ["c2"]
     assert "s" not in state.sessions and room["container_registry"] == {}
+
+
+async def test_docker_provider_removes_anonymous_volumes_with_throwaway_and_stopped_containers(monkeypatch):
+    from types import SimpleNamespace
+
+    from docker.errors import NotFound
+
+    from app.providers import docker_provider
+
+    removals = []
+
+    class Throwaway:
+        def __init__(self, fail_archive=False, fail_wait=False):
+            self.fail_archive = fail_archive
+            self.fail_wait = fail_wait
+            self.status = "exited"
+            self.short_id = "c1"
+
+        def get_archive(self, _path):
+            if self.fail_archive:
+                raise NotFound("missing")
+            return [b"tar", b"data"], {}
+
+        def wait(self, timeout=None):
+            if self.fail_wait:
+                raise OSError("timed out")
+            return {"StatusCode": 0}
+
+        def logs(self, stdout=True, stderr=False):
+            return b"ok\n"
+
+        def remove(self, **kwargs):
+            removals.append(kwargs)
+
+    queued = [Throwaway(), Throwaway(fail_archive=True)]
+    run_queued = [Throwaway(), Throwaway(fail_wait=True)]
+    stopped_container = Throwaway()
+    client = SimpleNamespace(
+        containers=SimpleNamespace(
+            create=lambda *_args, **_kwargs: queued.pop(0),
+            run=lambda *_args, **_kwargs: run_queued.pop(0),
+            get=lambda _id: stopped_container,
+        )
+    )
+    monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
+    provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": 3000}})
+
+    assert await provider.export_web_client("img:latest", "/usr/share/selkies") == b"tardata"
+    with pytest.raises(RuntimeError):
+        await provider.export_web_client("img:latest", "/missing")
+
+    assert await provider.run_once("img:latest", "echo ok", 30) == (0, "ok\n")
+    with pytest.raises(RuntimeError):
+        await provider.run_once("img:latest", "sleep 60", 1)
+
+    await provider.stop("c1")
+
+    assert removals == [
+        {"force": True, "v": True},
+        {"force": True, "v": True},
+        {"force": True, "v": True},
+        {"force": True, "v": True},
+        {"v": True},
+    ]
