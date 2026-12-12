@@ -40,8 +40,7 @@ jobs:
 
       - name: Install server dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r server/requirements.txt pytest pytest-asyncio pytest-codspeed==5.0.4
+          pip install --only-binary :all: -r server/requirements.txt pytest pytest-asyncio pytest-codspeed==5.0.4
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1

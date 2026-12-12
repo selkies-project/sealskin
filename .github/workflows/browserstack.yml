@@ -61,8 +61,8 @@ jobs:
       # esbuild bundles the tests; the driver brings its own dependencies
       - name: Install the client's and the driver's packages
         run: |
-          npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client
-          npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client/test/browserstack
+          npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client
+          npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client/test/browserstack
       - name: Run the tests in the browsers
         env:
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}

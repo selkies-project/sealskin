@@ -13,17 +13,17 @@ echo "Detected Version: $VERSION"
 # Android versionCode must be an increasing integer: 0.3.0 -> 300.
 VERSION_CODE="${ANDROID_VERSION_CODE:-$(echo "$VERSION" | awk -F. '{printf "%d", $1*10000 + $2*100 + $3}')}"
 
-[ -d node_modules ] || npm ci --no-audit --no-fund
+[ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund
 
 # Stamp the package version so Capacitor and the stores agree with VERSION.
 npm version --no-git-tag-version --allow-same-version "$VERSION" > /dev/null
 
 # Capacitor refuses to add a platform until the web dir has an index.html.
 mkdir -p www && [ -f www/index.html ] || echo "<html></html>" > www/index.html
-[ -d android ] || npx cap add android
+[ -d android ] || node_modules/.bin/cap add android
 
 npm run build
-npx cap sync android
+node_modules/.bin/cap sync android
 
 # The barcode scanner wants the camera and Android 8 (SDK 26); the generated project declares neither.
 MANIFEST=android/app/src/main/AndroidManifest.xml

@@ -218,9 +218,9 @@ jobs:
       - name: Build web assets and sync Capacitor
         working-directory: mobile
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run build
-          npx cap sync ios
+          node_modules/.bin/cap sync ios
 
       - name: Archive
         working-directory: mobile/ios/App

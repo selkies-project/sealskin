@@ -49,7 +49,7 @@ jobs:
       - name: Install and inspect mobile dependencies
         working-directory: mobile
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm ls rimraf glob minimatch
 
       - name: Build the strict client and unsigned debug app
@@ -140,14 +140,14 @@ jobs:
       - name: Install and inspect mobile dependencies
         working-directory: mobile
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm ls rimraf glob minimatch
 
       - name: Build the strict client and sync Capacitor
         working-directory: mobile
         run: |
           npm run build
-          npx cap sync ios
+          node_modules/.bin/cap sync ios
 
       - name: Resolve native packages
         working-directory: mobile/ios/App

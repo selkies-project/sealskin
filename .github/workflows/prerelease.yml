@@ -6,7 +6,7 @@ on:
       - main
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # Heads every pre-release's notes
@@ -23,6 +23,8 @@ jobs:
   prerelease:
     name: Pre-release
     needs: mobile
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,7 +40,7 @@ jobs:
       - name: Build served UI and shells
         working-directory: client
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
 
       - name: Package served UI
@@ -50,7 +52,7 @@ jobs:
         run: |
           cp -r client/dist/ui server/app/ui
           cp VERSION server/app/VERSION
-          pip install build PyYAML
+          pip install --only-binary :all: build PyYAML
           python server/scripts/ingest_browser_policies.py --translations
           python -m build --wheel server/
           VERSION=$(cat VERSION)

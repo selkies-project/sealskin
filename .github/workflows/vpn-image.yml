@@ -74,8 +74,7 @@ jobs:
 
       - name: Install server dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r server/requirements.txt pytest pytest-asyncio
+          pip install --only-binary :all: -r server/requirements.txt pytest pytest-asyncio
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -94,7 +93,7 @@ jobs:
           KIND_VERSION: "0.33.0"
           KIND_SHA256: "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
         run: |
-          curl -fsSL --retry 5 -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
+          curl --proto '=https' -fsSL --retry 5 -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
           printf '%s  %s\n' "${KIND_SHA256}" kind | sha256sum -c -
           sudo install -m 0755 kind /usr/local/bin/kind
 

@@ -61,7 +61,7 @@ jobs:
       - name: Build the static site, one version per release and main
         working-directory: docs
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run build:versions
 
       - name: Check every link and anchor in the built site
