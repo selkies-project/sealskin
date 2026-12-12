@@ -107,3 +107,114 @@ def test_prune_keeps_the_digests_in_use(tmp_path):
         os.makedirs(os.path.join(root, name))
     webclient.prune({"sha256:aaa"})
     assert sorted(os.listdir(root)) == [".export-tmp", "aaa"]
+
+
+async def test_cached_image_metadata_keeps_the_exported_client_across_prunes(provider):
+    from app import docker_utils
+    from app.state import state
+
+    # A legacy cached entry carrying `sha` without `id` is refreshed even when force_refresh is False.
+    state.image_metadata["img:latest"] = {"sha": "stale", "digests": []}
+    await docker_utils.get_and_cache_image_metadata("img:latest")
+    assert state.image_metadata["img:latest"]["id"] == "sha256:abc123"
+    assert state.image_metadata["img:latest"]["sha"] == "abc123"
+
+    bundle = await webclient.ensure("img:latest")
+    webclient.prune(webclient.digests_in_use())
+    assert os.path.isdir(bundle)
+    await webclient.ensure("img:latest")
+    assert provider.exports == 1
+
+    # Repeated scheduled pulls keep the exported bundle and do not re-export while the digest stays the same.
+    for _ in range(2):
+        await docker_utils.pull_and_cache_image("img:latest")
+        webclient.prune(webclient.digests_in_use())
+    assert os.path.isdir(bundle) and provider.exports == 1
+
+    # When a pull brings a new digest, the new bundle is kept while the old one is kept only while a session uses it.
+    state.sessions["live"] = {"web_root": os.path.join(bundle, "selkies-dashboard")}
+    provider.digest = "sha256:def456"
+    await docker_utils.pull_and_cache_image("img:latest")
+    new_bundle = webclient.bundle_dir("sha256:def456")
+    webclient.prune(webclient.digests_in_use())
+    assert os.path.isdir(bundle) and os.path.isdir(new_bundle) and provider.exports == 2
+
+    state.sessions.clear()
+    webclient.prune(webclient.digests_in_use())
+    assert not os.path.exists(bundle) and os.path.isdir(new_bundle)
+
+    provider.digest = None
+    await docker_utils.get_and_cache_image_metadata("missing:latest", force_refresh=True)
+    assert state.image_metadata["missing:latest"]["id"] is None
+    assert state.image_metadata["missing:latest"]["sha"] is None
+
+
+async def test_ensure_and_prune_track_installed_apps_and_drop_removed_ones(provider, monkeypatch):
+    from app.models import InstalledApp
+    from app.state import state
+
+    app = InstalledApp(
+        id="app-1",
+        name="Firefox",
+        logo="x",
+        url="x",
+        source="Test Store",
+        source_app_id="firefox",
+        provider="docker",
+        auto_update=False,
+        home_directories=True,
+        users=["all"],
+        groups=[],
+        app_template="Default",
+        provider_config={
+            "image": "img:latest",
+            "port": 3000,
+            "nvidia_support": False,
+            "dri3_support": True,
+            "type": "browser",
+            "url_support": True,
+            "open_support": False,
+            "extensions": [],
+        },
+    )
+    state.installed_apps[app.id] = app
+    state.image_metadata["img:latest"] = {"id": None, "sha": None, "digests": []}
+    state.image_metadata["removed:latest"] = {"id": "sha256:stale", "sha": "stale", "digests": []}
+    os.makedirs(webclient.bundle_dir("sha256:stale"), exist_ok=True)
+
+    # First launch pulls a missing non-auto-updating image and records its id so prune spares the bundle.
+    provider.digest = None
+    bundle = await webclient.ensure("img:latest")
+    assert provider.pulls == 1
+    assert state.image_metadata["img:latest"]["id"] == "sha256:pulled"
+
+    # Exporting a non-installed (e.g. baked) tag does not add it to image_metadata.
+    baked_bundle = await webclient.ensure("sealskin-bakery/app-1:key")
+    assert "sealskin-bakery/app-1:key" not in state.image_metadata
+    assert baked_bundle == bundle
+
+    await webclient.prune_unused()
+    assert os.path.isdir(bundle)
+    assert not os.path.exists(webclient.bundle_dir("sha256:stale"))
+    assert "removed:latest" not in state.image_metadata
+
+    # An installed app whose metadata still lacks an id (for example after a config reload) is refreshed locally before prune.
+    state.image_metadata["img:latest"] = {"id": None, "sha": None, "digests": []}
+    await webclient.prune_unused()
+    assert state.image_metadata["img:latest"]["id"] == "sha256:pulled"
+    assert os.path.isdir(bundle)
+
+    # On Kubernetes, a newly pinned digest takes precedence over a stale id.
+    state.image_metadata["img:latest"] = {"id": "sha256:old", "pinned": "sha256:pinned-new"}
+    assert "sha256:pinned-new" in webclient.digests_in_use()
+    assert "sha256:old" not in webclient.digests_in_use()
+
+    # A transient provider error skips pruning without raising or deleting existing bundles.
+    state.image_metadata["img:latest"] = {"id": None, "sha": None, "digests": []}
+
+    async def fail_info(_image):
+        raise RuntimeError("Failed to connect to Docker daemon.")
+
+    monkeypatch.setattr(provider, "get_local_image_info", fail_info)
+    await webclient.prune_unused()
+    assert os.path.isdir(bundle)
