@@ -970,3 +970,67 @@ async def test_a_room_app_that_starts_after_its_session_stopped_goes_and_brings_
         await launch.ensure_container_for_session("s", "app-2")
     assert ended.value.status_code == 409 and stopped == ["c2"]
     assert "s" not in state.sessions and room["container_registry"] == {}
+
+
+async def test_docker_provider_removes_anonymous_volumes_with_throwaway_and_stopped_containers(monkeypatch):
+    from types import SimpleNamespace
+
+    from docker.errors import NotFound
+
+    from app.providers import docker_provider
+
+    removals = []
+
+    class Throwaway:
+        def __init__(self, fail_archive=False, fail_wait=False):
+            self.fail_archive = fail_archive
+            self.fail_wait = fail_wait
+            self.status = "exited"
+            self.short_id = "c1"
+
+        def get_archive(self, _path):
+            if self.fail_archive:
+                raise NotFound("missing")
+            return [b"tar", b"data"], {}
+
+        def wait(self, timeout=None):
+            if self.fail_wait:
+                raise OSError("timed out")
+            return {"StatusCode": 0}
+
+        def logs(self, stdout=True, stderr=False):
+            return b"ok\n"
+
+        def remove(self, **kwargs):
+            removals.append(kwargs)
+
+    queued = [Throwaway(), Throwaway(fail_archive=True)]
+    run_queued = [Throwaway(), Throwaway(fail_wait=True)]
+    stopped_container = Throwaway()
+    client = SimpleNamespace(
+        containers=SimpleNamespace(
+            create=lambda *_args, **_kwargs: queued.pop(0),
+            run=lambda *_args, **_kwargs: run_queued.pop(0),
+            get=lambda _id: stopped_container,
+        )
+    )
+    monkeypatch.setattr(docker_provider, "get_docker_client", lambda: client)
+    provider = docker_provider.DockerProvider({"provider_config": {"image": "img:latest", "port": 3000}})
+
+    assert await provider.export_web_client("img:latest", "/usr/share/selkies") == b"tardata"
+    with pytest.raises(RuntimeError):
+        await provider.export_web_client("img:latest", "/missing")
+
+    assert await provider.run_once("img:latest", "echo ok", 30) == (0, "ok\n")
+    with pytest.raises(RuntimeError):
+        await provider.run_once("img:latest", "sleep 60", 1)
+
+    await provider.stop("c1")
+
+    assert removals == [
+        {"force": True, "v": True},
+        {"force": True, "v": True},
+        {"force": True, "v": True},
+        {"force": True, "v": True},
+        {"v": True},
+    ]
