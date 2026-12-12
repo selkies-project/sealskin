@@ -43,6 +43,7 @@ import re
 import shlex
 import shutil
 import time
+import urllib.parse
 import uuid
 import zipfile
 from contextlib import AsyncExitStack
@@ -51,14 +52,22 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import filecrypt, persistence, store
+from . import cluster, filecrypt, persistence, store
 from .models import VpnChoice, VpnEndpoint, VpnEndpointChoice, VpnProfileView, VpnTunnel
 from .settings import settings
 from .state import state
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("wireguard", "openvpn")
+KINDS = ("wireguard", "openvpn", "tailscale")
+#: Kinds that join a coordination plane rather than dial one server: a profile of these is an
+#: address and a key, not a file a provider hands out, and its endpoint is the plane itself.
+MESH_KINDS = ("tailscale",)
+#: Where a mesh client answers names once it has joined; the gateway's resolver forwards to it.
+MESH_RESOLVER = "100.100.100.100"
+#: How a mesh profile's sessions leave what the mesh does not answer for: by this node, as a
+#: client's own machine does; not at all, which holds them to the mesh's members; or by a peer.
+MESH_EGRESS_MODES = ("direct", "mesh", "exit")
 #: Labels of a gateway container and its network; `INSTANCE_LABEL` of the providers marks the node.
 MANAGED_LABEL = "sealskin.managed-by"
 MANAGED_VALUE = "sealskin-vpn"
@@ -177,8 +186,10 @@ def _secret(record: dict[str, Any]) -> dict[str, Any]:
         except filecrypt.Unreadable as exc:
             raise Unusable(str(exc)) from exc
     secret = record.get("secret")
-    if not isinstance(secret, dict) or not secret.get("template"):
-        raise Unusable("The VPN profile has no template.")
+    # What a profile cannot do without: a config for the kinds that dial a server, a key for a mesh.
+    needed = "join_key" if record.get("kind") in MESH_KINDS else "template"
+    if not isinstance(secret, dict) or not secret.get(needed):
+        raise Unusable("The VPN profile has no join key." if needed == "join_key" else "The VPN profile has no template.")
     return secret
 
 
@@ -661,6 +672,96 @@ def import_profiles(
     return records
 
 
+def import_mesh(
+    name: str,
+    control_url: str,
+    join_key: str,
+    hostname: str = "",
+    tags: str = "",
+    direct: bool = True,
+    egress: str = "direct",
+    exit_node: str = "",
+    users: list[str] | None = None,
+    groups: list[str] | None = None,
+    kind: str = "tailscale",
+) -> dict[str, Any]:
+    """Make a profile that joins a coordination plane and add it to `state.vpn_profiles`; the caller saves.
+
+    A mesh has no bundle to parse: the profile is the plane's address and a key that joins it, and
+    its one endpoint is the plane, which is what the gateway's firewall is pinned to.
+
+    Args:
+        name: Name of the profile.
+        control_url: The coordination plane, as an `http` or `https` URL.
+        join_key: The pre-authentication key a gateway joins with; one that is reusable and
+            ephemeral suits a gateway, which holds no state between runs and should leave no
+            member behind when it stops.
+        hostname: What every gateway's name on the mesh starts with; each adds its node and
+            itself, since a plane keeps one member per name. `sealskin` when empty.
+        tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
+        direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
+        egress: How the sessions leave what the mesh does not answer for: `direct` by this node,
+            as a mesh client's own machine does; `mesh` not at all, which holds them to the
+            mesh's members; or `exit` by the peer `exit_node` names.
+        exit_node: The peer `egress` of `exit` leaves by, named as the mesh names it or by its
+            address.
+        users: Usernames the profile is open to (`all` for everyone).
+        groups: Groups the profile is open to.
+        kind: Which mesh; `tailscale` speaks to Tailscale and to a self-hosted Headscale alike.
+
+    Returns:
+        The new record.
+
+    Raises:
+        ValueError: For a kind that is no mesh, an address that is no `http` or `https` URL, a
+            missing key, or a way out the sessions cannot take.
+    """
+    if kind not in MESH_KINDS:
+        raise ValueError(f"'{kind}' is not a mesh type.")
+    if egress not in MESH_EGRESS_MODES:
+        raise ValueError(f"'{egress}' is no way out of a mesh.")
+    if egress == "exit" and not exit_node.strip():
+        raise ValueError("Name the peer the sessions leave by, or let them leave by this node instead.")
+    parts = urllib.parse.urlsplit(control_url.strip())
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("The coordination plane's address has no usable port.") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("Give the coordination plane as a URL, such as 'https://controlplane.tailscale.com'.")
+    if not join_key.strip():
+        raise ValueError("Give a pre-authentication key the gateway joins the coordination plane with.")
+    endpoint = VpnEndpoint(
+        id=uuid.uuid4().hex[:12],
+        label=parts.hostname[:120],
+        host=parts.hostname,
+        port=port or (443 if parts.scheme == "https" else 80),
+        proto="tcp",
+    ).model_dump()
+    record: dict[str, Any] = {
+        "id": uuid.uuid4().hex[:12],
+        "name": name.strip()[:80],
+        "kind": kind,
+        "control_url": parts.geturl(),
+        "mesh_prefix": hostname.strip()[:40],
+        "mesh_tags": tags.strip(),
+        "mesh_direct": bool(direct),
+        "mesh_egress": egress,
+        "mesh_exit_node": exit_node.strip()[:120],
+        "endpoints": [endpoint],
+        "published": [endpoint["id"]],
+        "max_tunnels": 0,
+        "users": ["all"] if users is None else list(users),
+        "groups": ["all"] if groups is None else list(groups),
+        "needs_credentials": False,
+        "created": time.time(),
+        "revision": 1,
+    }
+    _store_secret(record, {"join_key": join_key.strip()})
+    state.vpn_profiles[record["id"]] = record
+    return record
+
+
 def update_profile(record: dict[str, Any], changes: dict[str, Any]) -> None:
     """Apply an administrator's changes to a record; the caller saves.
 
@@ -669,7 +770,7 @@ def update_profile(record: dict[str, Any], changes: dict[str, Any]) -> None:
         changes: Fields of `VpnProfileUpdate` that were given.
 
     Raises:
-        ValueError: For a published endpoint the profile lacks.
+        ValueError: For a published endpoint the profile lacks, or a way out the sessions cannot take.
     """
     renamed = _apply_endpoints(record, changes["endpoints"]) if changes.get("endpoints") is not None else {}
     ids = {e["id"] for e in record.get("endpoints") or []}
@@ -690,6 +791,19 @@ def update_profile(record: dict[str, Any], changes: dict[str, Any]) -> None:
         secret = _secret(record)
         secret["username"] = changes["username"]
         secret["password"] = changes.get("password") or ""
+        _store_secret(record, secret)
+    if changes.get("egress") is not None or changes.get("exit_node") is not None:
+        egress = changes.get("egress") or mesh_egress(record)
+        if egress not in MESH_EGRESS_MODES:
+            raise ValueError(f"'{egress}' is no way out of a mesh.")
+        peer = changes["exit_node"] if changes.get("exit_node") is not None else record.get("mesh_exit_node") or ""
+        if egress == "exit" and not str(peer).strip():
+            raise ValueError("Name the peer the sessions leave by, or let them leave by this node instead.")
+        record["mesh_egress"] = egress
+        record["mesh_exit_node"] = str(peer).strip()[:120]
+    if changes.get("join_key") is not None:
+        secret = _secret(record)
+        secret["join_key"] = changes["join_key"].strip()
         _store_secret(record, secret)
     record["revision"] = int(record.get("revision") or 0) + 1
 
@@ -778,6 +892,18 @@ def add_endpoints(record: dict[str, Any], filename: str, data: bytes) -> int:
     return added
 
 
+def mesh_egress(record: dict[str, Any]) -> str:
+    """Return how a mesh profile's sessions leave what the mesh does not answer for.
+
+    One of `MESH_EGRESS_MODES`. A profile that names a peer and nothing else leaves by it, so that
+    the mode can be read off a record written before there was one to write.
+    """
+    mode = str(record.get("mesh_egress") or "")
+    if mode in MESH_EGRESS_MODES:
+        return mode
+    return "exit" if record.get("mesh_exit_node") else "direct"
+
+
 def view(record: dict[str, Any], tunnels: list[VpnTunnel] | None = None) -> VpnProfileView:
     """Return a profile as the dashboard shows it."""
     has_credentials = False
@@ -793,6 +919,10 @@ def view(record: dict[str, Any], tunnels: list[VpnTunnel] | None = None) -> VpnP
         name=record["name"],
         kind=record["kind"],
         endpoints=[VpnEndpoint(**{**e, "has_preshared_key": e["id"] in keys}) for e in record.get("endpoints") or []],
+        control_url=str(record.get("control_url") or ""),
+        mesh_direct=bool(record.get("mesh_direct")),
+        mesh_egress=mesh_egress(record),
+        mesh_exit_node=str(record.get("mesh_exit_node") or ""),
         published=list(record.get("published") or []),
         max_tunnels=int(record.get("max_tunnels") or 0),
         users=list(record.get("users") or ["all"]),
@@ -805,6 +935,20 @@ def view(record: dict[str, Any], tunnels: list[VpnTunnel] | None = None) -> VpnP
 
 
 # --- Rendering a gateway's files -----------------------------------------------
+
+
+def _mesh_hostname(record: dict[str, Any], endpoint: dict[str, Any]) -> str:
+    """Return the name a gateway joins a mesh under: the profile's prefix, this node, and the gateway.
+
+    A coordination plane keeps one member per name and renames the rest, so an administrator picks
+    the prefix and never the whole name: every gateway of a profile adds the node it runs on, and
+    the gateways of one node for different endpoints add the key that tells them apart.
+    """
+    prefix = cluster.node_id_for(str(record.get("mesh_prefix") or "").strip() or "sealskin")
+    node = cluster.NODE_ID or cluster.node_id_for(cluster.node_name())
+    # A node named after the server already carries the prefix; saying it twice helps nobody.
+    stem = node if node == prefix or node.startswith(f"{prefix}-") else f"{prefix}-{node}"
+    return f"{stem}-{key_for(record['id'], endpoint['id'])[:6]}"[:63]
 
 
 def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) -> dict[str, str]:
@@ -836,6 +980,15 @@ def render(record: dict[str, Any], endpoint: dict[str, Any], gateway_ip: str) ->
             peer.append(f"PresharedKey = {preshared}")
         peer.extend([f"Endpoint = {endpoint['host']}:{endpoint['port']}", f"AllowedIPs = {endpoint.get('allowed_ips') or '0.0.0.0/0'}", "PersistentKeepalive = 25"])
         files["wg0.conf"] = f"[Interface]\nPrivateKey = {interface['PrivateKey']}\n\n[Peer]\n" + "\n".join(peer) + "\n"
+    elif record["kind"] in MESH_KINDS:
+        env["CONTROL_URL"] = str(record.get("control_url") or "")
+        env["MESH_HOSTNAME"] = _mesh_hostname(record, endpoint)
+        env["MESH_TAGS"] = str(record.get("mesh_tags") or "")
+        env["MESH_DIRECT"] = "1" if record.get("mesh_direct", True) else "0"
+        env["MESH_EGRESS"] = mesh_egress(record)
+        env["MESH_EXIT_NODE"] = str(record.get("mesh_exit_node") or "")
+        env["MESH_RESOLVER"] = MESH_RESOLVER
+        files["join.key"] = f"{secret['join_key']}\n"
     else:
         files["client.ovpn"] = secret["template"]
         if secret.get("username"):

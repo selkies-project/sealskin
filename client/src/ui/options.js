@@ -3897,10 +3897,26 @@ async function fillAccessSelects(usersSelect, groupsSelect, users, groups) {
   groupsSelect.dataset.wasEveryone = groups.includes('all') ? '1' : '0';
 }
 
-/** Show what the chosen type and source need: credentials for OpenVPN, a file button or a text box. */
+/** Whether a profile type joins a coordination plane rather than being imported from a config. */
+function isVpnMeshKind(kind) {
+  return kind === 'tailscale';
+}
+
+/** Show what the chosen type and source need: an address and a key for a mesh, credentials for OpenVPN, a file button or a text box. */
 function updateVpnImportForm() {
   const kind = document.getElementById('vpn-import-kind').value;
-  document.querySelectorAll('#vpn-import-form .vpn-openvpn-only').forEach((row) => { row.hidden = kind !== 'openvpn'; });
+  const mesh = isVpnMeshKind(kind);
+  document.querySelectorAll('#vpn-import-form .vpn-openvpn-only').forEach((row) => { row.hidden = mesh || kind !== 'openvpn'; });
+  document.querySelectorAll('#vpn-import-form .vpn-file-only').forEach((row) => { row.hidden = mesh; });
+  document.querySelectorAll('#vpn-import-form .vpn-mesh-only').forEach((row) => { row.hidden = !mesh; });
+  // The peer is asked for only where the sessions are to leave by one.
+  const byPeer = mesh && document.getElementById('vpn-import-mesh-egress').value === 'exit';
+  document.getElementById('vpn-import-exit-field').hidden = !byPeer;
+  // A hidden field still answers reportValidity, so only the ones in use are required.
+  document.getElementById('vpn-import-control-url').required = mesh;
+  document.getElementById('vpn-import-join-key').required = mesh;
+  document.getElementById('vpn-import-mesh-exit').required = byPeer;
+  if (mesh) return;
   const source = document.querySelector('input[name="vpn-source"]:checked').value;
   document.getElementById('vpn-source-file').hidden = source !== 'file';
   document.getElementById('vpn-source-text').hidden = source !== 'text';
@@ -3909,6 +3925,7 @@ function updateVpnImportForm() {
 
 async function openVpnImport() {
   closeVpnEditor();
+  // reset() restores the markup's values, which is where the mesh defaults live.
   document.getElementById('vpn-import-form').reset();
   document.getElementById('vpn-import-filename').textContent = t('options.vpn.noFile');
   await fillAccessSelects(document.getElementById('vpn-import-users'), document.getElementById('vpn-import-groups'), ['all'], ['all']);
@@ -3955,9 +3972,49 @@ function vpnImportSource() {
   return new File([`${text}\n`], kind === 'openvpn' ? 'pasted.ovpn' : 'pasted.conf', { type: 'text/plain' });
 }
 
+/** Make the profile the mesh fields describe; it is an address and a key, so nothing is uploaded. */
+async function importVpnMesh() {
+  const button = document.getElementById('vpn-import-save-btn');
+  button.disabled = true;
+  const label = button.querySelector('span');
+  const idle = label.textContent;
+  label.textContent = t('options.vpn.importing');
+  try {
+    const profile = await secureFetch('/api/admin/vpn/mesh', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('vpn-import-name').value.trim(),
+        kind: document.getElementById('vpn-import-kind').value,
+        control_url: document.getElementById('vpn-import-control-url').value.trim(),
+        join_key: document.getElementById('vpn-import-join-key').value.trim(),
+        hostname: document.getElementById('vpn-import-mesh-hostname').value.trim(),
+        tags: document.getElementById('vpn-import-mesh-tags').value.trim(),
+        direct: document.getElementById('vpn-import-mesh-direct').checked,
+        egress: document.getElementById('vpn-import-mesh-egress').value,
+        exit_node: document.getElementById('vpn-import-mesh-exit').value.trim(),
+        users: readAccess(document.getElementById('vpn-import-users')),
+        groups: readAccess(document.getElementById('vpn-import-groups')),
+      }),
+    });
+    displayStatus(t('options.vpn.imported', { count: 1 }));
+    closeVpnImport();
+    await refreshVpnProfiles();
+    openVpnEditor(adminData.vpnProfiles.find((p) => p.id === profile.id) || profile);
+  } catch (error) {
+    await writeFailed(error, t('options.vpn.importFailed', { error: error.message }), refreshVpnProfiles);
+  } finally {
+    button.disabled = false;
+    label.textContent = idle;
+  }
+}
+
 async function importVpnProfile() {
   const form = document.getElementById('vpn-import-form');
   if (!form.reportValidity()) return;
+  if (isVpnMeshKind(document.getElementById('vpn-import-kind').value)) {
+    await importVpnMesh();
+    return;
+  }
   const file = vpnImportSource();
   if (!file) {
     displayStatus(t('options.vpn.noConfig'), true);
@@ -4011,11 +4068,35 @@ async function openVpnEditor(profile) {
   document.getElementById('vpn-username').placeholder = profile.has_credentials ? t('options.vpn.credentialsKept') : '';
   document.getElementById('vpn-credentials').style.display = profile.kind === 'openvpn' ? '' : 'none';
   document.getElementById('vpn-credentials-password').style.display = profile.kind === 'openvpn' ? '' : 'none';
+  document.getElementById('vpn-join-key').value = '';
+  // A plane expires its keys, so the one field a mesh profile is edited for is its key.
+  document.getElementById('vpn-join-key').placeholder = t('options.vpn.joinKeyKept');
+  const mesh = isVpnMeshKind(profile.kind);
+  document.getElementById('vpn-join-key-field').style.display = mesh ? '' : 'none';
+  document.getElementById('vpn-plane-field').style.display = mesh ? '' : 'none';
+  // The plane a profile joined is fixed, but where its sessions go for the rest is not.
+  document.getElementById('vpn-egress-field').style.display = mesh ? '' : 'none';
+  document.getElementById('vpn-egress').value = profile.mesh_egress || 'direct';
+  document.getElementById('vpn-exit-node').value = profile.mesh_exit_node || '';
+  showVpnExitField();
+  document.getElementById('vpn-plane').textContent = profile.control_url || '';
+  // A mesh profile's one endpoint is its plane, derived from that address: there is nothing to
+  // publish, order, or edit, so the section that does those things is not shown.
+  document.getElementById('vpn-endpoints-section').style.display = mesh ? 'none' : '';
   document.getElementById('vpn-endpoint-search').value = '';
   renderVpnEndpoints();
   document.getElementById('vpn-editor').style.display = 'block';
   document.getElementById('vpn-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+
+/** Show the peer to leave by only where a mesh profile's sessions are set to leave by one. */
+function showVpnExitField() {
+  const mesh = document.getElementById('vpn-egress-field').style.display !== 'none';
+  const byPeer = mesh && document.getElementById('vpn-egress').value === 'exit';
+  document.getElementById('vpn-exit-field').style.display = byPeer ? '' : 'none';
+  document.getElementById('vpn-exit-node').required = byPeer;
+}
+
 
 function closeVpnEditor() {
   document.getElementById('vpn-editor').style.display = 'none';
@@ -4104,21 +4185,30 @@ async function saveVpnProfile(stay = false) {
   if (!profile) return null;
   const form = document.getElementById('vpn-editor-form');
   if (!form.reportValidity()) return null;
-  const endpoints = vpnEndpointsPayload();
-  if (!endpoints) return null;
+  // A mesh profile's endpoint follows its plane, so the editor neither shows nor sends one.
+  const mesh = isVpnMeshKind(profile.kind);
+  const endpoints = mesh ? null : vpnEndpointsPayload();
+  if (!mesh && !endpoints) return null;
   const payload = {
     name: document.getElementById('vpn-name').value.trim(),
     max_tunnels: Number(document.getElementById('vpn-max-tunnels').value) || 0,
     users: readAccess(document.getElementById('vpn-users')),
     groups: readAccess(document.getElementById('vpn-groups')),
-    endpoints,
-    published: vpnEditor.published,
   };
+  if (!mesh) {
+    payload.endpoints = endpoints;
+    payload.published = vpnEditor.published;
+  } else {
+    payload.egress = document.getElementById('vpn-egress').value;
+    payload.exit_node = document.getElementById('vpn-exit-node').value.trim();
+  }
   const username = document.getElementById('vpn-username').value.trim();
   if (username) {
     payload.username = username;
     payload.password = document.getElementById('vpn-password').value;
   }
+  const joinKey = document.getElementById('vpn-join-key').value.trim();
+  if (joinKey) payload.join_key = joinKey;
   try {
     const saved = await secureFetch(`/api/admin/vpn/${profile.id}`, { method: 'PUT', body: JSON.stringify(payload) });
     if (!stay) {
@@ -5076,6 +5166,8 @@ function bindEvents() {
   document.getElementById('vpn-import-save-btn').addEventListener('click', importVpnProfile);
   document.getElementById('vpn-import-form').addEventListener('submit', (e) => { e.preventDefault(); importVpnProfile(); });
   document.getElementById('vpn-import-kind').addEventListener('change', updateVpnImportForm);
+  document.getElementById('vpn-import-mesh-egress').addEventListener('change', updateVpnImportForm);
+  document.getElementById('vpn-egress').addEventListener('change', showVpnExitField);
   document.querySelectorAll('input[name="vpn-source"]').forEach((radio) => radio.addEventListener('change', updateVpnImportForm));
   document.getElementById('vpn-import-choose').addEventListener('click', () => document.getElementById('vpn-import-file').click());
   document.getElementById('vpn-import-file').addEventListener('change', (e) => {

@@ -1059,7 +1059,7 @@
                         </div>
                         <div class="field">
                             <div class="field-text"><label for="vpn-import-kind" data-i18n="options.vpn.kindLabel">Type</label></div>
-                            <div class="field-control"><select id="vpn-import-kind"><option value="wireguard">WireGuard</option><option value="openvpn">OpenVPN</option></select></div>
+                            <div class="field-control"><select id="vpn-import-kind"><option value="wireguard">WireGuard</option><option value="openvpn">OpenVPN</option><option value="tailscale">Tailscale or Headscale</option></select></div>
                         </div>
                         <div class="field wide">
                             <div class="field-text"><label data-i18n="options.vpn.sourceLabel">Config</label><p class="description" data-i18n="options.vpn.importHelp">One .ovpn or .conf file, a zip of them as the provider hands it out, or the config pasted in. Files that share a template become one profile with an endpoint per server; a template of its own becomes a profile of its own.</p></div>
@@ -1085,6 +1085,38 @@
                         <div class="field vpn-openvpn-only">
                             <div class="field-text"><label for="vpn-import-password" data-i18n="options.vpn.passwordLabel">OpenVPN password</label></div>
                             <div class="field-control"><input type="password" id="vpn-import-password" autocomplete="new-password"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-control-url" data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.controlUrlHelp">Tailscale's own, or the address of a Headscale of yours.</p></div>
+                            <div class="field-control"><input type="url" id="vpn-import-control-url" maxlength="512" value="https://controlplane.tailscale.com"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyHelp">A pre-authentication key from the plane. Make it reusable and ephemeral.</p></div>
+                            <div class="field-control"><input type="password" id="vpn-import-join-key" maxlength="2048" autocomplete="new-password"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-mesh-hostname" data-i18n="options.vpn.meshPrefixLabel">Name prefix</label><p class="description" data-i18n="options.vpn.meshPrefixHelp">Every gateway's name starts with this and adds its own node, so each is distinct.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-import-mesh-hostname" maxlength="40" autocomplete="off" value="sealskin"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-mesh-tags" data-i18n="options.vpn.meshTagsLabel">Tags</label><p class="description" data-i18n="options.vpn.meshTagsHelp">Comma separated, if the plane's policy grants them to this key. Optional.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-import-mesh-tags" maxlength="256" autocomplete="off" placeholder="tag:sealskin"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-mesh-egress" data-i18n="options.vpn.meshEgressLabel">The rest of the traffic</label><p class="description" data-i18n="options.vpn.meshEgressHelp">Where a session goes for what the mesh does not answer for. Its own names and addresses always go to the mesh.</p></div>
+                            <div class="field-control"><select id="vpn-import-mesh-egress">
+                                <option value="direct" data-i18n="options.vpn.meshEgressDirect">Leaves by this node</option>
+                                <option value="mesh" data-i18n="options.vpn.meshEgressMesh">Goes nowhere</option>
+                                <option value="exit" data-i18n="options.vpn.meshEgressExit">Leaves by an exit node</option>
+                            </select></div>
+                        </div>
+                        <div class="field vpn-mesh-only" id="vpn-import-exit-field">
+                            <div class="field-text"><label for="vpn-import-mesh-exit" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">The peer to leave by, named as the mesh names it or by its address.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-import-mesh-exit" maxlength="120" autocomplete="off" placeholder="exit-node-name"></div>
+                        </div>
+                        <div class="field vpn-mesh-only">
+                            <div class="field-text"><label for="vpn-import-mesh-direct" data-i18n="options.vpn.meshDirectLabel">Allow direct paths</label><p class="description" data-i18n="options.vpn.meshDirectHelp">Faster, but lets the gateway send any outbound UDP. Off keeps it to the relays.</p></div>
+                            <div class="field-control"><input type="checkbox" id="vpn-import-mesh-direct" checked></div>
                         </div>
                         <div class="field wide">
                             <div class="field-text"><label for="vpn-import-users" data-i18n="options.vpn.accessLabel">Who may pick it</label></div>
@@ -1127,7 +1159,28 @@
                             <div class="field-text"><label for="vpn-password" data-i18n="options.vpn.passwordLabel">OpenVPN password</label></div>
                             <div class="field-control"><input type="password" id="vpn-password" autocomplete="new-password"></div>
                         </div>
+                        <div class="field" id="vpn-plane-field">
+                            <div class="field-text"><label data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.planeFixedHelp">Set when the profile was made; import another profile to point at a different one.</p></div>
+                            <div class="field-control"><output id="vpn-plane" class="description"></output></div>
+                        </div>
+                        <div class="field" id="vpn-egress-field">
+                            <div class="field-text"><label for="vpn-egress" data-i18n="options.vpn.meshEgressLabel">The rest of the traffic</label><p class="description" data-i18n="options.vpn.meshEgressHelp">Where a session goes for what the mesh does not answer for. Its own names and addresses always go to the mesh.</p></div>
+                            <div class="field-control"><select id="vpn-egress">
+                                <option value="direct" data-i18n="options.vpn.meshEgressDirect">Leaves by this node</option>
+                                <option value="mesh" data-i18n="options.vpn.meshEgressMesh">Goes nowhere</option>
+                                <option value="exit" data-i18n="options.vpn.meshEgressExit">Leaves by an exit node</option>
+                            </select></div>
+                        </div>
+                        <div class="field" id="vpn-exit-field">
+                            <div class="field-text"><label for="vpn-exit-node" data-i18n="options.vpn.meshExitLabel">Exit node</label><p class="description" data-i18n="options.vpn.meshExitHelp">The peer to leave by, named as the mesh names it or by its address.</p></div>
+                            <div class="field-control"><input type="text" id="vpn-exit-node" maxlength="120" autocomplete="off" placeholder="exit-node-name"></div>
+                        </div>
+                        <div class="field" id="vpn-join-key-field">
+                            <div class="field-text"><label for="vpn-join-key" data-i18n="options.vpn.joinKeyLabel">Join key</label><p class="description" data-i18n="options.vpn.joinKeyRotateHelp">Replaces the kept key, for when the plane has expired it. Leave empty to keep it.</p></div>
+                            <div class="field-control"><input type="password" id="vpn-join-key" maxlength="2048" autocomplete="new-password"></div>
+                        </div>
                     </form>
+                    <div id="vpn-endpoints-section">
                     <h4 data-i18n="options.vpn.endpointsTitle">Endpoints</h4>
                     <p class="description" data-i18n="options.vpn.endpointsHelp">Tick the endpoints users may pick, in the order to offer them; the first is the default. With none ticked, the first endpoint is used and users get no choice. Edit any field, remove an endpoint, or add one by hand or from another config file.</p>
                     <div class="vpn-endpoints-bar">
@@ -1138,6 +1191,7 @@
                         <input type="file" id="vpn-endpoint-file" accept=".ovpn,.conf,.zip" hidden>
                     </div>
                     <div id="vpn-endpoints" class="vpn-endpoints"></div>
+                    </div>
                 </div>
             </div>
 

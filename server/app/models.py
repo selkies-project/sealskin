@@ -944,8 +944,13 @@ class VpnProfileView(BaseModel):
     Attributes:
         id: Generated identifier.
         name: Name shown to users.
-        kind: `wireguard` or `openvpn`.
-        endpoints: Every endpoint the import found.
+        kind: `wireguard`, `openvpn`, or `tailscale`.
+        endpoints: Every endpoint the import found; a mesh profile has the one its plane answers on.
+        control_url: The coordination plane of a mesh profile; empty for the other kinds.
+        mesh_direct: Whether a mesh profile's client may hold direct paths to its peers.
+        mesh_egress: How a mesh profile's sessions leave what the mesh does not answer for:
+            `direct` by the node, `mesh` not at all, or `exit` by `mesh_exit_node`.
+        mesh_exit_node: The peer a mesh profile's sessions leave by where `mesh_egress` is `exit`.
         published: Ids of the endpoints users may pick, in the order offered; empty publishes the first endpoint.
         max_tunnels: Connections the deployment may have up for the profile at once; 0 for no limit.
         users: Usernames the profile is open to (`all` for everyone).
@@ -960,6 +965,10 @@ class VpnProfileView(BaseModel):
     name: str
     kind: str
     endpoints: list[VpnEndpoint] = []
+    control_url: str = ""
+    mesh_direct: bool = False
+    mesh_egress: str = "direct"
+    mesh_exit_node: str = ""
     published: list[str] = []
     max_tunnels: int = 0
     users: list[str] = ["all"]
@@ -997,6 +1006,38 @@ class VpnImportRequest(BaseModel):
     groups: list[str] = ["all"]
 
 
+class VpnMeshImport(BaseModel):
+    """Make a profile that joins a coordination plane, which is an address and a key rather than a file.
+
+    Attributes:
+        name: Name of the profile.
+        kind: Which mesh; `tailscale` speaks to Tailscale and to a self-hosted Headscale alike.
+        control_url: The coordination plane, as an `http` or `https` URL.
+        join_key: The pre-authentication key a gateway joins with.
+        hostname: What every gateway's name on the mesh starts with; each adds its node and
+            itself. `sealskin` when empty.
+        tags: Tags to advertise, comma separated, for a plane whose policy grants them to the key.
+        direct: Whether the client may hold direct paths to peers, which widens the gateway's egress.
+        egress: How the sessions leave what the mesh does not answer for: `direct` by this node,
+            `mesh` not at all, or `exit` by the peer `exit_node` names.
+        exit_node: The peer an `egress` of `exit` leaves by.
+        users: Usernames the profile is open to.
+        groups: Groups the profile is open to.
+    """
+
+    name: str = Field(..., min_length=1, max_length=80)
+    kind: str = Field(default="tailscale", pattern=r"^tailscale$")
+    control_url: str = Field(..., min_length=1, max_length=512)
+    join_key: str = Field(..., min_length=1, max_length=2048)
+    hostname: str = Field(default="", max_length=40)
+    tags: str = Field(default="", max_length=256)
+    direct: bool = True
+    egress: Literal["direct", "mesh", "exit"] = "direct"
+    exit_node: str = Field(default="", max_length=120)
+    users: list[str] = ["all"]
+    groups: list[str] = ["all"]
+
+
 class VpnProfileUpdate(BaseModel):
     """Change a VPN profile; a field left out keeps its value, and credentials given replace the kept ones.
 
@@ -1004,6 +1045,9 @@ class VpnProfileUpdate(BaseModel):
         labels: New labels keyed by endpoint id.
         endpoints: The whole endpoint list as edited; one left out is removed, one without an
             id is new.
+        join_key: A replacement key for a mesh profile, whose key the plane may expire.
+        egress: How a mesh profile's sessions leave what the mesh does not answer for.
+        exit_node: The peer an `egress` of `exit` leaves by.
     """
 
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -1015,6 +1059,9 @@ class VpnProfileUpdate(BaseModel):
     endpoints: list[VpnEndpointEdit] | None = None
     username: str | None = None
     password: str | None = None
+    join_key: str | None = Field(default=None, min_length=1, max_length=2048)
+    egress: Literal["direct", "mesh", "exit"] | None = None
+    exit_node: str | None = Field(default=None, max_length=120)
 
 
 class BakeFile(BaseModel):

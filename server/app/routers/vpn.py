@@ -10,7 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import ValidationError
 
 from .. import routing, vpn
-from ..models import VpnEndpointsImport, VpnImportRequest, VpnProfileUpdate, VpnProfileView
+from ..models import (
+    VpnEndpointsImport,
+    VpnImportRequest,
+    VpnMeshImport,
+    VpnProfileUpdate,
+    VpnProfileView,
+)
 from ..security import EncryptedRoute, get_decrypted_request_body, verify_admin
 from .uploads import reassemble_file
 
@@ -58,6 +64,33 @@ async def import_profiles(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await vpn.save()
     return [await _view(record) for record in records]
+
+
+@admin_router.post("/mesh", response_model=VpnProfileView, status_code=201)
+async def import_mesh(body: dict[str, Any] = Depends(get_decrypted_request_body)) -> VpnProfileView:
+    """Make a profile that joins a coordination plane (see `vpn.import_mesh`)."""
+    try:
+        req = VpnMeshImport(**body)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
+    try:
+        record = vpn.import_mesh(
+            req.name,
+            req.control_url,
+            req.join_key,
+            req.hostname,
+            req.tags,
+            req.direct,
+            req.egress,
+            req.exit_node,
+            req.users,
+            req.groups,
+            req.kind,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await vpn.save()
+    return await _view(record)
 
 
 @admin_router.put("/{profile_id}", response_model=VpnProfileView)

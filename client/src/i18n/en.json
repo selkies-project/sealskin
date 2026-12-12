@@ -1884,7 +1884,8 @@
       "credentialsMissing": "Needs credentials",
       "kinds": {
         "wireguard": "WireGuard",
-        "openvpn": "OpenVPN"
+        "openvpn": "OpenVPN",
+        "tailscale": "Tailscale or Headscale"
       },
       "kindLabel": "Type",
       "sourceLabel": "Config",
@@ -1909,7 +1910,26 @@
       "keyKept": "kept",
       "removeEndpoint": "Remove endpoint",
       "endpointIncomplete": "The endpoint '{label}' needs a host, a port, and for WireGuard the server's public key.",
-      "endpointsAdded": "Added {count, plural, one {1 endpoint} other {{count} endpoints}}."
+      "endpointsAdded": "Added {count, plural, one {1 endpoint} other {{count} endpoints}}.",
+      "controlUrlLabel": "Coordination plane",
+      "controlUrlHelp": "Tailscale's own, or the address of a Headscale of yours.",
+      "joinKeyLabel": "Join key",
+      "joinKeyHelp": "A pre-authentication key from the plane. Make it reusable and ephemeral.",
+      "meshTagsLabel": "Tags",
+      "meshTagsHelp": "Comma separated, if the plane's policy grants them to this key. Optional.",
+      "meshEgressLabel": "The rest of the traffic",
+      "meshEgressHelp": "Where a session goes for what the mesh does not answer for. Its own names and addresses always go to the mesh.",
+      "meshEgressDirect": "Leaves by this node",
+      "meshEgressMesh": "Goes nowhere",
+      "meshEgressExit": "Leaves by an exit node",
+      "meshExitLabel": "Exit node",
+      "meshExitHelp": "The peer to leave by, named as the mesh names it or by its address.",
+      "meshDirectLabel": "Allow direct paths",
+      "meshDirectHelp": "Faster, but lets the gateway send any outbound UDP. Off keeps it to the relays.",
+      "joinKeyRotateHelp": "Replaces the kept key, for when the plane has expired it. Leave empty to keep it.",
+      "planeFixedHelp": "Set when the profile was made; import another profile to point at a different one.",
+      "meshPrefixLabel": "Name prefix",
+      "meshPrefixHelp": "Every gateway's name starts with this and adds its own node, so each is distinct."
     },
     "bakery": {
       "title": "The Bakery",
