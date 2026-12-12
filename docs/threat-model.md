@@ -96,7 +96,13 @@
   default is not the tunnel: `direct` lets that traffic leave by the node the session runs on, with the node's
   own address, which is what a mesh client does for the machine it runs on and is the one case where a session
   on a VPN profile is seen as the node rather than as the tunnel; the private ranges are dropped there all the
-  same, so the networks the node sits on are no more reachable than they were; `mesh` holds the session to the
+  same, and so are the node's own addresses, which the server reads in the node's own namespace and names for
+  the gateway, a gateway seeing only its own and a hub being told its node's by the cluster, because a packet
+  to one of them never leaves the node and a session would otherwise reach every service the node listens on,
+  the ones a firewall in front of the node keeps from the internet included, and be seen there as the node;
+  where the server cannot read them it says so in the log and holds the sessions off the private ranges and
+  the address the node is reached on alone, which is what is left of this; so the networks the node sits on,
+  and the node itself, are no more reachable than they were; `mesh` holds the session to the
   mesh's members, with nothing to leave by and public names refused rather than answered; and `exit` sends it
   all through the tunnel and out at a named peer, as that peer, while the gateway's own egress stays what it
   was, since the traffic rides the tunnel it already has, and the gateway takes such a node with LAN access

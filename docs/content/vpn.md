@@ -179,8 +179,18 @@ session goes for everything else, under **the rest of the traffic**:
   machine it runs on: what the mesh does not answer for leaves by the node the
   session runs on, with that node's own address. The private ranges are not
   part of it — the networks the node sits on are what a profile keeps a session
-  away from — so a session reaches the mesh and the internet, and nothing of
-  the node's own. On Kubernetes the private ranges never reach the hub to be
+  away from — and neither are the node's own addresses, wherever they sit: a
+  packet to one of those never leaves the node, which delivers it to itself, so
+  without them a session would reach every service the node listens on, the
+  ones a firewall in front of the node keeps from the internet included, and be
+  seen there as the node rather than as a stranger. A gateway sees only the
+  addresses of its own network namespace, so the server reads the node's and
+  names them for it, and a hub is told its node's address by the cluster.
+  Where the server cannot read them — a runtime that will not run a container
+  in the node's own namespace — the gateway says so in its log and holds its
+  sessions off the private ranges and the address the node is reached on alone.
+  So a session reaches the mesh and the internet, and nothing of the node's
+  own. On Kubernetes the private ranges never reach the hub to be
   dropped by it, since a session pod keeps `SEALSKIN_VPN_LOCAL_CIDRS` on its
   own route, as above. This is the one kind of profile where a session's traffic
   leaves by the node rather than by the tunnel, which is the opposite of what
@@ -289,7 +299,25 @@ its names and an approved subnet route, and reached nothing of the node's own
 network; by an exit node, where the same held and the traffic left as the peer;
 and nowhere, where the mesh and its routes answered and nothing else did. A
 route a peer advertised across the sessions' own network was approved on the
-plane while a session was up, and the session kept everything it had. The
+plane while a session was up, and the session kept everything it had. A review
+of that run found the one destination it had not covered: an address of the
+node itself outside the private ranges, which the node delivers to itself
+rather than sending on, so leaving by the node reached what it listened on
+there — including what a firewall in front of the node keeps from the
+internet. The node's own addresses are held against a session since, and the
+case was measured again with one on a dummy link, on Docker and on Kubernetes:
+a session reached it while the gateway was told no address of the node, and
+times out once it is told them, with the internet as it was. On Kubernetes the
+hub was given its node's address by the cluster, and a spoke through a hub also
+told a non-private address the node carried timed out on it while a spoke
+through one told the node's address alone reached it. A node whose every
+address is private, which is the ordinary case there, is left exactly as it
+was: the ranges already held hold them, and the hub says so. The three ways
+out were then measured again together, each gateway joined to a live plane:
+by the node a session reached the mesh and the internet and nothing of the
+node's own, named or private; by an exit node it reached a listener only that
+peer carried, so the traffic did leave by the peer; and nowhere answered the
+mesh alone. The
 hub needs a namespace at the `privileged` Pod Security level, as every hub
 does: admission at `baseline` refuses a pod that adds `NET_ADMIN` or mounts
 `/dev/net/tun` from the node, and the launch fails with the API server's
