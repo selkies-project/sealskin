@@ -223,7 +223,8 @@ if [ "$MODE" = hub ]; then
   ip -4 addr add "$HUB_ADDRESS" dev hub0
   ip link set hub0 mtu 1340 up
 else
-  SESSIONS_IF=$(ip -o link show | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -v -e '^lo$' -e "^$EGRESS_IF$" | head -n1)
+  # By its address: a host with ipip, gre or sit loaded gives every namespace a fallback tunnel link, which has none.
+  SESSIONS_IF=$(ip -4 -o addr show scope global | awk -v egress="$EGRESS_IF" '$2 != egress {print $2; exit}')
   [ -n "$SESSIONS_IF" ] || { log "need an internal interface for the sessions"; exit 1; }
   SESSIONS_IP=$(ip -4 -o addr show dev "$SESSIONS_IF" | awk '{print $4}' | cut -d/ -f1)
 fi

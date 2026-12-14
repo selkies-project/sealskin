@@ -28,7 +28,8 @@ FAKES = {
     ),
     "ip": (
         '#!/bin/sh\ncase "$*" in\n  "-4 route show default") echo "default via 10.0.0.1 dev eth0" ;;\n  "link show"*) exit 1 ;;\n'
-        '  "-o link show") printf "1: lo: <LOOPBACK>\\n2: eth0@if9: <UP>\\n3: eth1@if10: <UP>\\n" ;;\n'
+        '  "-o link show") printf "1: lo: <LOOPBACK>\\n2: tunl0@NONE: <NOARP>\\n3: eth0@if9: <UP>\\n4: eth1@if10: <UP>\\n" ;;\n'
+        '  "-4 -o addr show scope global") printf "3: eth0    inet 10.0.0.2/24 scope global eth0\\n4: eth1    inet 172.30.0.2/24 scope global eth1\\n" ;;\n'
         '  "-4 -o addr show dev eth1") echo "3: eth1    inet 172.30.0.2/24 brd 172.30.0.255 scope global eth1" ;;\nesac\nexit 0\n'
     ),
     # Started as a daemon that is already gone: the gateway stops once it has the arguments.
@@ -176,6 +177,13 @@ def test_openvpn_lets_a_static_key_through_and_keeps_dco_off(gateway, template, 
     assert "--disable-dco" in args
     assert ("--allow-deprecated-insecure-static-crypto" in args) == static
     assert args[args.index("--remote") + 1 : args.index("--remote") + 4] == ["192.0.2.10", "1194", "udp"]
+
+
+def test_a_gateway_serves_the_sessions_on_its_addressed_interface_beside_a_fallback_tunnel(gateway):
+    # A host with ipip loaded puts `tunl0` in every namespace, listed before the container's own links.
+    _openvpn_profile(gateway, "client\ndev tun\n")
+    done, _ = gateway("gateway")
+    assert "via eth0, sessions on eth1 (172.30.0.2)" in done.stdout, done.stdout + done.stderr
 
 
 def test_a_gateway_docker_starts_again_waits_for_a_tunnel_of_its_own(gateway, tmp_path):
