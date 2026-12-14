@@ -11,6 +11,7 @@ import yaml
 from fastapi import HTTPException
 
 from app import cluster, filecrypt, store, vpn
+from app.providers.base_provider import MANAGED_BY_LABEL
 from app.settings import settings
 from app.state import state
 from tests.test_cluster import _other_node
@@ -526,11 +527,12 @@ class _Gateway:
 
 
 class _Net:
-    def __init__(self, daemon, name):
+    def __init__(self, daemon, name, **options):
         self.daemon, self.name, self.containers, self.attrs = daemon, name, [], {"IPAM": {"Config": [{"Subnet": "10.230.0.0/24"}]}}
+        self.options, self.joined = options, {}
 
-    def connect(self, container):
-        pass
+    def connect(self, container, **kwargs):
+        self.joined[getattr(container, "name", container)] = kwargs
 
     def disconnect(self, container, force=False):
         pass
@@ -581,7 +583,7 @@ class _Daemon:
                 return list(daemon.networks.values())
 
             def create(self, name, **kwargs):
-                daemon.networks[name] = _Net(daemon, name)
+                daemon.networks[name] = _Net(daemon, name, **kwargs)
                 return daemon.networks[name]
 
         class Images:
@@ -614,6 +616,7 @@ def daemon(monkeypatch):
     monkeypatch.setattr(vpn, "_on_docker", lambda: True)
     monkeypatch.setattr(vpn, "_on_kubernetes", lambda: False)
     monkeypatch.setattr(vpn.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(vpn, "_server_held", False)
     vpn._in_flight.clear()
     yield fake
     vpn._in_flight.clear()
@@ -676,6 +679,98 @@ async def test_a_gateway_nobody_uses_is_rebuilt(daemon):
     got = await vpn.acquire(record, endpoint, "first")
     assert old.actions == ["remove"] and daemon.containers[name] is not old
     assert daemon.containers[name].actions == ["start"] and got["gateway_ip"] == "10.230.1.2"
+
+
+def _docker_server(monkeypatch, daemon, server_network="sealskin", podman=False):
+    """Make this server a container on `server_network` (`None`: on the host) of Docker or Podman."""
+    from app import docker_utils
+
+    monkeypatch.setattr(state, "discovered_network", server_network)
+    monkeypatch.setattr(state, "instance_name", "sealskin")
+    monkeypatch.setattr(docker_utils, "engine_is_podman", lambda: podman)
+    daemon.networks["sealskin"] = _Net(daemon, "sealskin")
+    if server_network is None:
+
+        connect = _Net.connect
+
+        def not_a_container(self, container, **kwargs):
+            if container == "sealskin":
+                raise daemon.not_found(container)
+            connect(self, container, **kwargs)
+
+        monkeypatch.setattr(_Net, "connect", not_a_container)
+
+
+def _held(daemon):
+    """The helper runs that held the server's container to forwarding nothing."""
+    return [kwargs for _image, command, kwargs in daemon.ran if command == ["nft", vpn.SERVER_RULES]]
+
+
+@pytest.mark.parametrize(
+    ("server_network", "podman", "driver"),
+    [("sealskin", False, "macvlan"), ("sealskin", True, "bridge"), (None, False, "bridge")],
+    ids=["docker", "podman", "server-on-host"],
+)
+async def test_the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it(daemon, monkeypatch, server_network, podman, driver):
+    _docker_server(monkeypatch, daemon, server_network, podman)
+    (record,) = vpn.import_profiles("Mullvad", "a.conf", (WG_INTERFACE + "[Peer]\nPublicKey = p1\nEndpoint = 1.1.1.1:51820\n").encode())
+    got = await vpn.acquire(record, record["endpoints"][0], "first")
+    network = daemon.networks[got["network"]]
+    # Docker hangs an internal macvlan network off a dummy link of its own only when it is given no parent.
+    assert network.options["driver"] == driver and network.options["internal"] is True and "options" not in network.options
+    held = _held(daemon)
+    if server_network:
+        assert network.joined["sealskin"] == {"driver_opt": vpn.SERVER_ENDPOINT} and got["network"] in daemon.networks["sealskin"].joined
+        assert vpn.SERVER_ENDPOINT == {"com.docker.network.endpoint.sysctls": "net.ipv4.conf.IFNAME.forwarding=0"}
+        assert held == [{"network_mode": "container:sealskin", "cap_add": ["NET_ADMIN"], "remove": True, "labels": {MANAGED_BY_LABEL: "sealskin-vpn-helper"}}]
+    else:
+        assert held == []
+    vpn.launched(got["key"])
+    # The server's namespace is held once, however many gateways it joins.
+    (other,) = vpn.import_profiles("Proton", "b.conf", (WG_INTERFACE + "[Peer]\nPublicKey = p2\nEndpoint = 2.2.2.2:51820\n").encode())
+    vpn.launched((await vpn.acquire(other, other["endpoints"][0], "second"))["key"])
+    assert _held(daemon) == held
+
+
+async def test_a_gateway_falls_back_to_a_bridge_where_macvlan_is_refused(daemon, monkeypatch, caplog):
+    from docker.errors import APIError
+
+    _docker_server(monkeypatch, daemon)
+    start = _Gateway.start
+
+    def start_unless_on_macvlan(self, action="start"):
+        if self.daemon.networks[self.name].options.get("driver") == "macvlan":
+            raise APIError("failed to create the macvlan port: operation not supported")
+        start(self, action)
+
+    monkeypatch.setattr(_Gateway, "start", start_unless_on_macvlan)
+    (record,) = vpn.import_profiles("Mullvad", "a.conf", (WG_INTERFACE + "[Peer]\nPublicKey = p1\nEndpoint = 1.1.1.1:51820\n").encode())
+    with caplog.at_level("WARNING", logger="app.vpn"):
+        got = await vpn.acquire(record, record["endpoints"][0], "first")
+    assert daemon.networks[got["network"]].options["driver"] == "bridge"
+    assert daemon.containers[got["network"]].status == "running"
+    assert "could not join a macvlan network" in caplog.text
+    vpn.launched(got["key"])
+
+
+async def test_a_server_started_again_beside_its_gateways_is_held_again(daemon, monkeypatch):
+    _docker_server(monkeypatch, daemon)
+    _gateway_of(daemon)
+    await vpn.reconcile()
+    await vpn.reconcile()
+    assert len(_held(daemon)) == 1
+    # A node with no gateway has nothing the server is on to hold it for.
+    daemon.containers.clear()
+    monkeypatch.setattr(vpn, "_server_held", False)
+    await vpn.reconcile()
+    assert len(_held(daemon)) == 1
+
+
+async def test_a_server_on_the_host_network_never_holds_the_host_to_forwarding_nothing(daemon, monkeypatch):
+    _docker_server(monkeypatch, daemon, server_network="host")
+    _gateway_of(daemon)
+    await vpn.reconcile()
+    assert _held(daemon) == []
 
 
 async def test_profile_cap_is_atomic_across_endpoints(daemon, monkeypatch):

@@ -22,7 +22,14 @@ it. The server's own container joins the network to reach the session, the
 session's `/etc/resolv.conf` names the gateway, and a one-shot helper from
 the same image, run in the session's network namespace, points its default
 route at the gateway. The session's image needs nothing for this, and a
-gateway that is down leaves its sessions with no path out. One gateway per
+gateway that is down leaves its sessions with no path out. Where the server
+joins it as a container on Docker, the network is a macvlan one on a dummy
+link of its own (`_sessions_drivers`): the host holds no address on it, and
+its frames never cross a host bridge, whose `br_netfilter` would hand the
+sessions' routed packets to Docker's rules for internal networks, which
+drop them before they reach the gateway. The server's container, which
+inherits the host's `ip_forward`, is held to forwarding nothing
+(`SERVER_ENDPOINT`, `SERVER_RULES`), so it is no way out past the gateway. One gateway per
 profile and endpoint on a node carries every session that picked them, so a
 provider's device limit is spent once per endpoint in use, and
 `max_tunnels` caps the gateways of a profile across the deployment. A gateway starts
@@ -1214,19 +1221,72 @@ def _gateway_ip(container: Any, network_name: str) -> str:
     return ((container.attrs.get("NetworkSettings") or {}).get("Networks") or {}).get(network_name, {}).get("IPAddress") or ""
 
 
-def _connect_server(client: Any, network: Any) -> None:
-    """Join the server's own container to a gateway's network, so it reaches the sessions there."""
+def _sessions_drivers() -> tuple[str, ...]:
+    """Return the drivers a gateway's network is tried with, in order: `macvlan` first where the server joins it on Docker.
+
+    Docker hangs an internal macvlan network off a dummy link it makes for it, which the host
+    holds no address on and which carries nothing out; a kernel without macvlan refuses the link
+    when the first container joins, and the network is made again as a bridge. A server on the
+    host reaches its sessions by the address a bridge gives the host, and Podman hangs a macvlan
+    network off the host's own interface whatever `internal` says, so both have a bridge alone.
+    """
+    from .docker_utils import engine_is_podman
+
+    return ("macvlan", "bridge") if state.discovered_network and not engine_is_podman() else ("bridge",)
+
+
+#: How the server's container joins a gateway's network: Docker turns forwarding off on its
+#: interface there as it joins, and again whenever the container starts. Podman ignores it.
+SERVER_ENDPOINT = {"com.docker.network.endpoint.sysctls": "net.ipv4.conf.IFNAME.forwarding=0"}
+#: What the server's container is held to once it is on the sessions' networks, on every engine: it
+#: forwards nothing. A container inherits the host's `ip_forward` and would carry a session's
+#: packets past the gateway.
+SERVER_RULES = "add table inet sealskin_server; add chain inet sealskin_server forward { type filter hook forward priority 0; policy drop; }"
+_server_held = False
+
+
+def _hold_server(client: Any) -> None:
+    """Load `SERVER_RULES` into the server's container, once for its namespace, from the gateway image run in it.
+
+    Never on the host network: there the container's namespace is the host's, whose forwarding every other
+    container's traffic needs.
+    """
+    global _server_held
+    if _server_held or state.discovered_network == "host":
+        return
+    from .docker_utils import local_image
+    from .providers.base_provider import MANAGED_BY_LABEL
+
+    client.containers.run(
+        local_image(client, settings.vpn_image),
+        ["nft", SERVER_RULES],
+        network_mode=f"container:{state.instance_name}",
+        cap_add=["NET_ADMIN"],
+        remove=True,
+        labels={MANAGED_BY_LABEL: "sealskin-vpn-helper"},
+    )
+    _server_held = True
+
+
+def _connect_server(network: Any) -> bool:
+    """Join the server's own container to a gateway's network, so it reaches the sessions there.
+
+    Returns:
+        Whether the server is a container on the network.
+    """
     from docker.errors import APIError, NotFound
 
     if not state.instance_name:
-        return
+        return False
     try:
-        network.connect(state.instance_name)
+        network.connect(state.instance_name, driver_opt=SERVER_ENDPOINT)
     except NotFound:
         logger.info("The server is not a container here; it reaches %s through the host.", network.name)
+        return False
     except APIError as exc:
         if "already exists" not in str(exc).lower():
             raise
+    return True
 
 
 def _teardown_sync(key: str) -> None:
@@ -1347,6 +1407,7 @@ def _running_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) ->
 def _start_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> dict[str, Any]:
     """Start the gateway of a profile and an endpoint, and wait for its tunnel."""
     import docker.types
+    from docker.errors import APIError
 
     from . import progress
     from .docker_utils import local_image, translate_path_to_host
@@ -1362,31 +1423,46 @@ def _start_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> d
     # node has anything to hold its sessions off; the other kinds send every address down a tunnel.
     held = own_addresses(client) if record["kind"] in MESH_KINDS and mesh_egress(record) == "direct" else ()
     files = render(record, endpoint, gateway_ip, held)
-    folder = _write_files(key, files)
     labels = _labels(key, record["id"], endpoint["id"])
-    network = client.networks.create(
-        network_name,
-        driver="bridge",
-        internal=True,
-        labels=labels,
-        ipam=docker.types.IPAMConfig(pool_configs=[docker.types.IPAMPool(subnet=str(subnet))]),
-    )
+    drivers = _sessions_drivers()
+    for driver in drivers:
+        folder = _write_files(key, files)
+        try:
+            network = client.networks.create(
+                network_name,
+                driver=driver,
+                internal=True,
+                labels=labels,
+                ipam=docker.types.IPAMConfig(pool_configs=[docker.types.IPAMPool(subnet=str(subnet))]),
+            )
+            container = client.containers.create(
+                image,
+                name=network_name,
+                labels=labels,
+                cap_add=["NET_ADMIN"],
+                devices=["/dev/net/tun:/dev/net/tun"],
+                sysctls={"net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1"},
+                volumes={translate_path_to_host(folder): {"bind": "/run/sealskin-vpn", "mode": "ro"}},
+                restart_policy={"Name": "on-failure", "MaximumRetryCount": 5},
+                network=network_name,
+                networking_config={network_name: client.api.create_endpoint_config(ipv4_address=gateway_ip)},
+            )
+            client.networks.get(state.discovered_network or "bridge").connect(container)
+            container.start()
+            joined = _connect_server(network)
+        except APIError as exc:
+            _teardown_sync(key)
+            if driver == drivers[-1]:
+                raise
+            logger.warning("The VPN gateway %s could not join a %s network (%s); its sessions get a bridge.", network_name, driver, exc)
+            continue
+        except Exception:
+            _teardown_sync(key)
+            raise
+        break
     try:
-        container = client.containers.create(
-            image,
-            name=network_name,
-            labels=labels,
-            cap_add=["NET_ADMIN"],
-            devices=["/dev/net/tun:/dev/net/tun"],
-            sysctls={"net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1"},
-            volumes={translate_path_to_host(folder): {"bind": "/run/sealskin-vpn", "mode": "ro"}},
-            restart_policy={"Name": "on-failure", "MaximumRetryCount": 5},
-            network=network_name,
-            networking_config={network_name: client.api.create_endpoint_config(ipv4_address=gateway_ip)},
-        )
-        client.networks.get(state.discovered_network or "bridge").connect(container)
-        container.start()
-        _connect_server(client, network)
+        if joined:
+            _hold_server(client)
         _wait_healthy(container, record, endpoint, key)
     except Exception:
         _teardown_sync(key)
@@ -1514,6 +1590,12 @@ async def reconcile() -> None:
         return
     from .providers.base_provider import epoch
 
+    if gateways and state.discovered_network:
+        # A server started again over its gateways' networks is on them in a namespace of its own.
+        try:
+            await asyncio.to_thread(_hold_server, client)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Could not hold the server's container to forwarding nothing beside its VPN gateways: %s", exc)
     cutoff = time.time() - ORPHAN_GRACE
     for container in gateways:
         key = (container.labels or {}).get(KEY_LABEL) or ""
