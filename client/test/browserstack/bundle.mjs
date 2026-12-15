@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from 'esbuild';
 
-const shim = (name) => fileURLToPath(new URL(`./shims/${name}.mjs`, import.meta.url));
+const shim = (name) => fileURLToPath(new URL(`./shims/${name}.ts`, import.meta.url));
 
 /** The tests as one ES module (the file awaits at its top level, so it is not a classic script). */
 export async function bundleTests() {
