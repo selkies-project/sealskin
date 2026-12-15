@@ -119,6 +119,8 @@ pub struct App {
     pub browser_policies: crate::browser_policies::Policies,
     /// The PRoot Apps catalogs.
     pub proot: crate::prootapps::Proot,
+    /// The dashboards and the widget library.
+    pub dashboards: crate::dashboards::Dashboards,
 }
 
 impl std::fmt::Debug for App {
@@ -502,6 +504,10 @@ impl App {
                 Path::new(&settings.browser_policy_files_path),
             ),
             proot: crate::prootapps::Proot::load(&settings),
+            dashboards: crate::dashboards::Dashboards::new(
+                Path::new(&settings.dashboards_path),
+                &settings.dashboard_link_schemes,
+            ),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

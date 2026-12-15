@@ -360,6 +360,18 @@ impl Brand {
         self.load_images();
     }
 
+    /// The links the home page shows beside the applications, of the brand itself.
+    #[must_use]
+    pub fn links(&self) -> Vec<Map<String, Value>> {
+        self.record
+            .get("links")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|link| link.as_object().cloned())
+            .collect()
+    }
+
     fn all_links(&self) -> Vec<Map<String, Value>> {
         let links = |record: &Map<String, Value>| -> Vec<Map<String, Value>> {
             record

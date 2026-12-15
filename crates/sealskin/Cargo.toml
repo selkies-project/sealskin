@@ -49,6 +49,10 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 rustls-native-certs = "0.8"
 tower-service = "0.3"
 url = "2"
+# Time zones and wall-clock arithmetic of the dashboards' clocks and calendars
+jiff = "1"
+roxmltree = "0.21"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }

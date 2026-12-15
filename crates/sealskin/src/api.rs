@@ -220,6 +220,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/branding", get(branding::get_branding))
         .route("/api/applications", post(applications::list_applications))
         .route("/api/app_icon/{app_id}", get(applications::app_icon))
+        .merge(dashboard_routes())
         .merge(admin_routes)
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
@@ -243,6 +244,7 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/ui/{*path}", any(ui::ui_static))
         .route("/api/logos/{name}", get(applications::logo))
+        .route("/api/dashboard/icons/{name}", get(dashboards::icon))
         .route("/app/{app_id}", get(entry::address_slash))
         .route("/app/{app_id}/", get(entry::address_page))
         .route("/app/{app_id}/manifest.json", get(entry::manifest))
@@ -400,6 +402,34 @@ fn managed_routes() -> Router<Shared> {
             "/api/admin/proot/catalogs/{catalog_id}/update",
             post(proot::refresh_catalog),
         )
+        .route("/api/admin/dashboards/icons", post(dashboards::upload_icon))
+        .route("/api/admin/dashboards", get(dashboards::read_dashboards))
+        .route(
+            "/api/admin/dashboards/boards",
+            put(dashboards::write_boards),
+        )
+        .route(
+            "/api/admin/dashboards/widgets",
+            put(dashboards::write_library),
+        )
+        .route(
+            "/api/admin/dashboards/widgets/test",
+            post(dashboards::test_widget),
+        )
+        .route(
+            "/api/admin/dashboards/widgets/homepage",
+            post(dashboards::import_homepage),
+        )
+}
+
+/// The dashboards' routes a signed-in user calls.
+fn dashboard_routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/dashboard", get(dashboards::get_dashboard))
+        .route("/api/dashboard/data", post(dashboards::widget_data))
+        .route("/api/dashboard/places", post(dashboards::find_places))
+        .route("/api/dashboard/icons", post(dashboards::pack_icons))
+        .route("/api/dashboard/site-icon", post(dashboards::site_icon))
 }
 
 /// The first route whose path a request's is, a parameter taking any one segment that is not
@@ -408,7 +438,8 @@ fn route_of(path: &str) -> Option<&'static str> {
     let managed = profiles::ROUTES
         .iter()
         .chain(policies::ROUTES)
-        .chain(proot::ROUTES);
+        .chain(proot::ROUTES)
+        .chain(dashboards::ROUTES);
     ROUTES.iter().chain(managed).find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
         loop {
@@ -495,6 +526,7 @@ mod apps;
 mod auth;
 mod branding;
 mod credentials;
+mod dashboards;
 mod entry;
 mod policies;
 mod profiles;

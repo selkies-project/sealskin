@@ -541,5 +541,240 @@ pub async fn public(url: &str, most: usize, timeout: Duration) -> Result<Answer,
         .map_err(|_| Refused(format!("No answer within {} seconds.", timeout.as_secs())))?
 }
 
+/// How [`typed`] fetches an address somebody typed.
+#[derive(Clone, Debug)]
+pub struct Typed {
+    /// Refuse any host that is not of the public internet, at every hop.
+    pub public_only: bool,
+    /// The HTTP method.
+    pub method: String,
+    /// Headers sent besides the client's own, which they replace.
+    pub headers: Vec<(String, String)>,
+    /// A body to send.
+    pub body: Option<String>,
+    /// Bytes of the answer read at most; a longer one is refused.
+    pub most: usize,
+    /// How long the whole exchange may take.
+    pub timeout: Duration,
+}
+
+impl Typed {
+    /// A `GET` with no headers of the caller's.
+    #[must_use]
+    pub fn get(public_only: bool, most: usize, timeout: Duration) -> Self {
+        Self {
+            public_only,
+            method: "GET".into(),
+            headers: Vec::new(),
+            body: None,
+            most,
+            timeout,
+        }
+    }
+}
+
+/// What an address somebody typed answered.
+#[derive(Debug)]
+pub struct Fetched {
+    /// The status.
+    pub status: u16,
+    /// The body.
+    pub body: Vec<u8>,
+    /// The `Content-Type` without its parameters, lower case.
+    pub media_type: String,
+    /// How long the answer took.
+    pub seconds: f64,
+}
+
+/// httpx's name of what failed: the exception class `netguard.fetch` reports.
+fn failure(error: &hyper_util::client::legacy::Error) -> &'static str {
+    if error.is_connect() {
+        "ConnectError"
+    } else {
+        "RemoteProtocolError"
+    }
+}
+
+async fn send_typed<R>(
+    connector: hyper_rustls::HttpsConnector<HttpConnector<R>>,
+    method: &str,
+    url: &url::Url,
+    headers: &HeaderMap,
+    body: Option<&str>,
+) -> Result<hyper::Response<hyper::body::Incoming>, Refused>
+where
+    R: tower_service::Service<Name> + Clone + Send + Sync + 'static,
+    R::Response: Iterator<Item = SocketAddr>,
+    R::Future: Send,
+    R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let client: Client<_, http_body_util::Full<Bytes>> =
+        Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector);
+    let content = Bytes::from(body.unwrap_or_default().to_owned());
+    let mut request = hyper::Request::builder()
+        .method(method)
+        .uri(url.as_str())
+        .body(http_body_util::Full::new(content))
+        .map_err(|_| Refused("The address could not be fetched: UnsupportedProtocol.".into()))?;
+    *request.headers_mut() = headers.clone();
+    if let Some(body) = body {
+        request
+            .headers_mut()
+            .insert(hyper::header::CONTENT_LENGTH, HeaderValue::from(body.len()));
+    }
+    client.request(request).await.map_err(|error| {
+        Refused(format!(
+            "The address could not be fetched: {}.",
+            failure(&error)
+        ))
+    })
+}
+
+/// The scheme's host and port of an address, as `netguard.split` reads it.
+fn typed_split(url: &str) -> Result<(url::Url, String, u16), Refused> {
+    let parsed =
+        url::Url::parse(url).map_err(|_| Refused("The address is not a web address.".into()))?;
+    let (host, port) = split(&parsed)?;
+    Ok((parsed, host, port))
+}
+
+/// Fetch an address somebody typed, as the Python server's `netguard.fetch`: `http` or `https`,
+/// no credential of the node, redirects followed by hand (a caller's headers and body dropped
+/// once one leaves the first host), at most `most` bytes, within `timeout`; with `public_only`,
+/// every hop's host resolved here, refused unless all its addresses are public, and connected to
+/// the addresses checked.
+///
+/// # Errors
+///
+/// An address that may not be fetched, a longer or compressed answer, too many redirects, or a
+/// failed exchange.
+pub async fn typed(url: &str, options: Typed) -> Result<Fetched, Refused> {
+    let started = std::time::Instant::now();
+    let defaults = || {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::USER_AGENT,
+            HeaderValue::from_static(USER_AGENT),
+        );
+        headers.insert(hyper::header::ACCEPT, HeaderValue::from_static("*/*"));
+        headers.insert(
+            hyper::header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+        headers
+    };
+    let mut headers = defaults();
+    for (name, value) in &options.headers {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            headers.insert(name, value);
+        }
+    }
+    let first_host = typed_split(url)?.1;
+    let mut url = url.to_owned();
+    let mut method = options.method.clone();
+    let mut body = options.body.clone();
+    let exchange = async {
+        for _ in 0..=PUBLIC_REDIRECTS {
+            let (parsed, host, port) = typed_split(&url)?;
+            let response = if options.public_only {
+                let refused = || {
+                    Refused(format!(
+                        "{host} does not resolve to an address of the public internet."
+                    ))
+                };
+                let addresses: Vec<IpAddr> = match host.parse::<IpAddr>() {
+                    Ok(address) => vec![address],
+                    Err(_) => tokio::net::lookup_host((host.as_str(), port))
+                        .await
+                        .map_err(|_| refused())?
+                        .map(|address| address.ip())
+                        .collect(),
+                };
+                if addresses.is_empty() || !addresses.iter().all(|address| is_public(*address)) {
+                    return Err(refused());
+                }
+                let pinned = Pinned(
+                    addresses
+                        .iter()
+                        .map(|address| SocketAddr::new(*address, 0))
+                        .collect(),
+                );
+                send_typed(
+                    connector(pinned),
+                    &method,
+                    &parsed,
+                    &headers,
+                    body.as_deref(),
+                )
+                .await?
+            } else {
+                let resolver = hyper_util::client::legacy::connect::dns::GaiResolver::new();
+                send_typed(
+                    connector(resolver),
+                    &method,
+                    &parsed,
+                    &headers,
+                    body.as_deref(),
+                )
+                .await?
+            };
+            if let Some(next) = redirect(response.status().as_u16(), response.headers(), &parsed) {
+                if response.status().as_u16() == 303 {
+                    method = "GET".into();
+                    body = None;
+                }
+                url = next.to_string();
+                if typed_split(&url)?.1 != first_host {
+                    // What the caller sent, a secret among it, was for the first host alone.
+                    headers = defaults();
+                    method = "GET".into();
+                    body = None;
+                }
+                continue;
+            }
+            let encoding = response
+                .headers()
+                .get("content-encoding")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("identity")
+                .trim()
+                .to_lowercase();
+            if !encoding.is_empty() && encoding != "identity" {
+                return Err(Refused(
+                    "The answer is compressed, which was not asked for.".into(),
+                ));
+            }
+            let answer = read(response, &parsed, Some(options.most))
+                .await
+                .map_err(|why| {
+                    if why.starts_with("The answer is longer") {
+                        Refused(why)
+                    } else {
+                        Refused("The address could not be fetched: ReadError.".into())
+                    }
+                })?;
+            let media_type = answer.media_type();
+            return Ok(Fetched {
+                status: answer.status,
+                body: answer.body,
+                media_type,
+                seconds: started.elapsed().as_secs_f64(),
+            });
+        }
+        Err(Refused("The address redirects too many times.".into()))
+    };
+    tokio::time::timeout(options.timeout, exchange)
+        .await
+        .map_err(|_| {
+            Refused(format!(
+                "No answer within {} seconds.",
+                crate::yaml::python_repr(options.timeout.as_secs_f64()).trim_end_matches(".0")
+            ))
+        })?
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1,0 +1,141 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+
+const RSS: &[u8] = br#"<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x "boom">]>
+<rss version="2.0"><channel><title>News</title>
+<item><title>First &amp; foremost</title><link>https://example.org/1</link><pubDate>Mon, 02 Nov 2026 10:00:00 GMT</pubDate></item>
+<item><title>Trap</title><link>javascript:alert(1)</link><pubDate>Tue, 03 Nov 2026 10:00:00 GMT</pubDate></item>
+</channel></rss>"#;
+const ATOM: &[u8] = br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Releases</title>
+<entry><title>v2 <b>out</b></title><link rel="self" href="https://example.org/self"/><link href="https://example.org/v2"/><updated>2026-11-04T08:00:00Z</updated></entry></feed>"#;
+const JSON_FEED: &[u8] = br#"{"title": "Blog", "items": [{"title": "Post", "url": "https://example.org/post", "date_published": "2026-11-01T00:00:00+00:00"}]}"#;
+const ICS: &[u8] = b"BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Stand-up\\, daily
+DTSTART;TZID=Europe/Berlin:20260701T093000
+DTEND;TZID=Europe/Berlin:20260701T094500
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Maintenance
+  window
+DTSTART;VALUE=DATE:20261116
+LOCATION:Rack 4
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Long gone
+DTSTART:20200101T000000Z
+END:VEVENT
+END:VCALENDAR
+";
+/// 2026-11-14T12:00:00Z.
+const NOW: f64 = 1_794_657_600.0;
+
+#[test]
+fn feeds_of_the_three_kinds_are_read_and_a_script_link_is_dropped() {
+    let rss = parse_feed(RSS).expect("a feed");
+    let shown: Vec<Value> = rss
+        .iter()
+        .map(|entry| json!([entry["title"], entry["link"], entry["source"]]))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            json!(["First & foremost", "https://example.org/1", "News"]),
+            json!(["Trap", "", "News"])
+        ]
+    );
+    assert_eq!(rss[0]["published"], json!(1_793_613_600.0));
+    let atom = parse_feed(ATOM).expect("a feed");
+    assert_eq!(
+        json!([atom[0]["title"], atom[0]["link"], atom[0]["source"]]),
+        json!(["v2 out", "https://example.org/v2", "Releases"])
+    );
+    assert_eq!(
+        parse_feed(JSON_FEED).expect("a feed")[0]["link"],
+        "https://example.org/post"
+    );
+    assert!(matches!(
+        parse_feed(b"<html><body>not a feed</body></html>"),
+        Err(Failure::Widget(_))
+    ));
+    assert!(matches!(
+        parse_feed(b"This is no feed."),
+        Err(Failure::Widget(_))
+    ));
+}
+
+#[test]
+fn a_calendar_gives_the_coming_events_and_repeats_the_repeating() {
+    let mut events = parse_calendar(ICS, 7, NOW).expect("a calendar");
+    events.sort_by(|a, b| {
+        a["start"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&b["start"].as_f64().unwrap_or(0.0))
+    });
+    let shown: Vec<Value> = events
+        .iter()
+        .map(|event| {
+            let start = Timestamp::from_second(event["start"].as_f64().unwrap_or(0.0) as i64)
+                .expect("a time");
+            json!([
+                event["title"],
+                start.strftime("%m-%d %H:%M").to_string(),
+                event["all_day"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            json!(["Maintenance window", "11-16 00:00", true]),
+            json!(["Stand-up, daily", "11-16 08:30", false]),
+            json!(["Stand-up, daily", "11-18 08:30", false]),
+        ]
+    );
+    let located: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["all_day"] == true)
+        .map(|event| &event["location"])
+        .collect();
+    assert_eq!(located, [&json!("Rack 4")]);
+    assert!(matches!(
+        parse_calendar(b"hello", 7, NOW),
+        Err(Failure::Widget(_))
+    ));
+}
+
+#[test]
+fn dates_are_read_as_email_and_datetime_read_them() {
+    let seconds = |text: &str| stamp(Some(&json!(text)));
+    assert_eq!(
+        seconds("Mon, 01 Jun 2020 08:00:00 +0200"),
+        Some(1_590_991_200.0)
+    );
+    assert_eq!(seconds("1 Jun 20 06:00 GMT"), Some(1_590_991_200.0));
+    assert_eq!(
+        seconds("Mon, 01 Jun 2020 02:00:00 EDT"),
+        Some(1_590_991_200.0)
+    );
+    assert_eq!(seconds("2020-06-01T06:00:00Z"), Some(1_590_991_200.0));
+    assert_eq!(seconds("2020-06-01T08:00+02:00"), Some(1_590_991_200.0));
+    assert_eq!(seconds("someday"), None);
+    assert_eq!(split_lines("a\r\nb\rc\u{2028}d\n"), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn a_repeat_keeps_its_hour_across_a_change_of_the_clocks() {
+    let calendar = b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:x\nDTSTART;TZID=Europe/Berlin:20261020T090000\nRRULE:FREQ=DAILY;COUNT=30\nEND:VEVENT\nEND:VCALENDAR\n";
+    // 2026-10-24T12:00Z, the clocks change on the 25th.
+    let events = parse_calendar(calendar, 2, 1_792_843_200.0).expect("a calendar");
+    let starts: Vec<f64> = events
+        .iter()
+        .filter_map(|event| event["start"].as_f64())
+        .collect();
+    // 09:00 CET on the 25th and the 26th, as Python moves the wall clock.
+    assert_eq!(starts, [1_792_915_200.0, 1_793_001_600.0]);
+}
