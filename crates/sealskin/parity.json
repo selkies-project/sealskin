@@ -3,6 +3,7 @@
   "scenarios": {
     "admin-admins.json": true,
     "admin-groups.json": true,
+    "admin-templates.json": true,
     "admin-users.json": true,
     "application-keys-admin.json": true,
     "application-keys.json": true,

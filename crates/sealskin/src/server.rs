@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::application_keys::{self, Keys};
 use crate::branding::Brand;
+use crate::config_store::Templates;
 use crate::e2ee::{Handshakes, Sessions};
 use crate::keys::ServerKey;
 use crate::persistence;
@@ -107,6 +108,8 @@ pub struct App {
     pub sign_ins: Mutex<SignIns>,
     /// The brand the web app wears.
     pub brand: RwLock<Brand>,
+    /// The application templates.
+    pub templates: RwLock<Templates>,
 }
 
 impl std::fmt::Debug for App {
@@ -477,6 +480,10 @@ impl App {
                 &settings.node_state_path,
             )),
             brand: RwLock::new(Brand::load(Path::new(&settings.branding_path))),
+            templates: RwLock::new(Templates::load(
+                Path::new(&settings.app_templates_path),
+                Path::new(&settings.default_app_templates_path),
+            )),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

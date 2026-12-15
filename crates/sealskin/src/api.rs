@@ -155,6 +155,14 @@ pub fn router(app: Shared) -> Router {
             delete(auth::revoke_user_key),
         )
         .route(
+            "/api/admin/apps/templates",
+            get(apps::list_templates).post(apps::save_template),
+        )
+        .route(
+            "/api/admin/apps/templates/{template_name}",
+            delete(apps::delete_template),
+        )
+        .route(
             "/api/admin/branding",
             get(branding::read_brands)
                 .put(branding::write_branding)
@@ -298,6 +306,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/branding/logo", "GET"),
     ("/api/branding/wallpaper", "GET"),
     ("/api/branding", "GET"),
+    ("/api/admin/apps/templates", "GET"),
+    ("/api/admin/apps/templates/{}", "DELETE"),
     ("/api/admin/branding", "GET"),
     ("/api/admin/branding/{}", "POST"),
 ];
@@ -386,6 +396,7 @@ fn forwarded_scheme(request: &Request) -> Option<String> {
 }
 
 mod accounts;
+mod apps;
 mod auth;
 mod branding;
 mod credentials;
