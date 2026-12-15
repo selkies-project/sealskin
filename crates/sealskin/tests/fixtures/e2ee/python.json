@@ -1,0 +1,23 @@
+{
+ "server_public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu4JEyciGKq5vk7B2ObOE\nxlqR1SjftfJ4ntnTugLI8ORwOL81UOWgaGiKfWMEfHSjxO+1TAfuNugnp2rl9dmq\nAC6w/dS7CP/LfqneeyEX7+CbcK427F1uGNmKB4Fd0xkMhVQ8mk4Zf/ctwaQpuaWF\nA2FzN/m94NHPUKUXdSrkMzMV5O1OH10pdtF2w1lJapu9nY2WNMMg59ug2c1DRNUB\n9ZsPa6aiK5Jw9MHqS/2SsqKo035gY1ahiLCkKIEfJx84N5SSd05d0m67huR9tQGl\nwk+5GDN8YYahnNjI9gXnUHQXAqman8bFP6iJfSC6JDi68Jr/vcP63z33EeE1lHus\nKQIDAQAB\n-----END PUBLIC KEY-----\n",
+ "body": "{\"apps\": [\"firefox\"], \"note\": \"sealed by Python\"}",
+ "first": {
+  "encrypted_session_key": "JQc/T6axFrQHeiIgXyhpLYUvSNpfJc2xiUbWfgWPX1LyME5t5XSITPBqKk/yfA8nIcklBaIAPRHyi5KwD8LXwZwv2Un0wLdLrwlINBbnbZUg1oDTkXSwDE/iOFoRUpK1wq/dOjoj3Jk5IamyG23ABq9fM9yfQCIuvq1GGZyCRBQJm+OR1XsfPhU0X7BLzKbQbgXL06YCWhmVMyhJFdT/WQj+UZFOfwepVM2yp0Yqovlk8dFPSg/YuN4bDTaK5K9c/ayMaFF09hjnWmeHtyE5jhtB0RD/OZXdAn1enrP7gWzv6PBErAXVmq0etbsQ2HuJYf3ncIZHa28UgHZDm1AQ4A==",
+  "key": "Uv8VriBh4Mq4ND+uhxFJpukXveJqXHvXCofqvsPdLt8=",
+  "envelope": {
+   "iv": "hVrWDHJgN+PkQ5qU",
+   "ciphertext": "qvgMsCLrcX9G9hvyUEh8m7uQVivJWroeTaQEu0UJ8jYF7wNCpCltfvJIxseRG/ho7zf8RJXOKikEr8obtIfxGog="
+  }
+ },
+ "second": {
+  "nonce": "U2VhbFNraW4gRTJFRSB2MoJ3pNc+ioRjU2vimWEQxSSMNm6RGw99gftJl7IF+LLSWZqNWoNRq8QYgwPtnW8k9jJ7001WSECwVMeKIzbPMS8TF+q0kV3inkV2E+v/Q/mnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "secret": "cqs03km7B75wmwIiRtfIhifhzC115LJqRC4gASVs4eI=",
+  "encrypted_session_key": "IwD0J8SV3gf7qRJfp/CMXedR1msKR5t5CtVSzv7IvWdc+s5Kd//z+YQ6otuCSbp9e5wd/IP2JIRXHHCUBPg/pc+Qm9sGBtRlNC7usDNK4Cs0TJisYsZ35qljLZiOAqazlaNoTRzX2ehxhDV07id6rbVpTc3ds08KZJmdcFl+5Rf8uJqrGAG/fC9IeOs8fcKesYofD9hwT8KYvZl9yJoZmlO5rRx4o8EXzvcDzvQ7/dxv5JIKSdDc9+LWgYimGVxOdm3IohvO84MJIGmCB/n+1+QzwMaE9cjSv3L69itOoh6h/MG3w4CEElHWqwYN0Nr1RU9wWUrJFOcNt43ikx76Wg==",
+  "key": "ZiVFCqbbkD1tqqikTFSofgp85noMylH7k1ff8vBJpHA=",
+  "confirm": "pgY7D45b+uljLMVmpjiQ6ygUWNFnZU1RSXRIRZrs3XY=",
+  "envelope": {
+   "iv": "omPsEPy7BRSn1plh",
+   "ciphertext": "OuzBlmbZaTtY0bhiVX+CXBDT6YcZ5DEkO6hg98pZF8WyuFoWWcl0anYc7ptF3Kdbp/mcyCbsG/BjS3hN+G2/7es="
+  }
+ }
+}

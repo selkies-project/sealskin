@@ -1,0 +1,13 @@
+{
+  "nonce": "U2VhbFNraW4gRTJFRSB2MgUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFSz7z/czlVahXVeOEEq7w6FhPybLgDeoH5JJR21vYN8G/149UB03GWiMgDhbRVnHJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "signature": "oYUma5S87KOAXNk4KArkZNvWMQHHbnD8cEX4oBDC16K6iXcKFHs2lT56IXM8TUmkR5nYFlqdfuSCHGoyuBb7ALpNDw6Csal44MCcV5BXUSdUwYHzB7wJ5e96am1sfDT0aWoTZWrxzocLd3gIsqMIMNOMoOnep0js9ABKOkcZBssV0R9iFKfIhwrfndinWs0kff0HHMAJAjzRz6t00rsehjTAJ0Z2Pheg5h8KoP0jTeo0fInKsP3SmLUNy1GW37pHcp0uB4oCz3+m0sNdepYrKciHOjobDTQHlyHk+IaXAEbY+h1dkzwDuO8n5Bd2k2sBTM+owOA1pOsECi8xPD/luA==",
+  "secret": "dBtgHmCUkB3PeZ/EoHOJABztPztKVYA7JGQLTTamP84=",
+  "encrypted_session_key": "ngBG5gNYN2OtdF2iE7sSs51nN0RpSW4I4/vQ3P9dgvbx16dXoSzW9p/zoncIYTvxeJA7w/l7bblwlQboaGcPZTDCCL5KZnsVLrLfM+0WVuT5IT8MyrcUrrT2+qZhUsBuH75ZuvD3kp72R4mzsPoHuMtr8BdOTHQveof7smiYq7mwMhkFrydqLc+uBxkOVGlxcSEqzYkg2VXj4eaSY0R/FTlgOmR+Umu8sTGe+C5byCPRntPMK4iw9xqolYaT2dHd5mco0NlgB0kDoCvg8AbfV3MxjiMQGIQvw9UNN73aoN8UhM0XPobpkzb3hEEXjgFQ78Sd+1H7Wbl8am/1QDGJJA==",
+  "key": "Vni46dp068925ncAN7qXRnTOCk1Ujo+SyJDAKiKtvSo=",
+  "confirm": "a9mZbSI3v8V/vwKhQYgSnPOfbSdTGxy5+Ch4ySBlFXg=",
+  "body": "{\"sealed\":\"by Rust\",\"sessions\":[]}",
+  "envelope": {
+    "iv": "EhdwoY9bs1szsv4n",
+    "ciphertext": "RFuk4B806iXITQM4hO7MCFbzDkHUzjHMySnwxRQkDp32KDNW0s9RJjSsfgrZmrl9ySk="
+  }
+}
