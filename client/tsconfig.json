@@ -12,7 +12,12 @@
     "strict": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "types": []
+    "types": [],
+    "paths": {
+      "@capacitor/*": ["../mobile/node_modules/@capacitor/*"],
+      "@capawesome-team/*": ["../mobile/node_modules/@capawesome-team/*"],
+      "capacitor-blob-writer": ["../mobile/node_modules/capacitor-blob-writer"]
+    }
   },
-  "include": ["src/lib/**/*.ts", "src/shell/polyfill.ts", "src/shell/background.ts", "src/shell/host.ts", "src/shell/connect.ts"]
+  "include": ["src/lib/**/*.ts", "src/shell/**/*.ts"]
 }

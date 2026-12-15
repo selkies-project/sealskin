@@ -1,11 +1,12 @@
 /**
  * Installs the mobile polyfill at module-evaluation time so that it exists
- * before `background.js` (imported next by mobile.js) runs its top-level code.
- * The hooks are late-bound: mobile.js fills them in once the host exists.
+ * before `background.ts` (imported next by mobile.ts) runs its top-level code.
+ * The hooks are late-bound: mobile.ts fills them in once the host exists.
+ * @module
  */
-import { installPolyfill } from '../polyfill.ts';
+import { installPolyfill, type PolyfillHooks } from '../polyfill.ts';
 
-export const hooks = {
+export const hooks: PolyfillHooks = {
   openExternal: async (url) => { window.open(url, '_system'); },
   openPopup: () => {},
 };

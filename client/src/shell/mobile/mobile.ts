@@ -3,8 +3,9 @@
  *
  * Order matters: the polyfill must exist before the background script runs,
  * and the background must be loaded before the host relays bridge requests to
- * it. ES module imports evaluate in order, so `background.js` is imported
+ * it. ES module imports evaluate in order, so `background.ts` is imported
  * after the polyfill has been installed by the top of this module.
+ * @module
  */
 
 import { Browser } from '@capacitor/browser';
@@ -18,9 +19,10 @@ import { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint, CapacitorBarc
 // (E2EE, JWT, pending context) which runs in this window, then the host.
 import { hooks } from './polyfill-install.ts';
 import '../background.ts';
-import { initHost } from '../host.ts';
+import { initHost, type HostApi } from '../host.ts';
+import { messageOf } from '../../lib/narrow.ts';
 
-let hostApi = null;
+let hostApi: HostApi | null = null;
 
 hooks.openExternal = async (url) => {
   try {
@@ -35,28 +37,29 @@ hooks.openPopup = () => {
 
 /**
  * Write a downloaded blob to the app cache and open it with the system viewer.
- *
- * @param {Blob} blob
- * @param {string} filename
+ * @param blob The file's bytes.
+ * @param filename The name to keep it under.
+ * @throws TypeError For a file that is no Blob.
  */
-async function saveBlob(blob, filename) {
+async function saveBlob(blob: unknown, filename: unknown): Promise<void> {
+  if (!(blob instanceof Blob)) throw new TypeError('The file to open is no Blob.');
+  const path = String(filename);
   await write_blob({
-    path: filename,
+    path,
     directory: Directory.Cache,
     blob,
     recursive: true,
   });
-  const uriResult = await Filesystem.getUri({ path: filename, directory: Directory.Cache });
+  const uriResult = await Filesystem.getUri({ path, directory: Directory.Cache });
   await FileOpener.openFile({ path: uriResult.uri });
 }
 
 /**
  * Read a QR code with the camera, in the plugin's own full-screen scanner.
- *
- * @param {string} instructions Line shown over the camera.
- * @returns {Promise<string>} The code's text; empty when the user closed the scanner.
+ * @param instructions Line shown over the camera.
+ * @returns The code's text; empty when the user closed the scanner.
  */
-async function scanCode(instructions) {
+async function scanCode(instructions: string): Promise<string> {
   try {
     const result = await CapacitorBarcodeScanner.scanBarcode({
       hint: CapacitorBarcodeScannerTypeHint.QR_CODE,
@@ -66,22 +69,23 @@ async function scanCode(instructions) {
     return (result && result.ScanResult) || '';
   } catch (e) {
     // Closing the scanner is not an error worth a message.
-    if (/cancel/i.test(e && e.message ? e.message : String(e))) return '';
+    if (/cancel/i.test(messageOf(e) || String(e))) return '';
     throw e;
   }
 }
 
-hostApi = initHost({
+const started = initHost({
   saveBlob,
   scanCode,
 });
+hostApi = started;
 
-App.addListener('backButton', () => {
-  const page = hostApi.currentPage();
+void App.addListener('backButton', () => {
+  const page = started.currentPage();
   if (page === 'popup' || page === 'connect') {
-    App.exitApp();
+    void App.exitApp();
   } else {
-    hostApi.openPage('popup');
+    started.openPage('popup');
   }
 });
 
