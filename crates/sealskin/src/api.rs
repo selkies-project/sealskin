@@ -456,13 +456,27 @@ mod providers;
 mod ui;
 
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
-/// as a method no route takes, and `allow` names the methods of the first route on the path alone.
+/// as a method no route takes, `allow` names the methods of the first route on the path alone, and
+/// routes are matched on the path with its escaped slashes decoded.
 async fn as_starlette(mut request: Request, next: Next) -> Response {
     let original = ui::Original(request.method().clone());
     request.extensions_mut().insert(original);
     if request.method() == Method::HEAD {
         // A method no route serves; hyper still answers the client's `HEAD` with no body.
         *request.method_mut() = Method::OPTIONS;
+    }
+    let raw = request.uri().path();
+    if raw.contains("%2F") || raw.contains("%2f") {
+        // uvicorn decodes the path before Starlette matches it, so an escaped slash parts segments.
+        let decoded = raw.replace("%2F", "/").replace("%2f", "/");
+        let query = request
+            .uri()
+            .query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default();
+        if let Ok(uri) = format!("{decoded}{query}").parse() {
+            *request.uri_mut() = uri;
+        }
     }
     let first = route_of(request.uri().path());
     if let Some(scheme) = forwarded_scheme(&request) {

@@ -414,6 +414,14 @@ async fn directories_paths_and_methods_are_answered_as_the_mount_answers_them() 
     }
     let head = get(&app, "HEAD", "/ui/empty/x.txt", &[]).await;
     assert_eq!(head.status, StatusCode::OK);
+    for path in ["/api/admin/apps/templates/a%2Fb", "/app/a%2fb/"] {
+        let parted = get(&app, "DELETE", path, &[]).await;
+        assert_eq!(
+            (parted.status, parted.text().as_str()),
+            (StatusCode::NOT_FOUND, "{\"detail\":\"Not Found\"}"),
+            "{path}"
+        );
+    }
     let head = get(&app, "HEAD", "/ui/manifest.webmanifest", &[]).await;
     assert_eq!(
         (head.status, head.header("allow")),
