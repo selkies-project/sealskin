@@ -591,3 +591,71 @@ async fn the_settings_bind_keys_lifetime_clients_and_dormancy() {
         Err("disabled")
     );
 }
+
+#[tokio::test]
+async fn a_provider_flow_this_server_never_started_is_refused_and_a_configured_one_is_not_ported() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (code, headers, _) = call_full(&app, "GET", "/api/auth/oidc/login", &web(&app), "").await;
+    assert_eq!(
+        (code, header_text(&headers, "location")),
+        (StatusCode::SEE_OTHER, Some("/#sso-error=notConfigured"))
+    );
+    assert!(
+        header_text(&headers, "set-cookie")
+            .is_some_and(|cookie| cookie.starts_with("sealskin_sso=\"\"; expires="))
+    );
+    let (_, headers, _) = call_full(
+        &app,
+        "GET",
+        "/api/auth/oidc/callback?state=x&code=y",
+        &web(&app),
+        "",
+    )
+    .await;
+    assert_eq!(
+        header_text(&headers, "location"),
+        Some("/#sso-error=expired")
+    );
+    let (code, refused) = call(
+        &app,
+        "POST",
+        "/api/auth/register",
+        &web(&app),
+        r#"{"grant": "nothing"}"#,
+    )
+    .await;
+    assert_eq!(
+        (code, refused["detail"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("expired"))
+    );
+    let configured = start_with(
+        state.path(),
+        &[
+            ("oidc_issuer", "https://idp.invalid"),
+            ("oidc_client_id", "sealskin"),
+            ("saml_metadata_url", "https://idp.invalid/md"),
+        ],
+    );
+    for (method, path) in [
+        ("GET", "/api/auth/oidc/login"),
+        ("GET", "/api/auth/saml/login"),
+        ("POST", "/api/auth/oidc/backchannel-logout"),
+        ("GET", "/api/auth/saml/slo"),
+    ] {
+        let (code, _) = call(&configured, method, path, &web(&configured), "").await;
+        assert_eq!(code, StatusCode::NOT_IMPLEMENTED, "{path}");
+    }
+    let (code, headers, _) = call_full(
+        &configured,
+        "GET",
+        "/api/auth/saml/done?ticket=x",
+        &web(&configured),
+        "",
+    )
+    .await;
+    assert_eq!(
+        (code, header_text(&headers, "location")),
+        (StatusCode::SEE_OTHER, Some("/#sso-error=expired"))
+    );
+}

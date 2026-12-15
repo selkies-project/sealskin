@@ -6,6 +6,7 @@
     "admin-users.json": true,
     "application-keys-admin.json": true,
     "application-keys.json": true,
+    "auth-providers.json": true,
     "auth.json": true,
     "handshake.json": true,
     "homedirs.json": true

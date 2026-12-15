@@ -33,7 +33,7 @@ const PROXY_MARK: &str = "proxy-check";
 const FORGED: &str = "sealskin forged";
 
 /// A body as FastAPI takes a model: 422 with the list of what was wrong.
-fn model_body(
+pub(super) fn model_body(
     body: &Bytes,
     model: &str,
     fields: &[Field],
@@ -57,7 +57,7 @@ fn model_body(
 }
 
 /// A date as an HTTP header writes it.
-fn http_date(seconds: i64) -> String {
+pub(super) fn http_date(seconds: i64) -> String {
     const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -75,7 +75,7 @@ fn http_date(seconds: i64) -> String {
     )
 }
 
-fn now_seconds() -> i64 {
+pub(super) fn now_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -84,7 +84,7 @@ fn now_seconds() -> i64 {
 }
 
 /// A response with a header Starlette's `set_cookie` writes added.
-fn with_cookie(mut response: Response, cookie: &str) -> Response {
+pub(super) fn with_cookie(mut response: Response, cookie: &str) -> Response {
     if let Ok(value) = HeaderValue::from_str(cookie) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }

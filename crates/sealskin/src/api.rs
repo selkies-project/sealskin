@@ -180,6 +180,25 @@ pub fn router(app: Shared) -> Router {
         .route("/api/auth/proxy", get(auth::proxy_check))
         .route("/api/auth/key", post(auth::key_sign_in))
         .route("/api/auth/signout", post(auth::sign_out))
+        .route("/api/auth/register", post(providers::register))
+        .route("/api/auth/oidc/login", get(providers::oidc_login))
+        .route("/api/auth/oidc/callback", get(providers::oidc_callback))
+        .route(
+            "/api/auth/oidc/backchannel-logout",
+            post(providers::oidc_backchannel_logout),
+        )
+        .route(
+            "/api/auth/oidc/frontchannel-logout",
+            get(providers::oidc_frontchannel_logout),
+        )
+        .route("/api/auth/saml/login", get(providers::saml_login))
+        .route("/api/auth/saml/acs", post(providers::saml_expired))
+        .route("/api/auth/saml/done", get(providers::saml_expired))
+        .route("/api/auth/saml/metadata", get(providers::saml_metadata))
+        .route(
+            "/api/auth/saml/slo",
+            get(providers::saml_logout).post(providers::saml_logout),
+        )
         .route("/api/keys", get(auth::list_keys).post(auth::make_key))
         .route("/api/keys/{key_id}", delete(auth::revoke_key))
         // Static before a parameter in axum, where Starlette takes the routes in order.
@@ -225,6 +244,16 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/auth/proxy", "GET"),
     ("/api/auth/key", "POST"),
     ("/api/auth/signout", "POST"),
+    ("/api/auth/oidc/login", "GET"),
+    ("/api/auth/oidc/callback", "GET"),
+    ("/api/auth/oidc/backchannel-logout", "POST"),
+    ("/api/auth/oidc/frontchannel-logout", "GET"),
+    ("/api/auth/saml/login", "GET"),
+    ("/api/auth/saml/acs", "POST"),
+    ("/api/auth/saml/done", "GET"),
+    ("/api/auth/saml/metadata", "GET"),
+    ("/api/auth/saml/slo", "GET, POST"),
+    ("/api/auth/register", "POST"),
     ("/api/keys", "GET"),
     ("/api/keys/{}", "DELETE"),
     ("/api/keys/wake", "POST"),
@@ -277,6 +306,7 @@ async fn not_found(request: Request) -> Response {
 mod accounts;
 mod auth;
 mod credentials;
+mod providers;
 
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
 /// as a method no route takes, and `allow` names the methods of the first route on the path alone.
