@@ -11,3 +11,12 @@ declare const __SHELL_TARGET__: string | undefined;
 declare const __UI_VERSION__: string | undefined;
 /** The emitted language files by language code, each a path relative to the page. */
 declare const __I18N_FILES__: Record<string, string> | undefined;
+
+/**
+ * The context menu titles by language code and then by menu, which the build
+ * writes from `background.contextMenu` of every language and aliases this
+ * name to.
+ */
+declare module 'sealskin-i18n/context-menu' {
+  export const contextMenuTitles: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
