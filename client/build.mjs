@@ -305,6 +305,9 @@ async function bundle({ entries, outdir, outbase, hashed, format, minify, define
     define,
     nodePaths,
     alias,
+    // The type check's project (tsconfig.json) is not the build's: its `strict` would have
+    // esbuild open every classic bundle with "use strict", which the shells' scripts never ran under.
+    tsconfigRaw: {},
     // Keep non-ASCII text as written instead of \u escapes: the shells ship
     // unminified for extension review and their strings should read as text.
     charset: 'utf8',

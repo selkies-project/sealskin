@@ -1,4 +1,12 @@
-export function pemToArrayBuffer(pem) {
+/**
+ * RSA keys and API tokens of a key-file client, made with WebCrypto: the key
+ * pair a new user is given, the PEM and base64 forms keys travel in, and the
+ * RS256 token every request of the encrypted lane carries.
+ * @module
+ */
+
+/** The DER bytes of a PEM public or private key. */
+export function pemToArrayBuffer(pem: string): ArrayBuffer {
   const b64 = pem
     .replace(/-----BEGIN (PUBLIC|PRIVATE) KEY-----/, '')
     .replace(/-----END (PUBLIC|PRIVATE) KEY-----/, '')
@@ -12,7 +20,8 @@ export function pemToArrayBuffer(pem) {
   return bytes.buffer;
 }
 
-export function arrayBufferToBase64(buffer) {
+/** Bytes as base64. */
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   let binary = '';
   const bytes = new Uint8Array(buffer);
   for (let i = 0; i < bytes.byteLength; i++) {
@@ -21,13 +30,15 @@ export function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-export function arrayBufferToPem(buffer, type) {
+/** DER bytes as a PEM key of `type`, `PUBLIC` or `PRIVATE`. */
+export function arrayBufferToPem(buffer: ArrayBuffer, type: string): string {
   const b64 = arrayBufferToBase64(buffer);
-  const lines = b64.match(/.{1,64}/g).join('\n');
+  const lines = (b64.match(/.{1,64}/g) ?? []).join('\n');
   return `-----BEGIN ${type} KEY-----\n${lines}\n-----END ${type} KEY-----\n`;
 }
 
-export async function generateRsaKeyPair() {
+/** A new 2048-bit RSA signing key pair, both halves as PEM. */
+export async function generateRsaKeyPair(): Promise<{ privateKey: string; publicKey: string }> {
   const keyPair = await crypto.subtle.generateKey({
     name: 'RSASSA-PKCS1-v1_5',
     modulusLength: 2048,
@@ -44,14 +55,14 @@ export async function generateRsaKeyPair() {
   };
 }
 
-function base64UrlEncode(str) {
+function base64UrlEncode(str: string): string {
   return btoa(str)
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
 }
 
-function arrayBufferToBase64Url(buffer) {
+function arrayBufferToBase64Url(buffer: ArrayBuffer): string {
   let binary = '';
   const bytes = new Uint8Array(buffer);
   for (let i = 0; i < bytes.byteLength; i++) {
@@ -60,17 +71,16 @@ function arrayBufferToBase64Url(buffer) {
   return base64UrlEncode(binary);
 }
 
-const keyCache = new Map();
+const keyCache = new Map<string, CryptoKey>();
 
 /**
  * Sign a five-minute API token for `username`, bound to the crypto session it travels with.
- *
- * @param {string} privateKeyPem PKCS#8 PEM.
- * @param {string} username
- * @param {string} sessionId The `X-Session-ID` the token is sent with; the server takes it with no other.
- * @returns {Promise<string>} The RS256 JWT.
+ * @param privateKeyPem PKCS#8 PEM.
+ * @param username The user the token names.
+ * @param sessionId The `X-Session-ID` the token is sent with; the server takes it with no other.
+ * @returns The RS256 JWT.
  */
-export async function generateJwtNative(privateKeyPem, username, sessionId) {
+export async function generateJwtNative(privateKeyPem: string, username: string, sessionId: string | undefined): Promise<string> {
   if (!privateKeyPem || !username) {
     throw new Error("Private key and username are required to generate a token.");
   }
@@ -91,7 +101,7 @@ export async function generateJwtNative(privateKeyPem, username, sessionId) {
       keyCache.set(privateKeyPem, cryptoKey);
     } catch (error) {
       console.error("Failed to import private key:", error);
-      throw new Error("Invalid private key format. Please ensure it is a valid PKCS#8 PEM key.");
+      throw new Error("Invalid private key format. Please ensure it is a valid PKCS#8 PEM key.", { cause: error });
     }
   }
 
