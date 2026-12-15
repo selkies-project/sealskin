@@ -166,6 +166,7 @@ fn integer(value: &Value) -> Option<f64> {
 /// required, this node the audience, and [`LEEWAY_SECONDS`] of leeway.
 fn checked_claims(
     cluster: &Cluster,
+    node_name: &str,
     token: &str,
     public_key: &str,
 ) -> Result<Map<String, Value>, HttpError> {
@@ -216,7 +217,7 @@ fn checked_claims(
         return Err(refused(
             StatusCode::MISDIRECTED_REQUEST,
             &format!(
-                "This request was signed for another node; this is node {}.",
+                "This request was signed for another node; this is node {} ('{node_name}').",
                 cluster.node_id
             ),
         ));
@@ -275,7 +276,7 @@ pub fn verify_request(
         .get("public_key")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let claims = checked_claims(cluster, token, public_key)?;
+    let claims = checked_claims(cluster, &app.node_name, token, public_key)?;
     if claims.get("m").and_then(Value::as_str) != Some(method.to_uppercase().as_str())
         || claims.get("p").and_then(Value::as_str) != Some(target)
     {

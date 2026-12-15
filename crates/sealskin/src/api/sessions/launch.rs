@@ -123,16 +123,7 @@ fn check_launch(app: &Shared, user: &SignedIn) -> Result<(), HttpError> {
         .get("session_limit")
         .filter(|limit| limit.as_f64().is_some_and(|limit| limit >= 0.0))
     {
-        let running = app
-            .sessions
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values()
-            .filter(|session| {
-                session.get("username").and_then(Value::as_str) == Some(&user.username)
-                    && !truthy(session.get("lab"))
-            })
-            .count();
+        let running = crate::cluster::sessions_of(app, &user.username).len();
         #[expect(
             clippy::cast_precision_loss,
             reason = "Python compares the count with the setting"
@@ -168,6 +159,92 @@ fn check_launch(app: &Shared, user: &SignedIn) -> Result<(), HttpError> {
     Ok(())
 }
 
+/// The persistent home directory a launch mounts, as placement reads it.
+async fn launch_home(app: &Shared, body: &Map<String, Value>, user: &SignedIn) -> Option<String> {
+    let home = optional(body, "home_name");
+    if !truthy(user.effective.get("persistent_storage"))
+        || home
+            .as_deref()
+            .is_some_and(|home| home.to_lowercase() == "cleanroom")
+    {
+        return None;
+    }
+    let app_id = optional(body, "application_id")
+        .or_else(|| optional(body, "app_id"))
+        .unwrap_or_default();
+    let catalog = app.catalog.read().await;
+    let installed = catalog
+        .apps()
+        .find(|installed| installed.get("id").and_then(Value::as_str) == Some(app_id.as_str()));
+    if let Some(installed) = installed.filter(|installed| truthy(installed.get("is_meta_app"))) {
+        let name = installed
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        return Some(format!("auto-{}", sanitize_for_filename(name)));
+    }
+    home.filter(|home| !home.is_empty())
+}
+
+/// `routing._place`: a launch checked against the node's standing and the user's limits, and
+/// placed. A launch another node sent on is this node's without a check; one placement sends to
+/// another node, or one with a GPU in a cluster, is not ported (501).
+async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Result<(), HttpError> {
+    if user.forwarded {
+        return Ok(());
+    }
+    if !app.cluster.is_approved(None) {
+        return Err(HttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This node is waiting for an administrator's approval.",
+        ));
+    }
+    let clustered = app.cluster.is_clustered();
+    let limited = user
+        .effective
+        .get("session_limit")
+        .and_then(Value::as_f64)
+        .is_some_and(|limit| limit >= 0.0);
+    if clustered && limited && !user.is_admin {
+        crate::cluster::peer::refresh_peers(app, std::time::Duration::from_secs(3), false).await;
+    }
+    check_launch(app, user)?;
+    if user.via == "key" || !clustered {
+        if !crate::cluster::roles(&app.settings)
+            .iter()
+            .any(|role| role == "runtime")
+        {
+            return Err(HttpError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "This node runs no sessions.",
+            ));
+        }
+        return Ok(());
+    }
+    let given = |name: &str| optional(body, name).filter(|value| !value.is_empty());
+    if given("selected_gpu").is_some() && truthy(user.effective.get("gpu")) {
+        return Err(not_ported("Placing a launch with a GPU across nodes"));
+    }
+    let home = launch_home(app, body, user).await;
+    let chosen = crate::cluster::choose_node(
+        app,
+        (&user.username, user.is_admin, &user.effective),
+        home.as_deref(),
+        given("pool").as_deref(),
+        given("node").as_deref(),
+    )
+    .map_err(|(status, detail)| {
+        HttpError::new(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+            &detail,
+        )
+    })?;
+    if chosen != app.cluster.node_id {
+        return Err(not_ported("Sending a launch to another node"));
+    }
+    Ok(())
+}
+
 /// A launch route's run: `place_launch` around the handler, the launch followed for its
 /// progress and however it ends recorded there.
 async fn placed<F, Fut>(app: Shared, request: Request, handler: F) -> Result<Response, HttpError>
@@ -182,7 +259,7 @@ where
         Some(lease) => Some(lease.lock().await),
         None => None,
     };
-    let outcome = match check_launch(&app, &user) {
+    let outcome = match place(&app, &user, &body).await {
         Ok(()) => handler(app.clone(), body, user, followed.clone()).await,
         Err(refused) => Err(refused),
     };

@@ -651,6 +651,29 @@ pub fn status_of(app: &App, node_id: &str) -> Option<Value> {
     }
 }
 
+/// The CPUs online, as `os.cpu_count()` counts them, whatever the cgroup allows.
+fn cpu_count() -> usize {
+    let online = std::fs::read_to_string("/sys/devices/system/cpu/online").unwrap_or_default();
+    let count: usize = online
+        .trim()
+        .split(',')
+        .filter(|range| !range.is_empty())
+        .map(|range| match range.split_once('-') {
+            Some((first, last)) => last
+                .parse::<usize>()
+                .ok()
+                .zip(first.parse::<usize>().ok())
+                .map_or(1, |(last, first)| last.saturating_sub(first) + 1),
+            None => 1,
+        })
+        .sum();
+    if count == 0 {
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+    } else {
+        count
+    }
+}
+
 /// The one-minute load average.
 fn load_average() -> f64 {
     std::fs::read_to_string("/proc/loadavg")
@@ -707,7 +730,7 @@ pub fn local_status(app: &App) -> Value {
         "name": app.node_name,
         "version": app.version,
         "roles": roles(&app.settings),
-        "cpus": std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+        "cpus": cpu_count(),
         "load": load_average(),
         "gpus": gpus,
         "max_sessions": app.settings.node_max_sessions,
@@ -799,6 +822,105 @@ pub fn node_view(app: &App, node_id: &str, record: &Map<String, Value>) -> Value
         "gpu_slots": held("gpu_slots"),
         "store_reachable": status.get("store_reachable").cloned().unwrap_or(json!(true)),
     })
+}
+
+/// Why no node was chosen for a session: the status and the words of the refusal.
+pub type Unplaced = (u16, String);
+
+/// The node a new session of a user starts on, the GPU aside: the node a named home directory is
+/// on, else the answering runtime node of a pool open to the user with room for the session and
+/// the least load per CPU, this one on a tie.
+///
+/// # Errors
+///
+/// 503 where the home's node is away or no node has room, 403 for a pool closed to the user, 409
+/// where the named node or pool is not the home's.
+pub fn choose_node(
+    app: &App,
+    user: (&str, bool, &Map<String, Value>),
+    home_name: Option<&str>,
+    pool: Option<&str>,
+    node: Option<&str>,
+) -> Result<String, Unplaced> {
+    let (username, is_admin, effective) = user;
+    let cluster = &app.cluster;
+    let held_by = home_name.and_then(|home| cluster.node_of_home(username, home));
+    if let (Some(held_by), Some(home)) = (held_by.as_ref(), home_name)
+        && let Some(record) = cluster.node(held_by)
+    {
+        let name = record
+            .get("name")
+            .map_or_else(|| held_by.clone(), crate::yaml::python_str);
+        if !cluster.is_alive(held_by) {
+            return Err((
+                503,
+                format!("Home directory '{home}' is on node '{name}', which is not answering."),
+            ));
+        }
+        if node.is_some_and(|node| node != held_by)
+            || pool.is_some_and(|pool| cluster.pool_of(held_by) != pool)
+        {
+            return Err((
+                409,
+                format!(
+                    "Home directory '{home}' is on node '{name}', so a session with it starts there. Pick that node, move the directory, or use another."
+                ),
+            ));
+        }
+        return Ok(held_by.clone());
+    }
+    if let Some(pool) = pool
+        && !may_use_pool(cluster, username, is_admin, effective, pool)
+    {
+        return Err((403, format!("Pool '{pool}' is not open to this account.")));
+    }
+    let mut candidates: Vec<(f64, u8, String)> = Vec::new();
+    for node_id in members(app, Some("runtime"), true) {
+        if node.is_some_and(|node| node != node_id)
+            || pool.is_some_and(|pool| cluster.pool_of(&node_id) != pool)
+            || !may_use_pool(
+                cluster,
+                username,
+                is_admin,
+                effective,
+                &cluster.pool_of(&node_id),
+            )
+        {
+            continue;
+        }
+        let status = status_of(app, &node_id).unwrap_or(Value::Null);
+        let running = status
+            .get("sessions")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let most = status
+            .get("max_sessions")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if most > 0 && running as u64 >= most {
+            continue;
+        }
+        let cpus = status
+            .get("cpus")
+            .and_then(Value::as_f64)
+            .filter(|cpus| *cpus >= 1.0)
+            .unwrap_or(1.0);
+        candidates.push((
+            running as f64 / cpus,
+            u8::from(node_id != cluster.node_id),
+            node_id,
+        ));
+    }
+    candidates
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .map(|(_, _, node_id)| node_id)
+        .ok_or_else(|| {
+            (
+                503,
+                "No node open to this account has room for the session.".to_owned(),
+            )
+        })
 }
 
 /// The key both sides of a join derive from the secret half of a join code.

@@ -158,9 +158,9 @@ fn cluster(app: &Shared) -> &Path {
     Path::new(&app.settings.cluster_path)
 }
 
-/// After an administrator's change, its record in the audit log, as the Python server's
-/// `routing.announce_changes` keeps it; this node is the cluster's only one, so there is none to
-/// tell.
+/// After an administrator's change, its record in the audit log, unless another node sent the
+/// request on, and a word to the other nodes to read the shared records now, as the Python
+/// server's `routing.announce_changes` does.
 pub(super) async fn announce_changes(
     State(app): State<Shared>,
     mut request: Request,
@@ -178,16 +178,19 @@ pub(super) async fn announce_changes(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
-    if !quiet
-        && response.status().is_success()
-        && let Some(username) = username
-    {
+    if quiet || !response.status().is_success() {
+        return response;
+    }
+    if let Some(username) = username {
         audit::record(
             &app.settings.node_state_path,
             "admin",
             &username,
             &[("method", json!(method.as_str())), ("path", json!(path))],
         );
+    }
+    if app.cluster.is_clustered() {
+        crate::cluster::peer::announce(&app).await;
     }
     response
 }

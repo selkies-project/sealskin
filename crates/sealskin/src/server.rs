@@ -430,7 +430,7 @@ impl App {
     ///
     /// The server's key is missing or unreadable, or a record cannot be read or written.
     pub fn start(settings: Settings) -> Result<Arc<Self>, StartError> {
-        if settings.store_url != "file" {
+        if !settings.store_url.is_empty() && settings.store_url != "file" {
             return Err(StartError(
                 "SEALSKIN_STORE_URL names a bucket, which this server does not keep its records in yet."
                     .into(),
@@ -474,10 +474,11 @@ impl App {
             make_directory(&directory, 0o755).map_err(failed(&directory.to_string_lossy()))?;
         }
         write_admin_key_file(&settings, &key.public_pem())?;
+        let written = crate::cluster::settings_overrides(Path::new(&settings.cluster_path));
         let directory = Directory::load(
             keys_base,
             Path::new(&settings.groups_base_path),
-            &settings.sso_admin_group,
+            &settings.overlaid(&written).sso_admin_group,
         )
         .map_err(failed("the users"))?;
         let mut keys = Keys::new(Path::new(&settings.cluster_path), &settings.node_state_path);
@@ -507,7 +508,6 @@ impl App {
         let gpus = scan_gpus(&settings.node_gpus);
         let node_id = node_id_for(&node_name);
         let cluster = crate::cluster::Cluster::new(node_id.clone(), &settings);
-        let written = crate::cluster::settings_overrides(Path::new(&settings.cluster_path));
         let app = Arc::new(Self {
             node_id,
             node_name,

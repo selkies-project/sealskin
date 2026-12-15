@@ -29,7 +29,8 @@ mod moves;
 mod peers;
 mod rooms;
 
-pub(super) use moves::{Asked as Sent, home_elsewhere};
+pub(super) use moves::{Asked as Sent, home_elsewhere, send_on};
+pub(super) use peers::gather;
 pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
 mod tests;
@@ -460,6 +461,12 @@ async fn write_settings(
             checked.map_err(|why| {
                 HttpError::new(StatusCode::BAD_REQUEST, &format!("{name}: {why}"))
             })?;
+        }
+        if name == "proxy_auth_user_header" && !crate::yaml::python_str(value).trim().is_empty() {
+            return Err(HttpError::new(
+                StatusCode::NOT_IMPLEMENTED,
+                "This server does not take a proxy's sign-in yet.",
+            ));
         }
         if SECRET_SETTINGS.contains(&name.as_str()) {
             if !app.settings.store_key.is_empty() {

@@ -115,7 +115,12 @@ async fn close_lab(
 }
 
 /// `GET /api/admin/sessions`: every session but the App Laboratory's, by user, the newest first.
-async fn all_sessions(State(app): State<Shared>, Admin(_): Admin) -> Response {
+async fn all_sessions(
+    State(app): State<Shared>,
+    method: axum::http::Method,
+    axum::Extension(raw): axum::Extension<super::super::RawTarget>,
+    Admin(admin): Admin,
+) -> Response {
     let mut by_user: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     {
         let sessions = app
@@ -143,6 +148,13 @@ async fn all_sessions(State(app): State<Shared>, Admin(_): Admin) -> Response {
                     .unwrap_or_default()
             ));
             by_user.entry(username).or_default().push(info);
+        }
+    }
+    for answer in super::super::cluster::gather(&app, &method, &raw.0, &admin).await {
+        for entry in answer.as_array().into_iter().flatten() {
+            let username = entry["username"].as_str().unwrap_or_default().to_owned();
+            let sessions = entry["sessions"].as_array().cloned().unwrap_or_default();
+            by_user.entry(username).or_default().extend(sessions);
         }
     }
     let listed: Vec<Value> = by_user

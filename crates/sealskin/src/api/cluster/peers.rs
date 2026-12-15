@@ -231,10 +231,31 @@ fn store_failed(failed: Failed) -> HttpError {
     }
 }
 
-/// After a write to the shared records, read the cluster's again.
+/// After another node wrote a shared record, read it again where this server keeps it read: the
+/// cluster's records and settings, the users and groups, and the application keys.
 fn written(app: &Shared, key: &str) {
     if key.starts_with("cluster/") {
         cluster::apply_registry(app);
+    }
+    if key.starts_with("keys/") || key.starts_with("groups/") {
+        let reloaded = app
+            .users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reload();
+        if let Err(error) = reloaded {
+            log::error!("Could not read the users again: {error}");
+        }
+    }
+    if key == "cluster/application_keys.yml" {
+        let reloaded = app
+            .keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .load();
+        if let Err(error) = reloaded {
+            log::error!("Could not read the application keys again: {error}");
+        }
     }
 }
 
@@ -491,7 +512,7 @@ pub(in crate::api) async fn forward(
 
 /// The JSON answers of every other answering node to the caller's request; a node that fails to
 /// answer is left out.
-pub(super) async fn gather(
+pub(in crate::api) async fn gather(
     app: &Shared,
     method: &Method,
     target: &str,

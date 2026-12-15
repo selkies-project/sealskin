@@ -226,6 +226,10 @@ pub fn router(app: Shared) -> Router {
         .merge(cluster::user_routes())
         .merge(admin_routes)
         .merge(sessions::sealed(&app))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            cluster::send_on,
+        ))
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
@@ -292,11 +296,11 @@ pub fn router(app: Shared) -> Router {
         .method_not_allowed_fallback(|| async {
             HttpError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
-        .with_state(app);
+        .with_state(app.clone());
     // Around the routing, not under it: `HEAD` is renamed before a route is chosen.
     Router::new()
         .fallback_service(routes)
-        .layer(middleware::from_fn(as_starlette))
+        .layer(middleware::from_fn_with_state(app, as_starlette))
 }
 
 /// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
@@ -522,7 +526,7 @@ const PATH_ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
 /// as a method no route takes, `allow` names the methods of the first route on the path alone, and
 /// routes are matched on the path decoded.
-async fn as_starlette(mut request: Request, next: Next) -> Response {
+async fn as_starlette(State(app): State<Shared>, mut request: Request, next: Next) -> Response {
     let original = ui::Original(request.method().clone());
     request.extensions_mut().insert(original);
     let raw = request
@@ -530,7 +534,7 @@ async fn as_starlette(mut request: Request, next: Next) -> Response {
         .path_and_query()
         .map_or_else(|| request.uri().path().to_owned(), ToString::to_string);
     request.extensions_mut().insert(RawTarget(raw));
-    let request = match peer_body(request).await {
+    let request = match peer_body(&app, request).await {
         Ok(request) => request,
         Err(refused) => return refused.into_response(),
     };
@@ -585,13 +589,19 @@ struct RawTarget(String);
 #[derive(Clone)]
 struct PeerBody(Bytes);
 
-/// A request signed by another node with its body bound, the body kept for the signature check.
-async fn peer_body(request: Request) -> Result<Request, HttpError> {
-    let bound = header_text(request.headers(), "authorization")
+/// A request an approved node signed on the peer listener with its body bound, the body kept for
+/// the signature check; any other's body is left to its route.
+async fn peer_body(app: &App, request: Request) -> Result<Request, HttpError> {
+    let claims = header_text(request.headers(), "authorization")
         .and_then(|value| value.strip_prefix(crate::cluster::SCHEME))
         .and_then(|rest| rest.strip_prefix(' '))
-        .and_then(|token| jwt::unverified_claims(token).ok())
-        .is_some_and(|claims| claims.get("b").and_then(Value::as_str) != Some("-"));
+        .and_then(|token| jwt::unverified_claims(token).ok());
+    let bound = claims.is_some_and(|claims| {
+        let issuer = crate::yaml::python_str(claims.get("iss").unwrap_or(&Value::Null));
+        claims.get("b").and_then(Value::as_str) != Some("-")
+            && crate::cluster::peer::on_peer_listener(app, request.headers())
+            && app.cluster.is_approved(Some(&issuer))
+    });
     if !bound {
         return Ok(request);
     }
@@ -1042,7 +1052,7 @@ impl FromRequestParts<Shared> for SignedIn {
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
         let user = credentials::verify_token(app, parts)?;
-        if let Some(Caller(slot)) = parts.extensions.get::<Caller>() {
+        if let Some(Caller(slot)) = parts.extensions.get::<Caller>().filter(|_| !user.forwarded) {
             *slot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(user.username.clone());
@@ -1423,12 +1433,16 @@ fn session_info(app: &App, session_id: &str, data: &Map<String, Value>) -> Value
 }
 
 /// The caller's sessions, newest first. This node is the cluster's only one.
-async fn my_sessions(State(app): State<Shared>, user: SignedIn) -> Response {
-    let sessions = app
+async fn my_sessions(
+    State(app): State<Shared>,
+    method: Method,
+    axum::Extension(raw): axum::Extension<RawTarget>,
+    user: SignedIn,
+) -> Response {
+    let mut mine: Vec<Value> = app
         .sessions
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut mine: Vec<Value> = sessions
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .filter_map(|(id, data)| Some((id, data.as_object()?)))
         .filter(|(_, data)| {
@@ -1437,6 +1451,9 @@ async fn my_sessions(State(app): State<Shared>, user: SignedIn) -> Response {
         })
         .map(|(id, data)| session_info(&app, id, data))
         .collect();
+    for answer in cluster::gather(&app, &method, &raw.0, &user).await {
+        mine.extend(answer.as_array().cloned().unwrap_or_default());
+    }
     mine.sort_by(|a, b| {
         let created = |value: &Value| value["created_at"].as_f64().unwrap_or(0.0);
         created(b).total_cmp(&created(a))

@@ -519,3 +519,190 @@ pub(super) async fn move_my_home(
     }
     migrate(&app, &user.username, &home, &target).await
 }
+
+/// The node that runs a session, as last heard; asked again of every node once when none is.
+async fn find_session(app: &Shared, session_id: &str) -> Option<String> {
+    let known = |app: &Shared| {
+        cluster::members(app, None, false)
+            .into_iter()
+            .find(|node_id| {
+                cluster::status_of(app, node_id)
+                    .and_then(|status| status.get("sessions").and_then(Value::as_array).cloned())
+                    .is_some_and(|sessions| {
+                        sessions.iter().any(|session| {
+                            session.get("session_id").and_then(Value::as_str) == Some(session_id)
+                        })
+                    })
+            })
+    };
+    if let Some(found) = known(app) {
+        return Some(found);
+    }
+    peer::refresh_peers(app, Duration::from_secs(3), false).await;
+    known(app)
+}
+
+/// What a request is about that may be on another node, as the Python server's `routing`
+/// dependencies read it.
+enum About {
+    /// A session (`session_node`).
+    Session(String),
+    /// One of the caller's home directories, named in the path or in the body's `home_name`
+    /// (`home_node`, `body_home_node`).
+    Home(Option<String>),
+    /// A home directory to make, of the user the path names or of the caller (`new_home_node`).
+    NewHome(Option<String>),
+}
+
+fn about(method: &axum::http::Method, path: &str) -> Option<About> {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    Some(match (method.as_str(), parts.as_slice()) {
+        ("DELETE", ["api", "sessions", id] | ["api", "admin", "sessions", id])
+        | ("GET", ["api", "sessions", id, "screenshot"])
+        | ("POST", ["api", "sessions", id, "open_url" | "send_file"]) => {
+            About::Session((*id).to_owned())
+        }
+        (
+            _,
+            ["api", "files", "download", "chunk", home]
+            | [
+                "api",
+                "files",
+                "create_folder" | "delete" | "list" | "upload_to_dir",
+                home,
+            ],
+        ) => About::Home(Some((*home).to_owned())),
+        ("POST", ["api", "upload", "to_storage"]) => About::Home(None),
+        ("POST", ["api", "homedirs"]) => About::NewHome(None),
+        ("POST", ["api", "admin", "users" | "admins", owner, "homedirs"]) => {
+            About::NewHome(Some((*owner).to_owned()))
+        }
+        _ => return None,
+    })
+}
+
+/// Where a request about a session or home directory is answered: the node that runs the
+/// session, holds the home, or placement picks for a new one; none for this node.
+async fn node_for(
+    app: &Shared,
+    about: About,
+    document: &Value,
+    user: &SignedIn,
+) -> Result<Option<String>, HttpError> {
+    let elsewhere = |node: Option<String>| node.filter(|node| *node != app.cluster.node_id);
+    Ok(match about {
+        About::Session(session_id) => elsewhere(find_session(app, &session_id).await),
+        About::Home(named) => {
+            let home = named.or_else(|| {
+                document
+                    .get("home_name")
+                    .filter(|home| users::truthy(Some(home)))
+                    .map(crate::yaml::python_str)
+            });
+            elsewhere(home.and_then(|home| app.cluster.node_of_home(&user.username, &home)))
+        }
+        About::NewHome(owner) => {
+            let owner = owner.unwrap_or_else(|| user.username.clone());
+            let is_admin = app
+                .users
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&owner)
+                .map_or(user.is_admin, |found| found.is_admin);
+            let chosen =
+                cluster::choose_node(app, (&owner, is_admin, &user.effective), None, None, None)
+                    .map_err(|(status, detail)| {
+                        HttpError::new(
+                            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+                            &detail,
+                        )
+                    })?;
+            elsewhere(Some(chosen))
+        }
+    })
+}
+
+/// A request about a session another node runs, a home directory another node holds, or a home
+/// directory placement makes on another node, sent on to that node as the Python server's
+/// `routing` sends it, its body written again as `json.dumps` writes it; one that carries an
+/// upload, whose chunks would go first, is not ported (501). A key-file client's request, one
+/// another node sent on, and any on a lone node are answered here.
+pub(in crate::api) async fn send_on(
+    axum::extract::State(app): axum::extract::State<Shared>,
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::response::IntoResponse as _;
+    let Some(about) = about(request.method(), request.uri().path()) else {
+        return next.run(request).await;
+    };
+    if let About::Session(session_id) = &about {
+        let local = app
+            .sessions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(session_id);
+        if local {
+            return next.run(request).await;
+        }
+    }
+    if !app.cluster.is_clustered() {
+        return next.run(request).await;
+    }
+    let (mut parts, body) = match split(request).await {
+        Ok(split) => split,
+        Err(refused) => return refused.into_response(),
+    };
+    let user = match SignedIn::from_request_parts(&mut parts, &app).await {
+        Ok(user) => user,
+        Err(refused) => return refused.into_response(),
+    };
+    if stays_here(&app, &user) {
+        return next
+            .run(Request::from_parts(parts, axum::body::Body::from(body)))
+            .await;
+    }
+    let document: Value =
+        serde_json::from_slice(if body.is_empty() { b"{}" } else { &body }).unwrap_or(Value::Null);
+    let node_id = match node_for(&app, about, &document, &user).await {
+        Ok(Some(node_id)) => node_id,
+        Ok(None) => {
+            return next
+                .run(Request::from_parts(parts, axum::body::Body::from(body)))
+                .await;
+        }
+        Err(refused) => return refused.into_response(),
+    };
+    if document
+        .get("upload_id")
+        .is_some_and(|upload| users::truthy(Some(upload)))
+    {
+        return HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "This server does not hand an upload over to another node yet.",
+        )
+        .into_response();
+    }
+    let sent = if matches!(parts.method.as_str(), "POST" | "PUT" | "PATCH") && document.is_object()
+    {
+        crate::audit::python_dumps(&document, false).into_bytes()
+    } else {
+        Vec::new()
+    };
+    let target = parts
+        .extensions
+        .get::<RawTarget>()
+        .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
+    let kind = header_text(&parts.headers, "content-type").map(str::to_owned);
+    super::peers::forward(
+        &app,
+        &parts.method,
+        &target,
+        kind.as_deref(),
+        sent,
+        &node_id,
+        &user,
+    )
+    .await
+    .unwrap_or_else(|refused| refused.into_response())
+}
