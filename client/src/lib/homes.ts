@@ -6,6 +6,8 @@
  * @module
  */
 
+import { fields, isRecord, listOf, recordsOf, stringOr, type Fields } from './narrow.ts';
+
 /** A GPU a node of the cluster holds. */
 export interface ClusterGpu {
   /** The render node, `/dev/dri/renderD128` for one. */
@@ -34,6 +36,35 @@ export interface Cluster {
   nodes: ClusterNode[];
   /** The node that holds each of the user's home directories, by the home's name. */
   homes: Record<string, string>;
+}
+
+/** The `/api/cluster` answer as a launcher reads it: also the pools a launch may aim at, and whether the user may move a home. */
+export interface LaunchCluster extends Cluster {
+  pools: string[];
+  can_move_homes: boolean;
+}
+
+/**
+ * A GPU of a node, field by field.
+ * @param gpu The GPU as the server lists it.
+ * @returns The GPU.
+ */
+export const gpuOf = (gpu: Fields): ClusterGpu => ({ device: String(gpu.device), type: stringOr(gpu.type), driver: stringOr(gpu.driver), name: stringOr(gpu.name), model: stringOr(gpu.model) });
+
+/**
+ * The `/api/cluster` answer, field by field.
+ * @param value The answer.
+ * @returns The cluster, or null where the answer is no object or says the server is one node.
+ */
+export function clusterOf(value: unknown): LaunchCluster | null {
+  if (!isRecord(value) || !value.clustered) return null;
+  return {
+    node_id: stringOr(value.node_id) || '',
+    nodes: recordsOf(value.nodes).map((node) => ({ id: String(node.id), name: stringOr(node.name), pool: stringOr(node.pool), alive: Boolean(node.alive), gpus: recordsOf(node.gpus).map(gpuOf) })),
+    homes: Object.fromEntries(Object.entries(fields(value.homes)).map(([home, node]) => [home, String(node)])),
+    pools: listOf(value.pools).map(String),
+    can_move_homes: Boolean(value.can_move_homes),
+  };
 }
 
 /** The name of the per-app home directory a launch with `auto` uses. */

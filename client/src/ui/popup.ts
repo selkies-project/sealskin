@@ -1,102 +1,109 @@
 /**
  * Launcher popup. Served by the server and framed by the extension popup or
  * the mobile app; every privileged operation goes through the bridge.
+ * @module
  */
 
-import { bridge } from '../lib/bridge.ts';
+import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch, getContextBlob, uploadInChunks } from '../lib/api.ts';
-import { postLaunch } from '../lib/launch-answer.ts';
-import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { byId, closestTo, findById, query, queryAll, valueIn } from '../lib/elements.ts';
+import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
+import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale } from '../lib/dom.ts';
 import { confirmDialog } from '../lib/modal.ts';
-import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.ts';
+import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
+import { fields, isRecord, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 
-let t;
-let info;
+let t: Translator;
+let info: HelloInfo | undefined;
 
-const spinner = document.getElementById('spinner');
-const launchBtn = document.getElementById('launch-btn');
-const launchBtnText = document.getElementById('launch-btn-text');
-const statusDiv = document.getElementById('status');
-const appGridContainer = document.getElementById('app-grid-container');
-const appSearchInput = document.getElementById('app-search');
-const gpuFormGroup = document.getElementById('gpu-form-group');
-const gpuSelect = document.getElementById('gpuSelect');
-const vpnFormGroup = document.getElementById('vpn-form-group');
-const vpnSelect = document.getElementById('vpnSelect');
-const vpnEndpointFormGroup = document.getElementById('vpn-endpoint-form-group');
-const vpnEndpointSelect = document.getElementById('vpnEndpointSelect');
-const homeDirFormGroup = document.getElementById('homedir-form-group');
-const homeDirSelect = document.getElementById('homeDirectory');
-const languageSelect = document.getElementById('language');
-const whereFormGroup = document.getElementById('where-form-group');
-const whereSelect = document.getElementById('whereSelect');
-const moveHomeFormGroup = document.getElementById('move-home-form-group');
-const moveHomeSelect = document.getElementById('moveHomeSelect');
-const allowanceDiv = document.getElementById('allowance');
-const saveOptionsCheckbox = document.getElementById('saveOptions');
-const saveOptionsLabel = document.getElementById('saveOptionsLabel');
-const openFileContainer = document.getElementById('open-file-container');
-const openFileCheckbox = document.getElementById('openFileOnLaunch');
-const waylandModeCheckbox = document.getElementById('waylandMode');
-const sessionsTabBtn = document.getElementById('sessions-tab-btn');
-const launchTabBtn = document.getElementById('launch-tab-btn');
-const manageFilesBtn = document.getElementById('manage-files-btn');
-const uploadFilesTabBtn = document.getElementById('upload-files-tab-btn');
-const uploadStorageTabBtn = document.getElementById('upload-storage-tab-btn');
-const sessionsView = document.getElementById('sessions-view');
-const launchView = document.getElementById('launch-view');
-const uploadStorageView = document.getElementById('upload-storage-view');
-const sessionsListContainer = document.getElementById('sessions-list-container');
-const uploadProgressContainer = document.getElementById('upload-progress-container');
-const uploadProgressBar = document.getElementById('upload-progress');
-const progressLabel = document.getElementById('progress-label');
-const uploadStorageBtn = document.getElementById('upload-storage-btn');
-const uploadStorageBtnText = document.getElementById('upload-storage-btn-text');
-const uploadStorageSpinner = document.getElementById('upload-storage-spinner');
-const uploadStorageProgressContainer = document.getElementById('upload-storage-progress-container');
-const uploadStorageProgressBar = document.getElementById('upload-storage-progress');
-const uploadStorageProgressLabel = document.getElementById('upload-storage-progress-label');
-const uploadStorageSuccessContainer = document.getElementById('upload-storage-success-container');
-const uploadStorageFooter = document.getElementById('upload-storage-footer');
-const uploadStorageDescription = document.getElementById('upload-storage-description');
+const spinner = byId('spinner');
+const launchBtn = byId('launch-btn', 'button');
+const launchBtnText = byId('launch-btn-text');
+const statusDiv = byId('status');
+const appGridContainer = byId('app-grid-container');
+const appSearchInput = byId('app-search', 'input');
+const gpuFormGroup = byId('gpu-form-group');
+const gpuSelect = byId('gpuSelect', 'select');
+const vpnFormGroup = byId('vpn-form-group');
+const vpnSelect = byId('vpnSelect', 'select');
+const vpnEndpointFormGroup = byId('vpn-endpoint-form-group');
+const vpnEndpointSelect = byId('vpnEndpointSelect', 'select');
+const homeDirFormGroup = byId('homedir-form-group');
+const homeDirSelect = byId('homeDirectory', 'select');
+const languageSelect = byId('language', 'select');
+const whereFormGroup = byId('where-form-group');
+const whereSelect = byId('whereSelect', 'select');
+const moveHomeFormGroup = byId('move-home-form-group');
+const moveHomeSelect = byId('moveHomeSelect', 'select');
+const allowanceDiv = byId('allowance');
+const saveOptionsCheckbox = byId('saveOptions', 'input');
+const saveOptionsLabel = byId('saveOptionsLabel');
+const openFileContainer = byId('open-file-container');
+const openFileCheckbox = byId('openFileOnLaunch', 'input');
+const waylandModeCheckbox = byId('waylandMode', 'input');
+const sessionsTabBtn = byId('sessions-tab-btn');
+const launchTabBtn = byId('launch-tab-btn');
+const manageFilesBtn = byId('manage-files-btn');
+const uploadFilesTabBtn = byId('upload-files-tab-btn');
+const uploadStorageTabBtn = byId('upload-storage-tab-btn');
+const sessionsView = byId('sessions-view');
+const launchView = byId('launch-view');
+const uploadStorageView = byId('upload-storage-view');
+const sessionsListContainer = byId('sessions-list-container');
+const uploadProgressContainer = byId('upload-progress-container');
+const uploadProgressBar = byId('upload-progress', 'progress');
+const progressLabel = byId('progress-label');
+const uploadStorageBtn = byId('upload-storage-btn', 'button');
+const uploadStorageBtnText = byId('upload-storage-btn-text');
+const uploadStorageSpinner = byId('upload-storage-spinner');
+const uploadStorageProgressContainer = byId('upload-storage-progress-container');
+const uploadStorageProgressBar = byId('upload-storage-progress', 'progress');
+const uploadStorageProgressLabel = byId('upload-storage-progress-label');
+const uploadStorageSuccessContainer = byId('upload-storage-success-container');
+const uploadStorageFooter = byId('upload-storage-footer');
+const uploadStorageDescription = byId('upload-storage-description');
 
-let sealskinContext = {};
-let sealskinConfig = {};
-let userSettings = {};
-let availableApps = [];
-let availableGpus = [];
-let availableVpns = [];
-let homeDirs = [];
+/** What the launcher was opened with (`action`: `url`, `file`, `server-file`, or `search`), read field by field. */
+let sealskinContext: Fields = {};
+let sealskinConfig: PublicConfig = {};
+let userSettings: Fields = {};
+/** The applications the user may launch, as `/api/applications` lists them. */
+let availableApps: Fields[] = [];
+let availableGpus: ClusterGpu[] = [];
+/** The VPN profiles open to the user, each with its `endpoints`. */
+let availableVpns: Fields[] = [];
+let homeDirs: string[] = [];
 // What the user may know of the cluster, or null on a server that is one node.
-let cluster = null;
+let cluster: LaunchCluster | null = null;
 /** The launch options last saved, which the home selection falls back to. */
-let lastProfile = null;
-let activeSessions = [];
+let lastProfile: Fields | null = null;
+/** The user's sessions, as `/api/sessions` lists them. */
+let activeSessions: Fields[] = [];
 let isSimpleLaunch = false;
-let selectedAppId = null;
+let selectedAppId: unknown = null;
 let launchProfileKey = 'workflow_profile_simple';
 
 // The mobile and web shells keep the launcher in their frame; the extension closes its popup.
-const inFrame = () => info && info.shell !== 'extension';
+const inFrame = (): boolean => Boolean(info) && info?.shell !== 'extension';
 // The mobile layout, also for the web app wherever its launcher fills the window instead of floating as a card (css/app.css).
-const compact = () => info && (info.shell === 'mobile'
-  || (info.shell === 'web' && !window.top.matchMedia('(min-width: 600px) and (min-height: 640px)').matches));
+const compact = (): boolean => Boolean(info) && (info?.shell === 'mobile'
+  || (info?.shell === 'web' && !(window.top ?? window).matchMedia('(min-width: 600px) and (min-height: 640px)').matches));
 
-function setStatus(message, isError = false) {
+function setStatus(message: string, isError = false): void {
   statusDiv.textContent = message;
   statusDiv.style.color = isError ? 'var(--color-danger-text)' : 'var(--text-muted)';
 }
 
-function setContextualStatus() {
+function setContextualStatus(): void {
   if (isSimpleLaunch) {
     setStatus('');
     return;
   }
-  let message = null;
+  let message: string | null = null;
   if (sealskinContext.action === 'file' && sealskinContext.filename) {
     message = t('popup.status.openingFile', { filename: sealskinContext.filename });
   } else if (sealskinContext.action === 'url' && sealskinContext.targetUrl) {
@@ -110,7 +117,7 @@ function setContextualStatus() {
   }
 }
 
-function showView(viewName) {
+function showView(viewName: string): void {
   [launchView, sessionsView, uploadStorageView].forEach((v) => v.classList.remove('active'));
   [launchTabBtn, sessionsTabBtn, uploadStorageTabBtn].forEach((b) => b.classList.remove('active'));
 
@@ -127,15 +134,15 @@ function showView(viewName) {
 }
 
 /** The sessions tab is there while sessions run; with none, the launcher is the whole view. */
-function updateSessionsTab() {
+function updateSessionsTab(): void {
   sessionsTabBtn.style.display = activeSessions.length ? '' : 'none';
   if (!activeSessions.length && sessionsView.classList.contains('active')) showView('launch');
 }
 
 /** Ask the server for the sessions again, as when the launcher comes back into view after a session. */
-async function refreshActiveSessions() {
+async function refreshActiveSessions(): Promise<void> {
   try {
-    activeSessions = await secureFetch('/api/sessions', { method: 'GET' });
+    activeSessions = recordsOf(await secureFetch('/api/sessions', { method: 'GET' }));
   } catch (error) {
     return;
   }
@@ -143,7 +150,7 @@ async function refreshActiveSessions() {
   updateSessionsTab();
 }
 
-function renderActiveSessions(isFileContext) {
+function renderActiveSessions(isFileContext: boolean): void {
   sessionsListContainer.innerHTML = '';
   if (activeSessions.length === 0) {
     sessionsListContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted); padding: 2rem 0;">${t('popup.sessionsView.noSessions')}</p>`;
@@ -154,14 +161,14 @@ function renderActiveSessions(isFileContext) {
     const card = document.createElement('div');
     card.className = 'session-card';
     card.style.setProperty('--i', String(index));
-    card.dataset.sessionId = session.session_id;
+    card.dataset.sessionId = String(session.session_id);
 
     const actionButtonText = isFileContext ? t('common.sendFile') : t('common.reopen');
     const actionButtonClass = isFileContext ? 'secondary' : 'primary';
     const roomIcon = session.is_collaboration ? '<i class="fas fa-users"></i>' : '';
 
     let contextHtml = '';
-    if (session.launch_context) {
+    if (isRecord(session.launch_context)) {
       const icon = session.launch_context.type === 'url' ? 'fa-link' : 'fa-file-alt';
       const value = escapeHtml(session.launch_context.value);
       contextHtml = `<div class="session-card-info-action" title="${value}"><i class="fas ${icon}"></i> ${value}</div>`;
@@ -171,7 +178,7 @@ function renderActiveSessions(isFileContext) {
             <img data-logo-src="${escapeHtml(session.app_logo)}" src="icons/icon128.png" class="session-card-logo">
             <div class="session-card-info">
                 <div class="session-card-info-name">${escapeHtml(session.app_name)} ${roomIcon}</div>
-                <div class="session-card-info-time">Started ${timeAgo(session.created_at, t)}</div>
+                <div class="session-card-info-time">Started ${timeAgo(Number(session.created_at), t)}</div>
                 ${contextHtml}
             </div>
             <div class="session-card-actions">
@@ -185,13 +192,13 @@ function renderActiveSessions(isFileContext) {
   hydrateLogos(sessionsListContainer);
 }
 
-function renderAppCards(apps, defaultAppId = null) {
+function renderAppCards(apps: Fields[], defaultAppId: unknown = null): void {
   appGridContainer.innerHTML = '';
 
-  let recommendedApps = [];
-  let otherApps = [];
+  const recommendedApps: Fields[] = [];
+  let otherApps: Fields[] = [];
   const fileExtension = (sealskinContext.action === 'file' && sealskinContext.filename)
-    ? sealskinContext.filename.split('.').pop().toLowerCase()
+    ? (String(sealskinContext.filename).split('.').pop() ?? '').toLowerCase()
     : null;
 
   if (isSimpleLaunch) {
@@ -203,7 +210,7 @@ function renderAppCards(apps, defaultAppId = null) {
     });
   } else if (fileExtension) {
     apps.forEach((app) => {
-      if (app.extensions.includes(fileExtension)) recommendedApps.push(app);
+      if (listOf(app.extensions).includes(fileExtension)) recommendedApps.push(app);
       else otherApps.push(app);
     });
   } else {
@@ -211,7 +218,7 @@ function renderAppCards(apps, defaultAppId = null) {
   }
 
   if (defaultAppId) {
-    const moveAppToFront = (arr) => {
+    const moveAppToFront = (arr: Fields[]): void => {
       const idx = arr.findIndex((app) => app.id === defaultAppId);
       if (idx > -1) {
         const [defaultApp] = arr.splice(idx, 1);
@@ -223,17 +230,17 @@ function renderAppCards(apps, defaultAppId = null) {
   }
 
   let cardIndex = 0;
-  const createCard = (app) => {
+  const createCard = (app: Fields): HTMLDivElement => {
     const card = document.createElement('div');
     card.className = 'app-card-popup';
-    card.dataset.appid = app.id;
+    card.dataset.appid = String(app.id);
     card.style.setProperty('--i', String(cardIndex++));
     card.innerHTML = `
             <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="${escapeHtml(app.name)} logo">
             <span>${escapeHtml(app.name)}</span>
         `;
     card.addEventListener('click', () => handleAppSelection(app.id));
-    formatLogoSrc(app.logo).then((src) => {
+    void formatLogoSrc(stringOr(app.logo)).then((src) => {
       const img = card.querySelector('img');
       if (img) img.src = src;
     });
@@ -279,14 +286,11 @@ function renderAppCards(apps, defaultAppId = null) {
   }
 }
 
-function handleAppSelection(appId) {
+function handleAppSelection(appId: unknown): void {
   selectedAppId = appId;
-  let selectedCard = null;
-  document.querySelectorAll('.app-card-popup').forEach((card) => {
-    const isSelected = card.dataset.appid === appId;
-    card.classList.toggle('selected', isSelected);
-    if (isSelected) selectedCard = card;
-  });
+  const cards = queryAll(document, '.app-card-popup');
+  cards.forEach((card) => card.classList.toggle('selected', card.dataset.appid === appId));
+  const selectedCard = cards.find((card) => card.dataset.appid === appId);
   if (selectedCard) {
     const img = selectedCard.querySelector('img');
     if (img && img.src && !img.src.endsWith('icons/icon128.png')) {
@@ -304,9 +308,9 @@ function handleAppSelection(appId) {
  * Blurred backdrop drawn from the selected app's icon. Two image layers are
  * cross-faded so a change never pops.
  */
-let backdropLayers = null;
+let backdropLayers: HTMLImageElement[] | null = null;
 let activeBackdropLayer = 0;
-function setBackdrop(src) {
+function setBackdrop(src: string): void {
   if (!backdropLayers) {
     const container = document.querySelector('.popup-container');
     if (!container) return;
@@ -321,7 +325,7 @@ function setBackdrop(src) {
   if (current.classList.contains('show') && current.src === src) return;
   const next = backdropLayers[1 - activeBackdropLayer];
   next.src = src;
-  const reveal = () => {
+  const reveal = (): void => {
     next.classList.add('show');
     current.classList.remove('show');
     activeBackdropLayer = 1 - activeBackdropLayer;
@@ -330,7 +334,7 @@ function setBackdrop(src) {
   else next.addEventListener('load', reveal, { once: true });
 }
 
-function updateDynamicForms() {
+function updateDynamicForms(): void {
   if (!selectedAppId) return;
   const selectedApp = availableApps.find((app) => app.id === selectedAppId);
   if (!selectedApp) return;
@@ -357,7 +361,7 @@ function updateDynamicForms() {
   updateMoveHome();
 }
 
-function populateLanguageDropdown() {
+function populateLanguageDropdown(): void {
   const browserLang = currentLocale();
   languageSelect.innerHTML = '';
 
@@ -383,7 +387,7 @@ function populateLanguageDropdown() {
     return;
   }
 
-  const primaryRegionMap = {
+  const primaryRegionMap: Record<string, string | undefined> = {
     es: 'ES', fr: 'FR', pt: 'BR', de: 'DE', it: 'IT', ru: 'RU', ja: 'JP', ko: 'KR', th: 'TH',
     zh: regionCode === 'TW' || regionCode === 'HK' ? regionCode : 'CN',
   };
@@ -400,7 +404,7 @@ function populateLanguageDropdown() {
   languageSelect.value = firstAvailable || 'en_US.UTF-8';
 }
 
-const nodeName = (id) => {
+const nodeName = (id: unknown): unknown => {
   const node = cluster && cluster.nodes.find((n) => n.id === id);
   return node ? node.name || node.id : id;
 };
@@ -409,27 +413,30 @@ const nodeName = (id) => {
  * Offer the homes a launch can use where the Where field sends it, the
  * others grayed out, and keep the chosen one where it still can.
  */
-function populateHomeDirDropdown() {
+function populateHomeDirDropdown(): void {
   const current = homeDirSelect.value;
   const app = availableApps.find((a) => a.id === selectedAppId);
-  const autoName = app ? autoHomeName(app.name) : '';
+  const autoName = app ? autoHomeName(String(app.name)) : '';
   const nodes = nodesFor(cluster, whereSelect.value);
-  const allowed = (choice) => homeAllowed(cluster, nodes, choice, autoName);
+  const allowed = (choice: string): boolean => homeAllowed(cluster, nodes, choice, autoName);
   // In a cluster each home is named with the node that holds it.
-  const held = (dir) => (cluster && cluster.homes[dir] ? ` (${nodeName(cluster.homes[dir])})` : '');
-  const option = (value, label) => `<option value="${escapeHtml(value)}"${allowed(value) ? '' : ' disabled'}>${escapeHtml(label)}</option>`;
+  const held = (dir: string): string => (cluster && cluster.homes[dir] ? ` (${String(nodeName(cluster.homes[dir]))})` : '');
+  const option = (value: string, label: string): string => `<option value="${escapeHtml(value)}"${allowed(value) ? '' : ' disabled'}>${escapeHtml(label)}</option>`;
   homeDirSelect.innerHTML = option('auto', t('popup.launchView.autoHome') + (autoName && cluster && cluster.homes[autoName] ? held(autoName) : ''))
     + option('cleanroom', t('popup.launchView.cleanroom'))
     + homeDirs
       .filter((dir) => dir !== '_sealskin_shared_files' && !dir.startsWith('auto-'))
       .map((dir) => option(dir, dir + held(dir)))
       .join('');
-  const known = (choice) => [...homeDirSelect.options].some((o) => o.value === choice);
-  homeDirSelect.value = bestHome((choice) => known(choice) && allowed(choice), current, lastProfile && lastProfile.homeDir);
+  const known = (choice: string): boolean => [...homeDirSelect.options].some((o) => o.value === choice);
+  homeDirSelect.value = bestHome((choice) => known(choice) && allowed(choice), current, stringOr(lastProfile?.homeDir)) ?? '';
 }
 
-/** Offer the GPUs a launch of `app` can use where the Where field sends it, keeping the chosen one where it still can. */
-function populateGpuDropdown(app) {
+/**
+ * Offer the GPUs a launch of `app` can use where the Where field sends it, keeping the chosen one where it still can.
+ * @param app The application, as the server lists it.
+ */
+function populateGpuDropdown(app: Fields): void {
   const choices = userSettings.gpu ? gpuChoices(t, app, availableGpus, cluster, nodesFor(cluster, whereSelect.value)) : [];
   const current = gpuSelect.value;
   gpuSelect.innerHTML = `<option value="none">${escapeHtml(t('popup.launchView.noGpu'))}</option>`
@@ -439,7 +446,7 @@ function populateGpuDropdown(app) {
 }
 
 /** Offer the VPN profiles open to the user, when there are any. */
-function populateVpnDropdown() {
+function populateVpnDropdown(): void {
   vpnSelect.innerHTML = `<option value="">${escapeHtml(t('popup.launchView.noVpn'))}</option>`
     + availableVpns.map((vpn) => `<option value="${escapeHtml(vpn.id)}">${escapeHtml(vpn.name)}</option>`).join('');
   vpnFormGroup.classList.toggle('hidden', availableVpns.length === 0);
@@ -447,16 +454,16 @@ function populateVpnDropdown() {
 }
 
 /** Offer the endpoints the chosen profile publishes; the field shows when there is a choice to make. */
-function populateVpnEndpoints(chosen = null) {
+function populateVpnEndpoints(chosen: unknown = null): void {
   const vpn = availableVpns.find((v) => v.id === vpnSelect.value);
-  const endpoints = vpn ? vpn.endpoints : [];
+  const endpoints = vpn ? recordsOf(vpn.endpoints) : [];
   vpnEndpointSelect.innerHTML = endpoints.map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.label)}</option>`).join('');
-  if (chosen && endpoints.some((e) => e.id === chosen)) vpnEndpointSelect.value = chosen;
+  if (typeof chosen === 'string' && chosen && endpoints.some((e) => e.id === chosen)) vpnEndpointSelect.value = chosen;
   vpnEndpointFormGroup.classList.toggle('hidden', endpoints.length < 2);
 }
 
 /** Offer where the session starts: wherever the server picks, a pool, or one node. */
-function populateWhereDropdown() {
+function populateWhereDropdown(cluster: LaunchCluster): void {
   const options = [`<option value="">${escapeHtml(t('popup.launchView.whereAuto'))}</option>`];
   if (cluster.pools.length) {
     options.push(`<optgroup label="${escapeHtml(t('popup.launchView.wherePools'))}">`
@@ -473,7 +480,7 @@ function populateWhereDropdown() {
 }
 
 /** Offer to move the chosen home to another node, to who may move one. */
-function updateMoveHome() {
+function updateMoveHome(): void {
   const home = homeDirSelect.value;
   const holder = cluster && cluster.homes[home];
   const elsewhere = cluster && cluster.can_move_homes && holder && !homeDirFormGroup.classList.contains('hidden')
@@ -484,7 +491,7 @@ function updateMoveHome() {
     + elsewhere.map((node) => `<option value="${escapeHtml(node.id)}">${escapeHtml(t('popup.launchView.moveHomeTo', { node: node.name || node.id }))}</option>`).join('');
 }
 
-async function handleMoveHome() {
+async function handleMoveHome(): Promise<void> {
   const home = homeDirSelect.value;
   const node = moveHomeSelect.value;
   if (!node) return;
@@ -502,10 +509,10 @@ async function handleMoveHome() {
   setStatus(t('popup.status.movingHome', { home }));
   try {
     await secureFetch(`/api/cluster/homedirs/${encodeURIComponent(home)}/move`, { method: 'POST', body: JSON.stringify({ node }) }, { timeout: 0 });
-    cluster = await secureFetch('/api/cluster', { method: 'GET' });
+    cluster = clusterOf(await secureFetch('/api/cluster', { method: 'GET' }));
     setStatus(t('popup.status.movedHome', { home, node: nodeName(node) }));
   } catch (error) {
-    setStatus(t('popup.status.error', { message: error.message }), true);
+    setStatus(t('popup.status.error', { message: messageOf(error) }), true);
   }
   moveHomeSelect.disabled = false;
   launchBtn.disabled = availableApps.length === 0;
@@ -513,35 +520,36 @@ async function handleMoveHome() {
   updateMoveHome();
 }
 
-function showAllowance(allowance) {
+function showAllowance(given: unknown): void {
+  const allowance = isRecord(given) ? given : null;
   allowanceDiv.hidden = !allowance;
   if (!allowance) return;
   allowanceDiv.textContent = t('popup.launchView.allowance', {
-    used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${allowance.period}`).toLowerCase(),
+    used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${String(allowance.period)}`).toLowerCase(),
   });
 }
 
 // What a shell answers when it cannot open a session, in the user's words.
-const shellError = (error) => (error.message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : error.message);
+const shellError = (error: unknown): string | undefined => (messageOf(error) === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : messageOf(error));
 
-async function reopenOrFocusSession(session) {
+async function reopenOrFocusSession(session: unknown): Promise<void> {
   try {
     await bridge.focusSession(session);
   } catch (error) {
     console.error('Failed to focus session:', error);
-    if (error.message === 'noSessionOrigin') {
-      setStatus(shellError(error), true);
+    if (messageOf(error) === 'noSessionOrigin') {
+      setStatus(shellError(error) ?? '', true);
       return;
     }
   }
-  bridge.close();
+  void bridge.close();
 }
 
-async function closeSession(sessionId) {
+async function closeSession(sessionId: string): Promise<void> {
   const card = sessionsListContainer.querySelector(`[data-session-id="${sessionId}"]`);
   if (!card) return;
 
-  const closeButton = card.querySelector('[data-action="close"]');
+  const closeButton = query(card, '[data-action="close"]', 'button');
   closeButton.disabled = true;
   closeButton.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
 
@@ -555,7 +563,7 @@ async function closeSession(sessionId) {
     }
   } catch (error) {
     console.error('Failed to close session:', error);
-    setStatus(t('popup.status.errorClosingSession', { message: error.message || 'Unknown error' }), true);
+    setStatus(t('popup.status.errorClosingSession', { message: messageOf(error) || 'Unknown error' }), true);
     closeButton.disabled = false;
     closeButton.innerHTML = '<i class="fas fa-times"></i>';
   }
@@ -563,10 +571,16 @@ async function closeSession(sessionId) {
 
 /**
  * Upload the context's file with progress shown in the given elements.
+ * @param progressBar What shows the share sent.
+ * @param label What says so in words.
+ * @returns The upload's id, its number of chunks, and the name the file was sent under.
+ * @throws Error Where the shell hands over no file.
  */
-async function uploadContextFile(progressBar, label) {
-  const fileBlob = await getContextBlob(sealskinContext);
-  const filename = sealskinContext.filename || 'uploaded.file';
+async function uploadContextFile(progressBar: HTMLProgressElement, label: HTMLElement): Promise<{ uploadId: unknown; totalChunks: number; filename: string }> {
+  const context = sealskinContext;
+  const fileBlob = await getContextBlob({ file: context.file instanceof Blob ? context.file : undefined, targetUrl: stringOr(context.targetUrl) });
+  if (!(fileBlob instanceof Blob)) throw new Error('The shell handed over no file.');
+  const filename = String(sealskinContext.filename || 'uploaded.file');
   const result = await uploadInChunks(fileBlob, filename, {
     onProgress: (done, total) => {
       label.textContent = t('popup.uploadStorageView.uploadingChunk', { current: done, total });
@@ -576,7 +590,7 @@ async function uploadContextFile(progressBar, label) {
   return { ...result, filename };
 }
 
-async function handleSendFileToSession(sessionId) {
+async function handleSendFileToSession(sessionId: string): Promise<void> {
   setStatus(t('popup.status.preparingFile'));
   try {
     uploadProgressContainer.style.display = 'block';
@@ -589,15 +603,15 @@ async function handleSendFileToSession(sessionId) {
     });
 
     const session = activeSessions.find((s) => s.session_id === sessionId);
-    reopenOrFocusSession(session);
+    void reopenOrFocusSession(session);
   } catch (error) {
-    setStatus(t('popup.status.errorSendingFile', { message: error.message }), true);
+    setStatus(t('popup.status.errorSendingFile', { message: messageOf(error) }), true);
   } finally {
     uploadProgressContainer.style.display = 'none';
   }
 }
 
-async function handleUploadToStorage() {
+async function handleUploadToStorage(): Promise<void> {
   uploadStorageBtn.disabled = true;
   uploadStorageSpinner.style.display = 'block';
   uploadStorageBtnText.textContent = t('popup.uploadStorageView.uploadingButton');
@@ -626,7 +640,7 @@ async function handleUploadToStorage() {
     uploadStorageSuccessContainer.style.display = 'block';
     setStatus(t('popup.status.uploadSuccess'));
   } catch (error) {
-    setStatus(t('popup.status.error', { message: error.message }), true);
+    setStatus(t('popup.status.error', { message: messageOf(error) }), true);
     uploadStorageBtn.disabled = false;
     uploadStorageSpinner.style.display = 'none';
     uploadStorageBtnText.textContent = t('popup.uploadStorageView.uploadButton');
@@ -634,7 +648,7 @@ async function handleUploadToStorage() {
   }
 }
 
-async function handleLaunch() {
+async function handleLaunch(): Promise<void> {
   launchBtn.disabled = true;
   spinner.style.display = 'block';
   launchBtnText.textContent = t('popup.launchView.launchingButton');
@@ -654,10 +668,10 @@ async function handleLaunch() {
   const selectedVpn = vpnFormGroup.classList.contains('hidden') ? null : (vpnSelect.value || null);
   const selectedVpnEndpoint = selectedVpn && !vpnEndpointFormGroup.classList.contains('hidden') ? (vpnEndpointSelect.value || null) : null;
 
-  const collaborationMode = document.getElementById('collaborationMode').checked;
+  const collaborationMode = byId('collaborationMode', 'input').checked;
   const waylandMode = waylandModeCheckbox.checked;
   // A tab opened once a long launch ends is blocked as a popup, so the web app takes it at the click.
-  if (info.shell === 'web') bridge.reserveTab();
+  if (info?.shell === 'web') void bridge.reserveTab();
 
   const profile = {
     appId: selectedAppId,
@@ -680,7 +694,7 @@ async function handleLaunch() {
     if (selectedHomeDirValue === 'auto' && !homeDirFormGroup.classList.contains('hidden')) {
       const selectedApp = availableApps.find((app) => app.id === selectedAppId);
       if (!selectedApp) throw new Error('Selected app not found for auto home generation.');
-      const appNameSanitized = selectedApp.name.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '');
+      const appNameSanitized = String(selectedApp.name).toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '');
       const autoHomeName = `auto-${appNameSanitized}`;
       if (!homeDirs.includes(autoHomeName) && !selectedApp.is_meta_app) {
         setStatus(t('popup.status.creatingAutoHome'));
@@ -690,8 +704,8 @@ async function handleLaunch() {
       finalHomeName = autoHomeName;
     }
 
-    let endpoint;
-    const payload = {
+    let endpoint: string;
+    const payload: LaunchPayload = {
       launch_id: crypto.randomUUID(),
       application_id: selectedAppId,
       home_name: finalHomeName,
@@ -743,17 +757,17 @@ async function handleLaunch() {
     }
 
     // The server answers once the session runs, which a first image pull can delay for minutes.
-    const data = await postLaunch(endpoint, payload);
+    const data = fields(await postLaunch(endpoint, payload));
 
-    await bridge.openSession(data.session_id, data.session_url);
+    await bridge.openSession(String(data.session_id), String(data.session_url));
 
     if (inFrame()) {
       window.location.reload();
     } else {
-      bridge.close();
+      void bridge.close();
     }
   } catch (error) {
-    if (info.shell === 'web') bridge.reserveTab(false);
+    if (info?.shell === 'web') void bridge.reserveTab(false);
     spinner.style.display = 'none';
     setStatus(t('popup.status.error', { message: shellError(error) }), true);
     launchBtnText.textContent = t('popup.launchView.launchButton');
@@ -762,7 +776,7 @@ async function handleLaunch() {
   }
 }
 
-function applyMobileLayout() {
+function applyMobileLayout(): void {
   const container = document.querySelector('.popup-container');
   const tabs = document.querySelector('.popup-tabs');
   if (container && tabs) {
@@ -785,14 +799,14 @@ function applyMobileLayout() {
         </div>
     `;
     container.insertBefore(header, tabs);
-    document.getElementById('mobile-refresh-btn').addEventListener('click', () => {
+    byId('mobile-refresh-btn').addEventListener('click', () => {
       window.location.reload();
     });
-    const gearBtn = document.getElementById('options-gear-btn');
+    const gearBtn = findById('options-gear-btn');
     if (gearBtn) {
       gearBtn.className = '';
       gearBtn.style.cssText = 'background: none; border: none; color: inherit; font-size: 1.2rem; cursor: pointer; padding: 0 10px; margin: 0;';
-      header.querySelector('.mobile-header-actions').appendChild(gearBtn);
+      query(header, '.mobile-header-actions').appendChild(gearBtn);
     }
   }
 
@@ -811,9 +825,10 @@ function applyMobileLayout() {
   }
 }
 
-async function init() {
-  info = await announce();
-  t = await loadTranslator(info.locale);
+async function init(): Promise<void> {
+  const hello = await announce();
+  info = hello;
+  t = await loadTranslator(hello.locale);
 
   if (compact()) {
     document.documentElement.classList.add('shell-mobile');
@@ -821,16 +836,16 @@ async function init() {
   }
 
   applyTranslations(document.body, t);
-  document.getElementById('options-gear-btn').addEventListener('click', () => {
-    bridge.openPage('options');
-    if (!inFrame()) bridge.close();
+  byId('options-gear-btn').addEventListener('click', () => {
+    void bridge.openPage('options');
+    if (!inFrame()) void bridge.close();
   });
 
   try {
-    sealskinConfig = info.config || {};
+    sealskinConfig = hello.config || {};
     if (!sealskinConfig.serverIp || !sealskinConfig.username) {
       if (inFrame()) {
-        bridge.openPage('connect');
+        void bridge.openPage('connect');
         return;
       }
       setStatus(t('popup.status.unconfigured'), true);
@@ -838,30 +853,30 @@ async function init() {
     }
 
     const pendingContext = await bridge.getContext();
-    if (pendingContext && pendingContext.action) {
+    if (isRecord(pendingContext) && pendingContext.action) {
       sealskinContext = pendingContext;
       isSimpleLaunch = false;
       if (sealskinContext.action === 'search') {
-        const searchEngineBaseUrl = sealskinConfig.searchEngineUrl || 'https://google.com/search?q=';
+        const searchEngineBaseUrl = String(sealskinConfig.searchEngineUrl || 'https://google.com/search?q=');
         sealskinContext.action = 'url';
-        sealskinContext.targetUrl = `${searchEngineBaseUrl}${encodeURIComponent(sealskinContext.selectionText)}`;
+        sealskinContext.targetUrl = `${searchEngineBaseUrl}${encodeURIComponent(String(sealskinContext.selectionText))}`;
       }
     } else {
       isSimpleLaunch = true;
     }
 
-    const hasValidExtension = (filename = '') => {
+    const hasValidExtension = (filename = ''): boolean => {
       if (!filename) return false;
       const parts = filename.split('.');
       return parts.length > 1 && parts[parts.length - 1].length > 0;
     };
 
-    const saveOptionsContainer = document.getElementById('save-options-container');
-    let savedProfile = null;
+    const saveOptionsContainer = byId('save-options-container');
+    let savedProfile: Fields | null = null;
 
     if (isSimpleLaunch) {
-      const data = await bridge.storageGet(['simple_launch_profile']);
-      savedProfile = data.simple_launch_profile;
+      const data = fields(await bridge.storageGet(['simple_launch_profile']));
+      savedProfile = isRecord(data.simple_launch_profile) ? data.simple_launch_profile : null;
       lastProfile = savedProfile;
       saveOptionsContainer.style.display = 'none';
     } else if (sealskinContext.action === 'url') {
@@ -869,9 +884,9 @@ async function init() {
       saveOptionsLabel.textContent = t('popup.launchView.saveOptionsForUrl');
       saveOptionsContainer.style.display = 'block';
     } else if (sealskinContext.action === 'file' || sealskinContext.action === 'server-file') {
-      const filename = sealskinContext.filename || '';
+      const filename = String(sealskinContext.filename || '');
       if (hasValidExtension(filename)) {
-        const extension = filename.split('.').pop().toLowerCase();
+        const extension = (filename.split('.').pop() ?? '').toLowerCase();
         launchProfileKey = `workflow_profile_.${extension}`;
         saveOptionsLabel.textContent = t('popup.launchView.saveOptionsForFile', { extension });
         saveOptionsContainer.style.display = 'block';
@@ -885,35 +900,36 @@ async function init() {
     }
 
     if (!isSimpleLaunch && saveOptionsContainer.style.display === 'block') {
-      const data = await bridge.storageGet([launchProfileKey]);
-      savedProfile = data[launchProfileKey];
+      const data = fields(await bridge.storageGet([launchProfileKey]));
+      const saved = data[launchProfileKey];
+      savedProfile = isRecord(saved) ? saved : null;
     }
 
-    const [statusData, appsData, sessionsData] = await Promise.all([
+    const [statusAnswer, appsData, sessionsData] = await Promise.all([
       secureFetch('/api/admin/status', { method: 'POST', body: JSON.stringify({}) }),
       secureFetch('/api/applications', { method: 'POST', body: JSON.stringify({}) }),
       secureFetch('/api/sessions', { method: 'GET' }),
     ]);
 
-    userSettings = statusData.settings;
-    availableGpus = statusData.gpus || [];
-    availableVpns = statusData.vpns || [];
+    const statusData = fields(statusAnswer);
+    userSettings = fields(statusData.settings);
+    availableGpus = recordsOf(statusData.gpus).map(gpuOf);
+    availableVpns = recordsOf(statusData.vpns);
     populateVpnDropdown();
     showAllowance(statusData.allowance);
     if (statusData.clustered) {
-      const mine = await secureFetch('/api/cluster', { method: 'GET' }).catch(() => null);
-      cluster = mine && mine.clustered ? mine : null;
+      cluster = clusterOf(await secureFetch('/api/cluster', { method: 'GET' }).catch(() => null));
     }
-    if (cluster) populateWhereDropdown();
-    availableApps = appsData;
-    activeSessions = sessionsData;
+    if (cluster) populateWhereDropdown(cluster);
+    availableApps = recordsOf(appsData);
+    activeSessions = recordsOf(sessionsData);
 
     updateSessionsTab();
 
     populateLanguageDropdown();
     if (userSettings.persistent_storage) {
-      const homeDirsData = await secureFetch('/api/homedirs', { method: 'GET' });
-      homeDirs = homeDirsData.home_dirs || [];
+      const homeDirsData = fields(await secureFetch('/api/homedirs', { method: 'GET' }));
+      homeDirs = listOf(homeDirsData.home_dirs).filter((dir) => typeof dir === 'string');
       populateHomeDirDropdown();
     }
 
@@ -924,24 +940,27 @@ async function init() {
     renderAppCards(availableApps, savedProfile?.appId);
 
     if (savedProfile) {
-      if ([...homeDirSelect.options].some((o) => o.value === savedProfile.homeDir)) homeDirSelect.value = savedProfile.homeDir;
-      if ([...languageSelect.options].some((o) => o.value === savedProfile.language)) languageSelect.value = savedProfile.language;
-      if (savedProfile.where && [...whereSelect.options].some((o) => o.value === savedProfile.where && !o.disabled)) whereSelect.value = savedProfile.where;
+      const { homeDir, language, where } = savedProfile;
+      // Each is taken where it names one of the choices offered, which only a string can.
+      if (typeof homeDir === 'string' && [...homeDirSelect.options].some((o) => o.value === homeDir)) homeDirSelect.value = homeDir;
+      if (typeof language === 'string' && [...languageSelect.options].some((o) => o.value === language)) languageSelect.value = language;
+      if (typeof where === 'string' && where && [...whereSelect.options].some((o) => o.value === where && !o.disabled)) whereSelect.value = where;
       updateMoveHome();
       const savedApp = availableApps.find((app) => app.id === selectedAppId);
       if (savedApp) populateGpuDropdown(savedApp);
-      const gpu = savedGpu(savedProfile.gpu, cluster);
+      const gpu = savedGpu(stringOr(savedProfile.gpu) ?? null, cluster);
       if (gpu) {
         setTimeout(() => {
           if ([...gpuSelect.options].some((o) => o.value === gpu)) gpuSelect.value = gpu;
         }, 50);
       }
-      if (savedProfile.vpn && [...vpnSelect.options].some((o) => o.value === savedProfile.vpn)) {
-        vpnSelect.value = savedProfile.vpn;
-        populateVpnEndpoints(savedProfile.vpnEndpoint);
+      const { vpn, vpnEndpoint } = savedProfile;
+      if (typeof vpn === 'string' && vpn && [...vpnSelect.options].some((o) => o.value === vpn)) {
+        vpnSelect.value = vpn;
+        populateVpnEndpoints(vpnEndpoint);
       }
       if (savedProfile.waylandMode !== undefined) {
-        waylandModeCheckbox.checked = savedProfile.waylandMode;
+        waylandModeCheckbox.checked = Boolean(savedProfile.waylandMode);
       }
       if (!isSimpleLaunch) {
         openFileCheckbox.checked = savedProfile.openFileOnLaunch !== false;
@@ -961,7 +980,7 @@ async function init() {
       if (!inFrame()) uploadFilesTabBtn.style.display = 'none';
       if (userSettings.persistent_storage) {
         uploadStorageTabBtn.style.display = 'flex';
-        const filename = sealskinContext.filename;
+        const { filename } = sealskinContext;
         uploadStorageDescription.innerHTML = filename
           ? t('popup.uploadStorageView.description', { filename: escapeHtml(filename) })
           : t('popup.uploadStorageView.descriptionFallback');
@@ -981,7 +1000,7 @@ async function init() {
 
     setContextualStatus();
   } catch (error) {
-    setStatus(t('popup.status.error', { message: error.message }), true);
+    setStatus(t('popup.status.error', { message: messageOf(error) }), true);
     showView('launch');
     launchBtn.disabled = true;
   }
@@ -990,16 +1009,16 @@ async function init() {
 sessionsTabBtn.addEventListener('click', () => showView('sessions'));
 // Back from a session in the framed launcher, the sessions shown are the server's, not the page's memory.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && inFrame() && availableApps.length) refreshActiveSessions();
+  if (document.visibilityState === 'visible' && inFrame() && availableApps.length) void refreshActiveSessions();
 });
 launchTabBtn.addEventListener('click', () => showView('launch'));
 manageFilesBtn.addEventListener('click', () => {
-  bridge.openPage('files');
-  if (!inFrame()) bridge.close();
+  void bridge.openPage('files');
+  if (!inFrame()) void bridge.close();
 });
 uploadFilesTabBtn.addEventListener('click', () => {
-  bridge.openPage('upload');
-  if (!inFrame()) bridge.close();
+  void bridge.openPage('upload');
+  if (!inFrame()) void bridge.close();
 });
 uploadStorageTabBtn.addEventListener('click', () => showView('upload-storage'));
 uploadStorageBtn.addEventListener('click', handleUploadToStorage);
@@ -1015,32 +1034,32 @@ whereSelect.addEventListener('change', () => {
 vpnSelect.addEventListener('change', () => populateVpnEndpoints());
 
 sessionsListContainer.addEventListener('click', (e) => {
-  const button = e.target.closest('button');
+  const button = closestTo(e, 'button');
   if (!button) return;
-  const card = button.closest('.session-card');
+  const card = closestTo(e, '.session-card');
   if (!card) return;
 
-  const sessionId = card.dataset.sessionId;
+  const sessionId = card.dataset.sessionId ?? '';
   const action = button.dataset.action;
 
   if (action === 'reopen') {
     if (sealskinContext.action === 'file') {
-      handleSendFileToSession(sessionId);
+      void handleSendFileToSession(sessionId);
     } else {
       const session = activeSessions.find((s) => s.session_id === sessionId);
-      if (session) reopenOrFocusSession(session);
+      if (session) void reopenOrFocusSession(session);
     }
   } else if (action === 'close') {
-    closeSession(sessionId);
+    void closeSession(sessionId);
   }
 });
 
 appSearchInput.addEventListener('input', (e) => {
-  const searchTerm = e.target.value.toLowerCase();
-  document.querySelectorAll('.app-card-popup').forEach((card) => {
-    const appName = card.querySelector('span').textContent.toLowerCase();
+  const searchTerm = valueIn(e).toLowerCase();
+  queryAll(document, '.app-card-popup').forEach((card) => {
+    const appName = (query(card, 'span').textContent ?? '').toLowerCase();
     card.style.display = appName.includes(searchTerm) ? 'flex' : 'none';
   });
 });
 
-init();
+void init();
