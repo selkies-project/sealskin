@@ -612,6 +612,7 @@ mod cluster;
 mod credentials;
 mod dashboards;
 mod entry;
+mod forms;
 mod manage;
 mod policies;
 mod profiles;

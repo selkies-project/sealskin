@@ -472,24 +472,14 @@ async fn page(
 }
 
 /// The `password` field of a form, as FastAPI's `Form(...)` takes it: an empty one is missing.
-fn form_password(headers: &HeaderMap, body: &Bytes) -> Option<String> {
-    let media = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    if media != "application/x-www-form-urlencoded" {
-        return None;
-    }
-    url::form_urlencoded::parse(body)
-        .filter(|(name, _)| name == "password")
-        .map(|(_, value)| value.into_owned())
-        .last()
-        .filter(|value| !value.is_empty())
+///
+/// # Errors
+///
+/// A multipart body that is none.
+fn form_password(headers: &HeaderMap, body: &Bytes) -> Result<Option<String>, String> {
+    Ok(super::super::forms::fields(headers, body)?
+        .remove("password")
+        .filter(|value| !value.is_empty()))
 }
 
 /// `POST /public/{share_id}`: a share's password, exchanged for a one-time download address.
@@ -502,7 +492,9 @@ async fn unlock(
     let body = to_bytes(request.into_body(), usize::MAX)
         .await
         .unwrap_or_default();
-    let Some(password) = form_password(&headers, &body) else {
+    let Some(password) = form_password(&headers, &body)
+        .map_err(|why| HttpError::new(StatusCode::BAD_REQUEST, &why))?
+    else {
         return Err(HttpError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             detail: json!([{ "type": "missing", "loc": ["body", "password"], "msg": "Field required", "input": null }]),
@@ -617,10 +609,18 @@ mod tests {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-www-form-urlencoded"),
         );
-        let given =
-            |body: &'static str| form_password(&headers, &Bytes::from_static(body.as_bytes()));
-        assert_eq!(given("password=a%20b").as_deref(), Some("a b"));
-        assert_eq!(given("password="), None);
-        assert_eq!(given("other=1"), None);
+        let given = |headers: &HeaderMap, body: &'static str| {
+            form_password(headers, &Bytes::from_static(body.as_bytes())).expect("a form")
+        };
+        assert_eq!(given(&headers, "password=a%20b").as_deref(), Some("a b"));
+        assert_eq!(given(&headers, "password="), None);
+        assert_eq!(given(&headers, "other=1"), None);
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("multipart/form-data; boundary=b"),
+        );
+        let body =
+            "--b\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\nsecret\r\n--b--\r\n";
+        assert_eq!(given(&headers, body).as_deref(), Some("secret"));
     }
 }

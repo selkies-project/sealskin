@@ -227,15 +227,26 @@ pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
     app.sso_flows.refreshed(&kid);
 }
 
-/// A form's fields, as Starlette reads an urlencoded body.
-fn form(body: &[u8]) -> std::collections::HashMap<String, String> {
-    url::form_urlencoded::parse(body).into_owned().collect()
+/// A form's fields; 400 for a multipart body that is none, as Starlette answers it.
+fn form(
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<std::collections::HashMap<String, String>, Response> {
+    super::forms::fields(headers, body)
+        .map_err(|why| HttpError::new(StatusCode::BAD_REQUEST, &why).into_response())
 }
 
 /// `POST /api/auth/saml/acs`: a response of no flow this server started, or not base64, is
 /// refused; checking its assertion's signature is not ported.
-pub(super) async fn saml_acs(State(app): State<Shared>, body: Bytes) -> Response {
-    let fields = form(&body);
+pub(super) async fn saml_acs(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let fields = match form(&headers, &body) {
+        Ok(fields) => fields,
+        Err(refused) => return refused,
+    };
     let text = |name: &str| fields.get(name).map_or("", String::as_str);
     let checked = async {
         app.sso_flows.take(text("RelayState"), "saml")?;
@@ -289,8 +300,15 @@ fn end_sign_ins(app: &Shared, ends: impl Fn(&serde_json::Value) -> bool) {
 }
 
 /// `POST /api/auth/oidc/backchannel-logout`.
-pub(super) async fn oidc_backchannel_logout(State(app): State<Shared>, body: Bytes) -> Response {
-    let fields = form(&body);
+pub(super) async fn oidc_backchannel_logout(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let fields = match form(&headers, &body) {
+        Ok(fields) => fields,
+        Err(refused) => return refused,
+    };
     let token = fields.get("logout_token").map_or("", String::as_str);
     match provider::backchannel_logout(&app.settings, &app.sso_flows, token).await {
         Ok(ends) => {
@@ -340,10 +358,14 @@ pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> 
     let base = base_url(&app, &request);
     let query = request.uri().query().unwrap_or_default().to_owned();
     let fields = if request.method() == Method::POST {
+        let headers = request.headers().clone();
         let body = axum::body::to_bytes(request.into_body(), 1 << 20)
             .await
             .unwrap_or_default();
-        form(&body)
+        match form(&headers, &body) {
+            Ok(fields) => fields,
+            Err(refused) => return refused,
+        }
     } else {
         std::collections::HashMap::new()
     };
