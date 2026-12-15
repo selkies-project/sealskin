@@ -23,7 +23,7 @@
 //! ([`crate::bakery::builds::image_for`]), waiting for the first build where there is none.
 //!
 //! Answered 501, after the refusals the Python server makes first: a collaboration profile that
-//! exists, and files synced through the cluster's store (`files_sync` on).
+//! exists, and files synced through the cluster's store (`files_sync` on, or `auto` in a cluster).
 
 use std::path::{Path, PathBuf};
 
@@ -633,7 +633,7 @@ async fn launch_file_path(
         let file = fsutil::safe_join(&shared, &[&safe]).ok_or_else(invalid)?;
         if !file.exists() {
             app.running.step(followed.as_deref(), "files", &[]);
-            if app.settings.files_sync.eq_ignore_ascii_case("on") {
+            if files_synced(&app) {
                 return Err(not_ported("Files synced through the cluster's store"));
             }
         }
@@ -654,6 +654,13 @@ async fn launch_file_path(
         launch_application(&app, launch, &user, followed.as_deref()).await
     })
     .await
+}
+
+/// `filesync.enabled`: shared files are synced with `files_sync` on, or `auto` with a second node
+/// in the cluster.
+fn files_synced(app: &Shared) -> bool {
+    let mode = app.settings.files_sync.to_lowercase();
+    mode == "on" || (mode == "auto" && app.cluster.is_clustered())
 }
 
 fn not_ported(what: &str) -> HttpError {
@@ -1183,7 +1190,7 @@ pub(in crate::api) async fn launch_application(
     let persistent = !under_ephemeral(&home) && forced_rw_mount.is_none();
     if persistent {
         check_storage(app, user).await?;
-        if app.settings.files_sync.eq_ignore_ascii_case("on") {
+        if files_synced(app) {
             log::warn!(
                 "[{session_id}] Shared files are not synced through the cluster's store: not ported."
             );
