@@ -115,6 +115,8 @@ pub struct App {
     pub catalog: tokio::sync::RwLock<Catalog>,
     /// The collaboration profiles.
     pub collaboration_profiles: crate::collaboration_profiles::Profiles,
+    /// The browser policies.
+    pub browser_policies: crate::browser_policies::Policies,
 }
 
 impl std::fmt::Debug for App {
@@ -493,6 +495,10 @@ impl App {
             collaboration_profiles: crate::collaboration_profiles::Profiles::load(Path::new(
                 &settings.collaboration_profiles_path,
             )),
+            browser_policies: crate::browser_policies::Policies::load(
+                Path::new(&settings.browser_policies_path),
+                Path::new(&settings.browser_policy_files_path),
+            ),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

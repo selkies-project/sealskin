@@ -332,17 +332,6 @@ pub(super) async fn available_apps(
     Ok(answer(StatusCode::OK, &shown))
 }
 
-/// The ids of the browser policies kept.
-fn browser_policy_ids(app: &Shared) -> Vec<String> {
-    match crate::persistence::read_yaml(std::path::Path::new(&app.settings.browser_policies_path)) {
-        Ok(Value::Array(records)) => records
-            .iter()
-            .filter_map(|record| record.get("id").and_then(Value::as_str).map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// The browser policy an application is to name, `None` for none; 400 for one that does not
 /// exist.
 fn known_browser_policy(app: &Shared, policy: Option<&Value>) -> Result<Value, HttpError> {
@@ -350,7 +339,7 @@ fn known_browser_policy(app: &Shared, policy: Option<&Value>) -> Result<Value, H
         return Ok(Value::Null);
     };
     let id = config_store::python_str(policy);
-    if !browser_policy_ids(app).contains(&id) {
+    if !app.browser_policies.contains(&id) {
         return Err(HttpError::new(
             StatusCode::BAD_REQUEST,
             "The browser policy named for this application does not exist.",

@@ -11,6 +11,7 @@ pub mod app_icons;
 pub mod application_keys;
 pub mod audit;
 pub mod branding;
+pub mod browser_policies;
 pub mod catalog;
 pub mod collaboration_profiles;
 pub mod config_store;

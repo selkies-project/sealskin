@@ -257,7 +257,7 @@ pub(super) async fn management_data(
             "gpus": app.gpus,
             "proot_catalogs": named_records(&app.settings.proot_catalogs_path),
             "proot_remote": app.settings.proot_apps_remote,
-            "browser_policies": named_records(&app.settings.browser_policies_path),
+            "browser_policies": app.browser_policies.names(),
             "collaboration_profiles": app.collaboration_profiles.names(),
         }),
     ))

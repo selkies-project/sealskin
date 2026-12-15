@@ -21,6 +21,12 @@ static LOCK: Mutex<()> = Mutex::new(());
 /// anything beyond ASCII escaped.
 #[must_use]
 pub fn python_json(value: &Value) -> String {
+    python_dumps(value, true)
+}
+
+/// A document as Python's `json.dumps` writes it, its keys sorted where `sort_keys`.
+#[must_use]
+pub fn python_dumps(value: &Value, sort_keys: bool) -> String {
     match value {
         Value::String(text) => {
             let mut written = String::from('"');
@@ -41,23 +47,31 @@ pub fn python_json(value: &Value) -> String {
             written
         }
         Value::Array(items) => {
-            let items: Vec<String> = items.iter().map(python_json).collect();
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| python_dumps(item, sort_keys))
+                .collect();
             format!("[{}]", items.join(", "))
         }
         Value::Object(object) => {
             let mut keys: Vec<&String> = object.keys().collect();
-            keys.sort();
+            if sort_keys {
+                keys.sort();
+            }
             let items: Vec<String> = keys
                 .into_iter()
                 .map(|key| {
                     format!(
                         "{}: {}",
-                        python_json(&Value::String(key.clone())),
-                        python_json(&object[key])
+                        python_dumps(&Value::String(key.clone()), sort_keys),
+                        python_dumps(&object[key], sort_keys)
                     )
                 })
                 .collect();
             format!("{{{}}}", items.join(", "))
+        }
+        Value::Number(number) if number.is_f64() => {
+            crate::yaml::python_repr(number.as_f64().unwrap_or_default())
         }
         other => other.to_string(),
     }
