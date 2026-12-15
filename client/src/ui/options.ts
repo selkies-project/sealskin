@@ -4,12 +4,14 @@
  * The connection settings (server, keys) live in the shell's bundled connect
  * page; this page only shows who is connected and lets the user jump there.
  * In the web app there are none: the page shows who is signed in and signs out.
+ * @module
  */
 
-import { bridge, request } from '../lib/bridge.ts';
+import { bridge, request, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch, fetchSchema, openPage } from '../lib/api.ts';
+import { byId as $, closestTo, control, findById, inputText, query, queryAll, textOf, type Control } from '../lib/elements.ts';
 import { postLaunch } from '../lib/launch-answer.ts';
-import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { supportedLangs } from '../lib/languages.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
@@ -18,6 +20,8 @@ import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { gpuLabel } from '../lib/gpus.ts';
+import { clusterOf, gpuOf, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
+import { fields, isRecord, isTag, listOf, messageOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 import { openBakery, editBaked } from './bakery.ts';
 import { openBrowserPolicies } from './browser-policies.ts';
 import { openCollaborationProfiles } from './collaboration-profiles.ts';
@@ -26,88 +30,113 @@ import {
   addMobileSafeArea, addMobileBackButton, downloadBlob, currentLocale, apiUrl,
 } from '../lib/dom.ts';
 
-let t;
-let info;
-let config = {};
+let t: Translator;
+let info: HelloInfo;
+let config: PublicConfig = {};
 
-const displayStatus = (message, isError = false) => showToast(message, isError);
+const displayStatus = (message: string, isError = false): void => showToast(message, isError);
 
 /**
  * Run a form's submission with its button held down, so a second click sends nothing while the first is answered.
- *
- * @param {HTMLFormElement} form
- * @param {function(): Promise<void>} work
+ * @param form The form submitted.
+ * @param work What the submission does.
  */
-async function submitOnce(form, work) {
+async function submitOnce(form: HTMLFormElement, work: () => Promise<void>): Promise<void> {
   const button = form.querySelector('button[type="submit"]');
-  if (button) button.disabled = true;
+  if (isTag(button, 'button')) button.disabled = true;
   try {
     await work();
   } finally {
-    if (button) button.disabled = false;
+    if (isTag(button, 'button')) button.disabled = false;
   }
 }
 
-const dashboardUsername = document.getElementById('dashboard-username');
-const dashboardRole = document.getElementById('dashboard-role');
-const dashboardServerIp = document.getElementById('dashboard-server-ip');
-const dashboardApiPort = document.getElementById('dashboard-api-port');
-const dashboardCpuModel = document.getElementById('dashboard-cpu-model');
-const dashboardDiskInfo = document.getElementById('dashboard-disk-info');
-const dashboardDiskUsageText = document.getElementById('dashboard-disk-usage-text');
-const dashboardDiskUsageBar = document.getElementById('dashboard-disk-usage-bar');
-const searchEngineDashboardSelect = document.getElementById('searchEngineDashboard');
-const changeConnectionButton = document.getElementById('change-connection-button');
-const adminNavLinks = document.querySelectorAll('.admin-nav-link');
-const adminNavSeparator = document.getElementById('admin-nav-separator');
-const serverPublicKeyDisplay = document.getElementById('server-public-key-display');
-const addAdminForm = document.getElementById('add-admin-form');
-const addUserForm = document.getElementById('add-user-form');
-const addGroupForm = document.getElementById('add-group-form');
-const homeDirTabButton = document.getElementById('homedir-tab-button');
-const addHomeDirForm = document.getElementById('add-homedir-form');
-const homeDirsTbody = document.querySelector('#homedirs-table tbody');
-const sessionsTabButton = document.getElementById('sessions-tab-button');
-const sessionsContainer = document.getElementById('sessions-container');
-const refreshSessionsBtn = document.getElementById('refresh-sessions-btn');
-const userEditModal = document.getElementById('user-edit-modal');
-const userEditForm = document.getElementById('user-edit-form');
-const groupEditModal = document.getElementById('group-edit-modal');
-const userApproveModal = document.getElementById('user-approve-modal');
-const userApproveForm = document.getElementById('user-approve-form');
-const groupEditForm = document.getElementById('group-edit-form');
-const userConfigModal = document.getElementById('user-config-modal');
-const generatedConfigText = document.getElementById('generatedConfigText');
-const copyConfigBtn = document.getElementById('copyConfigBtn');
-const downloadConfigBtn = document.getElementById('downloadConfigBtn');
-const configModalWarning = document.getElementById('config-modal-warning');
-const configModalInfo = document.getElementById('config-modal-info');
-const userHomeDirModal = document.getElementById('user-homedir-modal');
-const userHomeDirsTbody = document.querySelector('#user-homedirs-table tbody');
-const adminAddHomeDirForm = document.getElementById('admin-add-homedir-form');
-const appInstallModal = document.getElementById('app-install-modal');
-const appInstallForm = document.getElementById('app-install-form');
-const appStoreSelect = document.getElementById('app-store-select');
-const refreshAppStoreBtn = document.getElementById('refresh-app-store-btn');
-const appStoreUrlInput = document.getElementById('app-store-url');
-const saveAppStoreUrlBtn = document.getElementById('save-app-store-url-btn');
-const removeAppStoreBtn = document.getElementById('remove-app-store-btn');
-const addAppStoreForm = document.getElementById('add-app-store-form');
-const addManualAppBtn = document.getElementById('add-manual-app-btn');
-const availableAppsContainer = document.getElementById('available-apps-container');
-const installedAppsTbody = document.querySelector('#installed-apps-table tbody');
-const imageUpdateModal = document.getElementById('image-update-modal');
-const imageUpdateModalTitle = document.getElementById('image-update-modal-title');
-const imageUpdateModalBody = document.getElementById('image-update-modal-body');
-const imageUpdateModalFooter = document.getElementById('image-update-modal-footer');
+const dashboardUsername = $('dashboard-username');
+const dashboardRole = $('dashboard-role');
+const dashboardServerIp = $('dashboard-server-ip');
+const dashboardApiPort = $('dashboard-api-port');
+const dashboardCpuModel = $('dashboard-cpu-model');
+const dashboardDiskInfo = $('dashboard-disk-info');
+const dashboardDiskUsageText = $('dashboard-disk-usage-text');
+const dashboardDiskUsageBar = $('dashboard-disk-usage-bar', 'progress');
+const searchEngineDashboardSelect = $('searchEngineDashboard', 'select');
+const changeConnectionButton = $('change-connection-button', 'button');
+const adminNavLinks = queryAll(document, '.admin-nav-link');
+const adminNavSeparator = $('admin-nav-separator');
+const serverPublicKeyDisplay = $('server-public-key-display', 'textarea');
+const addAdminForm = $('add-admin-form', 'form');
+const addUserForm = $('add-user-form', 'form');
+const addGroupForm = $('add-group-form', 'form');
+const homeDirTabButton = $('homedir-tab-button', 'button');
+const addHomeDirForm = $('add-homedir-form', 'form');
+const homeDirsTbody = query(document, '#homedirs-table tbody', 'tbody');
+const sessionsTabButton = $('sessions-tab-button', 'button');
+const sessionsContainer = $('sessions-container');
+const refreshSessionsBtn = $('refresh-sessions-btn', 'button');
+const userEditModal = $('user-edit-modal');
+const userEditForm = $('user-edit-form', 'form');
+const groupEditModal = $('group-edit-modal');
+const userApproveModal = $('user-approve-modal');
+const userApproveForm = $('user-approve-form', 'form');
+const groupEditForm = $('group-edit-form', 'form');
+const userConfigModal = $('user-config-modal');
+const generatedConfigText = $('generatedConfigText', 'textarea');
+const copyConfigBtn = $('copyConfigBtn', 'button');
+const downloadConfigBtn = $('downloadConfigBtn', 'button');
+const configModalWarning = $('config-modal-warning');
+const configModalInfo = $('config-modal-info');
+const userHomeDirModal = $('user-homedir-modal');
+const userHomeDirsTbody = query(document, '#user-homedirs-table tbody', 'tbody');
+const adminAddHomeDirForm = $('admin-add-homedir-form', 'form');
+const appInstallModal = $('app-install-modal');
+const appInstallForm = $('app-install-form', 'form');
+const appStoreSelect = $('app-store-select', 'select');
+const refreshAppStoreBtn = $('refresh-app-store-btn', 'button');
+const appStoreUrlInput = $('app-store-url', 'input');
+const saveAppStoreUrlBtn = $('save-app-store-url-btn', 'button');
+const removeAppStoreBtn = $('remove-app-store-btn', 'button');
+const addAppStoreForm = $('add-app-store-form', 'form');
+const addManualAppBtn = $('add-manual-app-btn', 'button');
+const availableAppsContainer = $('available-apps-container');
+const installedAppsTbody = query(document, '#installed-apps-table tbody', 'tbody');
+const imageUpdateModal = $('image-update-modal');
+const imageUpdateModalTitle = $('image-update-modal-title');
+const imageUpdateModalBody = $('image-update-modal-body');
+const imageUpdateModalFooter = $('image-update-modal-footer');
 
-let APP_TEMPLATE_SETTINGS = [];
+let APP_TEMPLATE_SETTINGS: TemplateSetting[] = [];
 let appTemplateTabInitialized = false;
 let appLaboratoryTabInitialized = false;
 let isLoggedIn = false;
 let isAdmin = false;
 
-let adminData = {
+/** A record's id and name, as the installed application form offers it. */
+interface Named {
+  id: unknown;
+  name: unknown;
+}
+
+/** What the administrator's lists hold, each read as a list. */
+interface AdminData {
+  users: Fields[];
+  groups: Fields[];
+  admins: Fields[];
+  api_port: unknown;
+  session_port: unknown;
+  appStores: Fields[];
+  installedApps: Fields[];
+  availableApps: Fields[];
+  appTemplates: Fields[];
+  gpus: ClusterGpu[];
+  prootCatalogs: Fields[];
+  proot_catalogs: Named[];
+  browser_policies: Named[];
+  collaboration_profiles: Named[];
+  proot_remote: unknown;
+  vpnProfiles: Fields[];
+}
+
+let adminData: AdminData = {
   users: [],
   groups: [],
   admins: [],
@@ -125,7 +154,14 @@ let adminData = {
   proot_remote: 'linuxserver/proot-apps',
   vpnProfiles: [],
 };
-const tableStates = {
+
+/** Where a table's pages stand and what its search box holds. */
+interface TableState {
+  currentPage: number;
+  searchTerm: string;
+}
+
+const tableStates: Record<TableName, TableState> = {
   users: { currentPage: 1, searchTerm: '' },
   groups: { currentPage: 1, searchTerm: '' },
   admins: { currentPage: 1, searchTerm: '' },
@@ -134,74 +170,139 @@ const tableStates = {
   prootCatalogs: { currentPage: 1, searchTerm: '' },
   vpnProfiles: { currentPage: 1, searchTerm: '' },
 };
-let labState = {
+/** The application the laboratory edits, and its trial session. */
+interface LabState {
+  isEditing: boolean;
+  currentApp: Fields | null;
+  currentSessionId: string | null;
+  base64Icon: string;
+  isDirty: boolean;
+}
+
+let labState: LabState = {
   isEditing: false,
   currentApp: null,
   currentSessionId: null,
   base64Icon: '',
   isDirty: false,
 };
-let currentAdminManagedUser = null;
+let currentAdminManagedUser: { username: string; isAdmin: boolean } | null = null;
 // Whether the server is one node of several, the administrator's view of them, and the user's.
 let clustered = false;
-let clusterData = null;
-let myCluster = null;
+let clusterData: AdminCluster | null = null;
+let myCluster: LaunchCluster | null = null;
 // The node holding each home of the user whose homes an administrator is managing.
-let managedHomes = {};
-let currentAppForUpdateCheck = null;
-let installedAppsPollingInterval = null;
-let prootPoll = null;
+let managedHomes: Fields = {};
+let currentAppForUpdateCheck: Fields | null = null;
+let installedAppsPollingInterval: ReturnType<typeof setInterval> | null = null;
+let prootPoll: ReturnType<typeof setInterval> | undefined;
+/** A proot application by its remote and name. */
+interface ProotPick {
+  remote: string;
+  name: string;
+}
 // The catalog open in the editor: its apps, and the remote whose apps the grid shows.
-const prootEditor = { id: null, apps: [], remote: '', remoteApps: [], search: '', icons: {} };
+const prootEditor: { id: unknown; apps: ProotPick[]; remote: string; remoteApps: Fields[]; search: string; icons: Record<string, string> } = {
+  id: null, apps: [], remote: '', remoteApps: [], search: '', icons: {},
+};
 // The profile open in the VPN editor: its published endpoints in order, the labels as edited, and the search.
-const vpnEditor = { profile: null, published: [], endpoints: [], added: 0, search: '' };
+const vpnEditor: { profile: Fields | null; published: string[]; endpoints: VpnEndpoint[]; added: number; search: string } = {
+  profile: null, published: [], endpoints: [], added: 0, search: '',
+};
 
 // --- TEMPLATE EDITOR ---
 
+/** A card of the template editor. */
+interface TemplateSection {
+  id: string;
+  /** Font Awesome classes. */
+  icon: string;
+  label: string;
+}
+
+/** A variable of the template schema, as the editor shows it. */
+interface TemplateSetting {
+  name: string;
+  category: unknown;
+  section: string;
+  group: string;
+  /** `boolean`, `select`, `yaml`, or text. */
+  type: string;
+  /** The value the base image takes, as text; empty for none. */
+  default: string;
+  docker: boolean;
+  label: string;
+  description: string;
+  /** A select's choices, the label of each by its value. */
+  options?: Record<string, string>;
+}
+
 /** The editor's cards in the schema's order, each with its icon and translated label. */
-let TEMPLATE_SECTIONS = [];
+let TEMPLATE_SECTIONS: TemplateSection[] = [];
 /**
  * The template's session limits, each with the label the user and group forms give it. A limit
  * set takes the place of the user's in the template's sessions; a blank one is not set.
  */
-const TEMPLATE_LIMITS = [
+const TEMPLATE_LIMITS: [string, string][] = [
   ['session_hours', 'options.users.sessionHours'],
   ['session_idle_minutes', 'options.users.sessionIdleMinutes'],
 ];
-const templateLimitInput = (name) => document.getElementById(`template-limit-${name}`);
+const templateLimitInput = (name: string): HTMLInputElement | null => findById(`template-limit-${name}`, 'input');
 /** Values of the WebRTC block that switch a session to WebRTC once they differ from the default. */
 const WEBRTC_TRIGGERS = ['SELKIES_STUN_HOST', 'SELKIES_TURN_HOST', 'SELKIES_TURN_REST_URI', 'SELKIES_WEBRTC_PUBLIC_IP', 'SELKIES_ENABLE_CLOUDFLARE_TURN'];
 
 /**
- * Turn the server schema into editor definitions with translated labels.
+ * The control of the template form that holds a variable.
+ * @param name The variable.
+ * @returns The control, or null before the form is built.
  */
-function resolveTemplateSchema(schema) {
-  TEMPLATE_SECTIONS = (schema.sections || []).map((section) => ({
-    id: section.id,
-    icon: section.icon && section.icon.includes(' ') ? section.icon : `fas ${section.icon || 'fa-sliders-h'}`,
-    label: tOr(t, `options.appTemplates.sections.${section.id}`, section.id),
-  }));
-  return (schema.settings || []).map((setting) => {
-    const base = `options.appTemplates.settings.${setting.name}`;
-    const def = {
-      name: setting.name,
+function templateControl(name: string): Control | null {
+  const el = document.getElementById(`template-form-${name}`);
+  return isTag(el, 'input') || isTag(el, 'select') || isTag(el, 'textarea') ? el : null;
+}
+
+/**
+ * What a control of the template form holds, as the template keeps it.
+ * @param setting The variable.
+ * @param el Its control.
+ * @returns `true` or `false` for a switch, else the control's text.
+ */
+const templateValue = (setting: TemplateSetting, el: Control): string => (setting.type === 'boolean' ? (isTag(el, 'input') && el.checked ? 'true' : 'false') : el.value);
+
+/**
+ * Turn the server schema into editor definitions with translated labels.
+ * @param schema The schema as the server sends it.
+ * @returns The variables, in its order.
+ */
+function resolveTemplateSchema(schema: unknown): TemplateSetting[] {
+  const { sections, settings } = fields(schema);
+  TEMPLATE_SECTIONS = recordsOf(sections).map((section) => {
+    const id = String(section.id);
+    const icon = stringOr(section.icon) || '';
+    return { id, icon: icon.includes(' ') ? icon : `fas ${icon || 'fa-sliders-h'}`, label: tOr(t, `options.appTemplates.sections.${id}`, id) };
+  });
+  return recordsOf(settings).map((setting) => {
+    const name = String(setting.name);
+    const base = `options.appTemplates.settings.${name}`;
+    const def: TemplateSetting = {
+      name,
       category: setting.category,
-      section: setting.section || (TEMPLATE_SECTIONS[0] || {}).id,
-      group: setting.group || '',
-      type: setting.type,
+      section: String(setting.section || (TEMPLATE_SECTIONS[0]?.id ?? '')),
+      group: String(setting.group || ''),
+      type: String(setting.type),
       default: setting.default === undefined || setting.default === null ? '' : String(setting.default),
       docker: !!setting.docker,
-      label: tOr(t, `${base}.label`, setting.label || setting.name),
-      description: tOr(t, `${base}.description`, setting.description || ''),
+      label: tOr(t, `${base}.label`, String(setting.label || name)),
+      description: tOr(t, `${base}.description`, String(setting.description || '')),
     };
     if (setting.type === 'select') {
       def.options = {};
-      (setting.options || []).forEach((opt) => {
+      for (const opt of recordsOf(setting.options)) {
         const value = String(opt.value ?? '');
         def.options[value] = opt.label_key
-          ? tOr(t, `${base}.options.${opt.label_key}`, opt.label || value)
-          : (opt.label ?? value);
-      });
+          ? tOr(t, `${base}.options.${String(opt.label_key)}`, String(opt.label || value))
+          : String(opt.label ?? value);
+      }
     }
     return def;
   });
@@ -211,8 +312,16 @@ function resolveTemplateSchema(schema) {
  * One row of a settings form: the label and description on the left, the
  * control on the right. A `switch` row is a checkbox; a `wide` row puts the
  * control under the text instead. `text` is what a filter box matches.
+ * @param row The row.
+ * @param row.id The control's id, which the label names.
+ * @param row.label The label.
+ * @param row.description What the setting does.
+ * @param row.control The control's markup.
+ * @param row.kind `switch`, `wide`, or none.
+ * @param row.text What a filter box matches; the label and description where none.
+ * @returns The row's markup.
  */
-function fieldHtml({ id = '', label, description = '', control, kind = '', text = '' }) {
+function fieldHtml({ id = '', label, description = '', control, kind = '', text = '' }: { id?: string; label: string; description?: string; control: string; kind?: string; text?: string }): string {
   const more = description ? `<button type="button" class="field-more" aria-expanded="false">${escapeHtml(t('options.appTemplates.showMore'))}</button>` : '';
   return `<div class="field${kind ? ` ${kind}` : ''}" data-text="${escapeHtml((text || `${label} ${description}`).toLowerCase())}">
     <div class="field-text">
@@ -223,8 +332,12 @@ function fieldHtml({ id = '', label, description = '', control, kind = '', text 
   </div>`;
 }
 
-/** One row of the template form, filtered by its label, variable name, and description. */
-function templateFieldHtml(setting) {
+/**
+ * One row of the template form, filtered by its label, variable name, and description.
+ * @param setting The variable.
+ * @returns The row's markup.
+ */
+function templateFieldHtml(setting: TemplateSetting): string {
   const inputId = `template-form-${setting.name}`;
   const def = escapeHtml(setting.default);
   let control;
@@ -233,7 +346,7 @@ function templateFieldHtml(setting) {
       control = `<input type="checkbox" id="${inputId}" data-name="${setting.name}" ${setting.default === 'true' ? 'checked' : ''}>`;
       break;
     case 'select':
-      control = `<select id="${inputId}" data-name="${setting.name}">${Object.entries(setting.options).map(([value, name]) =>
+      control = `<select id="${inputId}" data-name="${setting.name}">${Object.entries(setting.options || {}).map(([value, name]) =>
         `<option value="${escapeHtml(value)}" ${value === setting.default ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select>`;
       break;
     case 'yaml':
@@ -254,13 +367,13 @@ function templateFieldHtml(setting) {
 }
 
 /** A description is clamped to two lines; a click on the text or its "Show more" shows the whole of it, in any form. */
-function bindFieldLists() {
+function bindFieldLists(): void {
   document.addEventListener('click', (event) => {
-    const text = event.target.closest('.field-text');
-    if (!text || event.target.closest('label')) return;
+    const text = closestTo(event, '.field-text');
+    if (!text || closestTo(event, 'label')) return;
     const field = text.closest('.field');
-    const more = field.querySelector('.field-more');
-    if (!more) return;
+    const more = field?.querySelector('.field-more');
+    if (!field || !more) return;
     const expanded = field.classList.toggle('expanded');
     more.textContent = t(expanded ? 'options.appTemplates.showLess' : 'options.appTemplates.showMore');
     more.setAttribute('aria-expanded', String(expanded));
@@ -273,11 +386,12 @@ bindFieldLists();
  * Mark the rows whose description the two-line clamp cuts, so they offer
  * "Show more" at the end of the second line; a row in a closed card has no
  * height, so those wait for the card to open.
+ * @param scope Where the rows are.
  */
-function markClampedDescriptions(scope = document) {
+function markClampedDescriptions(scope: ParentNode = document): void {
   scope.querySelectorAll('.field:not(.expanded) .field-text .description').forEach((description) => {
     if (!description.clientHeight) return;
-    description.closest('.field').classList.toggle('clamped', description.scrollHeight > description.clientHeight + 1);
+    description.closest('.field')?.classList.toggle('clamped', description.scrollHeight > description.clientHeight + 1);
   });
 }
 
@@ -286,21 +400,21 @@ function markClampedDescriptions(scope = document) {
  * block with its headings, and the UI preview inside the appearance card
  * whose toggles it reflects. The first card starts open.
  */
-function buildTemplateForm() {
-  const host = document.getElementById('template-sections');
+function buildTemplateForm(): void {
+  const host = $('template-sections');
   host.innerHTML = '';
-  const bySection = new Map(TEMPLATE_SECTIONS.map((section) => [section.id, []]));
+  const bySection = new Map(TEMPLATE_SECTIONS.map((section): [string, TemplateSetting[]] => [section.id, []]));
   APP_TEMPLATE_SETTINGS.forEach((setting) => {
-    (bySection.get(setting.section) || bySection.get(TEMPLATE_SECTIONS[0].id)).push(setting);
+    (bySection.get(setting.section) || bySection.get(TEMPLATE_SECTIONS[0].id))?.push(setting);
   });
-  const grid = (settings) => `<div class="field-list">${settings.map(templateFieldHtml).join('')}</div>`;
-  const heading = (key, fallback) => `<h5 class="field-group">${escapeHtml(tOr(t, key, fallback))}</h5>`;
+  const grid = (settings: TemplateSetting[]): string => `<div class="field-list">${settings.map(templateFieldHtml).join('')}</div>`;
+  const heading = (key: string, fallback: string): string => `<h5 class="field-group">${escapeHtml(tOr(t, key, fallback))}</h5>`;
   TEMPLATE_SECTIONS.forEach((section, index) => {
     const settings = bySection.get(section.id);
-    if (!settings.length) return;
+    if (!settings?.length) return;
     let body;
     if (section.id === 'webrtc') {
-      const groups = [];
+      const groups: { id: string; settings: TemplateSetting[] }[] = [];
       settings.forEach((setting) => {
         let group = groups.find((g) => g.id === setting.group);
         if (!group) groups.push(group = { id: setting.group, settings: [] });
@@ -338,41 +452,50 @@ function buildTemplateForm() {
     })).join('')}</div></div>`;
   host.insertBefore(limits, host.querySelector('[data-section="container"]'));
   const appearance = host.querySelector('[data-section="appearance"] > div');
-  const preview = document.getElementById('template-preview');
+  const preview = findById('template-preview');
   if (appearance && preview) {
     appearance.prepend(preview);
     preview.hidden = false;
   }
-  host.addEventListener('toggle', (event) => { if (event.target.open) markClampedDescriptions(event.target); }, true);
+  host.addEventListener('toggle', (event) => { if (isTag(event.target, 'details') && event.target.open) markClampedDescriptions(event.target); }, true);
   markClampedDescriptions(host);
   if (!isAdmin) {
-    host.querySelectorAll('[data-section="container"] input, [data-section="container"] select, [data-section="limits"] input').forEach((el) => { el.disabled = true; });
+    queryAll(host, '[data-section="container"] input, [data-section="container"] select, [data-section="limits"] input').forEach((el) => {
+      if (isTag(el, 'input') || isTag(el, 'select')) el.disabled = true;
+    });
     ['template-docker-admin-only', 'template-limits-admin-only'].forEach((id) => {
-      const note = document.getElementById(id);
+      const note = findById(id);
       if (note) note.hidden = false;
     });
   }
 }
 
-/** Whether a field of the form holds something other than the schema's default. */
-function templateFieldChanged(setting) {
-  const el = document.getElementById(`template-form-${setting.name}`);
+/**
+ * Whether a field of the form holds something other than the schema's default.
+ * @param setting The variable.
+ * @returns False too where the form has no field for it.
+ */
+function templateFieldChanged(setting: TemplateSetting): boolean {
+  const el = templateControl(setting.name);
   if (!el) return false;
-  return (setting.type === 'boolean' ? (el.checked ? 'true' : 'false') : el.value) !== setting.default;
+  return templateValue(setting, el) !== setting.default;
 }
 
 /**
  * How the sessions of this template stream, as the base image decides it:
  * WebRTC once the mode says so or a trigger value is set, with dual mode
  * unless it is switched off.
+ * @returns `websockets`, `webrtc`, or `webrtcDual`.
  */
-function templateStreaming() {
-  const value = (name) => document.getElementById(`template-form-${name}`);
-  const mode = value('SELKIES_MODE') ? value('SELKIES_MODE').value : '';
-  const triggered = APP_TEMPLATE_SETTINGS.some((setting) => WEBRTC_TRIGGERS.includes(setting.name) && templateFieldChanged(setting)
-    && (setting.type === 'boolean' ? value(setting.name).checked : value(setting.name).value));
+function templateStreaming(): string {
+  const mode = templateControl('SELKIES_MODE')?.value ?? '';
+  const triggered = APP_TEMPLATE_SETTINGS.some((setting) => {
+    if (!WEBRTC_TRIGGERS.includes(setting.name) || !templateFieldChanged(setting)) return false;
+    const el = templateControl(setting.name);
+    return setting.type === 'boolean' ? isTag(el, 'input') && el.checked : Boolean(el?.value);
+  });
   if (mode === 'websockets' || (mode !== 'webrtc' && !triggered)) return 'websockets';
-  const dual = value('SELKIES_ENABLE_DUAL_MODE');
+  const dual = templateControl('SELKIES_ENABLE_DUAL_MODE');
   return dual && dual.value === 'false' ? 'webrtc' : 'webrtcDual';
 }
 
@@ -381,46 +504,47 @@ function templateStreaming() {
  * each card the count of its changed values; the WebRTC card shows the
  * streaming its values amount to instead.
  */
-function updateTemplateSections() {
-  const term = document.getElementById('template-filter').value.trim().toLowerCase();
-  const changedOnly = document.getElementById('template-changed-only').checked;
+function updateTemplateSections(): void {
+  const term = $('template-filter', 'input').value.trim().toLowerCase();
+  const changedOnly = $('template-changed-only', 'input').checked;
   const filtering = Boolean(term) || changedOnly;
-  const changed = new Map();
-  APP_TEMPLATE_SETTINGS.forEach((setting) => {
-    const el = document.getElementById(`template-form-${setting.name}`);
-    const field = el && el.closest('.field');
-    if (!field) return;
-    const isChanged = templateFieldChanged(setting);
+  const changed = new Map<string, number>();
+  const show = (field: HTMLElement, isChanged: boolean): void => {
     field.classList.toggle('changed', isChanged);
-    field.hidden = (term && !field.dataset.text.includes(term)) || (changedOnly && !isChanged);
+    field.hidden = Boolean(term && !(field.dataset.text ?? '').includes(term)) || (changedOnly && !isChanged);
+  };
+  APP_TEMPLATE_SETTINGS.forEach((setting) => {
+    const field = templateControl(setting.name)?.closest('.field');
+    if (!(field instanceof HTMLElement)) return;
+    const isChanged = templateFieldChanged(setting);
+    show(field, isChanged);
     if (isChanged) changed.set(setting.section, (changed.get(setting.section) || 0) + 1);
   });
   TEMPLATE_LIMITS.forEach(([name]) => {
     const el = templateLimitInput(name);
-    const field = el && el.closest('.field');
-    if (!field) return;
+    const field = el?.closest('.field');
+    if (!el || !(field instanceof HTMLElement)) return;
     const isChanged = el.value !== '';
-    field.classList.toggle('changed', isChanged);
-    field.hidden = (term && !field.dataset.text.includes(term)) || (changedOnly && !isChanged);
+    show(field, isChanged);
     if (isChanged) changed.set('limits', (changed.get('limits') || 0) + 1);
   });
-  document.querySelectorAll('#template-sections .template-section').forEach((details) => {
+  queryAll(document, '#template-sections .template-section', 'details').forEach((details) => {
     const { section } = details.dataset;
     const visible = details.querySelectorAll('.field:not([hidden])').length;
     details.hidden = filtering && !visible;
     if (filtering) details.open = visible > 0;
     details.querySelectorAll('.field-list').forEach((g) => {
       const head = g.previousElementSibling;
-      if (head && head.classList.contains('field-group')) head.hidden = !g.querySelector('.field:not([hidden])');
+      if (head instanceof HTMLElement && head.classList.contains('field-group')) head.hidden = !g.querySelector('.field:not([hidden])');
     });
-    const badge = details.querySelector('.template-badge');
+    const badge = query(details, '.template-badge');
     if (section === 'webrtc') {
       const streaming = templateStreaming();
       badge.textContent = t(`options.appTemplates.streaming.${streaming}`);
       badge.classList.toggle('on', streaming !== 'websockets');
       badge.hidden = false;
     } else {
-      const count = changed.get(section) || 0;
+      const count = (section && changed.get(section)) || 0;
       badge.textContent = t('options.appTemplates.changedCount', { count });
       badge.hidden = !count;
     }
@@ -429,27 +553,27 @@ function updateTemplateSections() {
 }
 
 /** Reload the template list alone, all a template editor who is not an administrator may read. */
-async function refreshTemplates() {
-  adminData.appTemplates = await secureFetch('/api/admin/apps/templates', { method: 'GET' });
+async function refreshTemplates(): Promise<void> {
+  adminData.appTemplates = recordsOf(await secureFetch('/api/admin/apps/templates', { method: 'GET' }));
 }
 
-function updateTemplatePreview() {
-  const getVal = (name, isCheckbox = false) => {
-    const el = document.getElementById(`template-form-${name}`);
-    if (!el) return isCheckbox ? false : '';
-    return isCheckbox ? el.checked : el.value;
+function updateTemplatePreview(): void {
+  const text = (name: string): string => templateControl(name)?.value ?? '';
+  const on = (name: string): boolean => {
+    const el = templateControl(name);
+    return isTag(el, 'input') && el.checked;
   };
 
-  document.getElementById('preview-page-title').textContent = getVal('TITLE') || 'Selkies';
+  $('preview-page-title').textContent = text('TITLE') || 'Selkies';
 
-  const showSidebar = getVal('SELKIES_UI_SHOW_SIDEBAR', true);
-  const sidebarEl = document.getElementById('preview-sidebar');
+  const showSidebar = on('SELKIES_UI_SHOW_SIDEBAR');
+  const sidebarEl = $('preview-sidebar');
   // The real sidebar is 280px wide whatever the window is.
   sidebarEl.style.width = showSidebar ? '280px' : '0';
   sidebarEl.style.padding = showSidebar ? '1rem' : '0';
   sidebarEl.style.borderRight = showSidebar ? '1px solid var(--border-color)' : 'none';
 
-  document.getElementById('preview-title').textContent = getVal('SELKIES_UI_TITLE');
+  $('preview-title').textContent = text('SELKIES_UI_TITLE');
   const toggles = {
     'preview-logo': 'SELKIES_UI_SHOW_LOGO',
     'preview-core-buttons': 'SELKIES_UI_SHOW_CORE_BUTTONS',
@@ -465,15 +589,15 @@ function updateTemplatePreview() {
     'preview-gamepads': 'SELKIES_UI_SIDEBAR_SHOW_GAMEPADS',
   };
   Object.entries(toggles).forEach(([id, name]) => {
-    document.getElementById(id).style.display = getVal(name, true) ? 'block' : 'none';
+    $(id).style.display = on(name) ? 'block' : 'none';
   });
-  document.getElementById('preview-keyboard-button').style.display = getVal('SELKIES_UI_SIDEBAR_SHOW_KEYBOARD_BUTTON', true) ? 'flex' : 'none';
+  $('preview-keyboard-button').style.display = on('SELKIES_UI_SIDEBAR_SHOW_KEYBOARD_BUTTON') ? 'flex' : 'none';
 }
 
-async function saveTemplateProfile() {
-  const templateSelect = document.getElementById('template-select');
+async function saveTemplateProfile(): Promise<void> {
+  const templateSelect = $('template-select', 'select');
   const isNew = templateSelect.value === 'new';
-  const nameInput = document.getElementById('template-name-input');
+  const nameInput = $('template-name-input', 'input');
   const templateName = isNew ? nameInput.value.trim() : templateSelect.value;
 
   if (!templateName) {
@@ -481,35 +605,35 @@ async function saveTemplateProfile() {
     return;
   }
 
-  const settingsBlob = {};
+  const settingsBlob: Record<string, string> = {};
   APP_TEMPLATE_SETTINGS.forEach((setting) => {
-    const el = document.getElementById(`template-form-${setting.name}`);
+    const el = templateControl(setting.name);
     if (!el) return;
-    const value = setting.type === 'boolean' ? (el.checked ? 'true' : 'false') : el.value;
+    const value = templateValue(setting, el);
     if (value !== setting.default) settingsBlob[setting.name] = value;
   });
 
-  const payload = { name: templateName, settings: settingsBlob };
+  const payload: Fields = { name: templateName, settings: settingsBlob };
   TEMPLATE_LIMITS.forEach(([name]) => {
-    const value = parseFloat(templateLimitInput(name).value);
+    const value = parseFloat(templateLimitInput(name)?.value ?? '');
     payload[name] = Number.isFinite(value) ? value : null;
   });
 
   try {
     await secureFetch('/api/admin/apps/templates', { method: 'POST', body: JSON.stringify(payload) });
-    displayStatus(t('options.status.templateSaved', { name: payload.name }), false);
+    displayStatus(t('options.status.templateSaved', { name: templateName }), false);
     await (isAdmin ? refreshAppData() : refreshTemplates());
     populateTemplateDropdowns();
-    templateSelect.value = payload.name;
+    templateSelect.value = templateName;
     nameInput.value = '';
     templateSelect.dispatchEvent(new Event('change'));
   } catch (error) {
-    displayStatus(t('options.status.templateSaveFailed', { error: error.message }), true);
+    displayStatus(t('options.status.templateSaveFailed', { error: messageOf(error) }), true);
   }
 }
 
-async function deleteTemplateProfile() {
-  const templateSelect = document.getElementById('template-select');
+async function deleteTemplateProfile(): Promise<void> {
+  const templateSelect = $('template-select', 'select');
   const templateName = templateSelect.value;
 
   if (!templateName || templateName === 'new' || templateName === 'Default') {
@@ -532,55 +656,56 @@ async function deleteTemplateProfile() {
     templateSelect.value = 'new';
     templateSelect.dispatchEvent(new Event('change'));
   } catch (error) {
-    displayStatus(t('options.status.templateDeleteFailed', { error: error.message }), true);
+    displayStatus(t('options.status.templateDeleteFailed', { error: messageOf(error) }), true);
   }
 }
 
-function loadTemplateIntoForm(templateName) {
+function loadTemplateIntoForm(templateName: string | null): void {
   const template = adminData.appTemplates.find((tpl) => tpl.name === templateName);
-  const settings = template ? template.settings : {};
+  const settings = template ? fields(template.settings) : {};
 
   APP_TEMPLATE_SETTINGS.forEach((settingDef) => {
-    const el = document.getElementById(`template-form-${settingDef.name}`);
+    const el = templateControl(settingDef.name);
     if (!el) return;
     const value = settings[settingDef.name] ?? settingDef.default;
     if (settingDef.type === 'boolean') {
-      el.checked = value === 'true';
+      if (isTag(el, 'input')) el.checked = value === 'true';
     } else {
-      el.value = value;
+      el.value = inputText(value);
     }
   });
   TEMPLATE_LIMITS.forEach(([name]) => {
     const el = templateLimitInput(name);
-    if (el) el.value = template && typeof template[name] === 'number' ? template[name] : '';
+    const limit = template?.[name];
+    if (el) el.value = typeof limit === 'number' ? String(limit) : '';
   });
   updateTemplatePreview();
   updateTemplateSections();
 }
 
-function populateTemplateDropdowns() {
-  const templateSelect = document.getElementById('template-select');
+function populateTemplateDropdowns(): void {
+  const templateSelect = $('template-select', 'select');
   const currentVal = templateSelect.value;
 
   templateSelect.innerHTML = `<option value="new">${t('options.appTemplates.createOption')}</option>`;
   adminData.appTemplates.forEach((template) => {
     const option = document.createElement('option');
-    option.value = template.name;
-    option.textContent = template.name;
+    option.value = String(template.name);
+    option.textContent = textOf(template.name);
     templateSelect.appendChild(option);
   });
 
   templateSelect.value = [...templateSelect.options].some((o) => o.value === currentVal) ? currentVal : 'new';
 }
 
-async function initializeAppTemplatesTab() {
+async function initializeAppTemplatesTab(): Promise<void> {
   if (appTemplateTabInitialized) return;
 
   if (APP_TEMPLATE_SETTINGS.length === 0) {
     try {
       APP_TEMPLATE_SETTINGS = resolveTemplateSchema(await fetchSchema());
     } catch (error) {
-      displayStatus(t('options.status.appDataRefreshFailed', { error: error.message }), true);
+      displayStatus(t('options.status.appDataRefreshFailed', { error: messageOf(error) }), true);
       return;
     }
   }
@@ -590,20 +715,21 @@ async function initializeAppTemplatesTab() {
   updateTemplateSections();
   populateTemplateDropdowns();
 
-  document.getElementById('app-template-form').addEventListener('input', () => {
+  $('app-template-form').addEventListener('input', () => {
     updateTemplatePreview();
     updateTemplateSections();
   });
-  document.getElementById('save-template-btn').addEventListener('click', saveTemplateProfile);
-  document.getElementById('delete-template-btn').addEventListener('click', deleteTemplateProfile);
+  $('save-template-btn').addEventListener('click', saveTemplateProfile);
+  $('delete-template-btn').addEventListener('click', deleteTemplateProfile);
 
-  document.getElementById('template-select').addEventListener('change', (e) => {
-    const selectedValue = e.target.value;
+  const templateSelect = $('template-select', 'select');
+  templateSelect.addEventListener('change', () => {
+    const selectedValue = templateSelect.value;
     const isNew = selectedValue === 'new';
     const isDefault = selectedValue === 'Default';
-    const deleteBtn = document.getElementById('delete-template-btn');
+    const deleteBtn = $('delete-template-btn');
 
-    document.getElementById('template-name-group').style.display = isNew ? 'flex' : 'none';
+    $('template-name-group').style.display = isNew ? 'flex' : 'none';
 
     if (!isNew) {
       loadTemplateIntoForm(selectedValue);
