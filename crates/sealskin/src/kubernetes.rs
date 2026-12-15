@@ -514,10 +514,7 @@ impl Kube {
             1,
         );
         let deadline = Duration::from_secs_f64(seconds.max(0.0));
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut status = Value::Null;
-        let ran = tokio::time::timeout(deadline, async {
+        let opened = tokio::time::timeout(deadline, async {
             let bare = host.trim_start_matches('[').trim_end_matches(']');
             let tcp = tokio::net::TcpStream::connect((bare, port))
                 .await
@@ -549,18 +546,32 @@ impl Kube {
             } else {
                 Box::new(tcp)
             };
-            let (mut socket, _) = builder
+            builder
                 .connect_on(stream)
                 .await
-                .map_err(|error| error.to_string())?;
-            if let Some(stdin) = stdin {
-                let mut frame = vec![0u8];
-                frame.extend_from_slice(stdin.as_bytes());
-                socket
-                    .send(tokio_websockets::Message::binary(frame))
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
+                .map(|(socket, _)| socket)
+                .map_err(|error| error.to_string())
+        })
+        .await;
+        // The channel gets `seconds` to open and the command as long again to finish, as the
+        // Python server's `open_timeout` and `asyncio.timeout` give them.
+        let mut socket = match opened {
+            Ok(Ok(socket)) => socket,
+            Ok(Err(why)) => return Err(failed(why)),
+            Err(_) => return Err(failed("timed out during opening handshake".into())),
+        };
+        if let Some(stdin) = stdin {
+            let mut frame = vec![0u8];
+            frame.extend_from_slice(stdin.as_bytes());
+            socket
+                .send(tokio_websockets::Message::binary(frame))
+                .await
+                .map_err(|error| failed(error.to_string()))?;
+        }
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut status = Value::Null;
+        let ran = tokio::time::timeout(deadline, async {
             while let Some(message) = socket.next().await {
                 let message = message.map_err(|error| error.to_string())?;
                 if !message.is_binary() {
@@ -586,7 +597,8 @@ impl Kube {
         match ran {
             Ok(Ok(())) => {}
             Ok(Err(why)) => return Err(failed(why)),
-            Err(_) => return Err(failed("timed out".into())),
+            // asyncio's timeout says nothing.
+            Err(_) => return Err(failed(String::new())),
         }
         if status.as_object().is_some_and(|found| !found.is_empty())
             && status["status"] != "Success"

@@ -1536,3 +1536,38 @@ async fn a_registry_credential_is_not_sent_on_to_another_origin() {
     );
     assert_eq!(far.calls()[0].0.authorization, None);
 }
+
+#[tokio::test]
+async fn an_exec_channel_that_does_not_open_gives_up_after_its_seconds() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let address = listener.local_addr().expect("an address");
+    // Taken and never answered.
+    let held = tokio::spawn(async move {
+        let mut taken = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            taken.push(socket);
+        }
+    });
+    let dir = tempfile::tempdir().expect("a directory");
+    let token = dir.path().join("token");
+    std::fs::write(&token, "t0k3n\n").expect("the token");
+    let client = crate::kubernetes::Kube::new(
+        &format!("http://{address}"),
+        "team-a",
+        rustls::RootCertStore::empty(),
+        &token,
+    );
+    let started = std::time::Instant::now();
+    let error = client
+        .exec_within("pod", "app", &["true"], None, 0.2)
+        .await
+        .expect_err("no channel");
+    assert_eq!(
+        error.message,
+        "exec in pod/app failed: timed out during opening handshake"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    held.abort();
+}
