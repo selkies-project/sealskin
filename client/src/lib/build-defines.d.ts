@@ -1,5 +1,5 @@
 /**
- * The constants `build.mjs` defines in every bundle. A module run from its
+ * The constants `build.ts` defines in every bundle. A module run from its
  * source, as the tests run them, has none of them, so each is read behind a
  * `typeof` check.
  * @module

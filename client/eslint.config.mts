@@ -66,7 +66,7 @@ export default [
     rules: tsRules,
   },
   {
-    files: ['test/**/*.ts'],
+    files: ['build.ts', 'test/**/*.ts'],
     languageOptions: {
       ecmaVersion: 'latest',
       globals: nodeGlobals,

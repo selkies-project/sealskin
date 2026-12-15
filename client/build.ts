@@ -12,7 +12,8 @@
  * rewritten to the emitted file name. A <script type="module"> is bundled as
  * ESM, a plain <script> as a classic IIFE bundle.
  *
- * Usage: node build.mjs [--watch] [--target ui|extension|mobile]
+ * Usage: node build.ts [--watch] [--target ui|extension|mobile]
+ * @module
  */
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -20,6 +21,8 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { isRecord, listOf, type Fields } from './src/lib/narrow.ts';
 
 const CLIENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_DIR = path.resolve(CLIENT_DIR, '..');
@@ -49,30 +52,39 @@ let strictFailures = 0;
 // ---------------------------------------------------------------------------
 // helpers
 
-function log(...a) { console.log('[build]', ...a); }
-function warn(...a) { console.warn('[build] WARNING:', ...a); }
+function log(...a: unknown[]): void { console.log('[build]', ...a); }
+function warn(...a: unknown[]): void { console.warn('[build] WARNING:', ...a); }
 
-function readJson(p, fallback) {
+function readJson(p: string, fallback: unknown): unknown {
   try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return fallback; }
 }
 
-function rmrf(p) { fs.rmSync(p, { recursive: true, force: true }); }
-function mkdirp(p) { fs.mkdirSync(p, { recursive: true }); }
+/**
+ * The strings of a list read from JSON.
+ * @param value The parsed value.
+ * @returns Its entries that are strings; none where it is no list.
+ */
+function stringsOf(value: unknown): string[] {
+  return listOf(value).filter((entry) => typeof entry === 'string');
+}
 
-function copyDir(src, dest) {
+function rmrf(p: string): void { fs.rmSync(p, { recursive: true, force: true }); }
+function mkdirp(p: string): void { fs.mkdirSync(p, { recursive: true }); }
+
+function copyDir(src: string, dest: string): void {
   if (!fs.existsSync(src)) { warn(`missing directory ${rel(src)}`); return; }
   mkdirp(dest);
   fs.cpSync(src, dest, { recursive: true });
 }
 
-function rel(p) { return path.relative(REPO_DIR, p); }
+function rel(p: string): string { return path.relative(REPO_DIR, p); }
 
-function hashOf(content) {
+function hashOf(content: string): string {
   return createHash('sha256').update(content).digest('hex').slice(0, 8).toUpperCase();
 }
 
 /** Hash of every file under the named subdirectories of `root`, names included, so a package's directory can carry it. */
-function hashOfDir(root, parts) {
+function hashOfDir(root: string, parts: string[]): string {
   const hash = createHash('sha256');
   for (const part of parts) {
     const base = path.join(root, part);
@@ -86,33 +98,35 @@ function hashOfDir(root, parts) {
   return hash.digest('hex').slice(0, 8).toUpperCase();
 }
 
-function isLocalRef(ref) {
-  return ref && !/^(https?:)?\/\//i.test(ref) && !/^(data|blob|chrome-extension|moz-extension|capacitor):/i.test(ref) && !ref.startsWith('#');
+function isLocalRef(ref: string): boolean {
+  return ref !== '' && !/^(https?:)?\/\//i.test(ref) && !/^(data|blob|chrome-extension|moz-extension|capacitor):/i.test(ref) && !ref.startsWith('#');
 }
 
-function deepMerge(base, over) {
-  if (Array.isArray(over) || typeof over !== 'object' || over === null) return over;
-  const out = { ...(typeof base === 'object' && base !== null && !Array.isArray(base) ? base : {}) };
+function deepMerge(base: unknown, over: unknown): unknown {
+  if (Array.isArray(over) || !isRecord(over)) return over;
+  const out: Fields = { ...(isRecord(base) && !Array.isArray(base) ? base : {}) };
   for (const [k, v] of Object.entries(over)) {
     out[k] = (k in out) ? deepMerge(out[k], v) : v;
   }
   return out;
 }
 
-function pick(dict, prefixes) {
-  const out = {};
+function pick(dict: unknown, prefixes: string[]): Fields {
+  const out: Fields = {};
   for (const prefix of prefixes) {
     const parts = prefix.split('.');
     let src = dict;
     let ok = true;
     for (const p of parts) {
-      if (src && typeof src === 'object' && p in src) src = src[p]; else { ok = false; break; }
+      if (isRecord(src) && p in src) src = src[p]; else { ok = false; break; }
     }
     if (!ok) continue;
     let dst = out;
     for (let i = 0; i < parts.length - 1; i++) {
-      dst[parts[i]] = dst[parts[i]] || {};
-      dst = dst[parts[i]];
+      const next = dst[parts[i]] || {};
+      if (!isRecord(next)) throw new TypeError(`${prefix} lies under ${parts.slice(0, i + 1).join('.')}, which is no block`);
+      dst[parts[i]] = next;
+      dst = next;
     }
     dst[parts[parts.length - 1]] = src;
   }
@@ -124,24 +138,28 @@ function pick(dict, prefixes) {
 
 const I18N_SOURCE = Object.fromEntries(LANGS.map((l) => [l, readJson(path.join(SRC, 'i18n', `${l}.json`), {})]));
 
-function mergedLanguage(lang) {
+function mergedLanguage(lang: string): unknown {
   return deepMerge(I18N_SOURCE.en || {}, I18N_SOURCE[lang]);
 }
 
 /**
  * A language file: an ES module whose default export is the dictionary, so a
  * page loads it with `import()` as its own script, never as fetched data.
+ * @param json The dictionary as JSON.
+ * @returns The module's source.
  */
-function i18nModule(json) {
+function i18nModule(json: string): string {
   return `export default ${json};\n`;
 }
 
 /**
  * Emit the full dictionary per language for the served UI, minified and
  * content-hashed. Returns the map used for __I18N_FILES__.
+ * @param outDir The target's output directory.
+ * @returns Each language's file, relative to the target, by language code.
  */
-function emitI18n(outDir) {
-  const files = {};
+function emitI18n(outDir: string): Record<string, string> {
+  const files: Record<string, string> = {};
   mkdirp(path.join(outDir, 'i18n'));
   for (const lang of LANGS) {
     const content = i18nModule(JSON.stringify(mergedLanguage(lang)));
@@ -153,12 +171,12 @@ function emitI18n(outDir) {
 }
 
 /** Unhashed language file names for the shells; known before bundling. */
-function shellI18nFiles() {
+function shellI18nFiles(): Record<string, string> {
   return Object.fromEntries(LANGS.map((lang) => [lang, `i18n/${lang}.js`]));
 }
 
-function lookupKey(dict, key) {
-  return key.split('.').reduce((obj, k) => (obj && typeof obj === 'object' && k in obj) ? obj[k] : undefined, dict);
+function lookupKey(dict: unknown, key: string): unknown {
+  return key.split('.').reduce<unknown>((obj, k) => (isRecord(obj) && k in obj) ? obj[k] : undefined, dict);
 }
 
 // A quoted literal shaped like a translation key: dotted, no spaces.
@@ -170,10 +188,12 @@ const KEY_ATTR_RE = /data-i18n(?:-placeholder|-title)?\s*=\s*["']([^"']+)["']/g;
  * attributes in HTML and quoted dotted literals in JavaScript that resolve in
  * the English dictionary. Keys built at runtime (template literals) are not
  * found; the blocks they live in are listed in src/shell/i18n-namespaces.json.
+ * @param sources The files a target bundled.
+ * @returns The keys found.
  */
-function collectI18nKeys(sources) {
+function collectI18nKeys(sources: Iterable<string>): Set<string> {
   const en = I18N_SOURCE.en || {};
-  const keys = new Set();
+  const keys = new Set<string>();
   for (const file of sources) {
     if (!fs.existsSync(file)) continue;
     const text = fs.readFileSync(file, 'utf8');
@@ -191,9 +211,12 @@ function collectI18nKeys(sources) {
  * reference plus the whole blocks listed in i18n-namespaces.json, pretty
  * printed so the extension reviewers can read them. The shells carry these
  * files so the connection page reads in the user's language with no server.
+ * @param outDir The target's output directory.
+ * @param sources The files the target bundled.
+ * @returns The keys and blocks emitted, sorted.
  */
-function emitShellI18n(outDir, sources) {
-  const namespaces = readJson(path.join(SRC, 'shell', 'i18n-namespaces.json'), DEFAULT_SHELL_NAMESPACES);
+function emitShellI18n(outDir: string, sources: Iterable<string>): string[] {
+  const namespaces = stringsOf(readJson(path.join(SRC, 'shell', 'i18n-namespaces.json'), DEFAULT_SHELL_NAMESPACES));
   const keys = [...new Set([...namespaces, ...collectI18nKeys(sources)])].sort();
   mkdirp(path.join(outDir, 'i18n'));
   for (const lang of LANGS) {
@@ -209,12 +232,13 @@ function emitShellI18n(outDir, sources) {
  * decodes in the browser with html5-qrcode, a megabyte the native app never
  * runs; the stub keeps the format enum the plugin reads at load and nothing
  * else.
+ * @returns esbuild's alias of the dependency to the stub.
  */
-function barcodeStubAlias() {
+function barcodeStubAlias(): Record<string, string> {
   mkdirp(GENERATED_DIR);
   const core = path.join(MOBILE_NODE_MODULES, 'html5-qrcode', 'esm', 'core.js');
   const file = path.join(GENERATED_DIR, 'html5-qrcode-stub.js');
-  fs.writeFileSync(file, `// Generated by build.mjs: the enums of html5-qrcode without its decoder.\nexport * from ${JSON.stringify(core)};\nexport class Html5Qrcode {}\n`);
+  fs.writeFileSync(file, `// Generated by build.ts: the enums of html5-qrcode without its decoder.\nexport * from ${JSON.stringify(core)};\nexport class Html5Qrcode {}\n`);
   return { 'html5-qrcode': file };
 }
 
@@ -228,13 +252,14 @@ const GENERATED_DIR = path.join(DIST, '.generated');
  * and return the alias map for esbuild. The menus are registered before any
  * page could load a language file, so the table is bundled; esbuild keeps
  * the module's formatting, which leaves it readable in the unminified shells.
+ * @returns esbuild's alias of `CONTEXT_MENU_MODULE` to the module.
  */
-function generateContextMenuModule() {
-  const titles = {};
+function generateContextMenuModule(): Record<string, string> {
+  const titles: Fields = {};
   for (const lang of LANGS) titles[lang] = lookupKey(mergedLanguage(lang), 'background.contextMenu') || {};
   mkdirp(GENERATED_DIR);
   const file = path.join(GENERATED_DIR, 'context-menu-strings.js');
-  fs.writeFileSync(file, `// Generated by build.mjs from background.contextMenu of src/i18n/*.json.\nexport const contextMenuTitles = ${JSON.stringify(titles, null, 2)};\n`);
+  fs.writeFileSync(file, `// Generated by build.ts from background.contextMenu of src/i18n/*.json.\nexport const contextMenuTitles = ${JSON.stringify(titles, null, 2)};\n`);
   return { [CONTEXT_MENU_MODULE]: file };
 }
 
@@ -244,10 +269,13 @@ function generateContextMenuModule() {
 const SCRIPT_RE = /<script\b([^>]*)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>/gi;
 const LINK_RE = /<link\b([^>]*)\bhref\s*=\s*["']([^"']+)["']([^>]*)>/gi;
 
-function discover(htmlPath) {
+/** A page's reference to a script, bundled as ESM or as a classic IIFE, or to a stylesheet. */
+type Ref = { ref: string; abs: string } & ({ kind: 'js'; format: 'esm' | 'iife' } | { kind: 'css'; format: null });
+
+function discover(htmlPath: string): { html: string; refs: Ref[] } {
   const html = fs.readFileSync(htmlPath, 'utf8');
   const dir = path.dirname(htmlPath);
-  const refs = [];
+  const refs: Ref[] = [];
   for (const m of html.matchAll(SCRIPT_RE)) {
     const ref = m[2];
     if (!isLocalRef(ref)) continue;
@@ -264,22 +292,40 @@ function discover(htmlPath) {
   return { html, refs };
 }
 
-function rewriteHtml(html, htmlOutDir, refMap) {
-  const fix = (ref) => {
+function rewriteHtml(html: string, htmlOutDir: string, refMap: Map<string, string>): string {
+  const fix = (ref: string) => {
     const mapped = refMap.get(ref);
     if (!mapped) return ref;
-    let r = path.relative(htmlOutDir, mapped).split(path.sep).join('/');
-    return r;
+    return path.relative(htmlOutDir, mapped).split(path.sep).join('/');
   };
-  html = html.replace(SCRIPT_RE, (m, a, ref, b) => isLocalRef(ref) ? `<script${a}src="${fix(ref)}"${b}>` : m);
-  html = html.replace(LINK_RE, (m, a, ref, b) => isLocalRef(ref) && /rel\s*=\s*["']stylesheet["']/i.test(a + b) ? `<link${a}href="${fix(ref)}"${b}>` : m);
+  html = html.replace(SCRIPT_RE, (m: string, a: string, ref: string, b: string) => isLocalRef(ref) ? `<script${a}src="${fix(ref)}"${b}>` : m);
+  html = html.replace(LINK_RE, (m: string, a: string, ref: string, b: string) => isLocalRef(ref) && /rel\s*=\s*["']stylesheet["']/i.test(a + b) ? `<link${a}href="${fix(ref)}"${b}>` : m);
   return html;
 }
 
 // ---------------------------------------------------------------------------
 // esbuild
 
-async function bundle({ entries, outdir, outbase, hashed, format, minify, define, nodePaths, alias }) {
+/** What `bundle` takes: the entries of one format, where they go, and how they are emitted. */
+interface BundleOptions {
+  entries: string[];
+  outdir: string;
+  outbase: string;
+  hashed: boolean;
+  format: 'esm' | 'iife';
+  minify: boolean;
+  define?: Record<string, string>;
+  nodePaths?: string[];
+  alias?: Record<string, string>;
+}
+
+/** What a bundle emitted: each entry's output file by its source, and the sources it read. */
+interface Bundled {
+  outputs: Map<string, string>;
+  inputs: string[];
+}
+
+async function bundle({ entries, outdir, outbase, hashed, format, minify, define, nodePaths, alias }: BundleOptions): Promise<Bundled> {
   if (entries.length === 0) return { outputs: new Map(), inputs: [] };
   const result = await build({
     entryPoints: entries,
@@ -312,7 +358,7 @@ async function bundle({ entries, outdir, outbase, hashed, format, minify, define
     // unminified for extension review and their strings should read as text.
     charset: 'utf8',
   });
-  const map = new Map();
+  const map = new Map<string, string>();
   for (const [out, meta] of Object.entries(result.metafile.outputs)) {
     if (!meta.entryPoint) continue;
     map.set(path.resolve(CLIENT_DIR, meta.entryPoint), path.resolve(CLIENT_DIR, out));
@@ -323,11 +369,28 @@ async function bundle({ entries, outdir, outbase, hashed, format, minify, define
   return { outputs: map, inputs };
 }
 
+/** What `buildTarget` takes: the pages, where they go, how they are emitted, and what else is bundled. */
+interface TargetOptions {
+  pages: string[];
+  outdir: string;
+  outbase: string;
+  hashed: boolean;
+  minify: boolean;
+  shell?: boolean;
+  /** Entries no page references, each landing at the target's root. */
+  extraEntries?: { abs: string; format: 'esm' | 'iife' }[];
+  nodePaths?: string[];
+  alias?: Record<string, string>;
+}
+
 /**
  * Build one target: discover entries from the given HTML pages, bundle them,
  * emit the rewritten HTML, copy vendor/icons.
+ * @param name The target: `ui`, `extension`, or `mobile`.
+ * @param options Its pages, where they go, and how they are emitted.
+ * @returns The language files it names, each entry's output by its source, and the sources it read.
  */
-async function buildTarget(name, { pages, outdir, outbase, hashed, minify, shell = false, extraEntries = [], nodePaths = [], alias: extraAlias = {} }) {
+async function buildTarget(name: string, { pages, outdir, outbase, hashed, minify, shell = false, extraEntries = [], nodePaths = [], alias: extraAlias = {} }: TargetOptions): Promise<{ i18nFiles: Record<string, string>; outMap: Map<string, string>; sources: Set<string> }> {
   log(`target ${name} -> ${rel(outdir)}`);
   mkdirp(outdir);
   // The served UI gets the full, hashed dictionaries now; a shell gets its
@@ -340,21 +403,25 @@ async function buildTarget(name, { pages, outdir, outbase, hashed, minify, shell
     __SHELL_TARGET__: JSON.stringify(name),
   };
   const alias = { ...generateContextMenuModule(), ...extraAlias };
-  const sources = new Set();
+  const sources = new Set<string>();
 
-  const discovered = [];
+  const discovered: { page: string; html: string; refs: Ref[] }[] = [];
   for (const page of pages) {
     if (!fs.existsSync(page)) { warn(`page ${rel(page)} does not exist yet, skipping`); strictFailures++; continue; }
     discovered.push({ page, ...discover(page) });
   }
 
   // Partition references into: esbuild entries by format, vendor copies.
-  const byFormat = { esm: new Set(), iife: new Set(), css: new Set() };
-  const vendorRefs = new Map(); // abs -> out abs
-  const vendorDirs = new Map(); // package -> out directory name
-  const vendorDir = (pkg) => {
-    if (!vendorDirs.has(pkg)) vendorDirs.set(pkg, hashed ? `${pkg}.${hashOfDir(path.join(VENDOR, pkg), VENDOR_PARTS)}` : pkg);
-    return vendorDirs.get(pkg);
+  const byFormat = { esm: new Set<string>(), iife: new Set<string>(), css: new Set<string>() };
+  const vendorRefs = new Map<string, string>(); // abs -> out abs
+  const vendorDirs = new Map<string, string>(); // package -> out directory name
+  const vendorDir = (pkg: string) => {
+    let dir = vendorDirs.get(pkg);
+    if (dir === undefined) {
+      dir = hashed ? `${pkg}.${hashOfDir(path.join(VENDOR, pkg), VENDOR_PARTS)}` : pkg;
+      vendorDirs.set(pkg, dir);
+    }
+    return dir;
   };
   for (const d of discovered) {
     for (const r of d.refs) {
@@ -372,15 +439,17 @@ async function buildTarget(name, { pages, outdir, outbase, hashed, minify, shell
       if (r.kind === 'css') byFormat.css.add(r.abs); else byFormat[r.format].add(r.abs);
     }
   }
-  const outMap = new Map();
+  const outMap = new Map<string, string>();
   const common = { outdir, outbase, hashed, minify, define, nodePaths, alias };
-  const record = ({ outputs, inputs }) => {
+  const record = ({ outputs, inputs }: Bundled) => {
     for (const [k, v] of outputs) outMap.set(k, v);
     for (const f of inputs) sources.add(f);
   };
-  for (const [format, set] of Object.entries(byFormat)) {
+  // Stylesheets go through esbuild as entries of an ESM build.
+  const formats: ['esm' | 'iife', Set<string>][] = [['esm', byFormat.esm], ['iife', byFormat.iife], ['esm', byFormat.css]];
+  for (const [format, set] of formats) {
     const entries = [...set];
-    record(await bundle({ ...common, entries, format: format === 'css' ? 'esm' : format }));
+    record(await bundle({ ...common, entries, format }));
   }
   // Extra entries (no page references them) land flat at the target root.
   for (const e of extraEntries) {
@@ -399,7 +468,7 @@ async function buildTarget(name, { pages, outdir, outbase, hashed, minify, shell
     sources.add(d.page);
     const outHtml = path.join(outdir, path.relative(outbase, d.page));
     mkdirp(path.dirname(outHtml));
-    const refMap = new Map();
+    const refMap = new Map<string, string>();
     for (const r of d.refs) {
       const out = outMap.get(r.abs);
       if (out) refMap.set(r.ref, out);
@@ -414,12 +483,12 @@ async function buildTarget(name, { pages, outdir, outbase, hashed, minify, shell
 // ---------------------------------------------------------------------------
 // targets
 
-function listHtml(dir) {
+function listHtml(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter((f) => f.endsWith('.html')).map((f) => path.join(dir, f));
 }
 
-async function buildUi() {
+async function buildUi(): Promise<void> {
   const outdir = path.join(DIST, 'ui');
   const pages = [...listHtml(path.join(SRC, 'ui')), ...listHtml(path.join(SRC, 'ui', 'room'))];
   await buildTarget('ui', {
@@ -434,7 +503,7 @@ async function buildUi() {
   fs.writeFileSync(path.join(outdir, 'manifest.json'), JSON.stringify({ version: VERSION, bridge: BRIDGE_VERSION }, null, 2) + '\n');
 }
 
-async function buildExtension() {
+async function buildExtension(): Promise<void> {
   const outdir = path.join(DIST, 'extension');
   const pages = listHtml(path.join(SRC, 'shell'));
   const { sources } = await buildTarget('extension', {
@@ -445,22 +514,19 @@ async function buildExtension() {
   for (const browser of ['chrome', 'firefox']) {
     const src = path.join(MANIFEST_DIR, `manifest.${browser}.json`);
     const manifest = readJson(src, null);
-    if (!manifest) { warn(`missing ${rel(src)}`); strictFailures++; continue; }
+    if (!isRecord(manifest)) { warn(`missing ${rel(src)}`); strictFailures++; continue; }
     manifest.version = VERSION;
-    if (manifest.background && Array.isArray(manifest.background.scripts)) {
-      manifest.background.scripts = ['background.js'];
+    const background = manifest.background;
+    if (isRecord(background) && Array.isArray(background.scripts)) {
+      background.scripts = ['background.js'];
     }
     fs.writeFileSync(path.join(outdir, `manifest.${browser}.json`), JSON.stringify(manifest, null, 2) + '\n');
   }
 }
 
-async function buildMobile() {
+async function buildMobile(): Promise<void> {
   const outdir = path.join(DIST, 'mobile');
-  const shared = readJson(path.join(SRC, 'shell', 'mobile', 'shared-pages.json'), DEFAULT_MOBILE_SHARED_PAGES);
-  const pages = [
-    ...listHtml(path.join(SRC, 'shell', 'mobile')),
-    ...shared.map((f) => path.join(SRC, 'shell', f)),
-  ];
+  const shared = stringsOf(readJson(path.join(SRC, 'shell', 'mobile', 'shared-pages.json'), DEFAULT_MOBILE_SHARED_PAGES));
   if (!fs.existsSync(MOBILE_NODE_MODULES)) {
     log('installing mobile node_modules for Capacitor packages');
     try { execSync('npm ci --ignore-scripts --no-audit --no-fund', { cwd: path.join(REPO_DIR, 'mobile'), stdio: 'inherit' }); }
@@ -483,10 +549,10 @@ async function buildMobile() {
   emitShellI18n(outdir, sources);
 }
 
-async function buildAll() {
+async function buildAll(): Promise<number> {
   strictFailures = 0;
   const started = Date.now();
-  const targets = { ui: buildUi, extension: buildExtension, mobile: buildMobile };
+  const targets: Record<string, () => Promise<void>> = { ui: buildUi, extension: buildExtension, mobile: buildMobile };
   if (ONLY && !(ONLY in targets)) {
     console.error(`unknown --target ${ONLY}; expected one of ${Object.keys(targets).join(', ')}`);
     process.exit(2);
@@ -505,7 +571,7 @@ async function buildAll() {
 const failures = await buildAll();
 if (WATCH) {
   log('watching src/ for changes');
-  let timer = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   fs.watch(SRC, { recursive: true }, () => {
     clearTimeout(timer);
     timer = setTimeout(() => buildAll().catch((e) => console.error(e)), 150);

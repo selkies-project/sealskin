@@ -28,7 +28,7 @@ import { probeSessionOrigin } from '../lib/session-origin.ts';
 import { detectPlatform } from '../lib/platform.ts';
 import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
 // Context menu titles per language. The build generates this module from
-// `background.contextMenu` of src/i18n/*.json (see build.mjs); it is bundled
+// `background.contextMenu` of src/i18n/*.json (see build.ts); it is bundled
 // because the menus are registered before any page could fetch a language file.
 import { contextMenuTitles } from 'sealskin-i18n/context-menu';
 // The web app signs in with a cookie and calls the plain API of its own origin.

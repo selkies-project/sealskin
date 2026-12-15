@@ -446,7 +446,7 @@ docstrings.
 ## Client layout
 
 ```
-client/build.mjs              esbuild pipeline; writes client/dist/{ui,extension,mobile}
+client/build.ts               esbuild pipeline; writes client/dist/{ui,extension,mobile}
 client/src/ui/                served pages: popup, options, files, upload, css/, room/; the web app (index, app, sw)
 client/src/shell/             host, connect page, background script, mobile host
 client/src/lib/               bridge, host-bridge, api, crypto-utils, i18n, dom, languages

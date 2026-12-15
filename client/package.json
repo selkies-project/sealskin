@@ -5,14 +5,14 @@
   "description": "SealSkin web UI: served pages, extension/mobile shells, and the build that produces all three",
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "test": "node --test test/*.test.mjs test/*.test.ts",
-    "test:ci": "node --test --experimental-test-coverage --test-coverage-exclude='dist/**' --test-coverage-exclude='test/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test-reporter=junit --test-reporter-destination=junit.xml test/*.test.mjs test/*.test.ts",
+    "build": "node build.ts",
+    "test": "node --test test/*.test.ts",
+    "test:ci": "node --test --experimental-test-coverage --test-coverage-exclude='dist/**' --test-coverage-exclude='test/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test-reporter=junit --test-reporter-destination=junit.xml test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p ../tests/parity/tsconfig.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 . && cd ../tests/parity && eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
     "parity": "node --test ../tests/parity/*.test.ts",
     "parity:record": "node ../tests/parity/record.ts",
-    "watch": "node build.mjs --watch"
+    "watch": "node build.ts --watch"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

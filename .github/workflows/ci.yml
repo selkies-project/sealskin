@@ -204,7 +204,7 @@ jobs:
         working-directory: client
         run: |
           npm ci --ignore-scripts
-          SEALSKIN_BUILD_STRICT=1 node build.mjs --target ui
+          SEALSKIN_BUILD_STRICT=1 node build.ts --target ui
 
       - name: Copy UI and VERSION into package
         run: |

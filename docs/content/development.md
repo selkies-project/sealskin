@@ -218,7 +218,7 @@ is `unknown` and narrowed, `lib/narrow.ts`), no promise left unhandled, and
 no inline configuration. They keep to erasable syntax, so Node runs them for
 the tests with the types stripped and esbuild bundles them as they are; what
 the build defines and what a shell's runtime puts on the page are declared in
-`lib/build-defines.d.ts` and `lib/shell-globals.d.ts`. `build.mjs` hands
+`lib/build-defines.d.ts` and `lib/shell-globals.d.ts`. `build.ts` hands
 esbuild no `tsconfig.json`: the type check's options are not the build's.
 
 The E2EE tests (`test/e2ee.test.mjs`) also run in the real browsers BrowserStack provides, each against its
