@@ -63,6 +63,8 @@ const ORPHAN_GRACE: f64 = 90.0;
 const REMOTE_STATE: &str = "running";
 /// Seconds a capped start waits for the others' answers.
 const CAP_POLL: Duration = Duration::from_secs(3);
+/// How long a count waits for the profile's lease another node holds.
+const CAP_WAIT: Duration = Duration::from_secs(5);
 /// How the server's container joins a gateway's network: Docker turns forwarding off on its
 /// interface there as it joins, and again whenever the container starts. Podman ignores it.
 pub const SERVER_ENDPOINT: (&str, &str) = (
@@ -1050,9 +1052,10 @@ fn reported(
 }
 
 /// Count a profile's gateways across the deployment and reserve the place of one about to start;
-/// a profile with no cap is not counted. In a cluster the count is made from what the other nodes
-/// say now, so that it has the gateways they are starting.
-async fn claim(
+/// a profile with no cap is not counted. In a cluster the count is made under the profile's lease
+/// and from what the other nodes say now, so that it has the gateways they are starting; without
+/// the lease, or an answer, from what is known of them.
+pub(crate) async fn claim(
     app: &Arc<App>,
     record: &Map<String, Value>,
     endpoint: &Map<String, Value>,
@@ -1062,14 +1065,31 @@ async fn claim(
     }
     let lock = app.gateways.lock(&format!("cap/{}", text(record, "id")));
     let _held = lock.lock().await;
+    let mut lease = None;
     if app.cluster.is_clustered() {
-        // The store's lease that serializes this count across nodes is not taken here.
+        let taken = if crate::store::remote().is_some_and(|store| !store.reachable()) {
+            Err((503, "the store is away".to_owned()))
+        } else {
+            crate::cluster::lease::take(app, "vpn", &text(record, "id"), CAP_WAIT).await
+        };
+        match taken {
+            Ok(held) => lease = Some(held),
+            Err((_, why)) => log::warn!(
+                "Counting the connections of '{}' without its lease: {why}",
+                text(record, "name")
+            ),
+        }
         crate::cluster::peer::refresh_peers(app, CAP_POLL, true).await;
     }
     let up = tunnels(app, record).await;
-    app.gateways
+    let reserved = app
+        .gateways
         .reserve(record, endpoint, &up, &app.node_name)
-        .map_err(|why| refused(StatusCode::CONFLICT, why))
+        .map_err(|why| refused(StatusCode::CONFLICT, why));
+    if let Some(lease) = lease {
+        lease.release().await;
+    }
+    reserved
 }
 
 /// A launch's hold on a gateway, which counts it in use until the launch registers its session or

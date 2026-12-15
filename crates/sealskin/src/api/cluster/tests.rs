@@ -1522,3 +1522,29 @@ async fn a_launch_forwarded_to_a_node_of_the_earlier_version_asks_it_for_any_gpu
         Some((bravo, json!("auto")))
     );
 }
+
+#[tokio::test]
+async fn a_capped_vpn_count_is_made_under_the_profiles_lease_in_a_cluster() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    other_node(&app, "bravo", &["runtime"], true);
+    let Value::Object(record) = json!({
+        "id": "nord", "name": "Nord", "kind": "openvpn", "max_tunnels": 1,
+        "endpoints": [{ "id": "one", "label": "One" }],
+    }) else {
+        unreachable!("an object literal")
+    };
+    let endpoint = record["endpoints"][0]
+        .as_object()
+        .cloned()
+        .expect("an endpoint");
+    crate::vpn::gateways::claim(&app, &record, &endpoint)
+        .await
+        .map_err(|_| "refused")
+        .expect("reserved");
+    let key = cluster::lease::key_of("vpn", "nord");
+    let (data, _) = crate::store::get(&app, &key).expect("read").expect("taken");
+    let held = crate::yaml::parse(&String::from_utf8_lossy(&data)).expect("YAML");
+    assert_eq!(held["node"], json!("east"));
+    assert!(released(&app, &key), "given back once counted");
+}
