@@ -1,0 +1,46 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The Rust SealSkin: one workspace for the server, held to the Python server's wire by the parity
+# scenarios under tests/parity.
+[workspace]
+resolver = "3"
+members = ["crates/sealskin"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/selkies-project/sealskin"
+
+# Needless clones and collects, buffers behind two pointers, calling conventions that copy, and
+# widening `as` casts, refused in every crate of the workspace (`[lints] workspace = true`), as
+# Selkies refuses them.
+[workspace.lints.clippy]
+assigning_clones = "deny"
+cast_lossless = "deny"
+cloned_instead_of_copied = "deny"
+implicit_clone = "deny"
+large_types_passed_by_value = "deny"
+needless_collect = "deny"
+rc_buffer = "deny"
+redundant_clone = "deny"
+trivially_copy_pass_by_ref = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Optimized enough to drive the parity scenarios with, and rebuilt in seconds rather than the
+# minutes fat LTO takes; numbers quoted anywhere come from `release`.
+[profile.iterate]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 256
+incremental = true
+strip = false

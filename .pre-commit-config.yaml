@@ -1,0 +1,28 @@
+# The checks the CI lint gates run, moved ahead of the commit, as Selkies has them. One-time setup:
+#
+#     pip install pre-commit
+#     pre-commit install
+#
+# Run over the whole tree at any time with `pre-commit run --all-files`. rustfmt and clippy come
+# with the Rust toolchain (`rustup component add rustfmt clippy`).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      # Rule selection lives in server/pyproject.toml
+      - id: ruff-check
+        files: ^server/
+
+  - repo: local
+    hooks:
+      - id: rustfmt
+        name: rustfmt
+        entry: rustfmt --edition 2024
+        language: system
+        types: [rust]
+      - id: clippy
+        name: clippy
+        entry: cargo clippy --workspace --all-targets -- -D warnings
+        language: system
+        types: [rust]
+        pass_filenames: false

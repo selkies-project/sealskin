@@ -186,6 +186,24 @@ jobs:
         working-directory: client
         run: npm run parity
 
+  rust:
+    name: Rust server build, lint and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner's rustup toolchain, as Selkies' jobs build with
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked --workspace
+
   wheel:
     name: Build wheel
     runs-on: ubuntu-latest

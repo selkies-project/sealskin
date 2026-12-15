@@ -9,8 +9,10 @@ implements it and in the [development page](docs/content/development.md), never 
 
 `VERSION` at the root is the one version of the server, the served UI, the browser extension, and
 the mobile shells. `server/` is the FastAPI application with its tests, Caddy template, and wheel
-packaging; `client/` the UI (`client/src`), the esbuild pipeline that also packages the extension
-and mobile shells (`client/build.ts`), and their tests, TypeScript throughout; `tests/parity/` the recorded
+packaging; `crates/sealskin` its Rust port, the `sealskin` binary, held to the same parity scenarios
+and built in the Cargo workspace at the root; `client/` the UI (`client/src`), the esbuild pipeline that also
+packages the extension and mobile shells (`client/build.ts`), and their tests, TypeScript throughout;
+`tests/parity/` the recorded
 scenarios a server is held to over its sockets, and their runner; `browser_extension/` the manifests and zip script; `mobile/` the
 Capacitor project; `kubernetes/` the manifest that installs the server in a namespace; `docs/` the Fumadocs site over the pages under `docs/content`; `release-notes/`
 one Markdown file per stable release. `docs/AGENTS.md` is the block `next dev` writes for the site's
@@ -68,7 +70,8 @@ they are. ESLint refuses the rest and takes no inline configuration.
 
 ## Testing
 
-Run what CI runs before reporting a change: `ruff check server` and `pytest server/tests`, the
+Run what CI runs before reporting a change: `ruff check server` and `pytest server/tests`, `cargo fmt
+--check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test` for the Rust server, the
 client build, its tests, and the checks of its TypeScript (`npm ci && npm run build && npm test &&
 npm run typecheck && npm run lint` in `client/`, after `npm ci` in `client/test/browserstack/` for
 the driver's types), the parity harness (`npm run parity` there, on
