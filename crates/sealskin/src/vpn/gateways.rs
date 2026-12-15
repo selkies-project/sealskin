@@ -58,7 +58,7 @@ pub const HELPER_VALUE: &str = "sealskin-vpn-helper";
 /// Seconds a gateway gets to bring its tunnel up.
 const HEALTHY_TIMEOUT: Duration = Duration::from_secs(120);
 /// Seconds a gateway no session references is left alone, while a launch may still claim it.
-const ORPHAN_GRACE: f64 = 90.0;
+pub(super) const ORPHAN_GRACE: f64 = 90.0;
 /// What another node's gateway reports as: its sessions are known, its health is not.
 const REMOTE_STATE: &str = "running";
 /// Seconds a capped start waits for the others' answers.
@@ -91,7 +91,7 @@ pub struct Gateways {
 }
 
 impl Gateways {
-    fn lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.locks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -225,7 +225,7 @@ impl Gateways {
     }
 }
 
-fn text(map: &Map<String, Value>, name: &str) -> String {
+pub(super) fn text(map: &Map<String, Value>, name: &str) -> String {
     map.get(name)
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -260,7 +260,7 @@ pub fn sessions_using(sessions: &Map<String, Value>, key: &str) -> usize {
 }
 
 /// How many sessions and launches in progress of this node a gateway carries.
-fn in_use(app: &App, key: &str) -> usize {
+pub(super) fn in_use(app: &App, key: &str) -> usize {
     let sessions = sessions_using(
         &app.sessions.read().unwrap_or_else(PoisonError::into_inner),
         key,
@@ -950,6 +950,12 @@ async fn start(
 /// The gateways of a profile up across the deployment: this node's as the engine shows them, the
 /// others' as their sessions report them.
 pub async fn tunnels(app: &App, record: &Map<String, Value>) -> Vec<Value> {
+    if let Some(kube) = crate::backend::kube(app) {
+        return match kube {
+            Ok(kube) => super::hubs::tunnels(app, kube, record).await,
+            Err(_) => Vec::new(),
+        };
+    }
     let profile_id = text(record, "id");
     let node_name = app.node_name.clone();
     let sessions = app
@@ -983,7 +989,7 @@ pub async fn tunnels(app: &App, record: &Map<String, Value>) -> Vec<Value> {
     tunnels
 }
 
-fn label_of(record: &Map<String, Value>, endpoint_id: &str) -> String {
+pub(super) fn label_of(record: &Map<String, Value>, endpoint_id: &str) -> String {
     super::endpoint_of(record, endpoint_id)
         .and_then(|endpoint| {
             endpoint
@@ -997,7 +1003,7 @@ fn label_of(record: &Map<String, Value>, endpoint_id: &str) -> String {
 /// The gateways of a profile the other nodes report: those of their sessions, and those they
 /// hold for a launch. A gateway there that just lost its last session is not counted, and its
 /// health is not known.
-fn remote_tunnels(app: &App, record: &Map<String, Value>) -> Vec<Value> {
+pub(super) fn remote_tunnels(app: &App, record: &Map<String, Value>) -> Vec<Value> {
     let reports = crate::cluster::members(app, None, false)
         .into_iter()
         .filter(|node_id| *node_id != app.cluster.node_id)
@@ -1121,8 +1127,9 @@ impl Drop for Starting<'_> {
 
 /// The gateway a session needs, started where it is not running: its `key`, `network`,
 /// `gateway_ip`, and `resolv_conf`, the engine host's path of the file the session mounts as its
-/// `/etc/resolv.conf`; and the hold that counts it in use until the caller registers the session
-/// and drops it.
+/// `/etc/resolv.conf`; on Kubernetes, the spoke `who` (the session) joins the profile's hub with
+/// ([`super::hubs::acquire`]). And the hold that counts it in use until the caller registers the
+/// session and drops it.
 ///
 /// # Errors
 ///
@@ -1132,6 +1139,7 @@ pub async fn acquire(
     app: &Arc<App>,
     record: &Map<String, Value>,
     endpoint: &Map<String, Value>,
+    who: &str,
     step: &Step,
 ) -> Result<(Value, Hold), LaunchError> {
     let (profile_id, endpoint_id) = (text(record, "id"), text(endpoint, "id"));
@@ -1144,6 +1152,10 @@ pub async fn acquire(
         endpoint: &endpoint_id,
     };
     let found = async {
+        if let Some(kube) = crate::backend::kube(app) {
+            let kube = kube.map_err(LaunchError::Failed)?;
+            return super::hubs::acquire(app, kube, record, endpoint, who, step).await;
+        }
         let client = docker::client().await.map_err(LaunchError::Failed)?;
         match running(&client, app, record, endpoint, &key).await? {
             Some(info) => Ok(info),
@@ -1167,13 +1179,21 @@ pub async fn acquire(
     ))
 }
 
-/// Let go of what a session held: the gateway, once no session or launch of this node uses it.
+/// Let go of what a session held: its spoke on Kubernetes, and the gateway once no session or
+/// launch of this node uses it.
 pub async fn release(app: &App, vpn: &Value) {
     let Some(key) = vpn["key"].as_str().filter(|key| !key.is_empty()) else {
         return;
     };
     let lock = app.gateways.lock(key);
     let _held = lock.lock().await;
+    if let Some(kube) = crate::backend::kube(app) {
+        match kube {
+            Ok(kube) => super::hubs::release(app, kube, vpn).await,
+            Err(error) => log::error!("Could not release the VPN hub of {key}: {error}"),
+        }
+        return;
+    }
     if in_use(app, key) > 0 {
         return;
     }
@@ -1218,7 +1238,14 @@ async fn running_gateways(client: &Client, instance: &str) -> Result<Vec<Value>,
 /// Keep the gateways of this node in step with its sessions: one no session or launch references
 /// is stopped once it has been there for [`ORPHAN_GRACE`]; one that exited while sessions still
 /// reference it is started again, with the files it was rendered from.
-pub async fn reconcile(app: &App) {
+pub async fn reconcile(app: &Arc<App>) {
+    if let Some(kube) = crate::backend::kube(app) {
+        match kube {
+            Ok(kube) => super::hubs::reconcile(app, kube).await,
+            Err(error) => log::warn!("Could not list the VPN hubs: {error}"),
+        }
+        return;
+    }
     if docker::unported(&app.settings.default_provider).is_some() {
         return;
     }

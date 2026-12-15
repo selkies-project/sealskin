@@ -144,10 +144,9 @@ async fn view(app: &App, record: &Map<String, Value>) -> Value {
     vpn::view(record, tunnels, store_key(app))
 }
 
-/// The refusal where a profile's gateways are on a backend this server does not list yet: the
-/// Kubernetes hubs, or an engine it does not drive.
+/// The refusal where a profile's gateways are on an engine this server does not drive.
 fn gateways_unported(app: &App) -> Result<(), HttpError> {
-    crate::docker::unported(&app.settings.default_provider).map_or(Ok(()), |backend| {
+    crate::backend::unported(app).map_or(Ok(()), |backend| {
         Err(HttpError::new(
             StatusCode::NOT_IMPLEMENTED,
             &format!("This server does not list the VPN gateways of {backend} yet."),

@@ -30,7 +30,7 @@ pub mod images;
 pub mod pods;
 pub mod sessions;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
@@ -183,6 +183,8 @@ pub struct Kube {
     pub(crate) refused_gpu_options: Mutex<String>,
     /// The pull secrets' credentials and when they were read.
     pub(crate) pull_secrets: tokio::sync::Mutex<Option<(std::time::Instant, Auths)>>,
+    /// The VPN hub pods, by uid, whose image takes preshared keys.
+    pub(crate) takes_psk: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for Kube {
@@ -234,6 +236,7 @@ impl Kube {
             scanned: tokio::sync::Mutex::default(),
             refused_gpu_options: Mutex::default(),
             pull_secrets: tokio::sync::Mutex::default(),
+            takes_psk: Mutex::default(),
         }
     }
 

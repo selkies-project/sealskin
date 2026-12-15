@@ -1356,7 +1356,8 @@ pub(in crate::api) async fn launch_application(
     let mut holding = None;
     let outcome = async {
         if let Some((record, endpoint)) = &vpn_choice {
-            let (info, hold) = crate::vpn::gateways::acquire(app, record, endpoint, &step).await?;
+            let (info, hold) =
+                crate::vpn::gateways::acquire(app, record, endpoint, &session_id, &step).await?;
             holding = Some(hold);
             vpn_record = json!({
                 "profile": record.get("id"),
@@ -1365,6 +1366,11 @@ pub(in crate::api) async fn launch_application(
                 "name": record.get("name"),
                 "label": endpoint.get("label"),
             });
+            for spoke in ["spoke_public_key", "spoke_address"] {
+                if let Some(value) = info.get(spoke) {
+                    vpn_record[spoke] = value.clone();
+                }
+            }
             gateway = Some(info);
         }
         let room = master.as_ref().map(|master| provider::Room {

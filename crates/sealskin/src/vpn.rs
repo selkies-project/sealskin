@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use crate::{filecrypt, fsutil, persistence};
 
 pub mod gateways;
+pub mod hubs;
 pub mod kube;
 pub mod render;
 pub mod urls;

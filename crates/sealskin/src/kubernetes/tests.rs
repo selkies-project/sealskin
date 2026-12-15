@@ -252,7 +252,7 @@ pub(crate) fn set(app: &App, written: &[(&str, &str)]) {
 }
 
 /// The calls of a fixture, each with its answer.
-fn fixture(name: &str) -> Vec<Value> {
+pub(crate) fn fixture(name: &str) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/kube")
         .join(format!("{name}.json"));
@@ -262,7 +262,7 @@ fn fixture(name: &str) -> Vec<Value> {
 const SENT: [&str; 5] = ["GET", "POST", "PATCH", "DELETE", "EXEC"];
 
 /// A stand-in that answers each request with the next recorded answer.
-async fn replaying(recorded: &[Value]) -> Stand {
+pub(crate) async fn replaying(recorded: &[Value]) -> Stand {
     let answers: std::collections::VecDeque<Answer> = recorded
         .iter()
         .filter(|call| SENT.contains(&call["method"].as_str().unwrap_or_default()))
@@ -313,7 +313,7 @@ fn sent(recorded: &[Value]) -> Vec<Value> {
 }
 
 /// Hold what was sent to what the Python server sent, request by request.
-fn assert_sent(stand: &Stand, recorded: &[Value], mask: impl Fn(Value) -> Value) {
+pub(crate) fn assert_sent(stand: &Stand, recorded: &[Value], mask: impl Fn(Value) -> Value) {
     let expected: Vec<Value> = sent(recorded).into_iter().map(&mask).collect();
     let actual: Vec<Value> = stand
         .calls()
@@ -584,5 +584,5 @@ async fn the_web_client_and_pull_secrets_are_read_as_python_reads_them() {
     assert_sent(&stand, &recorded, |call| call);
 }
 
-mod fake;
+pub(crate) mod fake;
 mod provider;
