@@ -35,16 +35,20 @@
  * `web+sealskin:` addresses), `?q=` (OpenSearch and a selection sent by the
  * bookmarklet), the manifest's share target (parked by `sw.js`), and its file
  * handlers (`launchQueue`).
+ * @module
  */
 
 import { LEFT_FOR_SESSION, adoptLaunchTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.ts';
 import '../shell/background.ts';
-import { initHost, pageTransport } from '../shell/host.ts';
-import { callBackground } from '../lib/host-bridge.ts';
+import { initHost, pageTransport, type HostApi } from '../shell/host.ts';
+import type { FetchOptions } from '../lib/bridge.ts';
+import { byId, findById, query, queryAll } from '../lib/elements.ts';
+import { callBackground, type BackgroundMessage } from '../lib/host-bridge.ts';
 import { apiError } from '../lib/api-error.ts';
 import { escapeHtml, formatBytes, formatDate } from '../lib/format.ts';
 import { storePendingFile, takeShared } from '../lib/context-store.ts';
-import { loadTranslator } from '../lib/i18n.ts';
+import { loadTranslator, type Translator } from '../lib/i18n.ts';
+import { fields, isRecord, listOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
@@ -52,37 +56,83 @@ const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 const KEEPALIVE_MS = 10000;
 const WORKER_WAIT_MS = 3000;
 
-let t = (key) => key;
-let hostApi = null;
+/** Who the server signs in, as `POST /api/admin/status` answers, in the fields this page reads. */
+interface Status {
+  username: string;
+  /** How the user signed in: `root`, `oidc`, `saml`, `proxy`, `key`, or `app_key`. */
+  via: string;
+  /** Waiting for an administrator to place them. */
+  held: boolean;
+  is_admin: boolean;
+  /** The settings the user's groups give them. */
+  settings: Fields;
+  sign_out_url: string;
+  session_isolation: boolean;
+  clustered: boolean;
+  node_id: string;
+  /** When the sign-in ends, in seconds since the epoch. */
+  expires: number | null;
+  provider_groups: unknown[];
+  /** The hours of sessions the user has had of their allowance, and over what period. */
+  allowance: Fields | null;
+  /** Bytes, where the storage was measured. */
+  storage_used: number | null;
+}
+
+/**
+ * The status the server answered, field by field.
+ * @param value The answer.
+ * @returns The status, or null where the answer is no object.
+ */
+function statusOf(value: unknown): Status | null {
+  if (!isRecord(value)) return null;
+  return {
+    username: String(value.username),
+    via: String(value.via),
+    held: Boolean(value.held),
+    is_admin: Boolean(value.is_admin),
+    settings: fields(value.settings),
+    sign_out_url: stringOr(value.sign_out_url) || '',
+    session_isolation: Boolean(value.session_isolation),
+    clustered: Boolean(value.clustered),
+    node_id: stringOr(value.node_id) || '',
+    expires: numberOr(value.expires) ?? null,
+    provider_groups: listOf(value.provider_groups),
+    allowance: isRecord(value.allowance) ? value.allowance : null,
+    storage_used: numberOr(value.storage_used) ?? null,
+  };
+}
+
+let t: Translator = (key) => key;
+let hostApi: HostApi | null = null;
 // Why the sign-in panel is showing, as a `web.signIn` key.
-let notice = null;
+let notice: string | null = null;
 /** The brand the page wears, from the meta the server put in its head (`app.branding`). */
-const brand = (() => {
+const brand = ((): Fields => {
   try {
-    return JSON.parse(document.querySelector('meta[name="sealskin-brand"]')?.content || '{}');
+    return fields(JSON.parse(document.querySelector('meta[name="sealskin-brand"]')?.getAttribute('content') || '{}'));
   } catch (e) {
     return {};
   }
 })();
-const brandName = brand.name || 'SealSkin';
-const brandLogo = brand.logo || 'icons/icon128.png';
+const brandName = stringOr(brand.name) || 'SealSkin';
+const brandLogo = stringOr(brand.logo) || 'icons/icon128.png';
 
-const fromBase64 = (value) => (Uint8Array.fromBase64 ? Uint8Array.fromBase64(value) : Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
-const api = (url, options) => callBackground(pageTransport, 'secureFetch', { url, options });
-const post = (url, body) => api(url, { method: 'POST', body: JSON.stringify(body) });
+const fromBase64 = (value: string): Uint8Array => (Uint8Array.fromBase64 ? Uint8Array.fromBase64(value) : Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+const api = (url: string, options: FetchOptions): Promise<unknown> => callBackground(pageTransport, 'secureFetch', { url, options });
+const post = (url: string, body: unknown): Promise<unknown> => api(url, { method: 'POST', body: JSON.stringify(body) });
 
 // The rail's destinations as the page and parameters the host frames.
-const DESTINATIONS = {
+const DESTINATIONS: Record<string, [string, Record<string, string>] | undefined> = {
   home: ['home', {}],
   files: ['files', {}],
   options: ['options', {}],
 };
 const LAUNCH_CHANNEL_MS = 30 * 60 * 1000;
 
-const $ = (selector) => document.querySelector(selector);
-const $$ = (selector) => document.querySelectorAll(selector);
+const $ = (selector: string): HTMLElement => query(document, selector);
+const $$ = (selector: string): HTMLElement[] => queryAll(document, selector);
 
-/** Show who is signed in and the destinations open to them. */
 /** Where signing out sends a user a reverse proxy signed in. */
 let signOutUrl = '';
 /** How this page's user was last signed in; a reload forgets it. */
@@ -90,7 +140,7 @@ let signedInVia = '';
 /** Whether the server serves sessions on origins of their own (see `session-origin.ts`). */
 let isolated = false;
 /** The status of whoever is signed in, as the profile shows it. */
-let lastStatus = null;
+let lastStatus: Status | null = null;
 const NEXT_KEY = 'sealskin-next';
 const NEXT_ADDRESS = /^\/app\/([A-Za-z0-9_-]+)\/(\?[^#\s]*)?$/;
 const WAKE_KEY = 'sealskin-wake';
@@ -101,10 +151,9 @@ const WEB_SIGN_INS = new Set(['root', 'oidc', 'saml', 'proxy']);
  * The application's address this page is to go on to once signed in: from
  * `?next=`, kept in the tab's session storage across the provider's round
  * trip, and only ever an address under `/app/` of this origin.
- *
- * @returns {string|null}
+ * @returns The address, or null for none.
  */
-function nextAddress() {
+function nextAddress(): string | null {
   const params = new URLSearchParams(location.search);
   let next = params.get('next');
   if (next !== null) {
@@ -124,10 +173,9 @@ function nextAddress() {
 /**
  * Whether a companion app sent the browser here to wake a dormant key
  * (`?wake=1`), kept in the tab's session storage across the provider's round trip.
- *
- * @returns {boolean}
+ * @returns True when one did.
  */
-function takeWakeRequest() {
+function takeWakeRequest(): boolean {
   const params = new URLSearchParams(location.search);
   if (params.has('wake')) {
     params.delete('wake');
@@ -141,11 +189,10 @@ function takeWakeRequest() {
 /**
  * Count this sign-in as happening now, which wakes the user's dormant keys,
  * and say so over the page: the app that sent the user here works again.
- *
- * @param {object} status The signed-in status.
+ * @param status The signed-in status.
  */
-async function wakeSplash(status) {
-  if (!takeWakeRequest() || !status || status.held) return;
+async function wakeSplash(status: Status): Promise<void> {
+  if (!takeWakeRequest() || status.held) return;
   try { sessionStorage.removeItem(WAKE_KEY); } catch (e) { /* no storage */ }
   let failure = '';
   if (WEB_SIGN_INS.has(status.via)) {
@@ -156,11 +203,11 @@ async function wakeSplash(status) {
     }
   }
   const overlay = $('#wake');
-  overlay.querySelector('img').src = brandLogo;
-  overlay.querySelector('img').alt = brandName;
-  overlay.querySelector('h2').textContent = failure ? t('web.keys.wakeFailed', { error: failure }) : t('web.keys.wakeTitle');
-  overlay.querySelector('p').textContent = t('web.keys.wakeBody');
-  const [close, go] = overlay.querySelectorAll('button');
+  query(overlay, 'img', 'img').src = brandLogo;
+  query(overlay, 'img', 'img').alt = brandName;
+  query(overlay, 'h2').textContent = failure ? t('web.keys.wakeFailed', { error: failure }) : t('web.keys.wakeTitle');
+  query(overlay, 'p').textContent = t('web.keys.wakeBody');
+  const [close, go] = queryAll(overlay, 'button');
   close.textContent = t('web.keys.wakeClose');
   go.textContent = t('web.keys.wakeContinue', { brand: brandName });
   const dismiss = () => { overlay.hidden = true; };
@@ -174,24 +221,33 @@ async function wakeSplash(status) {
   go.focus();
 }
 
-/** Go on to the application's address that sent the browser here, if one did. */
-function leaveForNext() {
+/**
+ * Go on to the application's address that sent the browser here, if one did.
+ * @returns True when the browser is leaving.
+ */
+function leaveForNext(): boolean {
   const next = nextAddress();
   if (!next) return false;
   try { sessionStorage.removeItem(NEXT_KEY); } catch (e) { /* no storage */ }
   // Rebuilt on this origin from the parts the pattern took, never the address as given.
-  const [, app, query] = NEXT_ADDRESS.exec(next);
-  location.replace('/app/' + app + '/' + (query || ''));
+  const parts = NEXT_ADDRESS.exec(next);
+  if (!parts) return false;
+  const [, app, search] = parts;
+  location.replace('/app/' + app + '/' + (search || ''));
   return true;
 }
 
-function showAccount(status) {
+/**
+ * Show who is signed in and the destinations open to them.
+ * @param status The signed-in status, or null for nobody.
+ */
+function showAccount(status: Status | null): void {
   lastStatus = status;
   document.body.classList.toggle('signed-out', !status);
   signOutUrl = (status && status.sign_out_url) || '';
   if (status) signedInVia = status.via;
   // A proxy's sign-in ends at the proxy: with no page of its to open, there is nothing to offer.
-  $$('.sign-out').forEach((button) => { button.hidden = Boolean(status) && status.via === 'proxy' && !signOutUrl; });
+  $$('.sign-out').forEach((button) => { button.hidden = status !== null && status.via === 'proxy' && !signOutUrl; });
   if (!status) return;
   const via = t(`options.via.${status.via}`);
   $$('.avatar').forEach((el) => { el.textContent = status.username.slice(0, 1); });
@@ -202,36 +258,36 @@ function showAccount(status) {
 }
 
 const esc = escapeHtml;
-/** A limit of the settings as text: a negative value sets none. */
-const limitOf = (value, text) => (value === null || value === undefined || value < 0 ? t('web.profile.unlimited') : text(value));
+/** A limit of the settings as text: one that is no number, or a negative one, sets none. */
+const limitOf = (value: unknown, text: (limit: number) => string): string => (typeof value !== 'number' || value < 0 ? t('web.profile.unlimited') : text(value));
 /** A chip of a switch of the settings, lit when it is on. */
-const chip = (on, label) => `<span class="profile-chip ${on ? 'on' : 'off'}"><i class="fas ${on ? 'fa-check' : 'fa-minus'}"></i>${esc(label)}</span>`;
-const chips = (names) => `<div class="profile-chips">${names.map((name) => `<span class="profile-chip">${esc(name)}</span>`).join('')}</div>`;
-const section = (title, body) => `<section class="profile-section"><h4>${esc(title)}</h4>${body}</section>`;
-const rows = (pairs) => `<dl class="profile-rows">${pairs.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
+const chip = (on: boolean, label: string): string => `<span class="profile-chip ${on ? 'on' : 'off'}"><i class="fas ${on ? 'fa-check' : 'fa-minus'}"></i>${esc(label)}</span>`;
+const chips = (names: unknown[]): string => `<div class="profile-chips">${names.map((name) => `<span class="profile-chip">${esc(name)}</span>`).join('')}</div>`;
+const section = (title: string, body: string): string => `<section class="profile-section"><h4>${esc(title)}</h4>${body}</section>`;
+/** A list of names and their values' markup; a null pair is left out. */
+const rows = (pairs: ([string, string] | null)[]): string => `<dl class="profile-rows">${pairs.map((pair) => (pair ? `<dt>${esc(pair[0])}</dt><dd>${pair[1]}</dd>` : '')).join('')}</dl>`;
 /** A used-of-limit row with a meter under it, where a limit is set. */
-const meter = (used, limit) => (limit > 0 ? `<progress class="profile-meter" max="100" value="${Math.min(100, (used / limit) * 100)}"></progress>` : '');
+const meter = (used: number, limit: number): string => (limit > 0 ? `<progress class="profile-meter" max="100" value="${Math.min(100, (used / limit) * 100)}"></progress>` : '');
 
 /**
  * Fill the profile with a status: how the user is signed in, the groups
  * behind their settings, and what those settings let them do.
- *
- * @param {object} status The status response.
- * @param {{measuring?: boolean}} [options] Whether the storage the user holds is still being measured.
+ * @param status The status response.
+ * @param options Whether the storage the user holds is still being measured.
  */
-function renderProfile(status, { measuring = false } = {}) {
+function renderProfile(status: Status, { measuring = false }: { measuring?: boolean } = {}): void {
   const { settings } = status;
-  const sections = [];
-  const signIn = [
+  const sections: string[] = [];
+  const signIn: ([string, string] | null)[] = [
     [t('web.profile.method'), esc($('.account-via').textContent)],
     status.expires ? [t('web.profile.until'), esc(formatDate(status.expires))] : null,
     status.via === 'proxy' && !status.expires ? [t('web.profile.until'), esc(t('web.profile.proxyKeeps'))] : null,
     status.clustered && status.node_id ? [t('web.profile.node'), esc(status.node_id)] : null,
   ];
   sections.push(section(t('web.profile.signIn'), rows(signIn)));
-  const groups = settings.groups || [];
+  const groups = listOf(settings.groups);
   let membership = groups.length ? chips(groups) : `<p class="profile-note">${esc(t('web.profile.noGroups'))}</p>`;
-  const provided = status.provider_groups || [];
+  const provided = status.provider_groups;
   if (provided.length) membership += `<p class="profile-note" style="margin-top: 0.5rem;">${esc(t(status.via === 'proxy' ? 'web.profile.proxyGroups' : 'web.profile.providerGroups'))}</p>${chips(provided)}`;
   sections.push(section(t('web.profile.groups'), membership));
   if (status.is_admin) {
@@ -246,8 +302,8 @@ function renderProfile(status, { measuring = false } = {}) {
     ];
     sections.push(section(t('web.profile.access'), `<div class="profile-chips">${can.map(([key, label]) => chip(Boolean(settings[key]), t(label))).join('')}</div>`));
     const { allowance } = status;
-    const storage = settings.storage_limit;
-    const limits = [
+    const storage = numberOr(settings.storage_limit) ?? 0;
+    const limits: ([string, string] | null)[] = [
       [t('web.profile.sessions'), `<span id="profile-sessions">${esc(limitOf(settings.session_limit, (n) => t('web.profile.sessionsOf', { limit: n })))}</span>`],
       [t('web.profile.cpus'), esc(limitOf(settings.session_cpus, (n) => String(n)))],
       [t('web.profile.memory'), esc(limitOf(settings.session_memory_mb, (n) => formatBytes(n * 1024 * 1024, t, 0)))],
@@ -261,14 +317,14 @@ function renderProfile(status, { measuring = false } = {}) {
       ] : null,
       allowance ? [
         t('web.home.allowance'),
-        esc(t('web.home.allowanceValue', { used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${allowance.period}`).toLowerCase() })) + meter(allowance.used, allowance.hours),
+        esc(t('web.home.allowanceValue', { used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${String(allowance.period)}`).toLowerCase() })) + meter(Number(allowance.used), Number(allowance.hours)),
       ] : null,
     ];
     sections.push(section(t('web.profile.limits'), rows(limits)));
   }
   if (status.clustered) {
-    const pools = settings.pools || [];
-    const denied = settings.pools_denied || [];
+    const pools = listOf(settings.pools);
+    const denied = listOf(settings.pools_denied);
     let where = pools.length ? chips(pools) : `<p class="profile-note">${esc(t('web.profile.anyPool'))}</p>`;
     if (denied.length) where += `<p class="profile-note" style="margin-top: 0.5rem;">${esc(t('web.profile.poolsDenied'))}</p>${chips(denied)}`;
     sections.push(section(t('web.profile.pools'), where));
@@ -277,15 +333,19 @@ function renderProfile(status, { measuring = false } = {}) {
   $('#profile-body').innerHTML = sections.join('');
 }
 
-/** The links to the companion apps the brand shows, or an empty string where it shows none. */
-function appLinks(className) {
-  const apps = Array.isArray(brand.apps) ? brand.apps : [];
+/**
+ * The links to the companion apps the brand shows.
+ * @param className The class of the links' box.
+ * @returns Their markup, or an empty string where the brand shows none.
+ */
+function appLinks(className: string): string {
+  const apps = recordsOf(brand.apps);
   if (!apps.length) return '';
-  return `<div class="host-store ${className}">${apps.map((app) => `<a href="${esc(app.url)}" target="_blank" rel="noopener"><span class="logo logo-${esc(app.client)}"></span><span>${esc(t(`web.apps.${app.client}`))}</span></a>`).join('')}</div>`;
+  return `<div class="host-store ${className}">${apps.map((app) => `<a href="${esc(app.url)}" target="_blank" rel="noopener"><span class="logo logo-${esc(app.client)}"></span><span>${esc(t(`web.apps.${String(app.client)}`))}</span></a>`).join('')}</div>`;
 }
 
 /** Open the profile and count the sessions running against their limit. */
-async function openProfile() {
+async function openProfile(): Promise<void> {
   if (!lastStatus) return;
   const measuring = !lastStatus.is_admin && Boolean(lastStatus.settings.persistent_storage);
   renderProfile(lastStatus, { measuring });
@@ -298,26 +358,32 @@ async function openProfile() {
     api('/api/sessions', { method: 'GET' }).catch(() => null),
   ]);
   if ($('#profile').hidden) return;
-  if (measured) lastStatus = measured;
+  const remeasured = statusOf(measured);
+  if (remeasured) lastStatus = remeasured;
   // A measure that did not come is shown as unknown rather than still coming.
   if (measuring) renderProfile(lastStatus);
-  const count = $('#profile-sessions');
+  const count = findById('profile-sessions');
   // Without the list, the limit alone is shown.
   if (!count || !sessions) return;
+  const running = listOf(sessions).length;
   const limit = lastStatus.settings.session_limit;
   count.textContent = typeof limit === 'number' && limit >= 0
-    ? t('web.profile.sessionsRunningOf', { running: sessions.length, limit })
-    : t('web.profile.sessionsRunning', { running: sessions.length });
+    ? t('web.profile.sessionsRunningOf', { running, limit })
+    : t('web.profile.sessionsRunning', { running });
 }
 
-function closeProfile() {
+function closeProfile(): void {
   $('#profile').hidden = true;
 }
 
 let addressed = false;
 
-/** Mark the destination the frame shows and keep it in the address. */
-function showDestination(page, params = {}) {
+/**
+ * Mark the destination the frame shows and keep it in the address.
+ * @param page The page the frame turns to.
+ * @param params Its parameters.
+ */
+function showDestination(page: string, params: Record<string, string> = {}): void {
   if (page === 'connect') {
     document.body.classList.add('signed-out');
     return;
@@ -334,7 +400,7 @@ function showDestination(page, params = {}) {
   document.body.classList.remove('leaving');
 }
 
-async function signOut() {
+async function signOut(): Promise<void> {
   closeProfile();
   const leave = signOutUrl;
   await post('/api/auth/signout', {}).catch(() => {});
@@ -344,21 +410,26 @@ async function signOut() {
   }
   // The panel is wanted after a sign-out, not the provider a signed-out browser is otherwise sent to.
   notice = 'signedOut';
-  hostApi.openPage('connect');
+  hostApi?.openPage('connect');
 }
 
-function bindShell() {
-  const labels = { home: 'web.nav.home', files: 'web.nav.files', options: 'web.nav.settings' };
+function bindShell(): void {
+  const labels: Record<string, string | undefined> = { home: 'web.nav.home', files: 'web.nav.files', options: 'web.nav.settings' };
   $$('.rail-links button').forEach((button) => {
-    const { dest } = button.dataset;
-    if (labels[dest]) button.querySelector('span').textContent = t(labels[dest]);
-    button.addEventListener('click', () => hostApi.openPage(...DESTINATIONS[dest]));
+    const dest = button.dataset.dest || '';
+    const label = labels[dest];
+    if (label) query(button, 'span').textContent = t(label);
+    button.addEventListener('click', () => {
+      const target = DESTINATIONS[dest];
+      if (target) hostApi?.openPage(...target);
+    });
   });
   // The logo leads where the brand points it, to the project by default, or nowhere.
-  $$('.project-link').forEach((link) => {
-    link.querySelector('img').src = brandLogo;
-    if (brand.logoLink) {
-      link.href = brand.logoLink;
+  const logoLink = stringOr(brand.logoLink);
+  queryAll(document, '.project-link', 'a').forEach((link) => {
+    query(link, 'img', 'img').src = brandLogo;
+    if (logoLink) {
+      link.href = logoLink;
       link.title = brand.projectLink ? t('web.nav.project') : brandName;
     } else {
       link.removeAttribute('href');
@@ -368,12 +439,12 @@ function bindShell() {
   });
   $$('.wordmark').forEach((mark) => { mark.textContent = brandName; });
   $$('.sign-out').forEach((button) => {
-    button.querySelector('span').textContent = t('options.dashboard.signOut');
+    query(button, 'span').textContent = t('options.dashboard.signOut');
     button.addEventListener('click', signOut);
   });
   // The rail folds away on request, leaving a tab at the window's edge to bring it back; the choice is kept per browser.
   const RAIL_KEY = 'sealskin-rail';
-  const showRail = (shown) => {
+  const showRail = (shown: boolean): void => {
     document.body.classList.toggle('rail-hidden', !shown);
     $('#rail-peek').hidden = shown;
     $('#rail-hide').title = t('web.nav.hideRail');
@@ -397,7 +468,7 @@ function bindShell() {
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeProfile(); });
   window.addEventListener('popstate', () => {
     const { page = 'home', ...params } = Object.fromEntries(new URLSearchParams(location.search));
-    hostApi.openPage(page, params);
+    hostApi?.openPage(page, params);
   });
   // Back from a session shown in this tab, the page comes out of the back-forward cache as the shell left it,
   // and its calls to the server stall; it is loaded afresh instead.
@@ -417,11 +488,11 @@ function bindShell() {
 }
 
 /** Ask the background for the session-origin suffix, which it probes for once. */
-const sessionOrigin = () => callBackground(pageTransport, 'sessionOrigin').catch(() => null);
+const sessionOrigin = (): Promise<unknown> => callBackground(pageTransport, 'sessionOrigin').catch(() => null);
 // The suffix once the probe has answered: undefined before, null when no origin is reachable.
-let knownSuffix;
+let knownSuffix: unknown;
 
-async function warmSessionOrigin() {
+async function warmSessionOrigin(): Promise<unknown> {
   if (!isolated) {
     knownSuffix = null;
     return null;
@@ -434,25 +505,25 @@ async function warmSessionOrigin() {
 /**
  * Take the tab of a launch at its click and show the launching page in it,
  * which is told the session-origin suffix here or once the probe answers.
- *
- * @param {boolean} reserve
- * @param {{id: string, app: string, logo: string, room: boolean}} [launch] None for a blank tab.
- * @throws {Error} `noSessionOrigin` or `popupBlocked`, before anything is launched.
+ * @param reserve Whether to take the tab, or to let a taken one go.
+ * @param given The launch, `{id, app, logo, room}`; none for a blank tab.
+ * @throws Error `noSessionOrigin` or `popupBlocked`, before anything is launched.
  */
-function reserveLaunchTab(reserve, launch) {
-  if (!launch) {
+function reserveLaunchTab(reserve: boolean, given?: unknown): void {
+  if (!given) {
     reserveTab(reserve);
     return;
   }
+  const launch = fields(given);
   if (isolated && knownSuffix === null) {
-    warmSessionOrigin();
+    void warmSessionOrigin();
     throw new Error('noSessionOrigin');
   }
-  // The logo and the suffix go over the channel, never in the page's address (see launching.js).
-  const params = new URLSearchParams({ id: launch.id, app: launch.app || '', room: launch.room ? '1' : '0' });
+  // The logo and the suffix go over the channel, never in the page's address (see launching.ts).
+  const params = new URLSearchParams({ id: String(launch.id), app: String(launch.app || ''), room: launch.room ? '1' : '0' });
   if (!openLaunchTab(launch.id, `launching.html?${params}`)) throw new Error('popupBlocked');
   const channel = new BroadcastChannel(`sealskin-launch-${launch.id}`);
-  const tell = async () => {
+  const tell = async (): Promise<void> => {
     channel.postMessage({ logo: launch.logo || '' });
     if (!isolated) {
       channel.postMessage({ shared: true });
@@ -461,14 +532,17 @@ function reserveLaunchTab(reserve, launch) {
     const suffix = knownSuffix === undefined ? await warmSessionOrigin() : knownSuffix;
     channel.postMessage(suffix ? { suffix } : { error: 'noSessionOrigin' });
   };
-  channel.onmessage = (event) => { if (event.data && event.data.hello) tell(); };
+  channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello) void tell(); };
   setTimeout(() => channel.close(), LAUNCH_CHANNEL_MS);
 }
 
-/** @returns {Promise<object|null>} The status of whoever the cookie signs in, or null for nobody. */
-async function whoAmI() {
+/**
+ * Ask the server who the cookie signs in.
+ * @returns Their status, or null for nobody.
+ */
+async function whoAmI(): Promise<Status | null> {
   try {
-    return await post('/api/admin/status', {});
+    return statusOf(await post('/api/admin/status', {}));
   } catch (e) {
     if (apiError(e).status === 401) return null;
     throw e;
@@ -478,12 +552,11 @@ async function whoAmI() {
 /**
  * Store who is signed in as the configuration the host and the pages read,
  * or, with no status, that nobody is. The search engine choice outlives both.
- *
- * @param {object|null} status
+ * @param status The signed-in status, or null for nobody.
  */
-async function remember(status) {
+async function remember(status: Status | null): Promise<void> {
   const { sealskinConfig: old } = await chrome.storage.local.get('sealskinConfig');
-  const config = { searchEngineUrl: (old && old.searchEngineUrl) || DEFAULT_SEARCH_ENGINE };
+  const config: Fields = { searchEngineUrl: fields(old).searchEngineUrl || DEFAULT_SEARCH_ENGINE };
   if (status) {
     const port = location.port || '443';
     Object.assign(config, {
@@ -500,17 +573,18 @@ async function remember(status) {
   showAccount(status);
   isolated = Boolean(status && status.session_isolation);
   // A user the proxy signed in is whom the proxy passes on: the server sees what it does to the headers.
-  if (status && status.via === 'proxy') sendForgedSignIn();
+  if (status && status.via === 'proxy') void sendForgedSignIn();
   // Probed now, the session origin is known by the first launch.
-  if (status) warmSessionOrigin();
+  if (status) void warmSessionOrigin();
   if (status) await wakeSplash(status);
 }
 
 /**
  * Whether the reverse proxy in front answers for itself, with a redirect to
  * its sign-in page or a refusal, where the server would answer anyone.
+ * @returns True when it does.
  */
-async function proxyWantsSignIn() {
+async function proxyWantsSignIn(): Promise<boolean> {
   try {
     const response = await fetch('/api/auth/config', { cache: 'no-store', redirect: 'manual' });
     return response.type === 'opaqueredirect' || response.status === 401 || response.status === 403;
@@ -524,20 +598,24 @@ async function proxyWantsSignIn() {
  * sign-in again: the navigation is what the proxy sends to its sign-in page.
  * A sign-in that ran out shows to a fetch as a redirect it cannot follow, or
  * as the proxy's refusal.
- *
- * @returns {Promise<boolean>} True when the page is reloading.
+ * @returns True when the page is reloading.
  */
-async function renewProxySignIn() {
+async function renewProxySignIn(): Promise<boolean> {
   if (signedInVia !== 'proxy' || !(await proxyWantsSignIn())) return false;
   location.reload();
   return true;
 }
 
-/** The page transport; a call the server answers 401 means the sign-in ended, and a sign-out the frame sends ends on the panel. */
-async function transport(message) {
+/**
+ * The page transport; a call the server answers 401 means the sign-in ended, and a sign-out the frame sends ends on the panel.
+ * @param message The message for the background.
+ * @returns Its reply.
+ */
+async function transport(message: BackgroundMessage): Promise<unknown> {
   const reply = await pageTransport(message);
-  if (message.type === 'secureFetch' && message.payload && message.payload.url === '/api/auth/signout') notice = 'signedOut';
-  const failed = message.type === 'secureFetch' && reply && reply.success === false ? apiError(reply.error).status : null;
+  if (message.type === 'secureFetch' && fields(message.payload).url === '/api/auth/signout') notice = 'signedOut';
+  const answer = fields(reply);
+  const failed = message.type === 'secureFetch' && answer.success === false ? apiError(answer.error).status : null;
   if ((failed === 0 || failed === 401) && await renewProxySignIn()) return reply;
   if (failed === 401 && !notice) {
     notice = 'ended';
@@ -549,10 +627,9 @@ async function transport(message) {
 /**
  * Exchange the grant an identity provider sent this page back with for the
  * sign-in cookie, or note why the provider flow failed.
- *
- * @returns {Promise<boolean>} True when the exchange signed the browser in.
+ * @returns True when the exchange signed the browser in.
  */
-async function takeSignIn() {
+async function takeSignIn(): Promise<boolean> {
   const fragment = new URLSearchParams(location.hash.slice(1));
   if (!fragment.has('sso') && !fragment.has('sso-error')) return false;
   history.replaceState(null, '', location.pathname + location.search);
@@ -570,34 +647,33 @@ async function takeSignIn() {
 
 /**
  * The sign-ins the server offers, or root's key alone when it cannot be asked.
- *
- * @returns {Promise<object>}
+ * @returns The server's sign-in config.
  */
-const offeredSignIns = () => api('/api/auth/config', { method: 'GET' }).catch(() => ({ root: true }));
+const offeredSignIns = (): Promise<Fields> => api('/api/auth/config', { method: 'GET' }).then(fields).catch(() => ({ root: true }));
 
 /**
  * Send the browser to the identity provider the server names in `auto`,
  * showing where it is going meanwhile. `#root` on the address keeps the
  * browser here, as does a notice from a provider flow that just failed, so a
  * provider that refuses never bounces the browser back and forth.
- *
- * @param {object} offered The server's sign-in config.
- * @returns {boolean} True when the browser is leaving.
+ * @param offered The server's sign-in config.
+ * @returns True when the browser is leaving.
  */
-function autoSignIn(offered) {
-  if (!offered.auto || !offered[offered.auto] || notice || location.hash === '#root') return false;
-  const panel = document.getElementById('host-panel');
+function autoSignIn(offered: Fields): boolean {
+  const auto = stringOr(offered.auto);
+  if (!auto || !offered[auto] || notice || location.hash === '#root') return false;
+  const panel = byId('host-panel');
   const box = document.createElement('div');
   box.className = 'host-box';
   box.innerHTML = `
     <img class="host-logo" src="${escapeHtml(brandLogo)}" alt="${escapeHtml(brandName)}">
     <p class="host-wait"><span class="inline-spinner"></span><span></span></p>`;
-  box.querySelector('.host-wait span:last-child').textContent = t('web.signIn.redirecting');
+  query(box, '.host-wait span:last-child').textContent = t('web.signIn.redirecting');
   document.body.classList.add('signed-out');
-  document.getElementById('app-frame').hidden = true;
+  byId('app-frame').hidden = true;
   panel.replaceChildren(box);
   panel.hidden = false;
-  location.assign(`/api/auth/${offered.auto}/login`);
+  location.assign(`/api/auth/${auto}/login`);
   return true;
 }
 
@@ -607,13 +683,12 @@ function autoSignIn(offered) {
  * which is break glass and never offered beside a provider. The key is
  * typed into a masked text field rather than a password field, so browsers
  * do not offer to save it.
- *
- * @param {string} [failure] Why the server could not be asked who is signed in.
- * @param {object} [known] The server's sign-in config, where it was already asked.
+ * @param failure Why the server could not be asked who is signed in.
+ * @param known The server's sign-in config, where it was already asked.
  */
-async function signInPanel(failure, known) {
-  const offered = failure ? { root: true } : known || await offeredSignIns();
-  const panel = document.getElementById('host-panel');
+async function signInPanel(failure?: string, known?: Fields): Promise<void> {
+  const offered: Fields = failure ? { root: true } : known || await offeredSignIns();
+  const panel = byId('host-panel');
   const form = document.createElement('form');
   form.className = 'host-box';
   form.innerHTML = `
@@ -634,21 +709,22 @@ async function signInPanel(failure, known) {
     <p class="host-muted" data-part="nothing" hidden></p>
     ${appLinks('')}`;
   const [error, providers, root, nothing] = ['error', 'providers', 'root', 'nothing']
-    .map((part) => form.querySelector(`[data-part="${part}"]`));
-  const submit = root.querySelector('button');
-  const say = (message) => {
+    .map((part) => query(form, `[data-part="${part}"]`));
+  const submit = query(root, 'button', 'button');
+  const keyField = query(form, '[name="token"]', 'input');
+  const say = (message: string): void => {
     error.textContent = message;
     error.hidden = !message;
   };
 
-  form.querySelector('h2').textContent = t('web.signInTitle');
-  root.querySelector('label').textContent = t('web.rootKey');
+  query(form, 'h2').textContent = t('web.signInTitle');
+  query(root, 'label').textContent = t('web.rootKey');
   submit.title = t('web.rootSignIn');
   submit.setAttribute('aria-label', t('web.rootSignIn'));
   nothing.textContent = t('web.signIn.notConfigured');
 
-  for (const button of providers.querySelectorAll('button')) {
-    const { via } = button.dataset;
+  for (const button of queryAll(providers, 'button')) {
+    const via = button.dataset.via || '';
     button.textContent = t(`web.signInWith.${via}`);
     button.hidden = !offered[via];
     button.addEventListener('click', () => location.assign(`/api/auth/${via}/login`));
@@ -667,39 +743,38 @@ async function signInPanel(failure, known) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const token = form.token.value.trim();
+    const token = keyField.value.trim();
     if (!token) return;
     submit.disabled = true;
     try {
       await post('/api/auth/key', { key: token });
-      form.token.value = '';
+      keyField.value = '';
       await enter('home');
     } catch (e) {
       const { status, detail } = apiError(e);
-      const reasons = { disabled: 'web.keyDisabled', notRoot: 'web.keyNotRoot', expired: 'web.keyExpired' };
+      const reasons: Record<string, string | undefined> = { disabled: 'web.keyDisabled', notRoot: 'web.keyNotRoot', expired: 'web.keyExpired' };
       if (status === 403) say(t(reasons[detail] || 'web.keyRefused'));
       else say(status === 429 ? t('web.keyLocked') : detail);
-      form.token.select();
+      keyField.select();
     }
     submit.disabled = false;
   });
 
   document.body.classList.add('signed-out');
-  document.getElementById('app-frame').hidden = true;
+  byId('app-frame').hidden = true;
   panel.replaceChildren(form);
   panel.hidden = false;
-  if (!root.hidden) form.token.focus();
+  if (!root.hidden) keyField.focus();
 }
 
 /**
  * Show a user who waits for an administrator why nothing else opens: the
  * server answers no route but the status for them until they are placed in a
  * group or approved. Checking again is a reload.
- *
- * @param {object} status
+ * @param status The held user's status.
  */
-async function heldPanel(status) {
-  const panel = document.getElementById('host-panel');
+async function heldPanel(status: Status): Promise<void> {
+  const panel = byId('host-panel');
   const box = document.createElement('div');
   box.className = 'host-box';
   box.innerHTML = `
@@ -710,8 +785,8 @@ async function heldPanel(status) {
       <button type="button" class="primary" data-part="check"></button>
       <button type="button" class="secondary" data-part="leave"></button>
     </div>`;
-  const [message, check, leave] = ['message', 'check', 'leave'].map((part) => box.querySelector(`[data-part="${part}"]`));
-  box.querySelector('h2').textContent = t('web.held.title');
+  const [message, check, leave] = ['message', 'check', 'leave'].map((part) => query(box, `[data-part="${part}"]`));
+  query(box, 'h2').textContent = t('web.held.title');
   message.textContent = t('web.held.message', { username: status.username });
   check.textContent = t('web.held.check');
   check.addEventListener('click', () => location.reload());
@@ -725,32 +800,31 @@ async function heldPanel(status) {
   });
   await remember(null);
   document.body.classList.add('signed-out');
-  document.getElementById('app-frame').hidden = true;
+  byId('app-frame').hidden = true;
   panel.replaceChildren(box);
   panel.hidden = false;
 }
 
 /**
  * Open a served page as whoever the cookie signs in.
- *
- * @param {string} page
- * @throws {Error} When the server knows no sign-in after all.
+ * @param page The page.
+ * @throws Error When the server knows no sign-in after all.
  */
-async function enter(page) {
+async function enter(page: string): Promise<void> {
   const status = await whoAmI();
   if (!status) throw new Error(t('web.signIn.failed'));
   await remember(status);
   if (leaveForNext()) return;
-  hostApi.openPage(page);
+  hostApi?.openPage(page);
 }
 
 /**
  * The host's connection page: the launcher for a browser the server already
  * signs in, as a reverse proxy's sign-in does, and the sign-in panel otherwise.
  */
-async function connect() {
-  let status = null;
-  let failure;
+async function connect(): Promise<void> {
+  let status: Status | null = null;
+  let failure: string | undefined;
   try {
     status = await whoAmI();
   } catch (e) {
@@ -785,14 +859,17 @@ async function connect() {
   if (status) {
     notice = null;
     if (leaveForNext()) return;
-    hostApi.openPage('home');
+    hostApi?.openPage('home');
   } else {
     await signInPanel(failure);
   }
 }
 
-/** Whether a stream can be handed to the service worker, which is how a download reaches it. */
-function streamsTransfer() {
+/**
+ * Whether a stream can be handed to the service worker, which is how a download reaches it.
+ * @returns True where it can.
+ */
+function streamsTransfer(): boolean {
   try {
     const stream = new ReadableStream();
     structuredClone(stream, { transfer: [stream] });
@@ -808,18 +885,24 @@ function streamsTransfer() {
  * answers a download address with it. A worker that registered but never
  * activates fails it with `no-stream-worker`, on which the file manager
  * downloads through memory instead.
+ * @param home The home the file is in.
+ * @param path Its path there.
+ * @param filename The name it is saved under.
+ * @throws Error `no-stream-worker` where no worker is active in time.
  */
-async function streamDownload(home, path, filename) {
-  const { active } = await Promise.race([navigator.serviceWorker.ready, new Promise((resolve) => setTimeout(resolve, WORKER_WAIT_MS, {}))]);
+async function streamDownload(home: unknown, path: unknown, filename: unknown): Promise<void> {
+  const noWorker = new Promise<{ active: null }>((resolve) => setTimeout(resolve, WORKER_WAIT_MS, { active: null }));
+  const { active } = await Promise.race([navigator.serviceWorker.ready, noWorker]);
   if (!active) throw new Error('no-stream-worker');
   const keepalive = setInterval(() => active.postMessage(null), KEEPALIVE_MS);
   let index = 0;
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const params = new URLSearchParams({ path, chunk_index: index++ });
+      const params = new URLSearchParams({ path: String(path), chunk_index: String(index++) });
       try {
-        const chunk = await callBackground(pageTransport, 'secureFetch', { url: `/api/files/download/chunk/${home}?${params}`, options: { method: 'GET' } });
-        if (chunk.chunk_data_b64) controller.enqueue(fromBase64(chunk.chunk_data_b64));
+        const chunk = fields(await callBackground(pageTransport, 'secureFetch', { url: `/api/files/download/chunk/${String(home)}?${params}`, options: { method: 'GET' } }));
+        const data = stringOr(chunk.chunk_data_b64);
+        if (data) controller.enqueue(fromBase64(data));
         if (chunk.is_last_chunk) {
           controller.close();
           clearInterval(keepalive);
@@ -841,11 +924,11 @@ async function streamDownload(home, path, filename) {
 }
 
 /** Hand the popup what this page was opened with: a link, a search, or a share. */
-async function takeLaunchContext() {
+async function takeLaunchContext(): Promise<void> {
   const params = new URLSearchParams(location.search);
-  let context = null;
+  let context: unknown = null;
   // The protocol handler and a search engine entry hand over web addresses alone.
-  const target = params.has('url') ? params.get('url').replace(/^web\+sealskin:/i, '').trim() : '';
+  const target = (params.get('url') ?? '').replace(/^web\+sealskin:/i, '').trim();
   if (/^https?:\/\/\S+$/i.test(target)) context = { action: 'url', targetUrl: target };
   else if (params.has('q')) context = { action: 'search', selectionText: params.get('q') };
   else if (params.has('shared')) context = await takeShared();
@@ -853,17 +936,17 @@ async function takeLaunchContext() {
   if (params.has('url') || params.has('q') || params.has('shared')) history.replaceState(null, '', location.pathname);
 }
 
-async function start() {
+async function start(): Promise<void> {
   // No worker registers on an untrusted certificate, and WebKit holds register() until the worker installs; downloads then go through memory.
   // Scoped to /ui/, the worker takes the share target and the downloads there, and never a session's page.
-  const worker = 'serviceWorker' in navigator && Promise.race([navigator.serviceWorker.register('/ui/sw.js', { scope: '/ui/' }).then(() => true, () => false), new Promise((resolve) => setTimeout(resolve, WORKER_WAIT_MS, false))]);
-  if ('launchQueue' in window) {
+  const worker = 'serviceWorker' in navigator && Promise.race([navigator.serviceWorker.register('/ui/sw.js', { scope: '/ui/' }).then(() => true, () => false), new Promise<boolean>((resolve) => setTimeout(resolve, WORKER_WAIT_MS, false))]);
+  if (window.launchQueue) {
     window.launchQueue.setConsumer(async ({ files }) => {
       if (!files || !files.length) return;
       const file = await files[0].getFile();
       await storePendingFile(file);
       await pageTransport({ type: 'setContext', payload: { context: { action: 'file', filename: file.name, hasFile: true } } });
-      if (hostApi) hostApi.openPage('home');
+      hostApi?.openPage('home');
     });
   }
   // The translations load while the server is asked who is signed in, each a round trip of its own.
@@ -894,7 +977,7 @@ async function start() {
     // The rail folds away while a session grows out of its card in the frame (see home.js).
     onLeave: (leaving) => document.body.classList.toggle('leaving', leaving),
   });
-  hooks.openPopup = () => hostApi.openPage('home');
+  hooks.openPopup = () => hostApi?.openPage('home');
 }
 
-start();
+void start();

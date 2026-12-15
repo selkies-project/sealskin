@@ -75,12 +75,15 @@ export function closestTo<K extends keyof HTMLElementTagNameMap>(event: Event, s
  * The first element under a root that matches a selector, which the markup holds.
  * @param root Where to look: the document, or an element.
  * @param selector What the element matches.
+ * @param tag Its tag, lowercase, where the caller needs more than any element has.
  * @returns The element.
  * @throws Error Where the root holds none, which the markup rules out.
  */
-export function query(root: ParentNode, selector: string): HTMLElement {
+export function query(root: ParentNode, selector: string): HTMLElement;
+export function query<K extends keyof HTMLElementTagNameMap>(root: ParentNode, selector: string, tag: K): HTMLElementTagNameMap[K];
+export function query<K extends keyof HTMLElementTagNameMap>(root: ParentNode, selector: string, tag?: K): HTMLElement {
   const found = root.querySelector(selector);
-  if (!(found instanceof HTMLElement)) throw new Error(`This page has no ${selector}.`);
+  if (!(found instanceof HTMLElement) || (tag !== undefined && !isTag(found, tag))) throw new Error(`This page has no ${selector}.`);
   return found;
 }
 
@@ -88,10 +91,14 @@ export function query(root: ParentNode, selector: string): HTMLElement {
  * Every HTML element under a root that matches a selector.
  * @param root Where to look: the document, or an element.
  * @param selector What the elements match.
+ * @param tag Their tag, lowercase, where the caller needs more than any element has; others are left out.
  * @returns The elements, in document order.
  */
-export function queryAll(root: ParentNode, selector: string): HTMLElement[] {
-  return [...root.querySelectorAll(selector)].filter((found) => found instanceof HTMLElement);
+export function queryAll(root: ParentNode, selector: string): HTMLElement[];
+export function queryAll<K extends keyof HTMLElementTagNameMap>(root: ParentNode, selector: string, tag: K): HTMLElementTagNameMap[K][];
+export function queryAll<K extends keyof HTMLElementTagNameMap>(root: ParentNode, selector: string, tag?: K): HTMLElement[] {
+  const found = [...root.querySelectorAll(selector)].filter((element) => element instanceof HTMLElement);
+  return tag === undefined ? found : found.filter((element) => isTag(element, tag));
 }
 
 /**
