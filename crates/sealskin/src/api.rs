@@ -200,7 +200,7 @@ pub fn router(app: Shared) -> Router {
             "/api/admin/branding/{kind}",
             post(branding::upload_picture).delete(branding::delete_picture),
         )
-        .merge(managed_routes())
+        .merge(manage::admin_routes())
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -220,7 +220,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/branding", get(branding::get_branding))
         .route("/api/applications", post(applications::list_applications))
         .route("/api/app_icon/{app_id}", get(applications::app_icon))
-        .merge(dashboard_routes())
+        .merge(manage::user_routes())
         .merge(admin_routes)
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
@@ -244,7 +244,6 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/ui/{*path}", any(ui::ui_static))
         .route("/api/logos/{name}", get(applications::logo))
-        .route("/api/dashboard/icons/{name}", get(dashboards::icon))
         .route("/app/{app_id}", get(entry::address_slash))
         .route("/app/{app_id}/", get(entry::address_page))
         .route("/app/{app_id}/manifest.json", get(entry::manifest))
@@ -282,6 +281,7 @@ pub fn router(app: Shared) -> Router {
             post(auth::wake_keys).delete(auth::revoke_wake),
         )
         .merge(sealed_routes)
+        .merge(manage::public_routes())
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {
             HttpError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -365,82 +365,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/branding/{}", "POST"),
 ];
 
-/// The administrators' routes of the dashboards, browser policies, collaboration profiles, and
-/// PRoot Apps catalogs.
-fn managed_routes() -> Router<Shared> {
-    Router::new()
-        .route(
-            "/api/admin/collaboration-profiles",
-            get(profiles::list_profiles).post(profiles::create_profile),
-        )
-        .route(
-            "/api/admin/collaboration-profiles/{profile_id}",
-            put(profiles::update_profile).delete(profiles::delete_profile),
-        )
-        .route(
-            "/api/admin/browser-policies",
-            get(policies::list_policies).post(policies::create_policy),
-        )
-        .route(
-            "/api/admin/browser-policies/catalog/{engine}",
-            get(policies::get_catalog),
-        )
-        .route(
-            "/api/admin/browser-policies/{policy_id}",
-            put(policies::update_policy).delete(policies::delete_policy),
-        )
-        .route(
-            "/api/admin/proot/catalogs",
-            get(proot::list_catalogs).post(proot::create_catalog),
-        )
-        .route("/api/admin/proot/remote", get(proot::list_remote))
-        .route(
-            "/api/admin/proot/catalogs/{catalog_id}",
-            put(proot::update_catalog).delete(proot::delete_catalog),
-        )
-        .route(
-            "/api/admin/proot/catalogs/{catalog_id}/update",
-            post(proot::refresh_catalog),
-        )
-        .route("/api/admin/dashboards/icons", post(dashboards::upload_icon))
-        .route("/api/admin/dashboards", get(dashboards::read_dashboards))
-        .route(
-            "/api/admin/dashboards/boards",
-            put(dashboards::write_boards),
-        )
-        .route(
-            "/api/admin/dashboards/widgets",
-            put(dashboards::write_library),
-        )
-        .route(
-            "/api/admin/dashboards/widgets/test",
-            post(dashboards::test_widget),
-        )
-        .route(
-            "/api/admin/dashboards/widgets/homepage",
-            post(dashboards::import_homepage),
-        )
-}
-
-/// The dashboards' routes a signed-in user calls.
-fn dashboard_routes() -> Router<Shared> {
-    Router::new()
-        .route("/api/dashboard", get(dashboards::get_dashboard))
-        .route("/api/dashboard/data", post(dashboards::widget_data))
-        .route("/api/dashboard/places", post(dashboards::find_places))
-        .route("/api/dashboard/icons", post(dashboards::pack_icons))
-        .route("/api/dashboard/site-icon", post(dashboards::site_icon))
-}
-
 /// The first route whose path a request's is, a parameter taking any one segment that is not
 /// empty: the methods Starlette's `allow` names for it.
 fn route_of(path: &str) -> Option<&'static str> {
-    let managed = profiles::ROUTES
-        .iter()
-        .chain(policies::ROUTES)
-        .chain(proot::ROUTES)
-        .chain(dashboards::ROUTES);
-    ROUTES.iter().chain(managed).find_map(|(pattern, methods)| {
+    let mut all = ROUTES.iter().chain(manage::routes());
+    all.find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
         loop {
             match (given.next(), wanted.next()) {
@@ -528,6 +457,7 @@ mod branding;
 mod credentials;
 mod dashboards;
 mod entry;
+mod manage;
 mod policies;
 mod profiles;
 mod proot;
