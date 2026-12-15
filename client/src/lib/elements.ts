@@ -6,7 +6,7 @@
  * @module
  */
 
-import { isTag } from './narrow.ts';
+import { isElement, isTag } from './narrow.ts';
 
 /**
  * An element the page's markup holds.
@@ -55,4 +55,41 @@ export function inputText(value: unknown): string {
  */
 export function textOf(value: unknown): string {
   return value === null || value === undefined ? '' : String(value);
+}
+
+/**
+ * The nearest element around an event's target that matches a selector.
+ * @param event The event.
+ * @param selector What the element matches.
+ * @param tag Its tag, lowercase, where the caller needs more than any element has.
+ * @returns The element, or null where the target is no element or sits in none that matches.
+ */
+export function closestTo(event: Event, selector: string): HTMLElement | null;
+export function closestTo<K extends keyof HTMLElementTagNameMap>(event: Event, selector: string, tag: K): HTMLElementTagNameMap[K] | null;
+export function closestTo<K extends keyof HTMLElementTagNameMap>(event: Event, selector: string, tag?: K): HTMLElement | null {
+  const found = isElement(event.target) ? event.target.closest(selector) : null;
+  return found instanceof HTMLElement && (tag === undefined || isTag(found, tag)) ? found : null;
+}
+
+/**
+ * The first element under a root that matches a selector, which the markup holds.
+ * @param root Where to look: the document, or an element.
+ * @param selector What the element matches.
+ * @returns The element.
+ * @throws Error Where the root holds none, which the markup rules out.
+ */
+export function query(root: ParentNode, selector: string): HTMLElement {
+  const found = root.querySelector(selector);
+  if (!(found instanceof HTMLElement)) throw new Error(`This page has no ${selector}.`);
+  return found;
+}
+
+/**
+ * Every HTML element under a root that matches a selector.
+ * @param root Where to look: the document, or an element.
+ * @param selector What the elements match.
+ * @returns The elements, in document order.
+ */
+export function queryAll(root: ParentNode, selector: string): HTMLElement[] {
+  return [...root.querySelectorAll(selector)].filter((found) => found instanceof HTMLElement);
 }

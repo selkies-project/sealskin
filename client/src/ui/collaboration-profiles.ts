@@ -8,19 +8,22 @@
  * viewer, which leaves out what each switch turns off as it is flipped. A
  * room always keeps one kind of invite, so the last one on cannot be turned
  * off.
+ * @module
  */
 
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { escapeHtml, showToast } from '../lib/dom.ts';
+import { byId as $, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
+import type { Translator } from '../lib/i18n.ts';
+import { fields, isRecord, listOf, messageOf, type Fields } from '../lib/narrow.ts';
 
-const $ = (id) => document.getElementById(id);
 const FEATURES = [
   'chat', 'webcams', 'microphones', 'app_switcher', 'input_handoff', 'gamepads',
   'participant_invites', 'readonly_invites', 'participants_share',
 ];
 // The label key of each feature, for the list's summary.
-const LABELS = {
+const LABELS: Record<string, string> = {
   chat: 'chat',
   webcams: 'webcams',
   microphones: 'microphones',
@@ -31,46 +34,55 @@ const LABELS = {
   readonly_invites: 'readonlyInvites',
   participants_share: 'participantsShare',
 };
-const DEFAULTS = { ...Object.fromEntries(FEATURES.map((feature) => [feature, true])), resolution: 'follow', max_viewers: -1 };
+const DEFAULTS: Fields = { ...Object.fromEntries(FEATURES.map((feature) => [feature, true])), resolution: 'follow', max_viewers: -1 };
 
-let t;
-let deps;
+/** What the page that shows the tab gives it. */
+export interface CollaborationOptions {
+  t: Translator;
+  /** Takes the profiles' ids and names, for the user and group forms. */
+  setProfiles: (profiles: { id: unknown; name: unknown }[]) => void;
+}
+
+let t: Translator;
+let deps: CollaborationOptions;
 let wired = false;
-let profiles = [];
+let profiles: Fields[] = [];
 // The profile in the editor, and whose view of the room the mock shows.
-let draft = null;
+let draft: Fields | null = null;
 let dirty = false;
-let view = 'controller';
+let view: string | undefined = 'controller';
 
-const tk = (key, vars) => t(`options.collaboration.${key}`, vars);
+const tk = (key: string, vars?: Record<string, unknown>): string => t(`options.collaboration.${key}`, vars);
+/** A profile's viewer limit, which is none below zero. */
+const limitOf = (profile: Fields): number => Number(profile.max_viewers);
 
 // --- The list --------------------------------------------------------------------
 
-async function refresh() {
+async function refresh(): Promise<void> {
   try {
-    profiles = (await secureFetch('/api/admin/collaboration-profiles', { method: 'GET' })).profiles;
+    profiles = listOf(fields(await secureFetch('/api/admin/collaboration-profiles', { method: 'GET' })).profiles).filter(isRecord);
   } catch (error) {
-    showToast(error.message, true);
+    showToast(messageOf(error) ?? '', true);
     return;
   }
   deps.setProfiles(profiles.map(({ id, name }) => ({ id, name })));
   renderList();
 }
 
-function usersOf(profile) {
-  const used = profile.used_by || {};
-  return [...(used.groups || []).map((name) => tk('groupNamed', { name })), ...(used.users || [])];
+function usersOf(profile: Fields): unknown[] {
+  const used = fields(profile.used_by);
+  return [...listOf(used.groups).map((name) => tk('groupNamed', { name })), ...listOf(used.users)];
 }
 
-function summary(profile) {
+function summary(profile: Fields): string {
   const off = FEATURES.filter((feature) => !profile[feature]).map((feature) => tk(LABELS[feature]));
   if (profile.resolution === 'controller') off.push(tk('resolutionFixedShort'));
-  if (profile.max_viewers >= 0) off.push(tk('limitShort', { count: profile.max_viewers }));
+  if (limitOf(profile) >= 0) off.push(tk('limitShort', { count: profile.max_viewers }));
   return off.length ? off.join(', ') : tk('nothingOff');
 }
 
-function renderList() {
-  const tbody = document.querySelector('#cp-table tbody');
+function renderList(): void {
+  const tbody = query(document, '#cp-table tbody');
   if (!profiles.length) {
     tbody.innerHTML = `<tr><td colspan="4" class="bp-empty">${escapeHtml(tk('none'))}</td></tr>`;
     return;
@@ -91,10 +103,11 @@ function renderList() {
   }).join('');
 }
 
-async function onListClick(event) {
-  const button = event.target.closest('button[data-act]');
-  if (!button) return;
-  const profile = profiles.find((item) => item.id === button.closest('tr').dataset.id);
+async function onListClick(event: Event): Promise<void> {
+  const button = closestTo(event, 'button[data-act]');
+  const row = closestTo(event, 'tr');
+  if (!button || !row) return;
+  const profile = profiles.find((item) => item.id === row.dataset.id);
   if (!profile) return;
   if (button.dataset.act === 'edit') {
     openEditor(profile);
@@ -108,7 +121,7 @@ async function onListClick(event) {
     try {
       await secureFetch(`/api/admin/collaboration-profiles/${profile.id}`, { method: 'DELETE' });
     } catch (error) {
-      showToast(error.message, true);
+      showToast(messageOf(error) ?? '', true);
     }
     await refresh();
   }
@@ -116,20 +129,21 @@ async function onListClick(event) {
 
 // --- The editor ------------------------------------------------------------------
 
-function openEditor(profile, changed = false) {
-  draft = { ...DEFAULTS, ...profile, id: profile.id || '' };
+function openEditor(profile: Fields, changed = false): void {
+  const opened: Fields = { ...DEFAULTS, ...profile, id: profile.id || '' };
+  draft = opened;
   dirty = changed;
   $('cp-list').style.display = 'none';
   $('cp-editor').style.display = '';
-  $('cp-editor-title').textContent = draft.id ? tk('editProfile', { name: draft.name }) : tk('newProfile');
-  $('cp-name').value = draft.name || '';
-  FEATURES.forEach((feature) => { $(`cp-${feature}`).checked = Boolean(draft[feature]); });
-  $('cp-resolution').value = draft.resolution;
-  $('cp-max_viewers').value = draft.max_viewers >= 0 ? draft.max_viewers : '';
+  $('cp-editor-title').textContent = opened.id ? tk('editProfile', { name: opened.name }) : tk('newProfile');
+  $('cp-name', 'input').value = inputText(opened.name || '');
+  FEATURES.forEach((feature) => { $(`cp-${feature}`, 'input').checked = Boolean(opened[feature]); });
+  $('cp-resolution', 'select').value = String(opened.resolution);
+  $('cp-max_viewers', 'input').value = limitOf(opened) >= 0 ? inputText(opened.max_viewers) : '';
   paint();
 }
 
-async function closeEditor() {
+async function closeEditor(): Promise<void> {
   if (dirty) {
     const sure = await confirmDialog(t, { title: tk('discardTitle'), message: tk('confirmDiscard'), confirm: tk('discard'), danger: true });
     if (!sure) return;
@@ -140,67 +154,78 @@ async function closeEditor() {
   await refresh();
 }
 
-function readForm() {
-  FEATURES.forEach((feature) => { draft[feature] = $(`cp-${feature}`).checked; });
-  draft.resolution = $('cp-resolution').value;
-  const limit = parseInt($('cp-max_viewers').value, 10);
-  draft.max_viewers = Number.isFinite(limit) && limit >= 0 ? limit : -1;
+/**
+ * Read the form into the profile in the editor.
+ * @returns That profile, or null where the editor holds none.
+ */
+function readForm(): Fields | null {
+  const edited = draft;
+  if (!edited) return null;
+  FEATURES.forEach((feature) => { edited[feature] = $(`cp-${feature}`, 'input').checked; });
+  edited.resolution = $('cp-resolution', 'select').value;
+  const limit = parseInt($('cp-max_viewers', 'input').value, 10);
+  edited.max_viewers = Number.isFinite(limit) && limit >= 0 ? limit : -1;
+  return edited;
 }
 
-async function save() {
-  readForm();
-  const body = { ...draft, name: $('cp-name').value.trim() };
+async function save(): Promise<void> {
+  const edited = readForm();
+  if (!edited) return;
+  const name = $('cp-name', 'input').value.trim();
+  const body: Fields = { ...edited, name };
   delete body.id;
   delete body.used_by;
-  if (!body.name) {
+  if (!name) {
     showToast(tk('nameRequired'), true);
     $('cp-name').focus();
     return;
   }
   try {
-    await secureFetch(draft.id ? `/api/admin/collaboration-profiles/${draft.id}` : '/api/admin/collaboration-profiles', {
-      method: draft.id ? 'PUT' : 'POST', body: JSON.stringify(body),
+    await secureFetch(edited.id ? `/api/admin/collaboration-profiles/${edited.id}` : '/api/admin/collaboration-profiles', {
+      method: edited.id ? 'PUT' : 'POST', body: JSON.stringify(body),
     });
   } catch (error) {
-    showToast(error.message, true);
+    showToast(messageOf(error) ?? '', true);
     return;
   }
-  showToast(tk('saved', { name: body.name }));
+  showToast(tk('saved', { name }));
   dirty = false;
   await closeEditor();
 }
 
 /** Keep the form consistent and paint the mock from it. */
-function paint() {
+function paint(): void {
+  const shown = draft;
+  if (!shown) return;
   // The last kind of invite left on stays on.
-  $('cp-participant_invites').disabled = !draft.readonly_invites;
-  $('cp-readonly_invites').disabled = !draft.participant_invites;
-  $('cp-participants_share').disabled = !(draft.participant_invites && draft.readonly_invites);
+  $('cp-participant_invites', 'input').disabled = !shown.readonly_invites;
+  $('cp-readonly_invites', 'input').disabled = !shown.participant_invites;
+  $('cp-participants_share', 'input').disabled = !(shown.participant_invites && shown.readonly_invites);
 
-  const on = (need) => (need === 'follow' ? draft.resolution === 'follow' : Boolean(draft[need]));
+  const on = (need: string): boolean => (need === 'follow' ? shown.resolution === 'follow' : Boolean(shown[need]));
   const mock = $('cp-mock');
-  mock.querySelectorAll('[data-needs], [data-roles]').forEach((node) => {
+  queryAll(mock, '[data-needs], [data-roles]').forEach((node) => {
     const needs = (node.dataset.needs || '').split(' ').filter(Boolean);
     const roles = (node.dataset.roles || '').split(' ').filter(Boolean);
-    node.hidden = !needs.every(on) || (roles.length > 0 && !roles.includes(view));
+    node.hidden = !needs.every(on) || (roles.length > 0 && !(view !== undefined && roles.includes(view)));
   });
-  mock.querySelector('[data-show-when="controller-resolution"]').hidden = draft.resolution !== 'controller';
+  query(mock, '[data-show-when="controller-resolution"]').hidden = shown.resolution !== 'controller';
 
-  const participantLink = view === 'controller' && draft.participant_invites;
-  const readonlyLink = draft.readonly_invites && (view === 'controller' || (view === 'participant' && draft.participants_share));
+  const participantLink = view === 'controller' && shown.participant_invites;
+  const readonlyLink = shown.readonly_invites && (view === 'controller' || (view === 'participant' && shown.participants_share));
   $('cp-mock-participant-link').hidden = !participantLink;
   $('cp-mock-readonly-link').hidden = !readonlyLink;
   $('cp-mock-invite').hidden = !participantLink && !readonlyLink;
-  $('cp-mock-limit').textContent = draft.max_viewers >= 0 ? tk('previewLimit', { count: draft.max_viewers }) : '';
-  document.querySelectorAll('#cp-views button').forEach((button) => {
+  $('cp-mock-limit').textContent = limitOf(shown) >= 0 ? tk('previewLimit', { count: shown.max_viewers }) : '';
+  queryAll(document, '#cp-views button').forEach((button) => {
     button.classList.toggle('active', button.dataset.view === view);
   });
 }
 
-function wire() {
+function wire(): void {
   wired = true;
   $('cp-new').addEventListener('click', () => openEditor({}));
-  document.querySelector('#cp-table tbody').addEventListener('click', onListClick);
+  query(document, '#cp-table tbody').addEventListener('click', onListClick);
   $('cp-cancel').addEventListener('click', closeEditor);
   $('cp-save').addEventListener('click', save);
   $('cp-form').addEventListener('submit', (event) => event.preventDefault());
@@ -211,7 +236,7 @@ function wire() {
     paint();
   });
   $('cp-views').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-view]');
+    const button = closestTo(event, 'button[data-view]');
     if (!button || !draft) return;
     view = button.dataset.view;
     paint();
@@ -220,11 +245,9 @@ function wire() {
 
 /**
  * Show the tab.
- *
- * @param {{t: function, setProfiles: function}} options The translator, and what takes the
- *   profiles' names for the user and group forms.
+ * @param options The translator, and what takes the profiles' names for the user and group forms.
  */
-export async function openCollaborationProfiles(options) {
+export async function openCollaborationProfiles(options: CollaborationOptions): Promise<void> {
   t = options.t;
   deps = options;
   if (!wired) wire();
