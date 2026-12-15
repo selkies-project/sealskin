@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use super::{Admin, Caller, Document, HttpError, Shared, SignedIn, answer};
 use crate::form::{self, Field, Kind};
 use crate::users::{self, Directory, Refused, User};
-use crate::{audit, homes, persistence};
+use crate::{audit, homes};
 
 /// A failure no refusal words: the Python server's unhandled exception.
 pub(super) fn internal(what: &str) -> HttpError {
@@ -329,8 +329,8 @@ pub(super) async fn approve_user(
     Ok(answer(StatusCode::OK, &user_view(&user, false, false)?))
 }
 
-/// What a deleted user leaves that this server cannot remove yet: running sessions, public
-/// shares, and files synced through the cluster's store.
+/// What a deleted user leaves that this server cannot remove yet: running sessions, and files
+/// synced through the cluster's store.
 fn unported_remains(app: &Shared, username: &str) -> Option<HttpError> {
     let sessions = app
         .sessions
@@ -339,21 +339,14 @@ fn unported_remains(app: &Shared, username: &str) -> Option<HttpError> {
     let running = sessions
         .values()
         .any(|session| session.get("username").and_then(Value::as_str) == Some(username));
-    let shares = persistence::read_yaml(Path::new(&app.settings.public_shares_metadata_path))
-        .ok()
-        .and_then(|shares| shares.as_object().cloned())
-        .unwrap_or_default();
-    let shared = shares
-        .values()
-        .any(|share| share.get("owner_username").and_then(Value::as_str) == Some(username));
     let synced = Path::new(&app.settings.node_state_path)
         .join("files")
         .join(format!("{username}.yml"))
         .exists();
-    (running || shared || synced).then(|| {
+    (running || synced).then(|| {
         HttpError::new(
             StatusCode::NOT_IMPLEMENTED,
-            "This server does not remove a user's sessions, shares, or synced files yet.",
+            "This server does not remove a user's sessions or synced files yet.",
         )
     })
 }
@@ -384,6 +377,7 @@ pub(super) async fn delete_user(
             log::warn!("Could not remove the uploads of '{username}': {error}");
         }
     }
+    super::sessions::forget_owner(&app, &username);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -704,7 +698,7 @@ pub(super) async fn delete_admin_home(
 }
 
 /// A user with persistent storage, as `security.verify_persistent_storage_enabled` requires.
-pub(super) struct WithStorage(SignedIn);
+pub(super) struct WithStorage(pub(super) SignedIn);
 
 impl axum::extract::FromRequestParts<Shared> for WithStorage {
     type Rejection = HttpError;

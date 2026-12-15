@@ -902,7 +902,30 @@ fn python_int(text: &str) -> Option<u64> {
 
 /// A file as Starlette's `FileResponse` answers it, with its ranges where `status` is 200.
 fn plain_file(path: &Path, stats: &Stats, status: StatusCode, headers: &HeaderMap) -> Response {
-    let media = media_type(path);
+    served(path, stats, status, headers, media_type(path))
+}
+
+/// A file as Starlette's `FileResponse` answers it under a media type of the caller's.
+pub(super) fn download(path: &Path, media: &str, headers: &HeaderMap) -> Response {
+    match std::fs::metadata(path) {
+        Ok(metadata) => served(
+            path,
+            &Stats::of(&metadata),
+            StatusCode::OK,
+            headers,
+            media.to_owned(),
+        ),
+        Err(error) => super::accounts::internal(&error.to_string()).into_response(),
+    }
+}
+
+fn served(
+    path: &Path,
+    stats: &Stats,
+    status: StatusCode,
+    headers: &HeaderMap,
+    media: String,
+) -> Response {
     let mut ranges = Vec::new();
     if status == StatusCode::OK
         && let Some(range) = header_text(headers, "range")

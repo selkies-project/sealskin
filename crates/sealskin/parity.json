@@ -22,8 +22,13 @@
     "dashboards-widgets.json": true,
     "dashboards.json": true,
     "entry.json": true,
+    "file-manager-delete.json": true,
+    "file-manager.json": true,
     "handshake.json": true,
     "homedirs.json": true,
-    "ui.json": true
+    "shares-password.json": true,
+    "shares.json": true,
+    "ui.json": true,
+    "uploads-files.json": true
   }
 }

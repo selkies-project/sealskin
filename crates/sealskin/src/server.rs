@@ -121,6 +121,8 @@ pub struct App {
     pub proot: crate::prootapps::Proot,
     /// The dashboards and the widget library.
     pub dashboards: crate::dashboards::Dashboards,
+    /// Launches, uploads, deletions, and public shares.
+    pub running: crate::running::Running,
 }
 
 impl std::fmt::Debug for App {
@@ -465,6 +467,8 @@ impl App {
             }
         };
         log::info!("Loaded {} session(s) from disk.", sessions.len());
+        let running = crate::running::Running::default();
+        running.load_shares(Path::new(&settings.public_shares_metadata_path));
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
         let node_name = if settings.node_name.is_empty() {
             host.trim().to_owned()
@@ -508,6 +512,7 @@ impl App {
                 Path::new(&settings.dashboards_path),
                 &settings.dashboard_link_schemes,
             ),
+            running,
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

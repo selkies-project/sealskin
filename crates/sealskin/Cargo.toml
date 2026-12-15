@@ -24,7 +24,7 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-nix = { version = "0.31", features = ["fs", "signal", "process"] }
+nix = { version = "0.31", features = ["dir", "fs", "signal", "process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "process", "sync", "time"] }
 x509-parser = "0.18"
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
@@ -56,6 +56,7 @@ roxmltree = "0.21"
 libc = "0.2"
 libz-sys = { version = "1.1", default-features = false, features = ["libc", "static"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+scrypt = { version = "0.12", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }

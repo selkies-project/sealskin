@@ -254,7 +254,7 @@ async fn a_key_token_is_taken_only_with_the_session_it_names() {
 }
 
 /// What the proxy marks a request of the web app's own page with.
-fn web(app: &Shared) -> Vec<(&'static str, String)> {
+pub(super) fn web(app: &Shared) -> Vec<(&'static str, String)> {
     vec![
         ("x-sealskin-secret", app.proxy_secret.clone()),
         ("sec-fetch-site", "same-origin".into()),
@@ -272,7 +272,7 @@ fn app_lane(app: &Shared, key: &str, client: &str, address: &str) -> Vec<(&'stat
     ]
 }
 
-async fn call_full(
+pub(super) async fn call_full(
     app: &Shared,
     method: &str,
     path: &str,
@@ -303,7 +303,7 @@ async fn call_full(
 }
 
 /// Sign in on the web with a key: the cookie header the browser sends after.
-async fn sign_in(app: &Shared, key: &str) -> (String, String) {
+pub(super) async fn sign_in(app: &Shared, key: &str) -> (String, String) {
     let body = json!({ "key": key }).to_string();
     let (status, headers, answer) = call_full(app, "POST", "/api/auth/key", &web(app), &body).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -320,7 +320,7 @@ async fn sign_in(app: &Shared, key: &str) -> (String, String) {
     (pair, crate::sso::session_id(&token))
 }
 
-fn root_key(state: &Path) -> String {
+pub(super) fn root_key(state: &Path) -> String {
     std::fs::read_to_string(state.join("config/root_key"))
         .expect("the root key")
         .trim()

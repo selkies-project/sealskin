@@ -222,6 +222,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/app_icon/{app_id}", get(applications::app_icon))
         .merge(manage::user_routes())
         .merge(admin_routes)
+        .merge(sessions::sealed())
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
@@ -282,6 +283,7 @@ pub fn router(app: Shared) -> Router {
         )
         .merge(sealed_routes)
         .merge(manage::public_routes())
+        .merge(sessions::open())
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {
             HttpError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -291,6 +293,11 @@ pub fn router(app: Shared) -> Router {
     Router::new()
         .fallback_service(routes)
         .layer(middleware::from_fn(as_starlette))
+}
+
+/// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
+pub fn start_jobs(app: &Shared) {
+    sessions::start_jobs(app);
 }
 
 /// The paths of the routes, `{}` for a segment a parameter takes, each with the methods of the
@@ -368,13 +375,17 @@ const ROUTES: &[(&str, &str)] = &[
 /// The first route whose path a request's is, a parameter taking any one segment that is not
 /// empty: the methods Starlette's `allow` names for it.
 fn route_of(path: &str) -> Option<&'static str> {
-    let mut all = ROUTES.iter().chain(manage::routes());
+    let mut all = ROUTES
+        .iter()
+        .chain(manage::routes())
+        .chain(sessions::ROUTES);
     all.find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
         loop {
             match (given.next(), wanted.next()) {
                 (None, None) => return Some(*methods),
                 (Some(segment), Some("{}")) if !segment.is_empty() => {}
+                (Some(segment), Some("{uuid}")) if crate::running::is_uuid(segment) => {}
                 (Some(segment), Some(expected)) if segment == expected => {}
                 _ => return None,
             }
@@ -462,6 +473,7 @@ mod policies;
 mod profiles;
 mod proot;
 mod providers;
+mod sessions;
 mod ui;
 
 /// What a decoded path escapes again: what a URI's path cannot hold, and `%`.

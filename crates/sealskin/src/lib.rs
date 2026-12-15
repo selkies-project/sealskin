@@ -32,6 +32,7 @@ pub mod pillow;
 pub mod pod_overlays;
 pub mod prootapps;
 pub mod quota;
+pub mod running;
 pub mod server;
 pub mod settings;
 pub mod sso;

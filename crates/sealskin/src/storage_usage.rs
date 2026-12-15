@@ -144,17 +144,46 @@ impl StorageUsage {
         }
     }
 
+    /// The bytes under a user's storage directory, walked again where the kept measure is
+    /// older than [`MEASURE_SECONDS`], as a storage limit asks for them.
+    pub async fn current(self: &Arc<Self>, username: &str) -> u64 {
+        let kept = self.with_measures(|measures| measures.get(username).copied());
+        match kept {
+            Some((started, total)) if now() - started < MEASURE_SECONDS => total,
+            _ => self.measure(username).await,
+        }
+    }
+
+    /// The name of the storage directory that holds `path`, none for a path outside them.
+    fn owner(&self, path: &Path) -> Option<String> {
+        let root = crate::fsutil::realpath(&self.storage);
+        let real = crate::fsutil::realpath(path);
+        let relative = real.strip_prefix(&root).ok()?;
+        let owner = relative.components().next()?;
+        Some(owner.as_os_str().to_string_lossy().into_owned())
+    }
+
+    /// Count `size` bytes the server placed at or under `path` in the measure of the storage
+    /// that holds it.
+    pub fn stored(&self, path: &Path, size: u64) {
+        let Some(owner) = self.owner(path) else {
+            return;
+        };
+        self.with_measures(|measures| {
+            if let Some(measure) = measures.get_mut(&owner) {
+                measure.1 += size;
+                self.save(measures);
+            }
+        });
+    }
+
     /// Drop the measure of the storage that holds `path`, after files there changed in bulk.
     pub fn changed(&self, path: &Path) {
-        let Ok(relative) = path.strip_prefix(&self.storage) else {
+        let Some(owner) = self.owner(path) else {
             return;
         };
-        let Some(owner) = relative.components().next() else {
-            return;
-        };
-        let owner = owner.as_os_str().to_string_lossy();
         self.with_measures(|measures| {
-            if measures.remove(owner.as_ref()).is_some() {
+            if measures.remove(&owner).is_some() {
                 self.save(measures);
             }
         });
@@ -194,5 +223,28 @@ mod tests {
             22,
             "a restart keeps the measure"
         );
+    }
+
+    #[tokio::test]
+    async fn what_the_server_stores_counts_at_once_and_a_bulk_change_measures_again() {
+        let state = tempfile::tempdir().expect("a directory");
+        let storage = state.path().join("storage");
+        let home = storage.join("ann");
+        std::fs::create_dir_all(&home).expect("a home");
+        std::fs::write(home.join("a"), [b'x'; 10]).expect("a file");
+        let usage = Arc::new(StorageUsage::new(&storage, state.path()));
+        assert_eq!(usage.used("ann").await, 10);
+        std::fs::write(home.join("upload"), [b'x'; 7]).expect("a file");
+        usage.stored(&home, 7);
+        usage.stored(&storage.join("bob"), 100);
+        usage.stored(Path::new("/elsewhere"), 100);
+        std::fs::write(home.join("unseen"), [b'x'; 3]).expect("a file");
+        assert_eq!(
+            usage.current("ann").await,
+            17,
+            "no walk: the measure is fresh"
+        );
+        usage.changed(&home.join("upload"));
+        assert_eq!(usage.current("ann").await, 20);
     }
 }

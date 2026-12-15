@@ -95,6 +95,7 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         log::error!("Application startup failed. Exiting.");
         return Err(Box::new(StartupFailed(error.0)));
     }
+    sealskin::api::start_jobs(&app);
     log::info!(
         "SealSkin API server {} starting up on port {port}...",
         app.version

@@ -2,9 +2,20 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Paths as Python's `os.path` resolves them, for the checks the Python server makes with them.
+//! Paths as Python's `os.path` resolves them, for the checks the Python server makes with them,
+//! and the Python server's `fsutil`: files opened, made, moved, and removed inside a directory
+//! that its user's sessions also write, so no link swapped in after a check takes them elsewhere.
 
+use std::ffi::OsString;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+
+use nix::errno::Errno;
+use nix::fcntl::{AT_FDCWD, AtFlags, OFlag, open, openat, readlink, renameat};
+use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstatat};
+use nix::unistd::{UnlinkatFlags, unlinkat};
 
 /// `os.path.abspath`: absolute against the working directory, `.` and `..` resolved by name.
 #[must_use]
@@ -67,6 +78,270 @@ pub fn safe_join(base: &Path, parts: &[&str]) -> Option<PathBuf> {
     resolved.starts_with(&root).then_some(resolved)
 }
 
+/// `os.path.normpath` on a POSIX path: `.` and doubled slashes dropped, `..` taken against the
+/// part before it, two leading slashes kept, `.` for nothing.
+#[must_use]
+pub fn normpath(path: &str) -> String {
+    if path.is_empty() {
+        return ".".into();
+    }
+    let leading = if path.starts_with("//") && !path.starts_with("///") {
+        2
+    } else {
+        usize::from(path.starts_with('/'))
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if leading == 0 && parts.last().is_none_or(|last| *last == "..") => {
+                parts.push(part);
+            }
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let joined = format!("{}{}", "/".repeat(leading), parts.join("/"));
+    if joined.is_empty() {
+        ".".into()
+    } else {
+        joined
+    }
+}
+
+/// `os.path.basename`: what follows the last `/`.
+#[must_use]
+pub fn basename(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// `os.path.splitext`: the name and its extension, leading dots no extension's.
+#[must_use]
+pub fn splitext(name: &str) -> (&str, &str) {
+    let start = name.len() - name.trim_start_matches('.').len();
+    match name[start..].rfind('.') {
+        Some(dot) => name.split_at(start + dot),
+        None => (name, ""),
+    }
+}
+
+/// Why a path could not be taken: it leads out of the directory it must lie in, or the system
+/// refused.
+#[derive(Debug)]
+pub enum Refusal {
+    /// The path, or what was opened through it, lies outside the directory.
+    Outside,
+    /// The system's error.
+    Io(io::Error),
+}
+
+impl From<io::Error> for Refusal {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<Errno> for Refusal {
+    fn from(errno: Errno) -> Self {
+        Self::Io(io::Error::from(errno))
+    }
+}
+
+/// `fsutil.resolve_within`: the real path of `path`, which must be `base` or lie inside it.
+///
+/// # Errors
+///
+/// [`Refusal::Outside`] where it does not.
+pub fn resolve_within(base: &Path, path: &Path) -> Result<PathBuf, Refusal> {
+    let root = realpath(base);
+    let resolved = realpath(path);
+    if resolved.starts_with(&root) {
+        Ok(resolved)
+    } else {
+        Err(Refusal::Outside)
+    }
+}
+
+/// `fsutil.open_within`: `path` opened, never through a link in its last place, and the object
+/// the kernel opened held to `base` before a byte goes through it.
+///
+/// # Errors
+///
+/// [`Refusal::Outside`] for an object outside `base`, the open's error otherwise.
+pub fn open_within(base: &Path, path: &Path, flags: OFlag, mode: u32) -> Result<OwnedFd, Refusal> {
+    // O_NONBLOCK: a FIFO swapped in for the file would hold the thread until someone wrote to it.
+    let fd = open(
+        path,
+        flags | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK,
+        Mode::from_bits_truncate(mode),
+    )?;
+    let opened = readlink(format!("/proc/self/fd/{}", fd.as_raw_fd()).as_str())
+        .map_err(|_| Refusal::Outside)?;
+    resolve_within(base, Path::new(&opened))?;
+    Ok(fd)
+}
+
+/// A directory opened as [`open_within`] opens it.
+///
+/// # Errors
+///
+/// As [`open_within`].
+pub fn open_directory_within(base: &Path, path: &Path) -> Result<OwnedFd, Refusal> {
+    open_within(base, path, OFlag::O_RDONLY | OFlag::O_DIRECTORY, 0o644)
+}
+
+/// `fsutil.open_parent_within`: the directory holding `path`, opened as [`open_within`] opens
+/// it, and `path`'s last part, which the caller acts on relative to it.
+///
+/// # Errors
+///
+/// As [`open_within`]; `base`'s own parent lies outside it.
+pub fn open_parent_within(base: &Path, path: &Path) -> Result<(OwnedFd, OsString), Refusal> {
+    let normalized = normpath(&path.to_string_lossy());
+    let (parent, name) = match normalized.rfind('/') {
+        Some(0) => ("/", &normalized[1..]),
+        Some(slash) => (&normalized[..slash], &normalized[slash + 1..]),
+        None => ("", normalized.as_str()),
+    };
+    let fd = open_directory_within(base, Path::new(parent))?;
+    Ok((fd, OsString::from(name)))
+}
+
+/// `fsutil.create_exclusive`: `filename`, or the first free `name-N.ext`, made in the directory
+/// `dir_fd` by the create itself, past a link already holding a name.
+///
+/// # Errors
+///
+/// The create's error other than the name being taken.
+pub fn create_exclusive(
+    dir_fd: impl AsFd,
+    filename: &str,
+    mode: u32,
+) -> io::Result<(OwnedFd, String)> {
+    let (name, ext) = splitext(filename);
+    let mut candidate = filename.to_owned();
+    let mut counter = 0;
+    loop {
+        match openat(
+            dir_fd.as_fd(),
+            candidate.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(mode),
+        ) {
+            Ok(fd) => return Ok((fd, candidate)),
+            Err(Errno::EEXIST) => {
+                counter += 1;
+                candidate = format!("{name}-{counter}{ext}");
+            }
+            Err(errno) => return Err(errno.into()),
+        }
+    }
+}
+
+/// `fsutil.place_file`: the file `source` moved into `directory`, inside `base`, under
+/// `filename` or its next free variant, renamed within the opened directory or copied into it
+/// across filesystems.
+///
+/// # Errors
+///
+/// [`Refusal::Outside`] for a directory outside `base`, the system's error otherwise.
+pub fn place_file(
+    source: &Path,
+    base: &Path,
+    directory: &Path,
+    filename: &str,
+    mode: u32,
+) -> Result<String, Refusal> {
+    std::fs::set_permissions(source, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+    let dir_fd = open_directory_within(base, directory)?;
+    let (out_fd, name) = create_exclusive(&dir_fd, filename, mode)?;
+    if renameat(AT_FDCWD, source, &dir_fd, name.as_str()).is_err() {
+        let mut from = std::fs::File::open(source)?;
+        let mut to = std::fs::File::from(out_fd.try_clone()?);
+        io::copy(&mut from, &mut to)?;
+        fchmod(&to, Mode::from_bits_truncate(mode))?;
+        std::fs::remove_file(source)?;
+    }
+    Ok(name)
+}
+
+/// An `OSError` as Python words it: `[Errno 13] Permission denied: '<path>'`.
+#[must_use]
+pub fn python_os_error(error: &io::Error, path: &Path) -> String {
+    match error.raw_os_error() {
+        Some(code) => format!(
+            "[Errno {code}] {}: {}",
+            Errno::from_raw(code).desc(),
+            crate::users::python_repr(&path.to_string_lossy())
+        ),
+        None => error.to_string(),
+    }
+}
+
+/// A file's status as `lstat` gives it, relative to a directory.
+///
+/// # Errors
+///
+/// The system's.
+pub fn lstat_at(dir_fd: impl AsFd, name: &std::ffi::OsStr) -> io::Result<FileStat> {
+    Ok(fstatat(dir_fd, name, AtFlags::AT_SYMLINK_NOFOLLOW)?)
+}
+
+/// Whether a status is a directory's.
+#[must_use]
+pub fn is_dir(stat: &FileStat) -> bool {
+    SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFDIR
+}
+
+/// Whether a status is a regular file's.
+#[must_use]
+pub fn is_file(stat: &FileStat) -> bool {
+    SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG
+}
+
+/// The names in an open directory, `.` and `..` left out.
+///
+/// # Errors
+///
+/// The system's.
+pub fn list_at(dir_fd: &OwnedFd) -> io::Result<Vec<OsString>> {
+    let directory = nix::dir::Dir::from_fd(dir_fd.try_clone()?)?;
+    let mut names = Vec::new();
+    for entry in directory {
+        let name = entry?.file_name().to_bytes().to_vec();
+        if name != b"." && name != b".." {
+            names.push(std::ffi::OsStr::from_bytes(&name).to_os_string());
+        }
+    }
+    Ok(names)
+}
+
+/// `shutil.rmtree(name, dir_fd=...)`: a tree removed through descriptors, no link followed.
+///
+/// # Errors
+///
+/// The first error met, as `rmtree` raises it.
+pub fn rmtree_at(dir_fd: impl AsFd, name: &std::ffi::OsStr) -> io::Result<()> {
+    let tree = openat(
+        dir_fd.as_fd(),
+        name,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
+    for entry in list_at(&tree)? {
+        let stat = lstat_at(&tree, &entry)?;
+        if is_dir(&stat) {
+            rmtree_at(&tree, &entry)?;
+        } else {
+            unlinkat(&tree, entry.as_os_str(), UnlinkatFlags::NoRemoveDir)?;
+        }
+    }
+    drop(tree);
+    Ok(unlinkat(dir_fd, name, UnlinkatFlags::RemoveDir)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +359,75 @@ mod tests {
         assert_eq!(safe_join(&real, &["x.yml"]), Some(real.join("x.yml")));
         assert_eq!(safe_join(&real, &["../x.yml"]), None);
         assert_eq!(safe_join(&real, &["/etc"]), None);
+    }
+
+    #[test]
+    fn names_split_and_normalize_as_python_does_them() {
+        for (path, normal) in [
+            ("", "."),
+            ("/a//b/./c/..", "/a/b"),
+            ("//a", "//a"),
+            ("///a", "/a"),
+            ("../x/../../y", "../../y"),
+            ("/..", "/"),
+            ("a/..", "."),
+        ] {
+            assert_eq!(normpath(path), normal, "{path}");
+        }
+        assert_eq!(splitext("a.tar.gz"), ("a.tar", ".gz"));
+        assert_eq!(splitext(".bashrc"), (".bashrc", ""));
+        assert_eq!(splitext("..x.y"), ("..x", ".y"));
+        assert_eq!(basename("/d/f.txt"), "f.txt");
+        assert_eq!(basename("d/"), "");
+    }
+
+    #[test]
+    fn a_file_created_by_name_passes_over_a_planted_link() {
+        let tree = tempfile::tempdir().expect("a directory");
+        let (folder, outside) = (tree.path().join("files"), tree.path().join("outside"));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::create_dir_all(&outside).expect("a folder");
+        std::os::unix::fs::symlink(outside.join("planted.txt"), folder.join("doc.txt"))
+            .expect("a link");
+        let dir_fd = open_directory_within(&folder, &folder).expect("opened");
+        let (_, name) = create_exclusive(&dir_fd, "doc.txt", 0o644).expect("created");
+        assert_eq!(name, "doc-1.txt");
+        assert!(!outside.join("planted.txt").exists());
+        let staged = tree.path().join("upload");
+        std::fs::write(&staged, "upload").expect("staged");
+        std::os::unix::fs::symlink(outside.join("planted.txt"), folder.join("x.txt"))
+            .expect("a link");
+        let name = place_file(&staged, &folder, &folder, "x.txt", 0o644).expect("placed");
+        assert_eq!(name, "x-1.txt");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("x-1.txt"))
+                .ok()
+                .as_deref(),
+            Some("upload")
+        );
+        assert!(!outside.join("planted.txt").exists() && !staged.exists());
+    }
+
+    #[test]
+    fn what_a_swapped_link_leads_to_is_refused() {
+        let tree = tempfile::tempdir().expect("a directory");
+        let real = std::fs::canonicalize(tree.path()).expect("real");
+        let (home, other) = (real.join("alice"), real.join("bob"));
+        std::fs::create_dir_all(home.join("d")).expect("a home");
+        std::fs::create_dir_all(other.join("d")).expect("another");
+        std::fs::write(other.join("secret.txt"), "bob's").expect("a file");
+        std::fs::write(other.join("d/f.txt"), "bob's").expect("a file");
+        std::os::unix::fs::symlink(other.join("secret.txt"), home.join("a.txt")).expect("a link");
+        assert!(open_within(&home, &home.join("a.txt"), OFlag::O_RDONLY, 0o644).is_err());
+        std::fs::rename(home.join("d"), home.join("d.aside")).expect("aside");
+        std::os::unix::fs::symlink(other.join("d"), home.join("d")).expect("a link");
+        assert!(matches!(
+            open_within(&home, &home.join("d/f.txt"), OFlag::O_RDONLY, 0o644),
+            Err(Refusal::Outside)
+        ));
+        assert!(open_parent_within(&home, &home.join("d/f.txt")).is_err());
+        let (parent, name) = open_parent_within(&home, &home.join("d")).expect("the home");
+        rmtree_at(&parent, &name).expect_err("a link is no tree to remove");
+        assert!(other.join("d/f.txt").exists());
     }
 }
