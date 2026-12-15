@@ -29,6 +29,7 @@ mod moves;
 mod peers;
 mod rooms;
 
+pub(super) use moves::{Asked as Sent, home_elsewhere};
 pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
 mod tests;

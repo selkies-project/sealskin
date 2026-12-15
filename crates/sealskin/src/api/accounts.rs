@@ -8,8 +8,7 @@
 //!
 //! A body is taken as the Python server's models take it ([`crate::form`]) and refused 422 where
 //! they refuse it; what the user manager refuses ([`Refused::Invalid`]) is passed on as it words
-//! it. A home directory a record places on another node is answered 501: this server does not
-//! forward to other nodes yet.
+//! it. A request about a home directory a record places on another node is sent on to that node.
 
 use std::path::{Path, PathBuf};
 
@@ -357,6 +356,7 @@ pub(super) async fn delete_user(
         .delete_user(&username, storage(&app))
         .map_err(refusal(StatusCode::NOT_FOUND))?;
     app.storage_usage.changed(&storage(&app).join(&username));
+    crate::cluster::peer::drop_elsewhere(&app, &username).await;
     forget_user(&app, &username);
     app.sign_ins
         .lock()
@@ -457,6 +457,7 @@ pub(super) async fn delete_admin(
             other => refusal(StatusCode::NOT_FOUND)(other),
         })?;
     app.storage_usage.changed(&storage(&app).join(&username));
+    crate::cluster::peer::drop_elsewhere(&app, &username).await;
     forget_user(&app, &username);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -557,6 +558,25 @@ pub(super) async fn delete_group(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// A request's method and its path and query as they came in, which a request sent on to
+/// another node keeps.
+pub(super) struct Asked(Method, String);
+
+impl axum::extract::FromRequestParts<Shared> for Asked {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &Shared,
+    ) -> Result<Self, Self::Rejection> {
+        let target = parts
+            .extensions
+            .get::<super::RawTarget>()
+            .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
+        Ok(Self(parts.method.clone(), target))
+    }
+}
+
 /// Whose home directories an administrator's route is about: a user with persistent storage,
 /// or an administrator.
 #[derive(Clone, Copy)]
@@ -621,14 +641,26 @@ fn make_home(app: &Shared, username: &str, body: &Map<String, Value>) -> Result<
     Ok(home)
 }
 
-/// Delete a home directory this node holds; one another node holds is not forwarded yet.
+/// The answer of the node that holds a home directory to a request about it, as
+/// `routing.home_node` sends it on before the route's own checks; none where this node answers.
+async fn home_elsewhere(
+    app: &Shared,
+    asked: &Asked,
+    user: &SignedIn,
+    username: &str,
+    home: &str,
+) -> Result<Option<Response>, HttpError> {
+    let sent = super::cluster::Sent {
+        method: &asked.0,
+        target: &asked.1,
+        content_type: None,
+        body: &[],
+    };
+    super::cluster::home_elsewhere(app, sent, username, home, user).await
+}
+
+/// Delete a home directory this node holds.
 fn remove_home(app: &Shared, username: &str, home: &str) -> Result<Response, HttpError> {
-    if homes::node_of_home(cluster(app), username, home).is_some_and(|node| node != app.node_id) {
-        return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not forward to other nodes yet.",
-        ));
-    }
     users::delete_home_dir(storage(app), username, home).map_err(refusal(StatusCode::NOT_FOUND))?;
     app.storage_usage
         .changed(&storage(app).join(username).join(home));
@@ -684,9 +716,13 @@ pub(super) async fn create_admin_home(
 /// `DELETE /api/admin/users/{username}/homedirs/{home_name}`.
 pub(super) async fn delete_user_home(
     State(app): State<Shared>,
-    Admin(_): Admin,
+    asked: Asked,
+    Admin(admin): Admin,
     Param((username, home)): Param<(String, String)>,
 ) -> Result<Response, HttpError> {
+    if let Some(forwarded) = home_elsewhere(&app, &asked, &admin, &username, &home).await? {
+        return Ok(forwarded);
+    }
     require_owner(&app, Owner::User, &username)?;
     remove_home(&app, &username, &home)
 }
@@ -694,9 +730,13 @@ pub(super) async fn delete_user_home(
 /// `DELETE /api/admin/admins/{username}/homedirs/{home_name}`.
 pub(super) async fn delete_admin_home(
     State(app): State<Shared>,
-    Admin(_): Admin,
+    asked: Asked,
+    Admin(admin): Admin,
     Param((username, home)): Param<(String, String)>,
 ) -> Result<Response, HttpError> {
+    if let Some(forwarded) = home_elsewhere(&app, &asked, &admin, &username, &home).await? {
+        return Ok(forwarded);
+    }
     require_owner(&app, Owner::Admin, &username)?;
     remove_home(&app, &username, &home)
 }
@@ -746,8 +786,12 @@ pub(super) async fn create_my_home(
 /// `DELETE /api/homedirs/{home_name}`: one of the caller's home directories.
 pub(super) async fn delete_my_home(
     State(app): State<Shared>,
+    asked: Asked,
     WithStorage(user): WithStorage,
     Param(home): Param<String>,
 ) -> Result<Response, HttpError> {
+    if let Some(forwarded) = home_elsewhere(&app, &asked, &user, &user.username, &home).await? {
+        return Ok(forwarded);
+    }
     remove_home(&app, &user.username, &home)
 }

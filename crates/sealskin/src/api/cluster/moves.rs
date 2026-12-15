@@ -350,17 +350,45 @@ pub(super) fn discard(app: &Shared, username: &str, home: &str) {
     }
 }
 
+/// Whether a request is answered by this node whatever it concerns: one another node sent on, a
+/// key-file client's, which reach one node only, or any where the cluster is this node alone.
+pub(in crate::api) fn stays_here(app: &Shared, user: &SignedIn) -> bool {
+    user.forwarded || user.via == "key" || !app.cluster.is_clustered()
+}
+
+/// A request as it came in, to send on to another node.
+pub(in crate::api) struct Asked<'a> {
+    /// Its method.
+    pub method: &'a axum::http::Method,
+    /// Its path and query as they came in.
+    pub target: &'a str,
+    /// Its `Content-Type`.
+    pub content_type: Option<&'a str>,
+    /// Its body.
+    pub body: &'a [u8],
+}
+
 /// Send a request about a home directory another node holds to that node, as
-/// `routing.home_node` does; none where this node answers it.
-async fn home_node(
+/// `routing.home_node` does, its body (a JSON document) written again as Python's `json.dumps`
+/// writes it; none where this node answers it.
+///
+/// # Errors
+///
+/// 503 where that node does not answer.
+pub(in crate::api) async fn home_elsewhere(
     app: &Shared,
-    parts: &Parts,
-    body: &Bytes,
+    asked: Asked<'_>,
     owner: &str,
     home: &str,
     user: &SignedIn,
 ) -> Result<Option<Response>, HttpError> {
-    if user.forwarded || user.via == "key" || !app.cluster.is_clustered() {
+    let Asked {
+        method,
+        target,
+        content_type,
+        body,
+    } = asked;
+    if stays_here(app, user) {
         return Ok(None);
     }
     let Some(node_id) = app
@@ -370,34 +398,38 @@ async fn home_node(
     else {
         return Ok(None);
     };
-    // The body as JSON, written again as Python's `json.dumps` writes it.
-    let document: Value =
-        serde_json::from_slice(if body.is_empty() { b"{}" } else { body }).unwrap_or(Value::Null);
-    let sent = if document.is_object() {
-        crate::audit::python_dumps(&document, false).into_bytes()
-    } else {
-        Vec::new()
-    };
-    let target = parts
-        .extensions
-        .get::<RawTarget>()
-        .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
-    let kind = header_text(&parts.headers, "content-type");
-    peers_forward(app, parts, &target, kind, sent, &node_id, user)
+    let mut sent = Vec::new();
+    if matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
+        let document: Value = serde_json::from_slice(if body.is_empty() { b"{}" } else { body })
+            .unwrap_or(Value::Null);
+        if document.is_object() {
+            sent = crate::audit::python_dumps(&document, false).into_bytes();
+        }
+    }
+    super::peers::forward(app, method, target, content_type, sent, &node_id, user)
         .await
         .map(Some)
 }
 
-async fn peers_forward(
+async fn home_node(
     app: &Shared,
     parts: &Parts,
-    target: &str,
-    kind: Option<&str>,
-    body: Vec<u8>,
-    node_id: &str,
+    body: &Bytes,
+    owner: &str,
+    home: &str,
     user: &SignedIn,
-) -> Result<Response, HttpError> {
-    super::peers::forward(app, &parts.method, target, kind, body, node_id, user).await
+) -> Result<Option<Response>, HttpError> {
+    let target = parts
+        .extensions
+        .get::<RawTarget>()
+        .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
+    let asked = Asked {
+        method: &parts.method,
+        target: &target,
+        content_type: header_text(&parts.headers, "content-type"),
+        body,
+    };
+    home_elsewhere(app, asked, owner, home, user).await
 }
 
 /// The move's body, `{"node": ...}`.

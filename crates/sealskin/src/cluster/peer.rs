@@ -632,6 +632,46 @@ pub async fn announce(app: &App) {
     futures_util::future::join_all(others.into_iter().map(tell)).await;
 }
 
+/// Have the nodes that hold a deleted user's home directories drop the storage they hold for the
+/// name, which the next user of the name would otherwise get.
+pub async fn drop_elsewhere(app: &App, username: &str) {
+    let records = std::path::Path::new(&app.settings.cluster_path);
+    let mut holders: Vec<String> = crate::homes::record(records, username)
+        .values()
+        .map(crate::yaml::python_str)
+        .filter(|node| *node != app.cluster.node_id)
+        .collect();
+    holders.sort();
+    holders.dedup();
+    for node_id in holders {
+        let name = app
+            .cluster
+            .node(&node_id)
+            .and_then(|node| node.get("name").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| node_id.clone());
+        let path = format!("/peer/users/{username}");
+        match call(
+            app,
+            &node_id,
+            "DELETE",
+            &path,
+            Call::default(),
+            Duration::from_secs(120),
+        )
+        .await
+        {
+            Ok(answer) if answer.status.as_u16() >= 300 => log::warn!(
+                "Node '{name}' kept the storage of deleted user '{username}': {}",
+                answer.status.as_u16()
+            ),
+            Ok(_) => {}
+            Err(why) => log::warn!(
+                "Node '{name}' did not answer to delete the storage of '{username}': {why}"
+            ),
+        }
+    }
+}
+
 /// The `act` claim of a signed-in user.
 #[must_use]
 pub fn acting(username: &str, provider_groups: &[String], is_admin: bool, via: &str) -> Value {
