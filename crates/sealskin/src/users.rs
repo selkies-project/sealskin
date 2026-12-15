@@ -1097,6 +1097,41 @@ impl Directory {
         Ok(())
     }
 
+    /// Record that the identity provider ended a user's web sign-in, which puts keys that follow
+    /// it to sleep.
+    ///
+    /// # Errors
+    ///
+    /// The user file cannot be written.
+    pub fn end_web_sign_in(&mut self, username: &str) -> io::Result<()> {
+        let Some(user) = self.users.get(username) else {
+            return Ok(());
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+        let stamp = user
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.get("web_sign_in"))
+            .and_then(Value::as_object)
+            .cloned();
+        let Some(stamp) = stamp.filter(|stamp| stamp_number(stamp.get("until")) > now) else {
+            return Ok(());
+        };
+        let mut settings = user.settings.clone().unwrap_or_default();
+        settings.insert(
+            "web_sign_in".into(),
+            json!({ "at": stamp.get("at").cloned().unwrap_or(Value::Null), "until": now }),
+        );
+        let public_key = user.public_key.clone();
+        self.write_user_file(username, &public_key, &settings)?;
+        if let Some(user) = self.users.get_mut(username) {
+            user.settings = Some(settings);
+        }
+        Ok(())
+    }
+
     /// Make or replace a group's file with the settings it sets, those left `None` out.
     ///
     /// # Errors

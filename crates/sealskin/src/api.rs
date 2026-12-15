@@ -269,7 +269,7 @@ pub fn router(app: Shared) -> Router {
             get(providers::oidc_frontchannel_logout),
         )
         .route("/api/auth/saml/login", get(providers::saml_login))
-        .route("/api/auth/saml/acs", post(providers::saml_expired))
+        .route("/api/auth/saml/acs", post(providers::saml_acs))
         .route("/api/auth/saml/done", get(providers::saml_expired))
         .route("/api/auth/saml/metadata", get(providers::saml_metadata))
         .route(
@@ -483,6 +483,7 @@ mod policies;
 mod profiles;
 mod proot;
 mod providers;
+pub(crate) use providers::quoteattr;
 mod sessions;
 mod ui;
 mod vpn;

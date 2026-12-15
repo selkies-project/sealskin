@@ -593,7 +593,8 @@ async fn the_settings_bind_keys_lifetime_clients_and_dormancy() {
 }
 
 #[tokio::test]
-async fn a_provider_flow_this_server_never_started_is_refused_and_a_configured_one_is_not_ported() {
+async fn a_provider_flow_this_server_never_started_is_refused_and_one_that_does_not_answer_failed()
+{
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());
     let (code, headers, _) = call_full(&app, "GET", "/api/auth/oidc/login", &web(&app), "").await;
@@ -637,15 +638,35 @@ async fn a_provider_flow_this_server_never_started_is_refused_and_a_configured_o
             ("saml_metadata_url", "https://idp.invalid/md"),
         ],
     );
-    for (method, path) in [
-        ("GET", "/api/auth/oidc/login"),
-        ("GET", "/api/auth/saml/login"),
-        ("POST", "/api/auth/oidc/backchannel-logout"),
-        ("GET", "/api/auth/saml/slo"),
-    ] {
-        let (code, _) = call(&configured, method, path, &web(&configured), "").await;
-        assert_eq!(code, StatusCode::NOT_IMPLEMENTED, "{path}");
+    for path in ["/api/auth/oidc/login", "/api/auth/saml/login"] {
+        let (code, headers, _) = call_full(&configured, "GET", path, &web(&configured), "").await;
+        assert_eq!(
+            (code, header_text(&headers, "location")),
+            (StatusCode::SEE_OTHER, Some("/#sso-error=failed")),
+            "{path}"
+        );
     }
+    let (code, _) = call(
+        &configured,
+        "POST",
+        "/api/auth/oidc/backchannel-logout",
+        &web(&configured),
+        "",
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, refused) = call(
+        &configured,
+        "GET",
+        "/api/auth/saml/slo",
+        &web(&configured),
+        "",
+    )
+    .await;
+    assert_eq!(
+        (code, refused["detail"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("failed"))
+    );
     let (code, headers, _) = call_full(
         &configured,
         "GET",

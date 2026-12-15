@@ -1355,6 +1355,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64",
+ "flate2",
  "futures-util",
  "granit-parser",
  "http-body-util",

@@ -24,6 +24,8 @@ use serde_json::{Map, Value, json};
 
 use crate::{application_keys, audit, persistence};
 
+pub mod provider;
+
 /// The cookie of a web sign-in.
 pub const SESSION_COOKIE: &str = "__Host-sealskin";
 /// How long a root sign-in's cookie lives, and how long the sign-in may go unused.
@@ -322,12 +324,26 @@ impl SignIns {
         self.revoke(kid);
     }
 
-    fn end_where(&mut self, ends: impl Fn(&Value) -> bool) {
-        let before = self.keys.len();
-        self.keys.retain(|_, record| !ends(record));
-        if self.keys.len() != before {
+    /// End the sign-ins `ends` picks: the users whose sign-ins ended.
+    pub fn end_where(&mut self, ends: impl Fn(&Value) -> bool) -> Vec<String> {
+        let mut ended = Vec::new();
+        self.keys.retain(|_, record| {
+            let ending = ends(record);
+            if ending {
+                ended.push(
+                    record
+                        .get("username")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+            }
+            !ending
+        });
+        if !ended.is_empty() {
             self.save_or_log();
         }
+        ended
     }
 
     /// End this node's root sign-ins made with an application key, as when it is revoked.

@@ -154,5 +154,17 @@ pub fn verify(token: &str, public_key_der: &[u8], now: f64) -> Result<Map<String
     Ok(claims)
 }
 
+/// A token's header, claims, the text its signature covers, and its signature.
+pub type Split<'a> = (Map<String, Value>, Map<String, Value>, &'a str, Vec<u8>);
+
+/// A token's header, claims, the text its signature covers, and the signature, unchecked.
+///
+/// # Errors
+///
+/// [`Refusal::Format`] for what is no token.
+pub fn split(token: &str) -> Result<Split<'_>, Refusal> {
+    parts(token).map(|parts| (parts.header, parts.claims, parts.signed, parts.signature))
+}
+
 #[cfg(test)]
 mod tests;

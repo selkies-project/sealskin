@@ -23,27 +23,13 @@ use super::credentials::same_origin;
 use super::{HttpError, Shared, header_text};
 use crate::form::{Field, Kind};
 
-/// The cookie that binds a provider flow to the browser that started it.
-const FLOW_COOKIE: &str = "sealskin_sso";
+const FLOW_COOKIE: &str = COOKIE;
 const SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
 const MD: &str = "urn:oasis:names:tc:SAML:2.0:metadata";
 const REDIRECT: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
 const POST: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
 
-fn unported() -> HttpError {
-    HttpError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "This server does not exchange messages with an identity provider yet.",
-    )
-}
-
-fn oidc_configured(app: &Shared) -> bool {
-    !app.settings.oidc_issuer.is_empty() && !app.settings.oidc_client_id.is_empty()
-}
-
-fn saml_configured(app: &Shared) -> bool {
-    !app.settings.saml_metadata_url.is_empty()
-}
+use crate::sso::provider::{self, COOKIE, Failure};
 
 /// Send the browser to the web app with the code of what went wrong, ending the flow's cookie.
 fn failed(code: &str) -> Response {
@@ -66,40 +52,142 @@ fn failed(code: &str) -> Response {
     )
 }
 
-/// `GET /api/auth/oidc/login`.
-pub(super) async fn oidc_login(State(app): State<Shared>) -> Result<Response, HttpError> {
-    if oidc_configured(&app) {
-        return Err(unported());
+/// What a failed exchange answers on a route the browser follows: the code it is sent back
+/// with, or the 500 or 501 that is no refusal.
+fn refused_flow(failure: &Failure) -> Response {
+    match failure {
+        Failure::Unhandled(why) => super::apps::unhandled(why),
+        Failure::Unported(what) => unported(what).into_response(),
+        refused => {
+            log::warn!("Refused an identity provider sign-in: {refused}");
+            failed(refused.code())
+        }
     }
-    Ok(failed("notConfigured"))
+}
+
+fn unported(what: &str) -> HttpError {
+    HttpError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        &format!("This server does not {what} yet."),
+    )
+}
+
+/// The base address the browser reached this server on; `public_url` where it is set.
+fn base_url(app: &Shared, request: &Request) -> String {
+    let public = app.settings.public_url.trim_end_matches('/');
+    if public.is_empty() {
+        format!(
+            "{}://{}",
+            super::scheme_of(request),
+            header_text(request.headers(), "host").unwrap_or_default()
+        )
+    } else {
+        public.to_owned()
+    }
+}
+
+/// Start a provider flow bound to this browser by a cookie and send the browser to the provider.
+async fn begin(app: &Shared, base: String, secure: bool, saml: bool) -> Response {
+    let binding = crate::application_keys::token_urlsafe(32);
+    let started = if saml {
+        provider::saml_start(&app.settings, &app.sso_flows, &base, &binding).await
+    } else {
+        provider::oidc_start(&app.settings, &app.sso_flows, &base, &binding).await
+    };
+    let url = match started {
+        Ok(url) => url,
+        Err(failure) => return refused_flow(&failure),
+    };
+    let Ok(location) = HeaderValue::from_str(&url) else {
+        return super::apps::unhandled("the provider's address is no header value");
+    };
+    let secure = if secure { "; Secure" } else { "" };
+    #[expect(clippy::cast_possible_truncation, reason = "a whole number of seconds")]
+    let seconds = provider::FLOW_SECONDS as i64;
+    with_cookie(
+        (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response(),
+        &format!(
+            "{COOKIE}={binding}; HttpOnly; Max-Age={seconds}; Path=/api/auth/; SameSite=lax{secure}"
+        ),
+    )
+}
+
+/// `GET /api/auth/oidc/login`.
+pub(super) async fn oidc_login(State(app): State<Shared>, request: Request) -> Response {
+    let (base, secure) = (
+        base_url(&app, &request),
+        super::scheme_of(&request) == "https",
+    );
+    begin(&app, base, secure, false).await
 }
 
 /// `GET /api/auth/saml/login`.
-pub(super) async fn saml_login(State(app): State<Shared>) -> Result<Response, HttpError> {
-    if saml_configured(&app) {
-        return Err(unported());
-    }
-    Ok(failed("notConfigured"))
+pub(super) async fn saml_login(State(app): State<Shared>, request: Request) -> Response {
+    let (base, secure) = (
+        base_url(&app, &request),
+        super::scheme_of(&request) == "https",
+    );
+    begin(&app, base, secure, true).await
 }
 
 #[derive(Deserialize)]
 pub(super) struct Callback {
     #[serde(default)]
+    state: String,
+    #[serde(default)]
     error: String,
 }
 
-/// `GET /api/auth/oidc/callback`: a provider's error is refused; any other names no flow this
-/// server started.
-pub(super) async fn oidc_callback(Query(callback): Query<Callback>) -> Response {
-    if callback.error.is_empty() {
-        failed("expired")
-    } else {
-        failed("refused")
+/// `GET /api/auth/oidc/callback`: a provider's error is refused, a response of no flow this
+/// browser started too; exchanging the code is not ported.
+pub(super) async fn oidc_callback(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Query(callback): Query<Callback>,
+) -> Response {
+    if !callback.error.is_empty() {
+        return failed("refused");
+    }
+    let finished = app
+        .sso_flows
+        .take(&callback.state, "oidc")
+        .and_then(|flow| {
+            let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
+            provider::check_binding(flow["binding"].as_str().unwrap_or_default(), binding)
+        });
+    match finished {
+        Ok(()) => unported("exchange an OpenID Connect code").into_response(),
+        Err(failure) => refused_flow(&failure),
     }
 }
 
-/// `POST /api/auth/saml/acs` and `GET /api/auth/saml/done`: an assertion or ticket of no flow
-/// this server started.
+/// A form's fields, as Starlette reads an urlencoded body.
+fn form(body: &[u8]) -> std::collections::HashMap<String, String> {
+    url::form_urlencoded::parse(body).into_owned().collect()
+}
+
+/// `POST /api/auth/saml/acs`: a response of no flow this server started, or not base64, is
+/// refused; checking its assertion's signature is not ported.
+pub(super) async fn saml_acs(State(app): State<Shared>, body: Bytes) -> Response {
+    let fields = form(&body);
+    let text = |name: &str| fields.get(name).map_or("", String::as_str);
+    let checked = async {
+        app.sso_flows.take(text("RelayState"), "saml")?;
+        base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            text("SAMLResponse"),
+        )
+        .map_err(|_| Failure::Refused("failed", "the response is not base64".into()))?;
+        provider::idp(&app.settings, &app.sso_flows, false).await?;
+        Err::<(), Failure>(Failure::Unported("check a SAML assertion's signature"))
+    };
+    match checked.await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(failure) => refused_flow(&failure),
+    }
+}
+
+/// `GET /api/auth/saml/done`: a ticket this server never issued.
 pub(super) async fn saml_expired() -> Response {
     failed("expired")
 }
@@ -112,43 +200,108 @@ fn no_store(status: StatusCode) -> Response {
     response
 }
 
-/// `POST /api/auth/oidc/backchannel-logout`.
-pub(super) async fn oidc_backchannel_logout(
-    State(app): State<Shared>,
-) -> Result<Response, HttpError> {
-    if oidc_configured(&app) {
-        return Err(unported());
+/// End the sign-ins a provider's logout names, and their users' web sign-in stamps.
+fn end_sign_ins(app: &Shared, ends: impl Fn(&serde_json::Value) -> bool) {
+    let ended = app
+        .sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .end_where(ends);
+    if ended.is_empty() {
+        return;
     }
-    log::warn!("Refused a logout token: 'notConfigured'");
-    Ok(no_store(StatusCode::BAD_REQUEST))
+    log::info!("The identity provider ended {} sign-in(s).", ended.len());
+    let mut directory = app
+        .users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for username in ended {
+        if let Err(error) = directory.end_web_sign_in(&username) {
+            log::warn!("Could not record the end of the web sign-in of '{username}': {error}");
+        }
+    }
+}
+
+/// `POST /api/auth/oidc/backchannel-logout`.
+pub(super) async fn oidc_backchannel_logout(State(app): State<Shared>, body: Bytes) -> Response {
+    let fields = form(&body);
+    let token = fields.get("logout_token").map_or("", String::as_str);
+    match provider::backchannel_logout(&app.settings, &app.sso_flows, token).await {
+        Ok(ends) => {
+            end_sign_ins(&app, ends);
+            no_store(StatusCode::OK)
+        }
+        Err(Failure::Unhandled(why)) => super::apps::unhandled(&why),
+        Err(failure) => {
+            log::warn!("Refused a logout token: {failure}");
+            no_store(StatusCode::BAD_REQUEST)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct FrontChannel {
+    #[serde(default)]
+    iss: String,
+    #[serde(default)]
+    sid: String,
 }
 
 /// `GET /api/auth/oidc/frontchannel-logout`: an empty page whatever it names.
 pub(super) async fn oidc_frontchannel_logout(
     State(app): State<Shared>,
-) -> Result<Response, HttpError> {
-    if oidc_configured(&app) {
-        return Err(unported());
+    Query(logout): Query<FrontChannel>,
+) -> Response {
+    match provider::frontchannel_logout(&app.settings, &app.sso_flows, &logout.iss, &logout.sid)
+        .await
+    {
+        Ok(Some(ends)) => end_sign_ins(&app, ends),
+        Ok(None) => {}
+        Err(Failure::Unhandled(why)) => return super::apps::unhandled(&why),
+        Err(failure) => log::warn!("Could not act on a front-channel logout: {failure}"),
     }
     let mut response = no_store(StatusCode::OK);
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
-    Ok(response)
+    response
 }
 
-/// `GET` and `POST /api/auth/saml/slo`.
-pub(super) async fn saml_logout(State(app): State<Shared>) -> HttpError {
-    if saml_configured(&app) {
-        return unported();
+/// `GET` and `POST /api/auth/saml/slo`: a logout request of the provider, answered by sending
+/// the browser back to it.
+pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> Response {
+    let base = base_url(&app, &request);
+    let query = request.uri().query().unwrap_or_default().to_owned();
+    let fields = if request.method() == Method::POST {
+        let body = axum::body::to_bytes(request.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
+        form(&body)
+    } else {
+        std::collections::HashMap::new()
+    };
+    match provider::saml_logout(&app.settings, &app.sso_flows, &base, &query, &fields).await {
+        Ok((ends, url)) => {
+            end_sign_ins(&app, ends);
+            match HeaderValue::from_str(&url) {
+                Ok(location) => {
+                    (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
+                }
+                Err(_) => super::apps::unhandled("the provider's address is no header value"),
+            }
+        }
+        Err(Failure::Unhandled(why)) => super::apps::unhandled(&why),
+        Err(Failure::Unported(what)) => unported(what).into_response(),
+        Err(failure) => {
+            log::warn!("Refused a logout request: {failure}");
+            HttpError::new(StatusCode::BAD_REQUEST, failure.code()).into_response()
+        }
     }
-    log::warn!("Refused a logout request: 'notConfigured'");
-    HttpError::new(StatusCode::BAD_REQUEST, "notConfigured")
 }
 
 /// Text in an XML attribute as Python's `quoteattr` writes it, quotes included.
-pub(super) fn quoteattr(text: &str) -> String {
+pub(crate) fn quoteattr(text: &str) -> String {
     let escaped = text
         .replace('&', "&amp;")
         .replace('>', "&gt;")
@@ -168,16 +321,7 @@ pub(super) fn quoteattr(text: &str) -> String {
 /// `GET /api/auth/saml/metadata`: what an administrator registers this server with at the
 /// provider, at `public_url` or the address the browser used.
 pub(super) async fn saml_metadata(State(app): State<Shared>, request: Request) -> Response {
-    let public = app.settings.public_url.trim_end_matches('/');
-    let base = if public.is_empty() {
-        format!(
-            "{}://{}",
-            super::scheme_of(&request),
-            header_text(request.headers(), "host").unwrap_or_default()
-        )
-    } else {
-        public.to_owned()
-    };
+    let base = base_url(&app, &request);
     let entity = quoteattr(&format!("{base}/api/auth/saml/metadata"));
     let slo = quoteattr(&format!("{base}/api/auth/saml/slo"));
     let acs = quoteattr(&format!("{base}/api/auth/saml/acs"));

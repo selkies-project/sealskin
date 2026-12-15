@@ -127,6 +127,8 @@ pub struct App {
     pub vpn: crate::vpn::Profiles,
     /// The Bakery's recipes.
     pub bakery: crate::bakery::Recipes,
+    /// The identity providers' flows and what they published.
+    pub sso_flows: crate::sso::provider::Flows,
 }
 
 impl std::fmt::Debug for App {
@@ -522,6 +524,7 @@ impl App {
             ),
             running,
             vpn: crate::vpn::Profiles::load(Path::new(&settings.vpn_profiles_path)),
+            sso_flows: crate::sso::provider::Flows::default(),
             bakery: crate::bakery::Recipes::load(
                 Path::new(&settings.bakery_path),
                 Path::new(&settings.node_state_path),
