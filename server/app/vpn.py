@@ -1441,6 +1441,17 @@ def _start_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> d
                 labels=labels,
                 cap_add=["NET_ADMIN"],
                 devices=["/dev/net/tun:/dev/net/tun"],
+                # Given here rather than left to the image: a runtime that does not carry an
+                # image's HEALTHCHECK over leaves the gateway with no health for the daemon to
+                # report, and _wait_healthy then waits out HEALTHY_TIMEOUT on a tunnel that is
+                # already up. The values are the ones vpn/Dockerfile declares.
+                healthcheck={
+                    "Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"],
+                    "Interval": 15_000_000_000,
+                    "Timeout": 5_000_000_000,
+                    "StartPeriod": 90_000_000_000,
+                    "Retries": 3,
+                },
                 sysctls={"net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1"},
                 volumes={translate_path_to_host(folder): {"bind": "/run/sealskin-vpn", "mode": "ro"}},
                 restart_policy={"Name": "on-failure", "MaximumRetryCount": 5},

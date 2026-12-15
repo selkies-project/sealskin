@@ -632,6 +632,29 @@ def _gateway_of(daemon, status="running", health="healthy", created="2026-10-14T
     return record, endpoint, key
 
 
+async def test_the_gateway_is_given_the_healthcheck_its_image_declares(daemon, monkeypatch):
+    (record,) = vpn.import_profiles("Mullvad", "a.conf", (WG_INTERFACE + "[Peer]\nPublicKey = p1\nEndpoint = 1.1.1.1:51820\n").encode())
+    endpoint = record["endpoints"][0]
+    seen = {}
+    create = daemon.containers_api.create
+
+    def capture(image, name, **kwargs):
+        seen.update(kwargs)
+        return create(image, name, **kwargs)
+
+    monkeypatch.setattr(daemon.containers_api, "create", capture)
+    await vpn.acquire(record, endpoint, "launching")
+    # A runtime that does not carry an image's HEALTHCHECK over reports no health at all, and the
+    # gateway would then be waited out in full however quickly its tunnel came up.
+    assert seen["healthcheck"] == {
+        "Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"],
+        "Interval": 15_000_000_000,
+        "Timeout": 5_000_000_000,
+        "StartPeriod": 90_000_000_000,
+        "Retries": 3,
+    }
+
+
 async def test_a_launch_in_progress_holds_the_gateway_against_a_release(daemon):
     record, endpoint, key = _gateway_of(daemon)
     name = vpn._name(key)
