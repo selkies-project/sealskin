@@ -4,7 +4,7 @@
 build
 pytest
 pytest-asyncio
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
 pytest-cov
 ruff
 twine
