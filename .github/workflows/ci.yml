@@ -48,7 +48,15 @@ jobs:
 
       - name: Install server dependencies
         run: |
-          pip install --only-binary :all: -r server/requirements.txt ruff pytest pytest-asyncio pytest-cov
+          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
+          # A server pin the lock lags behind fails here: the tests would run other versions than the wheel ships
+          python - <<'EOF'
+          import importlib.metadata, re, sys
+          pins = (re.match(r"([\w.-]+)(?:\[[^]]*\])?==(\S+)", line) for line in open("server/requirements.txt"))
+          stale = [pin[0] for pin in pins if pin and importlib.metadata.version(pin[1]) != pin[2]]
+          command = next(line.lstrip("# ").strip() for line in open("server/requirements-ci.txt") if line.startswith("#    pip-compile"))
+          sys.exit(f"server/requirements-ci.txt predates {stale}; in server/, on Python 3.11, run: {command}" if stale else 0)
+          EOF
 
       - name: Lint
         run: ruff check server
@@ -98,7 +106,7 @@ jobs:
             -e PYTHONDONTWRITEBYTECODE=1 alpine:${{ matrix.alpine }} sh -euc '
               apk add --no-cache caddy openssl python3 py3-pip > /dev/null
               python3 -m venv /tmp/venv
-              /tmp/venv/bin/pip install --only-binary :all: -q -r requirements.txt pytest pytest-asyncio
+              /tmp/venv/bin/pip install --require-hashes --only-binary :all: -q -r requirements-ci.txt
               /tmp/venv/bin/pytest -p no:cacheprovider -rs tests/test_tls_groups.py
             '
 
@@ -178,7 +186,7 @@ jobs:
 
       - name: Install the server's and the harness's dependencies
         run: |
-          pip install --only-binary :all: -r server/requirements.txt
+          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
           npm ci --ignore-scripts --prefix client
 
       # The server of this tree held to the answers recorded from it (tests/parity), with no container engine
@@ -236,17 +244,15 @@ jobs:
 
       - name: Fetch the browser policy translations
         run: |
-          pip install --only-binary :all: PyYAML
+          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
           python server/scripts/ingest_browser_policies.py --translations
 
       - name: Build wheel
         run: |
-          pip install --only-binary :all: build
           python -m build --wheel server/
 
       - name: Validate wheel contents
         run: |
-          pip install --only-binary :all: twine
           twine check server/dist/*.whl
           python -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); \
             assert any('app/main.py' in n for n in names), 'missing app/main.py'; \

@@ -1,0 +1,10 @@
+# What CI installs: the server's pins and the tools its jobs run, locked with
+# hashes in requirements-ci.txt
+-r requirements.txt
+build
+pytest
+pytest-asyncio
+pytest-codspeed==5.0.4
+pytest-cov
+ruff
+twine

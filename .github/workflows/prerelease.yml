@@ -52,7 +52,7 @@ jobs:
         run: |
           cp -r client/dist/ui server/app/ui
           cp VERSION server/app/VERSION
-          pip install --only-binary :all: build PyYAML
+          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
           python server/scripts/ingest_browser_policies.py --translations
           python -m build --wheel server/
           VERSION=$(cat VERSION)

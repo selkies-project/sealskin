@@ -38,7 +38,11 @@ updates:
       - dependency-name: capacitor-blob-writer
         update-types: ["version-update:semver-major"]
 
-  # The server pins exact versions in both requirements.txt and pyproject.toml
+  # The server pins exact versions in both requirements.txt and pyproject.toml;
+  # requirements-ci.txt locks them with CI's tools, by hash: pip-compile's
+  # output for requirements-ci.in on Python 3.11, which the updater regenerates
+  # with the options its header records; the server job fails while it lags
+  # behind requirements.txt
   - package-ecosystem: pip
     directory: /server
     schedule:

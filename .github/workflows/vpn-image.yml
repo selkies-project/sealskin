@@ -74,7 +74,7 @@ jobs:
 
       - name: Install server dependencies
         run: |
-          pip install --only-binary :all: -r server/requirements.txt pytest pytest-asyncio
+          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
