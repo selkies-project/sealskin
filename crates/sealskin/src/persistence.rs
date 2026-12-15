@@ -96,6 +96,19 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Delete a file, or a shared object only where it is still as this node last read it, as
+/// [`write_bytes`] writes one.
+///
+/// # Errors
+///
+/// As [`remove`]; a shared object another node changed since ([`crate::store::CONFLICT`]).
+pub fn remove_as_read(path: &Path) -> io::Result<()> {
+    if let Some((store, key)) = crate::store::shared(path) {
+        return Ok(store.remove_as_read(&key)?);
+    }
+    remove(path)
+}
+
 /// Whether a file or shared object exists.
 #[must_use]
 pub fn exists(path: &Path) -> bool {

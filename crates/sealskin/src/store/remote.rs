@@ -481,12 +481,29 @@ impl PeerStore {
                 node_id: &keeper.0,
                 address: &keeper.1,
             };
-            let call = peer::Call {
+            let call = |body: Vec<u8>, headers: Vec<(String, String)>| peer::Call {
                 content: Some(body),
                 headers,
                 ..peer::Call::default()
             };
-            peer::call_to(&to, &method, &path, call, Duration::from_secs(15)).await
+            let timeout = Duration::from_secs(15);
+            let first = peer::call_to(
+                &to,
+                &method,
+                &path,
+                call(body.clone(), headers.clone()),
+                timeout,
+            )
+            .await;
+            // A read is asked once more after a connection the keeper's proxy closed, as it does
+            // while it takes up a changed trust bundle; a write is not, since it may have landed.
+            match first {
+                Err(_) if method == "GET" => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    peer::call_to(&to, &method, &path, call(body, headers), timeout).await
+                }
+                answered => answered,
+            }
         })
         .map_err(|error| {
             Failed::Unavailable(format!(

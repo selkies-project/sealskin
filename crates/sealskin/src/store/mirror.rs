@@ -394,6 +394,20 @@ impl Mirrored {
         }
     }
 
+    /// `persistence.remove_as_read`: delete a shared object only where it is still as this node
+    /// last read it.
+    ///
+    /// # Errors
+    ///
+    /// [`Failed::Conflict`] where another node changed it since.
+    pub fn remove_as_read(&self, key: &str) -> Result<(), Failed> {
+        let known = self.kept().read_tags.remove(key);
+        match known {
+            Some(tag) => self.delete(key, Some(&tag)),
+            None => Ok(()),
+        }
+    }
+
     /// `persistence.remove` of a shared object.
     ///
     /// # Errors

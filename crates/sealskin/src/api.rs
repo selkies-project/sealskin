@@ -352,13 +352,7 @@ fn watch_store(app: &Shared) {
             .flatten();
             if let Some((changed, reachable)) = changed {
                 if pending && reachable {
-                    pending = false;
-                    let records = watched.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        crate::cluster::register_self(&records);
-                    })
-                    .await;
-                    log::info!("The shared records answer again; this node caught up with them.");
+                    pending = !catch_up(&watched).await;
                 }
                 if !changed.is_empty() {
                     cluster::reload(&watched, &changed).await;
@@ -372,6 +366,54 @@ fn watch_store(app: &Shared) {
             .await;
         }
     });
+}
+
+/// Finish what a start without the store left undone, and read again everything it served from
+/// its copy, as the Python server's `_catch_up` does: whether it did.
+async fn catch_up(app: &Shared) -> bool {
+    let records = app.clone();
+    let synced = tokio::task::spawn_blocking(move || {
+        crate::store::verify().map_err(|error| error.to_string())?;
+        let settings = &records.settings;
+        records
+            .keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ensure_root_key(
+                &settings.root_key,
+                std::path::Path::new(&settings.root_key_path),
+            )
+            .map_err(|error| error.to_string())?;
+        crate::cluster::register_self(&records);
+        crate::cluster::apply_registry(&records);
+        crate::cluster::adopt_local_homes(&records);
+        Ok::<(), String>(())
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()));
+    if let Err(error) = synced {
+        log::warn!("Could not catch up with the shared records: {error}");
+        return false;
+    }
+    let every = [
+        "installed_apps.yml",
+        "app_stores.yml",
+        "app_templates/",
+        "proot_catalogs.yml",
+        "browser_policies.yml",
+        "collaboration_profiles.yml",
+        "vpn_profiles.yml",
+        "bakery/",
+        "keys/users",
+        "keys/admins",
+        "groups/",
+        "cluster/",
+        "branding/",
+        "dashboards/",
+    ];
+    cluster::reload(app, &every.iter().map(|key| (*key).to_owned()).collect()).await;
+    log::info!("The shared records answer again; this node caught up with them.");
+    true
 }
 
 /// The sessions reconciled with the backend, as the start does it before it listens.

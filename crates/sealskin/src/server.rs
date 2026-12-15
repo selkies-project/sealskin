@@ -440,7 +440,67 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// This node's name: `node_name`, else the host's.
+fn node_name_of(settings: &Settings) -> String {
+    if settings.node_name.is_empty() {
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        host.trim().to_owned()
+    } else {
+        settings.node_name.clone()
+    }
+}
+
 impl App {
+    /// Settle where the shared records are kept, before anything is read, as the Python server's
+    /// lifespan does first: on the node this one joined with a code, joining it now where
+    /// `join_url` names one, or in the bucket `store_url` names, which is proven to honor
+    /// conditional writes; nothing for this node's own files.
+    ///
+    /// # Errors
+    ///
+    /// A join refused or not proven, a `store_url` that names no usable store, or a bucket that
+    /// takes a write its condition should have refused.
+    pub fn open_store(settings: &Settings) -> Result<(), StartError> {
+        let joined = Path::new(&settings.node_state_path).join("join.yml");
+        let joining = !settings.join_url.is_empty() && !settings.join_code.is_empty();
+        let bucket = !settings.store_url.is_empty() && settings.store_url != "file";
+        if !joined.exists() && !joining && !bucket {
+            return Ok(());
+        }
+        make_directory(Path::new(&settings.node_state_path), 0o700)
+            .map_err(failed(&settings.node_state_path))?;
+        let key = ServerKey::load(Path::new(&settings.server_private_key_path))
+            .map_err(|error| StartError(error.to_string()))?;
+        let node_name = node_name_of(settings);
+        let node_id = node_id_for(&node_name);
+        let certificates =
+            crate::cluster::certificates::Certificates::init(Path::new(&settings.node_state_path));
+        let remote = crate::cluster::join::store_for(
+            settings,
+            (&node_id, &node_name),
+            &key.public_pem(),
+            &certificates,
+        )
+        .map_err(StartError)?;
+        let Some(remote) = remote else {
+            return Ok(());
+        };
+        crate::store::install(Some(remote));
+        match crate::store::verify() {
+            Ok(()) => {}
+            Err(crate::store::Failed::Unavailable(reason)) => {
+                log::error!("{reason} Its conditional writes are checked when it answers.");
+            }
+            Err(other) => return Err(StartError(other.to_string())),
+        }
+        if settings.store_key.is_empty() {
+            log::warn!(
+                "SEALSKIN_STORE_KEY is not set: the users' shared files go to the store as they are."
+            );
+        }
+        Ok(())
+    }
+
     /// Start the server's state: everything but the listener and the proxy.
     ///
     /// # Errors
@@ -469,36 +529,9 @@ impl App {
         ] {
             make_directory(&path, mode).map_err(failed(&path.to_string_lossy()))?;
         }
-        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-        let node_name = if settings.node_name.is_empty() {
-            host.trim().to_owned()
-        } else {
-            settings.node_name.clone()
-        };
+        let node_name = node_name_of(&settings);
         let node_id = node_id_for(&node_name);
         let cluster = crate::cluster::Cluster::new(node_id.clone(), &settings);
-        let remote = crate::cluster::join::store_for(
-            &settings,
-            (&node_id, &node_name),
-            &key.public_pem(),
-            &cluster.certificates,
-        )
-        .map_err(StartError)?;
-        if let Some(remote) = remote {
-            crate::store::install(Some(remote));
-            match crate::store::verify() {
-                Ok(()) => {}
-                Err(crate::store::Failed::Unavailable(reason)) => {
-                    log::error!("{reason} Its conditional writes are checked when it answers.");
-                }
-                Err(other) => return Err(StartError(other.to_string())),
-            }
-            if settings.store_key.is_empty() {
-                log::warn!(
-                    "SEALSKIN_STORE_KEY is not set: the users' shared files go to the store as they are."
-                );
-            }
-        }
         log::info!(
             "Node {node_id} ('{node_name}'), roles: {}. Shared records: {}.",
             crate::cluster::roles(&settings).join(", "),
@@ -524,8 +557,12 @@ impl App {
         )
         .map_err(failed("the users"))?;
         let mut keys = Keys::new(Path::new(&settings.cluster_path), &settings.node_state_path);
-        keys.ensure_root_key(&settings.root_key, Path::new(&settings.root_key_path))
-            .map_err(failed("the root key"))?;
+        match keys.ensure_root_key(&settings.root_key, Path::new(&settings.root_key_path)) {
+            Err(error) if crate::store::is_unavailable(&error.to_string()) => log::error!(
+                "{error} Starting on this node's copy of the shared records; nothing can be changed until it answers."
+            ),
+            other => other.map_err(failed("the root key"))?,
+        }
         let sessions = match persistence::read_yaml(Path::new(&settings.sessions_db_path)) {
             Ok(Value::Object(sessions)) => sessions,
             Ok(_) => Map::new(),

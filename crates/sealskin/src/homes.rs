@@ -62,23 +62,31 @@ pub fn record_home(
     let Some(path) = file(cluster, username) else {
         return Ok(());
     };
-    let current = record(cluster, username);
-    let mut updated: Map<String, Value> = current
-        .iter()
-        .filter(|(name, _)| *name != home)
-        .map(|(name, node)| (name.clone(), node.clone()))
-        .collect();
-    if let Some(node) = node {
-        updated.insert(home.to_owned(), Value::String(node.to_owned()));
+    for _attempt in 0..3 {
+        let current = record(cluster, username);
+        let mut updated: Map<String, Value> = current
+            .iter()
+            .filter(|(name, _)| *name != home)
+            .map(|(name, node)| (name.clone(), node.clone()))
+            .collect();
+        if let Some(node) = node {
+            updated.insert(home.to_owned(), Value::String(node.to_owned()));
+        }
+        if updated == current {
+            return Ok(());
+        }
+        // As the record was read: another node's home written since is not removed with it.
+        let written = if updated.is_empty() {
+            persistence::remove_as_read(&path)
+        } else {
+            persistence::write_yaml(&path, &Value::Object(updated))
+        };
+        match written {
+            Err(error) if error.to_string() == crate::store::CONFLICT => {}
+            other => return other,
+        }
     }
-    if updated == current {
-        return Ok(());
-    }
-    if updated.is_empty() {
-        persistence::remove(&path)
-    } else {
-        persistence::write_yaml(&path, &Value::Object(updated))
-    }
+    Ok(())
 }
 
 /// Forget a deleted user's home directory records.

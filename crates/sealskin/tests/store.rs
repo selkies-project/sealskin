@@ -28,6 +28,8 @@ struct Bucket {
     requests: Mutex<Vec<Seen>>,
     careless: bool,
     down: AtomicBool,
+    /// What another node writes to an object right after a `HEAD` of it.
+    after_head: Mutex<Option<Vec<u8>>>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,6 +100,11 @@ impl Bucket {
             }
             objects.remove(&key);
             return (204, Vec::new(), Vec::new());
+        }
+        if method == "HEAD"
+            && let Some(written) = held(&self.after_head).take()
+        {
+            objects.insert(key.clone(), written);
         }
         let body = if method == "GET" {
             objects[&key].clone()
@@ -460,4 +467,101 @@ fn shared_paths_map_to_keys_and_a_nodes_own_files_to_none() {
         .as_deref(),
         Some("cluster/nodes/a.yml")
     );
+}
+
+#[test]
+fn a_record_removed_as_read_keeps_what_another_node_wrote_meanwhile() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    let path = state.path().join("cluster_path/homes/alice.yml");
+    sealskin::persistence::write_yaml(&path, &json!({ "games": "node-a" })).expect("written");
+    assert_eq!(
+        sealskin::persistence::read_yaml(&path).expect("read"),
+        json!({ "games": "node-a" })
+    );
+    held(&bucket.objects).insert(
+        "prod/cluster/homes/alice.yml".into(),
+        b"games: node-a\nmusic: node-b\n".to_vec(),
+    );
+    let refused = sealskin::persistence::remove_as_read(&path).expect_err("changed since");
+    assert_eq!(refused.to_string(), store::CONFLICT);
+    assert!(
+        bucket.object("prod/cluster/homes/alice.yml").is_some(),
+        "the home recorded meanwhile stays"
+    );
+    store::install(None);
+}
+
+#[test]
+fn a_conditional_delete_leaves_a_version_written_after_its_look() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    let mirror = store_on(&endpoint, state.path());
+    let key = "cluster/leases/launch/alice.yml";
+    let tag = mirror.put(key, b"node: a\n", None, true).expect("written");
+    *held(&bucket.after_head) = Some(b"node: bb\n".to_vec());
+    assert!(matches!(
+        mirror.remote.delete(key, Some(&tag)),
+        Err(Failed::Conflict)
+    ));
+    assert_eq!(
+        bucket.object(&format!("prod/{key}")).as_deref(),
+        Some(b"node: bb\n".as_slice())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_of_a_bucket_is_a_member_as_it_registers() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    let other = "id: bravo\nname: bravo\naddress: bravo:8444\nroles:\n- runtime\napproved: true\npool: default\n";
+    held(&bucket.objects).insert(
+        "prod/cluster/nodes/bravo.yml".into(),
+        other.as_bytes().to_vec(),
+    );
+    std::fs::create_dir_all(state.path().join("ssl")).expect("a directory");
+    let key = state.path().join("ssl/server_key.pem");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/e2ee/server_key.pem"
+        ),
+        &key,
+    )
+    .expect("the server key");
+    let url = format!("s3://bucket/prod?endpoint={endpoint}");
+    let settings = Settings::read(|name| match name {
+        "store_url" => Some(url.clone()),
+        "store_access_key" => Some("AKIDEXAMPLE".into()),
+        "store_secret_key" => Some("secret".into()),
+        "node_name" => Some("east".into()),
+        "node_gpus" => Some("/dev/dri/none".into()),
+        "server_private_key_path" => Some(key.to_string_lossy().into_owned()),
+        other if other.ends_with("_path") || other == "upload_dir" => {
+            Some(state.path().join(other).to_string_lossy().into_owned())
+        }
+        _ => None,
+    });
+    tokio::task::block_in_place(|| {
+        sealskin::server::App::open_store(&settings).expect("the bucket");
+        let app = sealskin::server::App::start(settings).expect("started");
+        assert!(
+            app.cluster.is_approved(None),
+            "approved by right beside another node"
+        );
+        assert!(app.cluster.is_clustered());
+        assert_eq!(store::describe()["kind"], json!("s3"));
+        let own = bucket
+            .object("prod/cluster/nodes/east.yml")
+            .expect("registered in the bucket");
+        assert!(String::from_utf8_lossy(&own).contains("approved: true"));
+    });
+    store::install(None);
 }
