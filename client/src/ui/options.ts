@@ -4838,8 +4838,12 @@ async function saveProotCatalog(): Promise<boolean | undefined> {
 const ICON_MAX_BYTES = 4_000_000;
 const isCustomIcon = (logo: string): boolean => logo.startsWith('data:') || logo.startsWith('/api/app_icon/');
 
-/** Read a picture picked as an application's icon into a `data:` URL; `null`, with the reason shown, for one that is not taken. */
-function readIconFile(file) {
+/**
+ * Read a picture picked as an application's icon into a `data:` URL; `null`, with the reason shown, for one that is not taken.
+ * @param file The picked file, or none.
+ * @returns The data URL, or null.
+ */
+function readIconFile(file: File | undefined): Promise<string | null> {
   return new Promise((resolve) => {
     if (!file) {
       resolve(null);
@@ -4848,7 +4852,7 @@ function readIconFile(file) {
       resolve(null);
     } else {
       const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(file);
     }
@@ -4858,49 +4862,57 @@ function readIconFile(file) {
 // The logo the install dialog saves, and the store's, which an empty one shows.
 const installIcon = { value: '', store: '' };
 
-async function showInstallIcon(value) {
+async function showInstallIcon(value: string): Promise<void> {
   installIcon.value = value;
-  document.getElementById('install-icon-reset').hidden = !isCustomIcon(value);
+  $('install-icon-reset').hidden = !isCustomIcon(value);
   const shown = value || installIcon.store;
   const src = shown.startsWith('data:') ? shown : await formatLogoSrc(shown);
-  if (installIcon.value === value) document.getElementById('install-icon-preview').src = src;
+  if (installIcon.value === value) $('install-icon-preview', 'img').src = src;
 }
 
-function showInstallModal(appData, existingInstall = null, isManual = false) {
-  const isEditing = !!existingInstall;
-  document.getElementById('manual-install-note').style.display = isManual ? 'block' : 'none';
-  document.getElementById('app-install-modal-title').textContent = isEditing
-    ? t('options.modals.editAppTitle', { appName: existingInstall.name })
-    : t('options.modals.installAppTitle', { appName: appData.name });
+/**
+ * Open the install dialog: on an application of a store or typed by hand, or on an installed one to edit.
+ * @param appData The store's application; none where an installed one is edited.
+ * @param existingInstall The installed application to edit.
+ * @param isManual Whether the application is typed by hand rather than taken from a store.
+ */
+function showInstallModal(appData: Fields | null, existingInstall: Fields | null = null, isManual = false): void {
+  const editing = existingInstall;
+  const editingConfig = fields(editing?.provider_config);
+  const storeConfig = fields(appData?.provider_config);
+  $('manual-install-note').style.display = isManual ? 'block' : 'none';
+  $('app-install-modal-title').textContent = editing
+    ? t('options.modals.editAppTitle', { appName: editing.name })
+    : t('options.modals.installAppTitle', { appName: appData?.name });
 
-  document.getElementById('install-app-id').value = isEditing ? existingInstall.id : '';
-  document.getElementById('install-source-app-id').value = isEditing ? existingInstall.source_app_id : appData.id;
-  document.getElementById('install-source-name').value = isEditing ? existingInstall.source
+  $('install-app-id', 'input').value = editing ? inputText(editing.id) : '';
+  $('install-source-app-id', 'input').value = inputText(editing ? editing.source_app_id : appData?.id);
+  $('install-source-name', 'input').value = editing ? inputText(editing.source)
     : (isManual ? 'manual' : appStoreSelect.options[appStoreSelect.selectedIndex].text);
-  document.getElementById('install-app-name').value = isEditing ? existingInstall.name : appData.name;
-  document.getElementById('install-app-image').value = isEditing ? existingInstall.provider_config.image : appData.provider_config.image;
-  const storeApp = isEditing ? adminData.availableApps.find((a) => a.id === existingInstall.source_app_id) : appData;
-  installIcon.store = (storeApp && storeApp.logo) || '';
-  showInstallIcon(isEditing ? existingInstall.logo || '' : installIcon.store);
+  $('install-app-name', 'input').value = inputText(editing ? editing.name : appData?.name);
+  $('install-app-image', 'input').value = inputText(editing ? editingConfig.image : storeConfig.image);
+  const storeApp = editing ? adminData.availableApps.find((a) => a.id === editing.source_app_id) : appData;
+  installIcon.store = String(storeApp?.logo || '');
+  void showInstallIcon(editing ? String(editing.logo || '') : installIcon.store);
 
-  document.getElementById('install-gpu-support').checked = isEditing
-    ? (existingInstall.provider_config.nvidia_support || existingInstall.provider_config.dri3_support)
-    : (appData.provider_config.nvidia_support || appData.provider_config.dri3_support);
-  document.getElementById('install-home-support').checked = isEditing ? existingInstall.home_directories : true;
-  document.getElementById('install-url-support').checked = isEditing ? existingInstall.provider_config.url_support : appData.provider_config.url_support;
-  document.getElementById('install-open-support').checked = isEditing ? existingInstall.provider_config.open_support : appData.provider_config.open_support;
-  document.getElementById('install-auto-update').checked = isEditing ? existingInstall.auto_update : true;
+  $('install-gpu-support', 'input').checked = Boolean(editing
+    ? (editingConfig.nvidia_support || editingConfig.dri3_support)
+    : (storeConfig.nvidia_support || storeConfig.dri3_support));
+  $('install-home-support', 'input').checked = editing ? Boolean(editing.home_directories) : true;
+  $('install-url-support', 'input').checked = Boolean(editing ? editingConfig.url_support : storeConfig.url_support);
+  $('install-open-support', 'input').checked = Boolean(editing ? editingConfig.open_support : storeConfig.open_support);
+  $('install-auto-update', 'input').checked = editing ? Boolean(editing.auto_update) : true;
 
-  document.getElementById('install-app-users').value = isEditing ? existingInstall.users.join(',') : 'all';
-  document.getElementById('install-app-groups').value = isEditing ? existingInstall.groups.join(',') : 'all';
+  $('install-app-users', 'input').value = editing ? listOf(editing.users).join(',') : 'all';
+  $('install-app-groups', 'input').value = editing ? listOf(editing.groups).join(',') : 'all';
 
-  const templateSelect = document.getElementById('install-app-template');
+  const templateSelect = $('install-app-template', 'select');
   templateSelect.innerHTML = '';
   if (adminData.appTemplates.length > 0) {
     adminData.appTemplates.forEach((template) => {
       const option = document.createElement('option');
-      option.value = template.name;
-      option.textContent = template.name;
+      option.value = String(template.name);
+      option.textContent = textOf(template.name);
       templateSelect.appendChild(option);
     });
   } else {
@@ -4908,26 +4920,26 @@ function showInstallModal(appData, existingInstall = null, isManual = false) {
   }
   templateSelect.disabled = adminData.appTemplates.length === 0;
 
-  const policySelect = document.getElementById('install-browser-policy');
+  const policySelect = $('install-browser-policy', 'select');
   policySelect.innerHTML = '';
   policySelect.add(new Option(t('options.modals.browserPolicyNone'), ''));
-  (adminData.browser_policies || []).forEach((policy) => policySelect.add(new Option(policy.name, policy.id)));
-  policySelect.value = (isEditing && existingInstall.browser_policy) || '';
+  adminData.browser_policies.forEach((policy) => policySelect.add(new Option(textOf(policy.name), String(policy.id))));
+  policySelect.value = String((editing && editing.browser_policy) || '');
 
-  if (isEditing) {
-    templateSelect.value = existingInstall.app_template || (adminData.appTemplates.length > 0 ? adminData.appTemplates[0].name : '');
+  if (editing) {
+    templateSelect.value = String(editing.app_template || (adminData.appTemplates.length > 0 ? adminData.appTemplates[0].name : ''));
   } else if (adminData.appTemplates.length > 0) {
     const defaultTemplate = adminData.appTemplates.find((tpl) => tpl.name === 'Default');
-    templateSelect.value = defaultTemplate ? defaultTemplate.name : adminData.appTemplates[0].name;
+    templateSelect.value = String(defaultTemplate ? defaultTemplate.name : adminData.appTemplates[0].name);
   }
 
-  const autostartTextArea = document.getElementById('install-autostart-script');
-  const autostartWaylandTextArea = document.getElementById('install-autostart-wayland-script');
+  const autostartTextArea = $('install-autostart-script', 'textarea');
+  const autostartWaylandTextArea = $('install-autostart-wayland-script', 'textarea');
   const placeholder = 'program ${SEALSKIN_FILE:+"$SEALSKIN_FILE"} ${SEALSKIN_URL:+"$SEALSKIN_URL"}';
   autostartTextArea.placeholder = placeholder;
   autostartWaylandTextArea.placeholder = placeholder;
 
-  const source = isEditing ? existingInstall.provider_config : appData.provider_config;
+  const source = editing ? editingConfig : storeConfig;
   autostartTextArea.value = decodeB64(source.custom_autostart_script_b64, 'autostart script');
   autostartWaylandTextArea.value = decodeB64(source.custom_autostart_wayland_script_b64, 'wayland autostart script');
 
@@ -4935,15 +4947,16 @@ function showInstallModal(appData, existingInstall = null, isManual = false) {
   markClampedDescriptions(appInstallModal);
 }
 
-function showImageUpdateModal(app) {
+function showImageUpdateModal(app: Fields): void {
   currentAppForUpdateCheck = app;
   imageUpdateModalTitle.textContent = t('options.modals.updateStatusTitle', { appName: app.name });
   imageUpdateModalBody.innerHTML = `<div class="spinner"></div><p>${t('options.modals.checkingUpdates')}</p>`;
   imageUpdateModal.style.display = 'block';
 
-  secureFetch(`/api/admin/apps/installed/${app.id}/check_update`, { method: 'POST' })
-    .then((data) => {
-      const currentSha = data.current_sha ? data.current_sha.substring(0, 12) : t('common.na');
+  secureFetch(`/api/admin/apps/installed/${String(app.id)}/check_update`, { method: 'POST' })
+    .then((answer) => {
+      const data = fields(answer);
+      const currentSha = data.current_sha ? String(data.current_sha).substring(0, 12) : t('common.na');
       if (data.update_available) {
         imageUpdateModalBody.innerHTML = `
                     <p><i class="fas fa-arrow-alt-circle-up" style="color: var(--color-success-text);"></i> ${t('options.modals.updateAvailable')}</p>
@@ -4960,23 +4973,23 @@ function showImageUpdateModal(app) {
                 `;
       }
     })
-    .catch((error) => {
+    .catch((error: unknown) => {
       imageUpdateModalBody.innerHTML = `
                 <p><i class="fas fa-exclamation-circle" style="color: var(--color-danger-text);"></i> ${t('options.modals.errorChecking')}</p>
-                <p style="color: var(--text-muted); font-size: 0.9em;">${escapeHtml(error.message)}</p>
+                <p style="color: var(--text-muted); font-size: 0.9em;">${escapeHtml(messageOf(error))}</p>
             `;
     });
 }
 
-async function handlePullLatestImage() {
+async function handlePullLatestImage(): Promise<void> {
   if (!currentAppForUpdateCheck) return;
 
   imageUpdateModalBody.innerHTML = `<div class="spinner"></div><p>${t('options.modals.pullingLatest')}</p>`;
   imageUpdateModalFooter.innerHTML = '';
 
   try {
-    const data = await secureFetch(`/api/admin/apps/installed/${currentAppForUpdateCheck.id}/pull_latest`, { method: 'POST' });
-    const newSha = data.new_sha ? data.new_sha.substring(0, 12) : t('common.na');
+    const data = fields(await secureFetch(`/api/admin/apps/installed/${String(currentAppForUpdateCheck.id)}/pull_latest`, { method: 'POST' }));
+    const newSha = data.new_sha ? String(data.new_sha).substring(0, 12) : t('common.na');
     imageUpdateModalBody.innerHTML = `
             <p><i class="fas fa-check-circle" style="color: var(--color-success-text);"></i> ${t('options.modals.pullComplete')}</p>
             <p>${t('options.modals.newVersion', { sha: `<span class="sha-display">${newSha}</span>` })}</p>
@@ -4985,18 +4998,18 @@ async function handlePullLatestImage() {
   } catch (error) {
     imageUpdateModalBody.innerHTML = `
             <p><i class="fas fa-exclamation-circle" style="color: var(--color-danger-text);"></i> ${t('options.modals.errorPulling')}</p>
-            <p style="color: var(--text-muted); font-size: 0.9em;">${escapeHtml(error.message)}</p>
+            <p style="color: var(--text-muted); font-size: 0.9em;">${escapeHtml(messageOf(error))}</p>
         `;
   } finally {
     imageUpdateModalFooter.innerHTML = `<button class="primary close-button" data-modal-id="image-update-modal">${t('common.close')}</button>`;
   }
 }
 
-async function renderPinnedBehaviorTable() {
-  const tbody = document.querySelector('#pinned-behavior-table tbody');
+async function renderPinnedBehaviorTable(): Promise<void> {
+  const tbody = query(document, '#pinned-behavior-table tbody');
   try {
     const allItems = await bridge.storageGet(null);
-    const pinnedItems = Object.entries(allItems || {}).filter(([key]) => key.startsWith('workflow_profile_'));
+    const pinnedItems = Object.entries(fields(allItems)).filter(([key]) => key.startsWith('workflow_profile_'));
 
     if (pinnedItems.length === 0) {
       tbody.innerHTML = `<tr class="empty-row"><td colspan="3" style="text-align:center; padding: 2rem;">${t('options.placeholders.noPinned')}</td></tr>`;
@@ -5009,15 +5022,16 @@ async function renderPinnedBehaviorTable() {
     }
 
     const appsData = await secureFetch('/api/applications', { method: 'POST', body: JSON.stringify({}) });
-    const appNameMap = new Map((appsData || []).map((app) => [app.id, app.name]));
+    const appNameMap = new Map(recordsOf(appsData).map((app) => [app.id, app.name]));
 
     tbody.innerHTML = pinnedItems.map(([key, value]) => {
-      let triggerText = '';
+      let triggerText;
       if (key === 'workflow_profile_simple') triggerText = t('options.pinned.triggerSimple');
       else if (key === 'workflow_profile_url') triggerText = t('options.pinned.triggerUrl');
       else triggerText = t('options.pinned.triggerFile', { fileType: key.replace('workflow_profile_.', '') });
 
-      const appName = appNameMap.get(value.appId) || t('options.pinned.unknownApp', { appId: String(value.appId || '').substring(0, 8) });
+      const { appId } = fields(value);
+      const appName = appNameMap.get(appId) || t('options.pinned.unknownApp', { appId: String(appId || '').substring(0, 8) });
 
       return `
                     <tr>
@@ -5035,18 +5049,18 @@ async function renderPinnedBehaviorTable() {
   }
 }
 
-async function openTab(tabName) {
+async function openTab(tabName: string): Promise<void> {
   if (installedAppsPollingInterval) {
     clearInterval(installedAppsPollingInterval);
     installedAppsPollingInterval = null;
   }
   clearInterval(labPoll);
   clearInterval(prootPoll);
-  prootPoll = null;
+  prootPoll = undefined;
 
   const oldActiveTab = document.querySelector('.tab-content.active');
   if (oldActiveTab && oldActiveTab.id === 'InstalledApps' && tabName !== 'InstalledApps') {
-    const searchInput = document.getElementById('installedApps-search');
+    const searchInput = $('installedApps-search', 'input');
     if (searchInput.dataset.transient) {
       searchInput.value = '';
       searchInput.dispatchEvent(new Event('input'));
@@ -5056,9 +5070,9 @@ async function openTab(tabName) {
 
   document.querySelectorAll('.tab-content').forEach((tab) => tab.classList.remove('active'));
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.remove('active'));
-  document.getElementById(tabName).classList.add('active');
-  document.querySelector(`.nav-link[data-tabname="${tabName}"]`).classList.add('active');
-  markClampedDescriptions(document.getElementById(tabName));
+  $(tabName).classList.add('active');
+  query(document, `.nav-link[data-tabname="${tabName}"]`).classList.add('active');
+  markClampedDescriptions($(tabName));
 
   if (tabName === 'Home' && isLoggedIn) {
     await refreshHomeDirs();
@@ -5106,14 +5120,14 @@ async function openTab(tabName) {
   }
 }
 
-function applyMobileLayout() {
-  const searchSelect = document.getElementById('searchEngineDashboard');
+function applyMobileLayout(): void {
+  const searchSelect = findById('searchEngineDashboard');
   const formGroup = searchSelect?.closest('.form-group');
   if (formGroup && formGroup.parentElement) formGroup.parentElement.style.display = 'none';
 
   const safeAreaPad = addMobileSafeArea();
   const optionsContainer = document.querySelector('.options-container');
-  if (optionsContainer) {
+  if (optionsContainer instanceof HTMLElement) {
     optionsContainer.style.height = `calc(100vh - ${safeAreaPad.style.paddingTop})`;
   }
 }
@@ -5126,44 +5140,48 @@ function applyMobileLayout() {
  * opens as a link, and what has no web address sends the page itself. Chrome
  * and Firefox keep clicks on a media element's own controls from the page, so
  * each audio or video that shows them is covered by a shield until the click.
- *
- * @param {string} app The web app's address.
- * @param {string} hint The banner shown until the click.
+ * It runs as its own source in another page, so it names nothing of this module.
+ * @param app The web app's address.
+ * @param hint The banner shown until the click.
  */
-function pickForSealSkin(app, hint) {
+function pickForSealSkin(app: string, hint: string): void {
   const banner = document.createElement('div');
-  const shields = new Map([...document.querySelectorAll('audio[controls], video[controls]')].map((media) => {
+  const shields = new Map<Element, Element>([...document.querySelectorAll('audio[controls], video[controls]')].map((media): [Element, Element] => {
     const shield = document.createElement('div');
     const box = media.getBoundingClientRect();
     shield.style.cssText = `position:absolute;left:${box.left + scrollX}px;top:${box.top + scrollY}px;width:${box.width}px;height:${box.height}px;z-index:2147483646;cursor:pointer`;
     return [shield, media];
   }));
-  const stop = () => {
+  const stop = (): void => {
     banner.remove();
     shields.forEach((media, shield) => shield.remove());
     removeEventListener('click', onClick, true);
     removeEventListener('keydown', onKey, true);
   };
-  const onKey = (event) => { if (event.key === 'Escape') stop(); };
-  const onClick = (event) => {
-    const media = shields.get(event.target) || (event.target.closest && event.target.closest('img, video, audio'));
-    const link = event.target.closest && event.target.closest('a[href]');
-    if (event.target !== banner && !media && !link) return;
+  const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') stop(); };
+  const onClick = (event: MouseEvent): void => {
+    const { target } = event;
+    const element = target instanceof Element ? target : null;
+    const media = (element && shields.get(element)) || element?.closest('img, video, audio');
+    const anchor = element?.closest('a[href]');
+    const link = anchor instanceof HTMLAnchorElement ? anchor : null;
+    if (target !== banner && !media && !link) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     stop();
     if (!media && !link) return;
-    const target = event.shiftKey && link ? link : media || link;
-    const url = target === link ? link.href : media.currentSrc || media.src;
+    const picked = event.shiftKey && link ? link : media || link;
+    const url = picked === link && link ? link.href
+      : media instanceof HTMLMediaElement || media instanceof HTMLImageElement ? media.currentSrc || media.src : '';
     const web = /^https?:/.test(url);
     const address = `${app}?url=${encodeURIComponent(web ? url : location.href)}`;
-    if (target === link && !event.shiftKey && !link.hasAttribute('download')) {
+    if (picked === link && link && !event.shiftKey && !link.hasAttribute('download')) {
       open(address);
       return;
     }
     const tab = open(`${app}receive.html?from=${encodeURIComponent(location.origin)}#${encodeURIComponent(address)}`);
-    const ready = new Promise((resolve) => {
-      addEventListener('message', function listen(message) {
+    const ready = new Promise<void>((resolve) => {
+      addEventListener('message', function listen(message: MessageEvent<unknown>) {
         if (message.source !== tab || message.origin !== new URL(app).origin || message.data !== 'sealskin-receive') return;
         removeEventListener('message', listen);
         resolve();
@@ -5174,12 +5192,12 @@ function pickForSealSkin(app, hint) {
       const header = response.headers.get('content-disposition') || '';
       const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
       const plain = /filename="?([^";]+)/i.exec(header);
-      const name = (encoded && decodeURIComponent(encoded[1])) || (plain && plain[1]) || (target === link && link.download)
-        || (web && decodeURIComponent(new URL(url).pathname.split('/').pop())) || 'file';
+      const name = (encoded && decodeURIComponent(encoded[1])) || (plain && plain[1]) || (picked === link && link?.download)
+        || (web && decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '')) || 'file';
       const blob = await response.blob();
       await ready;
-      tab.postMessage({ file: new File([blob], name, { type: blob.type }) }, new URL(app).origin);
-    }).catch(() => { tab.location = address; });
+      tab?.postMessage({ file: new File([blob], name, { type: blob.type }) }, new URL(app).origin);
+    }).catch(() => { if (tab) tab.location = address; });
   };
   banner.textContent = hint;
   banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:12px;text-align:center;font:15px/1.4 system-ui,sans-serif;color:#fff;background:#a82a69;cursor:pointer';
@@ -5193,26 +5211,26 @@ function pickForSealSkin(app, hint) {
  * current page (or searches the selection) here, one that picks a link or a
  * file on the page, and `web+sealskin:` links.
  */
-function applyWebLayout() {
-  document.getElementById('web-card').style.display = '';
+function applyWebLayout(): void {
+  $('web-card').style.display = '';
   // Keys are made on the web alone: the extension and the app only hold one.
-  document.getElementById('keys-tab-button').style.display = '';
+  $('keys-tab-button').style.display = '';
   // No connection to change and no key to give a user: the server signs both in.
   changeConnectionButton.style.display = 'none';
-  document.getElementById('sign-out-button').style.display = '';
-  document.getElementById('newUserKeyGroup').style.display = 'none';
+  $('sign-out-button').style.display = '';
+  $('newUserKeyGroup').style.display = 'none';
   // The web app's laboratory opens its session in a tab; the other shells keep the framed one.
-  document.querySelector('.nav-link[data-tabname="AppLaboratory"]').dataset.tabname = 'WebLaboratory';
+  query(document, '.nav-link[data-tabname="AppLaboratory"]').dataset.tabname = 'WebLaboratory';
   const app = new URL('./', location.href).href;
-  const bookmarklet = document.getElementById('web-bookmarklet');
+  const bookmarklet = $('web-bookmarklet', 'a');
   // A javascript: URL is percent-decoded before it runs, so a `%` in the address must survive that.
   const appLiteral = JSON.stringify(app).replace(/%/g, '%25');
   bookmarklet.href = `javascript:(()=>{const s=String(getSelection()).trim();window.open(${appLiteral}+(s?'?q='+encodeURIComponent(s):'?url='+encodeURIComponent(location.href)))})()`;
-  const pick = document.getElementById('web-pick');
-  pick.href = `javascript:(${encodeURIComponent(pickForSealSkin)})(${encodeURIComponent(JSON.stringify(app))},${encodeURIComponent(JSON.stringify(t('options.web.pickHint')))})`;
+  const pick = $('web-pick', 'a');
+  pick.href = `javascript:(${encodeURIComponent(String(pickForSealSkin))})(${encodeURIComponent(JSON.stringify(app))},${encodeURIComponent(JSON.stringify(t('options.web.pickHint')))})`;
   [bookmarklet, pick].forEach((link) => link.addEventListener('click', (event) => event.preventDefault()));
-  document.getElementById('web-protocol').hidden = typeof navigator.registerProtocolHandler !== 'function';
-  document.getElementById('web-protocol-button').addEventListener('click', () => navigator.registerProtocolHandler('web+sealskin', `${app}?url=%s`));
+  $('web-protocol').hidden = typeof navigator.registerProtocolHandler !== 'function';
+  $('web-protocol-button').addEventListener('click', () => navigator.registerProtocolHandler('web+sealskin', `${app}?url=%s`));
 }
 
 function bindEvents() {
