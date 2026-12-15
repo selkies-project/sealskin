@@ -13,13 +13,15 @@ browser_extension/   manifests, icons and the zip script for the extension shell
 mobile/              Capacitor project for the iOS and Android shells
 kubernetes/          the manifest that installs the server in a namespace
 vpn/                 the VPN gateway image, and its tests against real servers
+tests/parity/        the recorded scenarios a server is held to over its sockets, and their runner
 docs/                this site (Fumadocs) with the pages under docs/content
 release-notes/       one Markdown file per stable release
 .github/workflows/   CI, Pre-release, Release, Mobile, Mobile Unsigned Validation and Docs
 ```
 
-The server is a FastAPI application; the client is plain JavaScript bundled
-by esbuild with no framework; the shells are the same JavaScript packaged for
+The server is a FastAPI application; the client is plain JavaScript over
+shared TypeScript modules (`client/src/lib`), bundled by esbuild with no
+framework; the shells are the same sources packaged for
 Chrome, Firefox, and Capacitor.
 
 ## Prerequisites
@@ -109,6 +111,44 @@ ones. Sessions are still started through Docker on the local daemon, and
 the container has to be able to reach the session's IP on the default bridge
 network, which is the case on a Linux host.
 
+### The parity harness
+
+`tests/parity` holds what a server answers, recorded from this one, so that
+another implementation of it can be held to the same answers. It starts the
+server under test as an operator does, on a state directory of its own with
+no container engine, no Kubernetes, and no address outside the run, and
+speaks to it over HTTP and WebSocket alone: as a key-file client through the
+E2EE handshake, with the modules the shells ship (`client/src/lib/e2ee.ts`,
+`crypto-utils.ts`), and as the proxy, whose place the harness takes with the
+secret the server wrote into its Caddyfile. The module docblocks under
+`tests/parity/lib` say how each part works.
+
+```bash
+cd client && npm ci --ignore-scripts
+npm run parity                        # every scenario, and the count of routes driven
+SEALSKIN_PARITY_ONLY=shares npm run parity    # the scenarios whose file names contain a word
+npm run parity:record -- shares       # record them again from the server under test
+```
+
+It needs Node 26, whose WebCrypto has the ML-KEM-768 the hybrid handshake
+uses, and the server's Python (`SEALSKIN_TEST_PYTHON`, else `python3` on the
+`PATH`); `SEALSKIN_TEST_SERVER` names another executable to hold to the
+recordings in place of this tree's server.
+
+A scenario is a JSON file under `tests/parity/scenarios`: ordered steps, each
+a request and the answer recorded for it, with `${name}` for a value an
+earlier step captured and `<<kind>>` for one no run repeats. Recording runs a
+scenario twice on servers of their own and keeps what both answered, so a
+recording never holds an id, a time, or a key of one run. A change to what a
+route answers is recorded again in the commit that makes it, and the
+recording's diff is the change to the contract.
+
+`tests/parity/routes.json` lists the server's routes
+(`python server/scripts/dump_routes.py` writes it, and
+`server/tests/test_parity_routes.py` fails when it is stale). A route is
+driven by a scenario or named in `tests/parity/undriven.json` with the reason
+it cannot be here; the run fails on a route in neither.
+
 ### In a container, and as a cluster
 
 The released image brings Caddy and the init scripts; a wheel built from a
@@ -168,7 +208,20 @@ npm run watch                         # rebuild on change under src/
 SEALSKIN_BUILD_STRICT=1 npm run build # fail if any page or entry is missing
 npm test                              # the tests under test/, over the build
 npm run test:ci                       # the same with lcov.info and junit.xml, which CI uploads
+npm run typecheck                     # tsc, without emitting: src/lib and the parity harness
+npm run lint                          # ESLint over the same TypeScript
 ```
+
+The modules under `src/lib` are TypeScript, checked strictly and held to the
+typed ESLint rules [Selkies](https://github.com/selkies-project/selkies)' web
+core is: no `any`, no type assertion that narrows (a value of unknown shape
+is `unknown` and narrowed, `lib/narrow.ts`), no promise left unhandled, and
+no inline configuration. They keep to erasable syntax, so Node runs them for
+the tests with the types stripped and esbuild bundles them as it does the
+JavaScript that imports them; what the build defines and what a shell's
+runtime puts on the page are declared in `lib/build-defines.d.ts` and
+`lib/shell-globals.d.ts`. `build.mjs` hands esbuild no `tsconfig.json`: the
+type check's options are not the build's.
 
 The E2EE tests (`test/e2ee.test.mjs`) also run in the real browsers BrowserStack provides, each against its
 own WebCrypto: nightly, and on a change to the handshake, its tests or the vector it shares with the server

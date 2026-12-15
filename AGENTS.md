@@ -9,8 +9,9 @@ implements it and in the [development page](docs/content/development.md), never 
 
 `VERSION` at the root is the one version of the server, the served UI, the browser extension, and
 the mobile shells. `server/` is the FastAPI application with its tests, Caddy template, and wheel
-packaging; `client/` the plain-JavaScript UI and the esbuild pipeline that also packages the
-extension and mobile shells; `browser_extension/` the manifests and zip script; `mobile/` the
+packaging; `client/` the UI, plain JavaScript over shared TypeScript modules (`client/src/lib`), and the
+esbuild pipeline that also packages the extension and mobile shells; `tests/parity/` the recorded
+scenarios a server is held to over its sockets, and their runner; `browser_extension/` the manifests and zip script; `mobile/` the
 Capacitor project; `kubernetes/` the manifest that installs the server in a namespace; `docs/` the Fumadocs site over the pages under `docs/content`; `release-notes/`
 one Markdown file per stable release. `docs/AGENTS.md` is the block `next dev` writes for the site's
 own Next.js version, not a copy of this file.
@@ -23,6 +24,14 @@ from those docstrings as Markdown, so a docblock describes the tree as it is now
 task number, narrates no past revision, and keeps anything shaped like `<name>` inside backticks.
 Comments are terse and say why a line is the way it is, never what it does or what it replaced.
 Everything is written in American English. The prose under `docs/content` follows the same rule.
+
+TypeScript (`client/src/lib`, `tests/parity`) follows Selkies' conventions: a `/** ... @module */`
+docblock on every module, JSDoc with `@param name description`, `@returns`, and `@throws` and no
+types in the tags, since the signature is the type; no `any`, where a value of unknown shape is
+`unknown` and narrowed where it arrives (`client/src/lib/narrow.ts`); no `as` that narrows, and
+where no check can show a type, a named function in one place that says so and why; a global the
+typings do not carry declared in a `.d.ts`; and erasable syntax only, so Node runs the sources as
+they are. ESLint refuses the rest and takes no inline configuration.
 
 ## Invariants
 
@@ -60,15 +69,18 @@ Everything is written in American English. The prose under `docs/content` follow
 ## Testing
 
 Run what CI runs before reporting a change: `ruff check server` and `pytest server/tests`, the
-client build and its tests (`npm ci && npm run build && npm test` in `client/`), the version
-consistency check, and `python3 docs/scripts/generate-settings-doc.py --check` for the docs. A
+client build, its tests, and the checks of its TypeScript (`npm ci && npm run build && npm test &&
+npm run typecheck && npm run lint` in `client/`), the parity harness (`npm run parity` there, on
+Node 26), the version consistency check, and `python3 docs/scripts/generate-settings-doc.py --check` for the docs. A
 change to a path the benchmarks in `server/benchmarks` cover (`codspeed.yml`) runs them too:
 `pytest server/benchmarks`, with `--codspeed` once `pytest-codspeed` is installed. A change to the
 served UI or a shell is tried in the extension or app it ships in, not only in the build; a change to a session
 is tried against a running Selkies container, which the development page shows how to start.
 `client/test/e2ee.test.mjs` also runs in real browsers (`browserstack.yml`, `client/test/browserstack/`):
 keep it to the Node APIs that directory's shims cover (`node:test`, `node:assert/strict`, `node:fs`).
-Validate in a sandbox, never in a session someone is using.
+A change to what a route answers records the scenarios that drive it again (`npm run parity:record`),
+and a new route is driven by a scenario or named in `tests/parity/undriven.json` with the reason it
+cannot be. Validate in a sandbox, never in a session someone is using.
 
 ## Threat model
 

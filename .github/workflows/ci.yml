@@ -127,6 +127,12 @@ jobs:
         working-directory: client
         run: npm run test:ci
 
+      - name: Type check and lint
+        working-directory: client
+        run: |
+          npm run typecheck
+          npm run lint
+
       # One leg's coverage is the client's; both legs report their results
       - name: Upload the coverage to Codecov
         if: ${{ matrix.node == 26 }}
@@ -152,6 +158,31 @@ jobs:
             grep -q "\"version\": \"${VERSION}\"" "$f" || { echo "::error::$f does not carry version ${VERSION}"; exit 1; }
           done
           grep -q "\"version\": \"${VERSION}\"" client/dist/ui/manifest.json
+
+  parity:
+    name: Parity scenarios
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # 26, whose WebCrypto has the ML-KEM-768 the scenarios' hybrid handshake uses
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install the server's and the harness's dependencies
+        run: |
+          pip install --only-binary :all: -r server/requirements.txt
+          npm ci --ignore-scripts --prefix client
+
+      # The server of this tree held to the answers recorded from it (tests/parity), with no container engine
+      - name: Parity scenarios
+        working-directory: client
+        run: npm run parity
 
   wheel:
     name: Build wheel
