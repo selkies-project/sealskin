@@ -55,7 +55,7 @@ export default [
   // The shells, the pages, and the build are JavaScript still, and held to no rule here.
   { ignores: ['dist/', 'node_modules/', 'vendor/', '**/*.js', '**/*.mjs'] },
   {
-    files: ['src/lib/**/*.ts'],
+    files: ['src/lib/**/*.ts', 'src/shell/polyfill.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.browser,
