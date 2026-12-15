@@ -55,7 +55,7 @@ export default [
   // The shells, the pages, and the build are JavaScript still, and held to no rule here.
   { ignores: ['dist/', 'node_modules/', 'vendor/', '**/*.js', '**/*.mjs'] },
   {
-    files: ['src/lib/**/*.ts', 'src/shell/**/*.ts', 'src/ui/sw.ts', 'src/ui/receive.ts', 'src/ui/widget-frame.ts', 'src/ui/upload.ts', 'src/ui/launching.ts', 'src/ui/open.ts', 'src/ui/web-polyfill.ts', 'src/ui/collaboration-profiles.ts', 'src/ui/board-admin.ts', 'src/ui/browser-policies.ts', 'src/ui/app.ts', 'src/ui/files.ts', 'src/ui/popup.ts', 'src/ui/bakery.ts', 'src/ui/board.ts'],
+    files: ['src/lib/**/*.ts', 'src/shell/**/*.ts', 'src/ui/sw.ts', 'src/ui/receive.ts', 'src/ui/widget-frame.ts', 'src/ui/upload.ts', 'src/ui/launching.ts', 'src/ui/open.ts', 'src/ui/web-polyfill.ts', 'src/ui/collaboration-profiles.ts', 'src/ui/board-admin.ts', 'src/ui/browser-policies.ts', 'src/ui/app.ts', 'src/ui/files.ts', 'src/ui/popup.ts', 'src/ui/bakery.ts', 'src/ui/board.ts', 'src/ui/home.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.browser,

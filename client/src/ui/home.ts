@@ -39,21 +39,24 @@
  * mobile app keep. The drawer's copy-link control writes the application's
  * address with the options chosen, `/app/<app id>/?<options>`, which opens
  * the same session again from a bookmark or an installed web app.
+ * @module
  */
 
-import { bridge, request } from '../lib/bridge.ts';
+import { bridge, request, type HelloInfo } from '../lib/bridge.ts';
 import { secureFetch, getContextBlob, uploadInChunks, openPage } from '../lib/api.ts';
-import { postLaunch } from '../lib/launch-answer.ts';
-import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { byId as $, closestTo, query, queryAll } from '../lib/elements.ts';
+import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
+import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
 import { noticeDialog } from '../lib/modal.ts';
-import { createLaunchView } from '../lib/launch-view.ts';
-import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.ts';
+import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
+import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { readLayout } from '../lib/board-model.ts';
-import { createBoard } from './board.ts';
+import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
+import { createBoard, type Dashboard } from './board.ts';
 import { attachAdmin } from './board-admin.ts';
 
 const RECENT_MAX = 8;
@@ -79,94 +82,142 @@ const SWATCHES = ['#7c6cf0', '#e04fb0', '#3b82f6', '#06b6d4', '#14b8a6', '#22c55
 const STYLES = ['solid', 'glow', 'diagonal', 'aurora', 'vignette'];
 // How a picture sits on the page: fill it, fit inside it, stretch to it, or sit at its natural size in the middle.
 const FITS = ['cover', 'contain', 'stretch', 'center'];
-const DEFAULT_BACKGROUND = { kind: 'default', color: '#7c6cf0', style: 'glow', image: '', fit: 'cover', blur: 0, dim: 30 };
-// Where the gradients of the first layouts map onto the styles.
-const LEGACY_GRADIENTS = { dusk: '#7c6cf0', ocean: '#06b6d4', ember: '#f59e0b', forest: '#22c55e' };
 
-const $ = (id) => document.getElementById(id);
-const heroInput = $('hero-input');
+/** The page's background: the default, a color painted in a style, or an uploaded picture. */
+type Background = {
+  /** `default`, `color`, or `image`. */
+  kind: string;
+  color: string;
+  style: string;
+  /** The picture, as a `data:` address. */
+  image: string;
+  fit: string;
+  /** Pixels. */
+  blur: number;
+  /** Percent. */
+  dim: number;
+};
+
+const DEFAULT_BACKGROUND: Background = { kind: 'default', color: '#7c6cf0', style: 'glow', image: '', fit: 'cover', blur: 0, dim: 30 };
+// Where the gradients of the first layouts map onto the styles.
+const LEGACY_GRADIENTS: Record<string, string | undefined> = { dusk: '#7c6cf0', ocean: '#06b6d4', ember: '#f59e0b', forest: '#22c55e' };
+
+/** How an application is launched; kept per application as the options last used. */
+interface LaunchOptions {
+  homeDir: string;
+  gpu: string | null;
+  vpn: unknown;
+  vpnEndpoint: unknown;
+  where: string;
+  language: string;
+  waylandMode: boolean;
+  room: boolean;
+  openFile: boolean;
+  newTab: boolean;
+}
+
+/** A launch under way: its application, the stage the server last told, and its card's view. */
+interface Flight {
+  id: string;
+  app: Fields;
+  stage: string;
+  detail: Fields;
+  view: LaunchView;
+}
+
+/** The signed-in status, with the settings, VPN profiles, and GPUs read as lists. */
+type HomeStatus = Fields & { settings: Fields; vpns: Fields[]; gpus: ClusterGpu[] };
+
+const heroInput = $('hero-input', 'input');
 const appGrid = $('app-grid');
 const sessionsRow = $('sessions-row');
 const drawer = $('drawer');
-const homeDirSelect = $('homeDirectory');
-const gpuSelect = $('gpuSelect');
-const vpnSelect = $('vpnSelect');
-const vpnEndpointSelect = $('vpnEndpointSelect');
-const whereSelect = $('whereSelect');
-const languageSelect = $('language');
+const homeDirSelect = $('homeDirectory', 'select');
+const gpuSelect = $('gpuSelect', 'select');
+const vpnSelect = $('vpnSelect', 'select');
+const vpnEndpointSelect = $('vpnEndpointSelect', 'select');
+const whereSelect = $('whereSelect', 'select');
+const languageSelect = $('language', 'select');
 
-let t;
-let info;
-let status = {};
-let apps = [];
-let sessions = [];
-let homeDirs = [];
+let t: Translator;
+let info: HelloInfo;
+let status: HomeStatus = { settings: {}, vpns: [], gpus: [] };
+// Whether the status has been read, before which the page has nothing to show.
+let statusRead = false;
+let apps: Fields[] = [];
+let sessions: Fields[] = [];
+let homeDirs: string[] = [];
 // The latest thumbnail of each session, `{image, taken_at}` by session id, and the sessions being asked for one.
-const shots = new Map();
-const shotFlights = new Set();
+const shots = new Map<unknown, Fields>();
+const shotFlights = new Set<unknown>();
 let lastActive = Date.now();
 // Sessions the server is stopping; their cards take no clicks meanwhile.
-const stopping = new Set();
+const stopping = new Set<unknown>();
 // What the user may know of the cluster, or null on a server that is one node.
-let cluster = null;
+let cluster: LaunchCluster | null = null;
 // The link or file to open, from the shell, the search box, or a drop.
-let context = null;
+let context: Fields | null = null;
 // `{apps: {<id>: options}, recent: [<id>]}`, kept in the shell under `simple_launch_profile`.
-let memory = { apps: {}, recent: [] };
+let memory: { apps: Fields; recent: unknown[] } = { apps: {}, recent: [] };
 // `{hidden: [<id>], background, look, active, boards, own}` (see `board-model.ts`), kept in the shell under `home_layout`.
-let layout = { hidden: [], background: { ...DEFAULT_BACKGROUND }, look: {}, active: '', boards: {}, own: [] };
+let layout: Fields = { hidden: [], background: { ...DEFAULT_BACKGROUND }, look: {}, active: '', boards: {}, own: [] };
+// The layout's background, read.
+let background: Background = { ...DEFAULT_BACKGROUND };
 // The dashboard between the search box and the page's end.
-let board = null;
+let board: Dashboard | null = null;
 let activeType = 'all';
 /** The brand as the server keeps it, with the wallpaper and the links it puts on the page. */
-let brandInfo = null;
-let drawerApp = null;
+let brandInfo: Fields | null = null;
+let drawerApp: Fields | null = null;
 // The tile the launch window opened from, which it folds back into, and the fold under way.
-let anchorTile = null;
-let closing = null;
+let anchorTile: Element | null = null;
+let closing: Animation | null = null;
 const WINDOW_MS = 260;
 // Launches in flight, by launch id.
-const flights = new Map();
+const flights = new Map<string, Flight>();
 
-const notify = (message, isError = false) => showToast(message, isError);
+const notify = (message: string, isError = false): void => showToast(message, isError);
 // What the shell answers when it cannot open a tab for a session, in the user's words.
-const shellError = (error) => ({
-  noSessionOrigin: t('popup.status.noSessionOrigin'),
-  popupBlocked: t('web.home.popupBlocked'),
-}[error.message] || error.message);
+const shellError = (error: unknown): string | undefined => {
+  const message = messageOf(error);
+  const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), popupBlocked: t('web.home.popupBlocked') };
+  return (message === undefined ? undefined : reasons[message]) || message;
+};
 
 // --- Data ---------------------------------------------------------------------
 
-async function loadAll() {
+async function loadAll(): Promise<void> {
   // Started beside the status when the settings the shell saved say they will be wanted; the status has the last word.
   const known = info.config || {};
-  const get = (url) => secureFetch(url, { method: 'GET' }).catch(() => null);
+  const get = (url: string): Promise<unknown> => secureFetch(url, { method: 'GET' }).catch(() => null);
   const early = {
     cluster: known.clustered ? get('/api/cluster') : null,
-    homes: known.userSettings && known.userSettings.persistent_storage ? get('/api/homedirs') : null,
+    homes: fields(known.userSettings).persistent_storage ? get('/api/homedirs') : null,
   };
   const [statusData, appsData, sessionsData] = await Promise.all([
     secureFetch('/api/admin/status', { method: 'POST', body: '{}' }),
     secureFetch('/api/applications', { method: 'POST', body: '{}' }),
     secureFetch('/api/sessions', { method: 'GET' }),
   ]);
-  status = statusData;
-  apps = appsData || [];
-  sessions = sessionsData || [];
+  const read = fields(statusData);
+  status = { ...read, settings: fields(read.settings), vpns: recordsOf(read.vpns), gpus: recordsOf(read.gpus).map(gpuOf) };
+  statusRead = isRecord(read.settings);
+  apps = recordsOf(appsData);
+  sessions = recordsOf(sessionsData);
   const [mine, homes] = await Promise.all([
     status.clustered ? early.cluster || get('/api/cluster') : null,
     status.settings.persistent_storage ? early.homes || get('/api/homedirs') : null,
   ]);
-  cluster = mine && mine.clustered ? mine : null;
-  homeDirs = (homes && homes.home_dirs) || [];
+  cluster = clusterOf(mine);
+  homeDirs = listOf(fields(homes).home_dirs).filter((dir) => typeof dir === 'string');
 }
 
-async function refreshSessions() {
+async function refreshSessions(): Promise<void> {
   try {
-    const fresh = await secureFetch('/api/sessions', { method: 'GET' });
+    const fresh = recordsOf(await secureFetch('/api/sessions', { method: 'GET' }));
     // The server drops a session from its list before its container has stopped; its card stays until the stop answers.
     const held = sessions.filter((s) => stopping.has(s.session_id) && !fresh.some((f) => f.session_id === s.session_id));
-    sessions = [...fresh, ...held].sort((a, b) => b.created_at - a.created_at);
+    sessions = [...fresh, ...held].sort((a, b) => Number(b.created_at) - Number(a.created_at));
     renderSessions();
     renderStatusChips();
   } catch (e) { /* the next round tries again */ }
@@ -175,25 +226,23 @@ async function refreshSessions() {
 }
 
 /** Whether someone is looking at the page: shown, and used within `IDLE_MS`. */
-const looking = () => !document.hidden && Date.now() - lastActive < IDLE_MS;
+const looking = (): boolean => !document.hidden && Date.now() - lastActive < IDLE_MS;
 
 /**
  * Ask for the thumbnail of every session, each shown as it arrives; a
  * session without one keeps its logo.
- *
- * @param {object} [options]
- * @param {boolean} [options.fresh] Have the server capture now rather than answer with a recent one.
- * @param {boolean} [options.missing] Only the sessions that have no thumbnail yet.
+ * @param options `fresh` has the server capture now rather than answer with a recent one; `missing` asks only for the
+ *   sessions that have no thumbnail yet.
  */
-function refreshShots({ fresh = false, missing = false } = {}) {
+function refreshShots({ fresh = false, missing = false }: { fresh?: boolean; missing?: boolean } = {}): void {
   const alive = new Set(sessions.map((s) => s.session_id));
   [...shots.keys()].filter((id) => !alive.has(id)).forEach((id) => shots.delete(id));
   sessions.forEach(async ({ session_id: id }) => {
     if (shotFlights.has(id) || (missing && shots.has(id))) return;
     shotFlights.add(id);
     try {
-      const shot = await secureFetch(`/api/sessions/${id}/screenshot${fresh ? '?fresh=1' : ''}`, { method: 'GET' });
-      if (shot && shot.image) {
+      const shot = fields(await secureFetch(`/api/sessions/${String(id)}/screenshot${fresh ? '?fresh=1' : ''}`, { method: 'GET' }));
+      if (shot.image) {
         shots.set(id, shot);
         paintShot(id);
       }
@@ -203,66 +252,69 @@ function refreshShots({ fresh = false, missing = false } = {}) {
 }
 
 /** Put a session's latest thumbnail on its card, without redrawing the card. */
-function paintShot(id) {
-  const tile = sessionsRow.querySelector(`[data-session-id="${CSS.escape(id)}"]`);
+function paintShot(id: unknown): void {
+  const tile = sessionsRow.querySelector(`[data-session-id="${CSS.escape(String(id))}"]`);
   const shot = shots.get(id);
   if (!tile || !shot) return;
-  tile.querySelector('.preview').src = shot.image;
+  query(tile, '.preview', 'img').src = String(shot.image);
   tile.classList.add('has-shot');
   if (board) board.live();
 }
 
-function saveMemory() {
-  return bridge.storageSet({ simple_launch_profile: memory }).catch((e) => console.warn('Could not save launch options:', e));
+function saveMemory(): Promise<unknown> {
+  return bridge.storageSet({ simple_launch_profile: memory }).catch((e: unknown) => console.warn('Could not save launch options:', e));
 }
 
-function saveLayout() {
-  return bridge.storageSet({ [LAYOUT_KEY]: layout }).catch((e) => console.warn('Could not save the layout:', e));
+function saveLayout(): Promise<unknown> {
+  return bridge.storageSet({ [LAYOUT_KEY]: layout }).catch((e: unknown) => console.warn('Could not save the layout:', e));
 }
 
-const isFavorite = (app) => board.isFavorite(app);
-const isHidden = (app) => layout.hidden.includes(app.id);
+const isFavorite = (app: Fields): boolean => Boolean(board && board.isFavorite(app));
+const isHidden = (app: Fields): boolean => listOf(layout.hidden).includes(app.id);
 
 // --- Launch options -----------------------------------------------------------
 
 /** The session locale nearest the browser's, as the launcher has always picked it. */
-function defaultLanguage() {
+function defaultLanguage(): string {
   return nearestLanguage(currentLocale());
 }
 
-const nodeName = (id) => {
+const nodeName = (id: unknown): unknown => {
   const node = cluster && cluster.nodes.find((n) => n.id === id);
   return node ? node.name || node.id : id;
 };
-const hasStorage = (app) => Boolean(status.settings.persistent_storage && app.home_directories);
-const namedHomes = () => homeDirs.filter((dir) => dir !== '_sealskin_shared_files' && !dir.startsWith('auto-'));
+const hasStorage = (app: Fields): boolean => Boolean(status.settings.persistent_storage && app.home_directories);
+const namedHomes = (): string[] => homeDirs.filter((dir) => dir !== '_sealskin_shared_files' && !dir.startsWith('auto-'));
 
 /** The GPU choices of a launch of `app` where `where` sends it, none when the user may not have one. */
-function gpusFor(app, where = '') {
+function gpusFor(app: Fields, where = ''): [string, string][] {
   if (!status.settings.gpu) return [];
-  return gpuChoices(t, app, status.gpus || [], cluster, nodesFor(cluster, where));
+  return gpuChoices(t, app, status.gpus, cluster, nodesFor(cluster, where));
 }
 
-function whereChoices() {
+function whereChoices(): string[] {
   if (!cluster) return [];
   return [...cluster.pools.map((pool) => `pool:${pool}`), ...cluster.nodes.filter((node) => node.alive).map((node) => `node:${node.id}`)];
 }
 
 /** The options an application launches with: those last used where they still hold, else the defaults. */
-function optionsFor(app) {
-  const saved = memory.apps[app.id] || {};
+function optionsFor(app: Fields): LaunchOptions {
+  const saved = fields(memory.apps[String(app.id)]);
   const homes = app.is_meta_app ? [] : namedHomes();
-  const homeDir = ['auto', 'cleanroom', ...homes].includes(saved.homeDir) ? saved.homeDir : 'auto';
-  const vpn = (status.vpns || []).find((v) => v.id === saved.vpn) || null;
-  const where = whereChoices().includes(saved.where) ? saved.where : '';
-  const gpu = savedGpu(saved.gpu, cluster);
+  const savedHome = stringOr(saved.homeDir) ?? '';
+  const homeDir = ['auto', 'cleanroom', ...homes].includes(savedHome) ? savedHome : 'auto';
+  const vpn = status.vpns.find((v) => v.id === saved.vpn) || null;
+  const savedWhere = stringOr(saved.where) ?? '';
+  const where = whereChoices().includes(savedWhere) ? savedWhere : '';
+  const gpu = savedGpu(stringOr(saved.gpu) ?? null, cluster);
+  const savedLanguage = stringOr(saved.language) ?? '';
   return {
     homeDir: hasStorage(app) ? homeDir : 'cleanroom',
     gpu: gpusFor(app, where).some(([value]) => value === gpu) ? gpu : null,
     vpn: vpn ? vpn.id : null,
-    vpnEndpoint: vpn && vpn.endpoints.some((e) => e.id === saved.vpnEndpoint) ? saved.vpnEndpoint : null,
+    vpnEndpoint: vpn && recordsOf(vpn.endpoints).some((e) => e.id === saved.vpnEndpoint) ? saved.vpnEndpoint : null,
     where,
-    language: Object.values(supportedLangs).includes(saved.language) ? saved.language : defaultLanguage(),
+    language: Object.values(supportedLangs).includes(savedLanguage) ? savedLanguage : defaultLanguage(),
     waylandMode: saved.waylandMode !== false,
     room: Boolean(saved.room),
     openFile: saved.openFile !== false,
@@ -275,43 +327,43 @@ function optionsFor(app) {
  * again: `home` names the storage (`auto` is left out, being the default),
  * `room` marks a collaborative session, and the rest say how a new one
  * starts.
- *
- * @param {object} app
- * @param {object} options See `optionsFor`.
- * @returns {string} An absolute URL.
+ * @param app The application.
+ * @param options See `optionsFor`.
+ * @returns An absolute URL.
  */
-function addressFor(app, options) {
+function addressFor(app: Fields, options: LaunchOptions): string {
   const query = new URLSearchParams();
   if (hasStorage(app) && options.homeDir && options.homeDir !== 'auto') query.set('home', options.homeDir);
   if (options.gpu) query.set('gpu', options.gpu);
-  if (options.vpn) query.set('vpn', options.vpn);
-  if (options.vpn && options.vpnEndpoint) query.set('vpn_endpoint', options.vpnEndpoint);
+  if (options.vpn) query.set('vpn', String(options.vpn));
+  if (options.vpn && options.vpnEndpoint) query.set('vpn_endpoint', String(options.vpnEndpoint));
   if (options.room) query.set('room', '1');
   if (options.language && options.language !== defaultLanguage()) query.set('lang', options.language);
   if (!options.waylandMode) query.set('wayland', '0');
   if (options.where) query.set('where', options.where);
   const search = query.toString();
-  return `${location.origin}/app/${encodeURIComponent(app.id)}/${search ? `?${search}` : ''}`;
+  return `${location.origin}/app/${encodeURIComponent(String(app.id))}/${search ? `?${search}` : ''}`;
 }
 
 // --- Rendering ----------------------------------------------------------------
 
-function renderStatusChips() {
-  const chips = [];
-  const { allowance } = status;
+function renderStatusChips(): void {
+  const chips: [string, string][] = [];
+  const allowance = isRecord(status.allowance) ? status.allowance : null;
   if (allowance) {
     chips.push([t('web.home.allowance'), t('web.home.allowanceValue', {
-      used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${allowance.period}`).toLowerCase(),
+      used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${String(allowance.period)}`).toLowerCase(),
     })]);
   }
   const limit = cluster ? cluster.session_limit : status.settings.session_limit;
-  if (limit >= 0) chips.push([t('common.sessions'), `${sessions.length} / ${limit}`]);
+  // As a comparison with a number reads it: null is no limit at all, and undefined fails.
+  if (Number(limit) >= 0) chips.push([t('common.sessions'), `${sessions.length} / ${String(limit)}`]);
   $('status-chips').innerHTML = chips
     .map(([label, value]) => `<div class="stat-chip"><small>${escapeHtml(label)}</small><strong>${escapeHtml(value)}</strong></div>`)
     .join('');
 }
 
-function stageText(flight) {
+function stageText(flight: Flight): string {
   if (flight.stage === 'uploading') return t('web.launch.uploading', { done: flight.detail.done || 0, total: flight.detail.total || 0 });
   const key = `web.launch.stages.${flight.stage}`;
   const text = t(key, { node: flight.detail.node || '' });
@@ -319,19 +371,20 @@ function stageText(flight) {
 }
 
 // Stand-ins for the parts of the launching page a card does not show.
-const spares = new Map();
+const spares = new Map<string, HTMLElement>();
 
 /** A lookup of the launching page's parts inside a launch's card, for its `createLaunchView`. */
-function partsOf(launchId) {
+function partsOf(launchId: string): (name: string) => HTMLElement {
   return (name) => {
     const part = sessionsRow.querySelector(`[data-flight="${launchId}"] [data-part="${name}"]`);
-    if (part) return part;
-    if (!spares.has(name)) spares.set(name, document.createElement('span'));
-    return spares.get(name);
+    if (part instanceof HTMLElement) return part;
+    const spare = spares.get(name) ?? document.createElement('span');
+    spares.set(name, spare);
+    return spare;
   };
 }
 
-function launchingCard(flight) {
+function launchingCard(flight: Flight): string {
   return `
         <div class="session-tile launching" data-key="flight:${flight.id}" data-flight="${flight.id}">
             <div class="launch-card">
@@ -350,14 +403,14 @@ function launchingCard(flight) {
         </div>`;
 }
 
-function sessionMeta(s) {
-  const meta = [t('web.home.started', { when: timeAgo(s.created_at, t) })];
+function sessionMeta(s: Fields): string {
+  const meta: unknown[] = [t('web.home.started', { when: timeAgo(Number(s.created_at), t) })];
   if (cluster && s.node) meta.push(s.node);
-  if (s.launch_context) meta.push(s.launch_context.value);
+  if (isRecord(s.launch_context)) meta.push(s.launch_context.value);
   return meta.join(' · ');
 }
 
-function sessionCard(s) {
+function sessionCard(s: Fields): string {
   const badges = [];
   if (s.is_collaboration) badges.push(`<span class="badge"><i class="fas fa-users"></i>${escapeHtml(t('web.home.room'))}</span>`);
   if (s.gpu) badges.push(`<span class="badge"><i class="fas fa-microchip"></i>${escapeHtml(t('common.gpu'))}</span>`);
@@ -367,8 +420,8 @@ function sessionCard(s) {
   const shot = shots.get(s.session_id);
   return `
         <div class="session-tile${shot ? ' has-shot' : ''}" data-key="${escapeHtml(s.session_id)}" data-session-id="${escapeHtml(s.session_id)}">
-            <button type="button" class="shot" data-action="open" title="${escapeHtml(t('common.open'))}" aria-label="${escapeHtml(`${t('common.open')}: ${s.app_name}`)}">
-                <img class="preview"${shot ? ` src="${shot.image}"` : ''} alt="">
+            <button type="button" class="shot" data-action="open" title="${escapeHtml(t('common.open'))}" aria-label="${escapeHtml(`${t('common.open')}: ${String(s.app_name)}`)}">
+                <img class="preview"${shot ? ` src="${String(shot.image)}"` : ''} alt="">
                 <img class="logo" data-logo-src="${escapeHtml(s.app_logo)}" src="icons/icon128.png" alt="">
                 <span class="play"><i class="fas fa-play"></i></span>
             </button>
@@ -392,25 +445,27 @@ function sessionCard(s) {
  * moment and rise in again, so a known one only has its words brought up
  * to date, and a card is moved only when its place changed.
  */
-function renderSessions() {
-  const cards = [
-    ...[...flights.values()].map((flight) => [`flight:${flight.id}`, flight, null]),
-    ...sessions.map((s) => [s.session_id, null, s]),
+function renderSessions(): void {
+  const cards: [unknown, Flight | null, Fields | null][] = [
+    ...[...flights.values()].map((flight): [unknown, Flight | null, Fields | null] => [`flight:${flight.id}`, flight, null]),
+    ...sessions.map((s): [unknown, Flight | null, Fields | null] => [s.session_id, null, s]),
   ];
-  const kept = new Map([...sessionsRow.children].map((tile) => [tile.dataset.key, tile]));
+  const kept = new Map<unknown, HTMLElement>(queryAll(sessionsRow, ':scope > *').map((tile) => [tile.dataset.key, tile]));
   const template = document.createElement('template');
   cards.forEach(([key, flight, session], index) => {
     let tile = kept.get(key);
     if (tile) {
       kept.delete(key);
       if (session) {
-        const meta = tile.querySelector('.session-info .meta');
+        const meta = query(tile, '.session-info .meta');
         meta.textContent = sessionMeta(session);
         meta.title = meta.textContent;
       }
     } else {
-      template.innerHTML = (flight ? launchingCard(flight) : sessionCard(session)).trim();
-      tile = template.content.firstElementChild;
+      template.innerHTML = (flight ? launchingCard(flight) : sessionCard(session ?? {})).trim();
+      const made = template.content.firstElementChild;
+      if (!(made instanceof HTMLElement)) return;
+      tile = made;
       hydrateLogos(tile);
     }
     if (sessionsRow.children[index] !== tile) sessionsRow.insertBefore(tile, sessionsRow.children[index] || null);
@@ -422,32 +477,33 @@ function renderSessions() {
 }
 
 /** The applications the search, the chips, and what is being opened leave, recent ones first. */
-function visibleApps() {
+function visibleApps(): Fields[] {
   let list = apps;
+  const filename = context ? String(context.filename || '') : '';
   if (context && context.action === 'url') {
     list = list.filter((app) => app.url_support);
-  } else if (context && context.filename && context.filename.includes('.')) {
-    const extension = context.filename.split('.').pop().toLowerCase();
-    const matching = list.filter((app) => (app.extensions || []).includes(extension));
+  } else if (filename.includes('.')) {
+    const extension = (filename.split('.').pop() ?? '').toLowerCase();
+    const matching = list.filter((app) => listOf(app.extensions).includes(extension));
     if (matching.length) list = matching;
   }
   const term = context && context.typed ? '' : heroInput.value.trim().toLowerCase();
-  if (term) list = list.filter((app) => app.name.toLowerCase().includes(term));
+  if (term) list = list.filter((app) => String(app.name).toLowerCase().includes(term));
   // Hidden applications show under their own chip alone, or when searched for by name.
   if (activeType === 'hidden') list = list.filter(isHidden);
   else if (!term) list = list.filter((app) => !isHidden(app));
   if (activeType === 'recent') list = list.filter((app) => memory.recent.includes(app.id));
   else if (activeType !== 'all' && activeType !== 'hidden') list = list.filter((app) => (app.type || '') === activeType);
-  const rank = (app) => {
+  const rank = (app: Fields): number => {
     const at = memory.recent.indexOf(app.id);
     return at < 0 ? RECENT_MAX : at;
   };
-  return [...list].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return [...list].sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name)));
 }
 
-function renderTypeChips() {
-  const types = [...new Set(apps.map((app) => app.type || ''))].sort();
-  const chips = [['all', t('web.home.typeAll')]];
+function renderTypeChips(): void {
+  const types = [...new Set(apps.map((app) => String(app.type || '')))].sort();
+  const chips: [string, string][] = [['all', t('web.home.typeAll')]];
   if (memory.recent.some((id) => apps.some((app) => app.id === id))) chips.push(['recent', t('web.home.typeRecent')]);
   // One kind of application needs no filter.
   if (types.length > 1) types.forEach((type) => chips.push([type, type || t('web.home.typeOther')]));
@@ -458,25 +514,27 @@ function renderTypeChips() {
     : '';
 }
 
-const busyFlights = () => new Map([...flights.values()].map((flight) => [flight.app.id, flight]));
+/** Whether a value is a launch under way, as the dashboard hands one back. */
+const isFlight = (value: unknown): value is Flight => [...flights.values()].some((flight) => flight === value);
+const busyFlights = (): Map<unknown, unknown> => new Map([...flights.values()].map((flight) => [flight.app.id, flight]));
 
 /** An application's tile: a click opens its launch options, the play button in its corner launches at once. */
-function tileHtml(app, flight) {
+function tileHtml(app: Fields, flight: unknown): string {
   return `
         <div class="app-tile${flight ? ' busy' : ''}${isFavorite(app) ? ' favorite' : ''}" role="button" tabindex="0" data-app="${escapeHtml(app.id)}" title="${escapeHtml(t('web.home.options'))}">
             <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="" draggable="false">
             <span class="name">${escapeHtml(app.name)}</span>
-            <span class="stage">${flight ? `<span class="inline-spinner"></span>${escapeHtml(stageText(flight))}` : ''}</span>
-            <button type="button" class="primary quick" title="${escapeHtml(t('web.home.quickLaunch'))}" aria-label="${escapeHtml(`${t('web.home.quickLaunch')}: ${app.name}`)}"><i class="fas fa-play"></i></button>
+            <span class="stage">${isFlight(flight) ? `<span class="inline-spinner"></span>${escapeHtml(stageText(flight))}` : ''}</span>
+            <button type="button" class="primary quick" title="${escapeHtml(t('web.home.quickLaunch'))}" aria-label="${escapeHtml(`${t('web.home.quickLaunch')}: ${String(app.name)}`)}"><i class="fas fa-play"></i></button>
         </div>`;
 }
 
-function renderApps() {
+function renderApps(): void {
   const list = visibleApps();
   const busy = busyFlights();
   appGrid.innerHTML = list.map((app) => tileHtml(app, busy.get(app.id))).join('');
   hydrateLogos(appGrid);
-  board.syncApps();
+  if (board) board.syncApps();
   // A dashboard without the catalog shows it while something is searched for or being opened.
   const searching = Boolean(heroInput.value.trim() || context);
   $('apps-section').hidden = $('apps-section').dataset.transient === 'true' && !searching;
@@ -489,20 +547,20 @@ function renderApps() {
   }
 }
 
-function renderSkeleton() {
+function renderSkeleton(): void {
   appGrid.innerHTML = Array.from({ length: 12 }, () => '<div class="app-tile skeleton"><div class="bone icon"></div><div class="bone line"></div></div>').join('');
 }
 
 /** Show a launch's stage where its tile and its card are, without redrawing either. */
-function showFlight(flight) {
+function showFlight(flight: Flight): void {
   const text = stageText(flight);
-  flight.view.show(flight.stage, flight.detail, text);
-  document.querySelectorAll(`.app-tile[data-app="${CSS.escape(flight.app.id)}"] .stage`).forEach((stage) => {
+  flight.view.show(flight.stage, stageDetail(flight.detail), text);
+  document.querySelectorAll(`.app-tile[data-app="${CSS.escape(String(flight.app.id))}"] .stage`).forEach((stage) => {
     stage.innerHTML = `<span class="inline-spinner"></span>${escapeHtml(text)}`;
   });
 }
 
-function renderContext() {
+function renderContext(): void {
   const bar = $('context-bar');
   bar.hidden = !context;
   if (!context) return;
@@ -513,7 +571,7 @@ function renderContext() {
     : t('web.home.openingFile', { filename: context.filename || '' });
 }
 
-function setContext(next) {
+function setContext(next: Fields | null): void {
   context = next;
   renderContext();
   renderApps();
@@ -521,7 +579,7 @@ function setContext(next) {
 
 // --- Launch panel -------------------------------------------------------------
 
-function fillSelect(select, choices, value) {
+function fillSelect(select: HTMLSelectElement, choices: [unknown, unknown, unknown?][], value: string): void {
   select.innerHTML = choices.map(([choice, label, disabled]) => `<option value="${escapeHtml(choice)}"${disabled ? ' disabled' : ''}>${escapeHtml(label)}</option>`).join('');
   select.value = value;
 }
@@ -529,29 +587,28 @@ function fillSelect(select, choices, value) {
 /**
  * Offer the homes a launch of `app` can use where the Where field sends it,
  * the others grayed out, and select `wanted` or the next best.
- *
- * @param {object} app
- * @param {string} wanted The home to select if it is allowed.
+ * @param app The application.
+ * @param wanted The home to select if it is allowed.
  */
-function fillHomes(app, wanted) {
+function fillHomes(app: Fields, wanted: string): void {
   const nodes = nodesFor(cluster, whereSelect.value);
-  const autoName = autoHomeName(app.name);
-  const allowed = (choice) => homeAllowed(cluster, nodes, choice, autoName);
+  const autoName = autoHomeName(String(app.name));
+  const allowed = (choice: string): boolean => homeAllowed(cluster, nodes, choice, autoName);
   // In a cluster each home is named with the node that holds it.
-  const held = (dir) => (cluster && cluster.homes[dir] ? ` (${nodeName(cluster.homes[dir])})` : '');
+  const held = (dir: string): string => (cluster && cluster.homes[dir] ? ` (${String(nodeName(cluster.homes[dir]))})` : '');
   const homes = app.is_meta_app ? [] : namedHomes();
-  const saved = (memory.apps[app.id] || {}).homeDir;
+  const saved = stringOr(fields(memory.apps[String(app.id)]).homeDir);
   fillSelect(homeDirSelect, [
     ['auto', t('popup.launchView.autoHome') + (cluster && cluster.homes[autoName] ? held(autoName) : ''), !allowed('auto')],
     ['cleanroom', t('popup.launchView.cleanroom')],
-    ...homes.map((dir) => [dir, dir + held(dir), !allowed(dir)]),
-  ], bestHome(allowed, wanted, saved));
+    ...homes.map((dir): [unknown, unknown, unknown] => [dir, dir + held(dir), !allowed(dir)]),
+  ], bestHome(allowed, wanted, saved) ?? '');
 }
 
-const isSheet = () => matchMedia('(max-width: 700px)').matches;
+const isSheet = (): boolean => matchMedia('(max-width: 700px)').matches;
 
 /** Center the launch window; on a narrow window it is a sheet, which the stylesheet places. */
-function placeDrawer() {
+function placeDrawer(): void {
   if (isSheet()) {
     drawer.style.cssText = '';
     return;
@@ -564,10 +621,9 @@ function placeDrawer() {
 /**
  * The transform that puts the launch window where its tile is, at the
  * tile's size, so it can unfold from there and fold back.
- *
- * @returns {string|null} None without a tile, or as a sheet.
+ * @returns The transform; none without a tile, or as a sheet.
  */
-function foldedTransform() {
+function foldedTransform(): string | null {
   if (!anchorTile || isSheet() || reducedMotion()) return null;
   const tile = anchorTile.getBoundingClientRect();
   const win = drawer.getBoundingClientRect();
@@ -577,19 +633,19 @@ function foldedTransform() {
 }
 
 /** Show the launch panel's favorite and hidden state for its application. */
-function showPlacement(app) {
+function showPlacement(app: Fields): void {
   const favorite = isFavorite(app);
   // A locked dashboard takes no favorites.
-  $('favorite-btn').hidden = !board.canCustomize();
+  $('favorite-btn').hidden = !(board && board.canCustomize());
   $('favorite-btn').title = t(favorite ? 'web.home.removeFavorite' : 'web.home.addFavorite');
   $('favorite-btn').classList.toggle('active', favorite);
-  $('favorite-btn').querySelector('i').className = favorite ? 'fas fa-star' : 'far fa-star';
+  query($('favorite-btn'), 'i').className = favorite ? 'fas fa-star' : 'far fa-star';
   const hidden = isHidden(app);
   $('hide-btn').title = t(hidden ? 'web.home.showApp' : 'web.home.hideApp');
-  $('hide-btn').querySelector('i').className = hidden ? 'fas fa-eye' : 'fas fa-eye-slash';
+  query($('hide-btn'), 'i').className = hidden ? 'fas fa-eye' : 'fas fa-eye-slash';
 }
 
-function openDrawer(app, anchor = null) {
+function openDrawer(app: Fields, anchor: Element | null = null): void {
   // Opened again while folding away, the window stays and takes the new application.
   if (closing) {
     closing.cancel();
@@ -598,15 +654,15 @@ function openDrawer(app, anchor = null) {
   drawerApp = app;
   anchorTile = anchor;
   const options = optionsFor(app);
-  $('drawer-name').textContent = app.name;
+  $('drawer-name').textContent = String(app.name);
   $('drawer-context').textContent = context ? $('context-text').textContent : '';
-  $('drawer-logo').src = 'icons/icon128.png';
-  formatLogoSrc(app.logo).then((src) => { if (drawerApp === app) $('drawer-logo').src = src; });
+  $('drawer-logo', 'img').src = 'icons/icon128.png';
+  void formatLogoSrc(stringOr(app.logo)).then((src) => { if (drawerApp === app) $('drawer-logo', 'img').src = src; });
 
   fillSelect(whereSelect, [
     ['', t('popup.launchView.whereAuto')],
-    ...(cluster ? cluster.pools.map((pool) => [`pool:${pool}`, t('web.home.wherePool', { pool })]) : []),
-    ...(cluster ? cluster.nodes.filter((node) => node.alive).map((node) => [`node:${node.id}`, node.name || node.id]) : []),
+    ...(cluster ? cluster.pools.map((pool): [unknown, unknown] => [`pool:${pool}`, t('web.home.wherePool', { pool })]) : []),
+    ...(cluster ? cluster.nodes.filter((node) => node.alive).map((node): [unknown, unknown] => [`node:${node.id}`, node.name || node.id]) : []),
   ], options.where);
   $('where-form-group').hidden = !cluster;
   fillHomes(app, options.homeDir);
@@ -614,16 +670,16 @@ function openDrawer(app, anchor = null) {
 
   fillGpus(app, options.gpu || '');
 
-  const vpns = status.vpns || [];
-  fillSelect(vpnSelect, [['', t('web.home.noVpn')], ...vpns.map((vpn) => [vpn.id, vpn.name])], options.vpn || '');
+  const vpns = status.vpns;
+  fillSelect(vpnSelect, [['', t('web.home.noVpn')], ...vpns.map((vpn): [unknown, unknown] => [vpn.id, vpn.name])], String(options.vpn || ''));
   $('vpn-form-group').hidden = vpns.length === 0;
   fillVpnEndpoints(options.vpnEndpoint);
 
   languageSelect.value = options.language;
-  $('collaborationMode').checked = options.room;
-  $('waylandMode').checked = options.waylandMode;
-  $('openInTab').checked = options.newTab;
-  $('openFileOnLaunch').checked = options.openFile;
+  $('collaborationMode', 'input').checked = options.room;
+  $('waylandMode', 'input').checked = options.waylandMode;
+  $('openInTab', 'input').checked = options.newTab;
+  $('openFileOnLaunch', 'input').checked = options.openFile;
   $('open-file-group').hidden = !(context && context.action === 'file');
 
   showPlacement(app);
@@ -642,13 +698,13 @@ function openDrawer(app, anchor = null) {
 }
 
 /** Close the launch window, folding it back into its tile when it came from one. */
-function closeDrawer() {
+function closeDrawer(): void {
   if (drawer.hidden || closing) return;
   const folded = foldedTransform();
   const app = drawerApp;
   drawerApp = null;
   anchorTile = null;
-  const done = () => {
+  const done = (): void => {
     drawer.hidden = true;
     $('drawer-backdrop').hidden = true;
     closing = null;
@@ -657,27 +713,31 @@ function closeDrawer() {
     done();
     return;
   }
-  closing = drawer.animate(
+  const fold = drawer.animate(
     [{ transform: 'none', opacity: 1 }, { transform: folded, opacity: 0 }],
     { duration: WINDOW_MS * 0.8, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
   );
-  closing.finished.catch(() => {}).then(() => {
-    closing.cancel();
+  closing = fold;
+  void fold.finished.catch(() => {}).then(() => {
+    fold.cancel();
     done();
   });
 }
 
 /** Star or unstar the panel's application; a new favorite takes the first free place of the dashboard. */
-async function toggleFavorite() {
+async function toggleFavorite(): Promise<void> {
   const app = drawerApp;
+  if (!app || !board) return;
   await board.toggleFavorite(app);
   showPlacement(app);
 }
 
 /** Hide the panel's application from the grid, or show it again. */
-async function toggleHidden() {
+async function toggleHidden(): Promise<void> {
   const app = drawerApp;
-  layout.hidden = isHidden(app) ? layout.hidden.filter((id) => id !== app.id) : [...layout.hidden, app.id];
+  if (!app) return;
+  const hidden = listOf(layout.hidden);
+  layout.hidden = isHidden(app) ? hidden.filter((id) => id !== app.id) : [...hidden, app.id];
   closeDrawer();
   renderTypeChips();
   renderApps();
@@ -690,14 +750,16 @@ async function toggleHidden() {
  * A background as kept, whatever layout it was kept by: the first layouts
  * had named gradients and a picture by address, which become a color style
  * and nothing. A picture is only ever one the user uploaded.
- *
- * @param {object} kept
+ * @param kept The background as kept.
+ * @returns The background.
  */
-function normalizeBackground(kept = {}) {
+function normalizeBackground(kept: Fields = {}): Background {
   const bg = { ...DEFAULT_BACKGROUND };
-  if (kept.kind === 'gradient' && LEGACY_GRADIENTS[kept.value]) Object.assign(bg, { kind: 'color', color: LEGACY_GRADIENTS[kept.value], style: 'diagonal' });
-  else if (kept.kind === 'color') Object.assign(bg, { kind: 'color', color: kept.color || kept.value, style: kept.style });
-  else if (kept.kind === 'image') Object.assign(bg, { kind: 'image', image: kept.image || kept.value, fit: kept.fit });
+  const legacy = LEGACY_GRADIENTS[String(kept.value)];
+  const text = (value: unknown): string => (value === undefined || value === null ? '' : String(value));
+  if (kept.kind === 'gradient' && legacy) Object.assign(bg, { kind: 'color', color: legacy, style: 'diagonal' });
+  else if (kept.kind === 'color') Object.assign(bg, { kind: 'color', color: text(kept.color || kept.value), style: text(kept.style) });
+  else if (kept.kind === 'image') Object.assign(bg, { kind: 'image', image: text(kept.image || kept.value), fit: text(kept.fit) });
   if (!/^#[0-9a-f]{6}$/i.test(bg.color || '')) bg.color = DEFAULT_BACKGROUND.color;
   if (!STYLES.includes(bg.style)) bg.style = DEFAULT_BACKGROUND.style;
   if (!FITS.includes(bg.fit)) bg.fit = DEFAULT_BACKGROUND.fit;
@@ -711,58 +773,68 @@ function normalizeBackground(kept = {}) {
 /**
  * The background the page shows: the brand's wallpaper where it is forced
  * or where the user kept the default, the user's own otherwise.
+ * @returns The background.
  */
-function shownBackground() {
+function shownBackground(): Fields {
   const wall = brandInfo && brandInfo.wallpaper;
-  if (wall && (brandInfo.wallpaper_forced || layout.background.kind === 'default')) {
-    return { kind: 'image', image: wall.url, fit: brandInfo.wallpaper_fit, blur: brandInfo.wallpaper_blur, dim: brandInfo.wallpaper_dim, color: layout.background.color };
+  if (brandInfo && wall && (brandInfo.wallpaper_forced || background.kind === 'default')) {
+    return { kind: 'image', image: fields(wall).url, fit: brandInfo.wallpaper_fit, blur: brandInfo.wallpaper_blur, dim: brandInfo.wallpaper_dim, color: background.color };
   }
-  return layout.background;
+  return background;
 }
 
 /** Paint the chosen background behind the page, and show the choice in the panel. */
-function applyBackground() {
+function applyBackground(): void {
   const shown = shownBackground();
   const backdrop = $('backdrop');
-  const paint = shown.kind === 'color' ? `paint style-${shown.style}` : shown.kind === 'image' ? `picture fit-${shown.fit}` : '';
+  const paint = shown.kind === 'color' ? `paint style-${String(shown.style)}` : shown.kind === 'image' ? `picture fit-${String(shown.fit)}` : '';
   backdrop.className = paint;
-  backdrop.style.setProperty('--bg-color', shown.color);
-  backdrop.style.backgroundImage = shown.kind === 'image' ? `url("${shown.image}")` : '';
-  backdrop.style.setProperty('--bg-blur', `${shown.kind === 'image' ? shown.blur : 0}px`);
-  backdrop.style.setProperty('--bg-dim', String(shown.kind === 'default' ? 0 : shown.dim / 100));
+  backdrop.style.setProperty('--bg-color', String(shown.color));
+  backdrop.style.backgroundImage = shown.kind === 'image' ? `url("${String(shown.image)}")` : '';
+  backdrop.style.setProperty('--bg-blur', `${shown.kind === 'image' ? String(shown.blur) : 0}px`);
+  backdrop.style.setProperty('--bg-dim', String(shown.kind === 'default' ? 0 : Number(shown.dim) / 100));
   document.body.classList.toggle('has-backdrop', shown.kind !== 'default');
   document.body.classList.toggle('has-picture', shown.kind === 'image');
   showBackgroundChoice();
 }
 
 /** Show the user's own choice in the panel; with the default background nothing on it is marked chosen. */
-function showBackgroundChoice() {
-  const bg = layout.background;
+function showBackgroundChoice(): void {
+  const bg = background;
   // The panel opens on the color tab.
   const tab = bg.kind === 'image' ? 'image' : 'color';
-  $('bg-kinds').querySelectorAll('button').forEach((button) => button.classList.toggle('active', button.dataset.kind === tab));
+  queryAll($('bg-kinds'), 'button').forEach((button) => button.classList.toggle('active', button.dataset.kind === tab));
   $('bg-color-group').hidden = tab !== 'color';
   $('bg-image-group').hidden = tab !== 'image';
   $('bg-dim-group').hidden = bg.kind === 'default';
   const preset = SWATCHES.includes(bg.color.toLowerCase());
-  $('bg-swatches').querySelectorAll('.swatch').forEach((swatch) => {
+  queryAll($('bg-swatches'), '.swatch').forEach((swatch) => {
     swatch.classList.toggle('active', bg.kind === 'color' && (swatch.dataset.color ? swatch.dataset.color === bg.color.toLowerCase() : !preset));
   });
-  $('bg-color').value = bg.color;
+  $('bg-color', 'input').value = bg.color;
   $('bg-styles').style.setProperty('--bg-color', bg.color);
-  $('bg-styles').querySelectorAll('.bg-choice').forEach((choice) => choice.classList.toggle('active', bg.kind === 'color' && choice.dataset.style === bg.style));
+  queryAll($('bg-styles'), '.bg-choice').forEach((choice) => choice.classList.toggle('active', bg.kind === 'color' && choice.dataset.style === bg.style));
   const preview = $('bg-preview');
   preview.className = `bg-preview${bg.image ? ` picture fit-${bg.fit}` : ''}`;
   preview.style.backgroundImage = bg.image ? `url("${bg.image}")` : '';
-  $('bg-fits').querySelectorAll('button').forEach((button) => button.classList.toggle('active', button.dataset.fit === bg.fit));
-  $('bg-blur').value = bg.blur;
-  $('bg-blur-value').value = `${bg.blur}px`;
-  $('bg-dim').value = bg.dim;
-  $('bg-dim-value').value = `${bg.dim}%`;
+  queryAll($('bg-fits'), 'button').forEach((button) => button.classList.toggle('active', button.dataset.fit === bg.fit));
+  $('bg-blur', 'input').value = String(bg.blur);
+  $('bg-blur-value', 'output').value = `${bg.blur}px`;
+  $('bg-dim', 'input').value = String(bg.dim);
+  $('bg-dim-value', 'output').value = `${bg.dim}%`;
 }
 
-async function setBackground(change) {
-  layout.background = normalizeBackground({ ...layout.background, ...change });
+/**
+ * Keep a background as the layout's.
+ * @param next The background, read.
+ */
+function keepBackground(next: Background): void {
+  background = next;
+  layout.background = next;
+}
+
+async function setBackground(change: Fields): Promise<void> {
+  keepBackground(normalizeBackground({ ...background, ...change }));
   applyBackground();
   await saveLayout();
 }
@@ -770,17 +842,17 @@ async function setBackground(change) {
 /**
  * Scale a picked picture to fit `BG_MAX_EDGE` and encode it small enough
  * for browser storage, or throw.
- *
- * @param {File} file
- * @returns {Promise<string>} A data URL.
+ * @param file The picture.
+ * @returns A data URL.
+ * @throws Error Where no quality fits the size.
  */
-async function pictureData(file) {
+async function pictureData(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, BG_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   for (const quality of [0.85, 0.7, 0.55, 0.4]) {
     const data = canvas.toDataURL('image/jpeg', quality);
@@ -790,24 +862,24 @@ async function pictureData(file) {
 }
 
 /** Show one of the panel's tabs without changing the background. */
-function showTab(tab) {
-  $('bg-kinds').querySelectorAll('button').forEach((button) => button.classList.toggle('active', button.dataset.kind === tab));
+function showTab(tab: string): void {
+  queryAll($('bg-kinds'), 'button').forEach((button) => button.classList.toggle('active', button.dataset.kind === tab));
   $('bg-color-group').hidden = tab !== 'color';
   $('bg-image-group').hidden = tab !== 'image';
 }
 
-function openCustomize() {
+function openCustomize(): void {
   applyBackground();
   $('customize').hidden = false;
   $('customize-backdrop').hidden = false;
 }
 
-function closeCustomize() {
+function closeCustomize(): void {
   $('customize').hidden = true;
   $('customize-backdrop').hidden = true;
 }
 
-function bindCustomize() {
+function bindCustomize(): void {
   $('customize-button').addEventListener('click', openCustomize);
   $('customize-close').addEventListener('click', closeCustomize);
   $('customize-backdrop').addEventListener('click', closeCustomize);
@@ -821,59 +893,63 @@ function bindCustomize() {
     return swatch;
   }));
   $('bg-kinds').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-kind]');
+    const button = closestTo(event, 'button[data-kind]');
     if (!button) return;
     // The tabs show what can be chosen; the background changes with a choice on them, or at once for a picture already uploaded.
-    if (button.dataset.kind === 'image' && !layout.background.image) $('bg-file').click();
-    else if (button.dataset.kind === 'image') setBackground({ kind: 'image' });
-    else if (layout.background.kind === 'image') showTab('color');
+    if (button.dataset.kind === 'image' && !background.image) $('bg-file').click();
+    else if (button.dataset.kind === 'image') void setBackground({ kind: 'image' });
+    else if (background.kind === 'image') showTab('color');
   });
   swatches.addEventListener('click', (event) => {
-    const swatch = event.target.closest('button.swatch');
-    if (swatch) setBackground({ kind: 'color', color: swatch.dataset.color });
+    const swatch = closestTo(event, 'button.swatch');
+    if (swatch) void setBackground({ kind: 'color', color: swatch.dataset.color });
   });
-  $('bg-color').addEventListener('input', (event) => setBackground({ kind: 'color', color: event.target.value }));
+  const color = $('bg-color', 'input');
+  color.addEventListener('input', () => setBackground({ kind: 'color', color: color.value }));
   $('bg-styles').addEventListener('click', (event) => {
-    const choice = event.target.closest('button[data-style]');
-    if (choice) setBackground({ kind: 'color', style: choice.dataset.style });
+    const choice = closestTo(event, 'button[data-style]');
+    if (choice) void setBackground({ kind: 'color', style: choice.dataset.style });
   });
   $('bg-pick').addEventListener('click', () => $('bg-file').click());
   $('bg-fits').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-fit]');
-    if (button) setBackground({ fit: button.dataset.fit });
+    const button = closestTo(event, 'button[data-fit]');
+    if (button) void setBackground({ fit: button.dataset.fit });
   });
-  $('bg-file').addEventListener('change', async (event) => {
-    const file = event.target.files[0];
-    event.target.value = '';
+  const picker = $('bg-file', 'input');
+  picker.addEventListener('change', async () => {
+    const file = picker.files ? picker.files[0] : undefined;
+    picker.value = '';
     if (!file) return;
     try {
       await setBackground({ kind: 'image', image: await pictureData(file) });
     } catch (error) {
-      notify(error.message, true);
+      notify(messageOf(error) ?? '', true);
     }
   });
-  $('bg-blur').addEventListener('input', (event) => setBackground({ blur: Number(event.target.value) }));
-  $('bg-dim').addEventListener('input', (event) => setBackground({ dim: Number(event.target.value) }));
+  const blur = $('bg-blur', 'input');
+  blur.addEventListener('input', () => setBackground({ blur: Number(blur.value) }));
+  const dim = $('bg-dim', 'input');
+  dim.addEventListener('input', () => setBackground({ dim: Number(dim.value) }));
   $('customize-reset').addEventListener('click', () => setBackground({ ...DEFAULT_BACKGROUND }));
 }
 
 /** Offer the GPUs a launch of `app` can use where the Where field sends it, keeping `chosen` where it still can. */
-function fillGpus(app, chosen) {
+function fillGpus(app: Fields, chosen: string): void {
   const gpus = gpusFor(app, whereSelect.value);
   fillSelect(gpuSelect, [['', t('popup.launchView.noGpu')], ...gpus], gpus.some(([value]) => value === chosen) ? chosen : '');
   $('gpu-form-group').hidden = gpus.length === 0;
 }
 
 /** Offer the endpoints the chosen VPN publishes; the field shows when there is a choice to make. */
-function fillVpnEndpoints(chosen = null) {
-  const vpn = (status.vpns || []).find((v) => v.id === vpnSelect.value);
-  const endpoints = vpn ? vpn.endpoints : [];
+function fillVpnEndpoints(chosen: unknown = null): void {
+  const vpn = status.vpns.find((v) => v.id === vpnSelect.value);
+  const endpoints = vpn ? recordsOf(vpn.endpoints) : [];
   const kept = chosen && endpoints.some((e) => e.id === chosen) ? chosen : (endpoints[0] ? endpoints[0].id : '');
-  fillSelect(vpnEndpointSelect, endpoints.map((e) => [e.id, e.label]), kept);
+  fillSelect(vpnEndpointSelect, endpoints.map((e): [unknown, unknown] => [e.id, e.label]), String(kept));
   $('vpn-endpoint-form-group').hidden = endpoints.length < 2;
 }
 
-function drawerOptions() {
+function drawerOptions(): LaunchOptions {
   return {
     homeDir: $('homedir-form-group').hidden ? 'cleanroom' : homeDirSelect.value,
     gpu: $('gpu-form-group').hidden ? null : gpuSelect.value || null,
@@ -881,10 +957,10 @@ function drawerOptions() {
     vpnEndpoint: $('vpn-form-group').hidden || !vpnSelect.value ? null : vpnEndpointSelect.value || null,
     where: whereSelect.value,
     language: languageSelect.value,
-    waylandMode: $('waylandMode').checked,
-    room: $('collaborationMode').checked,
-    openFile: $('openFileOnLaunch').checked,
-    newTab: $('openInTab').checked,
+    waylandMode: $('waylandMode', 'input').checked,
+    room: $('collaborationMode', 'input').checked,
+    openFile: $('openFileOnLaunch', 'input').checked,
+    newTab: $('openInTab', 'input').checked,
   };
 }
 
@@ -895,32 +971,31 @@ function drawerOptions() {
  * app goes to the session once it runs; for a session in a new tab, the
  * tab is taken first, at the click, and its launching page then follows the
  * server's progress, and is told here of a failure the server never saw.
- *
- * @param {object} app
- * @param {object} options See `optionsFor`.
+ * @param app The application.
+ * @param options See `optionsFor`.
  */
-async function launch(app, options) {
+async function launch(app: Fields, options: LaunchOptions): Promise<void> {
   const id = crypto.randomUUID();
   const opening = context;
   if (options.newTab) {
     try {
       await request('reserveTab', { reserve: true, launch: { id, app: app.name, logo: app.logo || '', room: options.room } });
     } catch (error) {
-      notify(shellError(error), true);
+      notify(shellError(error) ?? '', true);
       return;
     }
   }
 
-  const flight = { id, app, stage: 'requesting', detail: {}, view: createLaunchView(t, partsOf(id)) };
+  const flight: Flight = { id, app, stage: 'requesting', detail: {}, view: createLaunchView(t, partsOf(id)) };
   flights.set(id, flight);
   // The launching page asks for news when it loads, which may be after a failure.
   const channel = new BroadcastChannel(`sealskin-launch-${id}`);
-  let news = null;
-  const tell = (message) => {
+  let news: Fields | null = null;
+  const tell = (message: Fields): void => {
     news = message;
     channel.postMessage(message);
   };
-  channel.onmessage = (event) => { if (event.data && event.data.hello && news) channel.postMessage(news); };
+  channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello && news) channel.postMessage(news); };
   if (opening) setContext(null);
   else renderApps();
   heroInput.value = '';
@@ -931,9 +1006,9 @@ async function launch(app, options) {
     flight.view.tick();
     if (!posted) return;
     try {
-      const progress = await secureFetch(`/api/launch/progress/${id}`, { method: 'GET' });
-      flight.stage = progress.stage;
-      flight.detail = progress.detail || {};
+      const progress = fields(await secureFetch(`/api/launch/progress/${id}`, { method: 'GET' }));
+      flight.stage = String(progress.stage);
+      flight.detail = fields(progress.detail);
       showFlight(flight);
     } catch (e) { /* not known to the server yet */ }
   }, PROGRESS_MS);
@@ -941,13 +1016,13 @@ async function launch(app, options) {
   try {
     let homeName = options.homeDir;
     if (homeName === 'auto') {
-      homeName = autoHomeName(app.name);
+      homeName = autoHomeName(String(app.name));
       if (!homeDirs.includes(homeName) && !app.is_meta_app) {
         await secureFetch('/api/homedirs', { method: 'POST', body: JSON.stringify({ home_name: homeName }) });
         homeDirs.push(homeName);
       }
     }
-    const payload = {
+    const payload: LaunchPayload = {
       launch_id: id,
       application_id: app.id,
       home_name: homeName,
@@ -969,8 +1044,9 @@ async function launch(app, options) {
       endpoint = '/api/launch/url';
       payload.url = opening.targetUrl;
     } else if (opening && opening.action === 'file') {
-      const blob = await getContextBlob(opening);
-      const filename = opening.filename || 'uploaded.file';
+      const blob = await getContextBlob({ file: opening.file instanceof Blob ? opening.file : undefined, targetUrl: stringOr(opening.targetUrl) });
+      if (!(blob instanceof Blob)) throw new Error('The shell handed over no file.');
+      const filename = String(opening.filename || 'uploaded.file');
       const { uploadId, totalChunks } = await uploadInChunks(blob, filename, {
         onProgress: (done, total) => {
           flight.stage = 'uploading';
@@ -991,9 +1067,9 @@ async function launch(app, options) {
     posted = true;
     tell({ posted: true });
     // The server answers once the session runs, which a first image pull can delay for minutes.
-    const data = await postLaunch(endpoint, payload);
+    const data = fields(await postLaunch(endpoint, payload));
     flight.view.finish();
-    memory.apps[app.id] = options;
+    memory.apps[String(app.id)] = options;
     memory.recent = [app.id, ...memory.recent.filter((recent) => recent !== app.id)].slice(0, RECENT_MAX);
     await saveMemory();
     // Opened in this tab, the session takes the web app's place now, growing out of its card.
@@ -1024,73 +1100,72 @@ async function launch(app, options) {
  * Whether a session opens in this tab, which is when the page is the web
  * app's and the session is on its origin: the shells and a session on an
  * origin of its own open a tab or an app of their own.
- *
- * @param {boolean} ownOrigin
+ * @param ownOrigin Whether the session is on an origin of its own.
+ * @returns True when it opens in this tab.
  */
-function opensHere(ownOrigin) {
+function opensHere(ownOrigin: unknown): boolean {
   return info.shell === 'web' && !ownOrigin;
 }
 
-let ghost = null;
+let ghost: HTMLElement | null = null;
 
 /**
  * Grow a copy of a card's desktop from where the card is to the whole page,
  * and ask the host to fold its frame away meanwhile, so the session the tab
  * then goes to appears to open out of the card. Resolves when the copy has
  * the page; at once with reduced motion.
- *
- * @param {Element|null} tile The session's card.
+ * @param tile The session's card.
  */
-async function zoomInto(tile) {
+async function zoomInto(tile: Element | null): Promise<void> {
   // A launch's card has no picture; the whole card grows, with the logo on it.
   const shot = tile && (tile.querySelector('.shot') || tile);
-  if (!shot || reducedMotion()) return;
+  if (!tile || !shot || reducedMotion()) return;
   if (ghost) ghost.remove();
   const from = shot.getBoundingClientRect();
-  ghost = document.createElement('div');
-  ghost.className = 'zoom-ghost';
-  const preview = shot.querySelector('.preview');
-  const logo = shot.querySelector('.logo');
+  const grown = document.createElement('div');
+  ghost = grown;
+  grown.className = 'zoom-ghost';
+  const preview = shot.querySelector('img.preview');
+  const logo = shot.querySelector('img.logo');
   // The desktop when there is one, the application's logo on the card's backdrop otherwise.
-  if (preview && preview.src && tile.classList.contains('has-shot')) ghost.append(Object.assign(new Image(), { src: preview.src }));
-  else if (logo) ghost.append(Object.assign(new Image(), { src: logo.src, className: 'logo' }));
-  document.body.append(ghost);
+  if (isTag(preview, 'img') && preview.src && tile.classList.contains('has-shot')) grown.append(Object.assign(new Image(), { src: preview.src }));
+  else if (isTag(logo, 'img')) grown.append(Object.assign(new Image(), { src: logo.src, className: 'logo' }));
+  document.body.append(grown);
   document.body.classList.add('zooming');
-  bridge.leaving(true);
+  void bridge.leaving(true);
   const start = { top: `${from.top}px`, left: `${from.left}px`, width: `${from.width}px`, height: `${from.height}px`, borderRadius: getComputedStyle(tile).borderRadius };
   const end = { top: '0px', left: '0px', width: '100%', height: '100%', borderRadius: '0px' };
-  Object.assign(ghost.style, start);
-  await ghost.animate([start, end], { duration: ZOOM_MS, easing: ZOOM_EASING, fill: 'forwards' }).finished.catch(() => {});
+  Object.assign(grown.style, start);
+  await grown.animate([start, end], { duration: ZOOM_MS, easing: ZOOM_EASING, fill: 'forwards' }).finished.catch(() => {});
 }
 
 /** Take the grown copy away again: the session did not open after all. */
-function unzoom() {
+function unzoom(): void {
   if (ghost) ghost.remove();
   ghost = null;
   document.body.classList.remove('zooming');
-  bridge.leaving(false);
+  void bridge.leaving(false);
 }
 
-async function openSession(session, tile) {
-  const here = opensHere(session.own_origin);
+async function openSession(session: unknown, tile: Element | null): Promise<void> {
+  const here = opensHere(fields(session).own_origin);
   if (here) await zoomInto(tile);
   try {
     await bridge.focusSession(session);
   } catch (error) {
     if (here) unzoom();
-    notify(shellError(error), true);
+    notify(shellError(error) ?? '', true);
   }
 }
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * Take a card out of the row: it shrinks away, and the cards after it
  * slide into its place rather than jump.
- *
- * @param {Element} tile
+ * @param tile The card.
  */
-async function vanish(tile) {
+async function vanish(tile: HTMLElement): Promise<void> {
   tile.classList.add('stopping');
   if (!reducedMotion()) {
     await tile.animate(
@@ -1098,7 +1173,7 @@ async function vanish(tile) {
       { duration: VANISH_MS, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
     ).finished.catch(() => {});
   }
-  const others = [...sessionsRow.children].filter((other) => other !== tile);
+  const others = queryAll(sessionsRow, ':scope > *').filter((other) => other !== tile);
   const before = new Map(others.map((other) => [other, other.getBoundingClientRect()]));
   tile.remove();
   $('sessions-section').hidden = sessionsRow.children.length === 0;
@@ -1106,6 +1181,7 @@ async function vanish(tile) {
   others.forEach((other) => {
     const was = before.get(other);
     const now = other.getBoundingClientRect();
+    if (!was) return;
     const dx = was.left - now.left;
     const dy = was.top - now.top;
     if (dx || dy) other.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: SLIDE_MS, easing: ZOOM_EASING });
@@ -1113,7 +1189,7 @@ async function vanish(tile) {
 }
 
 /** Stop a session: its stop button spins while the server stops it, and its card goes once it has. */
-async function stopSession(sessionId, tile, button) {
+async function stopSession(sessionId: string, tile: HTMLElement, button: HTMLButtonElement): Promise<void> {
   stopping.add(sessionId);
   button.disabled = true;
   button.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
@@ -1123,7 +1199,7 @@ async function stopSession(sessionId, tile, button) {
     sessions = sessions.filter((s) => s.session_id !== sessionId);
     shots.delete(sessionId);
   } catch (error) {
-    notify(t('popup.status.errorClosingSession', { message: error.message }), true);
+    notify(t('popup.status.errorClosingSession', { message: messageOf(error) }), true);
     button.disabled = false;
     button.innerHTML = '<i class="fas fa-stop"></i>';
   }
@@ -1134,11 +1210,11 @@ async function stopSession(sessionId, tile, button) {
 // --- Events -------------------------------------------------------------------
 
 /** Treat the search box's text as a link to open, or as a search for one. */
-function typedContext(asSearch) {
+function typedContext(asSearch: boolean): Fields | null {
   const text = heroInput.value.trim();
   if (LOOKS_LIKE_URL.test(text)) return { action: 'url', targetUrl: /^https?:\/\//i.test(text) ? text : `https://${text}`, typed: true };
   if (asSearch && text) {
-    const engine = (info.config && info.config.searchEngineUrl) || DEFAULT_SEARCH_ENGINE;
+    const engine = String((info.config && info.config.searchEngineUrl) || DEFAULT_SEARCH_ENGINE);
     return { action: 'url', targetUrl: `${engine}${encodeURIComponent(text)}`, typed: true };
   }
   return null;
@@ -1152,16 +1228,15 @@ function typedContext(asSearch) {
  * which it opens beside what it has open, and is brought forward; where it
  * takes none, as after its application was closed, a new session starts
  * with the options last used.
- *
- * @param {string} url
- * @param {string} [appId]
- * @param {{vpn?: string, vpnEndpoint?: string}} [network] The VPN profile the session leaves through.
+ * @param url The address.
+ * @param appId The application to open it in.
+ * @param network The VPN profile the session leaves through, and its endpoint.
  */
-async function openIsolated(url, appId = '', network = {}) {
+async function openIsolated(url: string, appId: unknown = '', network: { vpn?: unknown; vpnEndpoint?: unknown } = {}): Promise<void> {
   heroInput.value = '';
   const browsers = apps.filter((candidate) => candidate.url_support);
   const app = browsers.find((candidate) => candidate.id === appId) || (browsers.length === 1 ? browsers[0] : null);
-  const profile = network.vpn ? (status.vpns || []).find((vpn) => vpn.id === network.vpn) : null;
+  const profile = network.vpn ? status.vpns.find((vpn) => vpn.id === network.vpn) : null;
   // A link that names a way out the user has not got is not opened another way.
   if (network.vpn && !profile) {
     notify(t('web.board.noNetworkAccess'), true);
@@ -1176,24 +1251,25 @@ async function openIsolated(url, appId = '', network = {}) {
   const running = sessions.find((s) => s.app_id === app.id && !s.is_collaboration && !stopping.has(s.session_id) && (s.vpn || '') === (profile ? profile.name : ''));
   if (running) {
     try {
-      await secureFetch(`/api/sessions/${running.session_id}/open_url`, { method: 'POST', body: JSON.stringify({ url }) });
-      openSession(running, sessionsRow.querySelector(`[data-session-id="${CSS.escape(running.session_id)}"]`));
+      await secureFetch(`/api/sessions/${String(running.session_id)}/open_url`, { method: 'POST', body: JSON.stringify({ url }) });
+      void openSession(running, sessionsRow.querySelector(`[data-session-id="${CSS.escape(String(running.session_id))}"]`));
       return;
     } catch (error) { /* nothing in it took the address: a session of its own, then */ }
   }
   context = { action: 'url', targetUrl: url };
   const options = optionsFor(app);
-  launch(app, profile ? { ...options, vpn: profile.id, vpnEndpoint: network.vpnEndpoint || (profile.endpoints[0] ? profile.endpoints[0].id : null) } : options);
+  const [first] = profile ? recordsOf(profile.endpoints) : [];
+  void launch(app, profile ? { ...options, vpn: profile.id, vpnEndpoint: network.vpnEndpoint || (first ? first.id : null) } : options);
 }
 
-function takeFile(file) {
+function takeFile(file: File | undefined): void {
   if (!file) return;
   heroInput.value = '';
   setContext({ action: 'file', filename: file.name, file });
   $('apps-section').scrollIntoView({ block: 'nearest' });
 }
 
-function bindEvents() {
+function bindEvents(): void {
   // Another destination changes which homes can start there; the chosen one is kept where it still can.
   whereSelect.addEventListener('change', () => {
     if (!drawerApp) return;
@@ -1219,15 +1295,15 @@ function bindEvents() {
   });
 
   $('type-chips').addEventListener('click', (event) => {
-    const chip = event.target.closest('button[data-type]');
+    const chip = closestTo(event, 'button[data-type]');
     if (!chip) return;
-    activeType = chip.dataset.type;
+    activeType = chip.dataset.type ?? '';
     renderTypeChips();
     renderApps();
   });
 
-  const tileApp = (event) => {
-    const tile = event.target.closest('.app-tile[data-app]');
+  const tileApp = (event: Event): Fields | null | undefined => {
+    const tile = closestTo(event, '.app-tile[data-app]');
     return tile && !tile.classList.contains('busy') ? apps.find((app) => app.id === tile.dataset.app) : null;
   };
   // A tile opens its launch window; the play button in its corner launches at once. Enter opens, Shift+Enter launches.
@@ -1235,28 +1311,29 @@ function bindEvents() {
     grid.addEventListener('click', (event) => {
       const app = tileApp(event);
       if (!app) return;
-      if (event.target.closest('.quick')) launch(app, optionsFor(app));
-      else openDrawer(app, event.target.closest('.app-tile'));
+      if (closestTo(event, '.quick')) void launch(app, optionsFor(app));
+      else openDrawer(app, closestTo(event, '.app-tile'));
     });
     grid.addEventListener('keydown', (event) => {
-      if ((event.key !== 'Enter' && event.key !== ' ') || event.target.closest('.quick')) return;
+      if ((event.key !== 'Enter' && event.key !== ' ') || closestTo(event, '.quick')) return;
       const app = tileApp(event);
       if (!app) return;
       event.preventDefault();
-      if (event.shiftKey) launch(app, optionsFor(app));
-      else openDrawer(app, event.target.closest('.app-tile'));
+      if (event.shiftKey) void launch(app, optionsFor(app));
+      else openDrawer(app, closestTo(event, '.app-tile'));
     });
   }
   bindCustomize();
 
   sessionsRow.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-action]');
+    const button = closestTo(event, 'button[data-action]', 'button');
     if (!button || ghost) return;
-    const tile = button.closest('.session-tile');
-    const { sessionId } = tile.dataset;
+    const tile = closestTo(event, '.session-tile');
+    if (!tile) return;
+    const sessionId = tile.dataset.sessionId ?? '';
     if (stopping.has(sessionId)) return;
-    if (button.dataset.action === 'stop') stopSession(sessionId, tile, button);
-    else openSession(sessions.find((s) => s.session_id === sessionId), tile);
+    if (button.dataset.action === 'stop') void stopSession(sessionId, tile, button);
+    else void openSession(sessions.find((s) => s.session_id === sessionId), tile);
   });
 
   $('drawer-close').addEventListener('click', closeDrawer);
@@ -1270,9 +1347,9 @@ function bindEvents() {
       if (!$('customize').hidden) closeCustomize();
     }
     // In edit mode the keys are the forms'.
-    if (board.isEditing()) return;
+    if (board && board.isEditing()) return;
     // Slash reaches the search box from anywhere on the page.
-    if (event.key === '/' && !event.target.closest('input, select, textarea') && drawer.hidden) {
+    if (event.key === '/' && !closestTo(event, 'input, select, textarea') && drawer.hidden) {
       event.preventDefault();
       heroInput.focus();
     }
@@ -1283,27 +1360,29 @@ function bindEvents() {
     // The window folds back into the tile, which then shows the launch.
     anchorTile = null;
     closeDrawer();
-    launch(app, options);
+    if (app) void launch(app, options);
   });
   $('copy-link-btn').addEventListener('click', async () => {
+    if (!drawerApp) return;
     const address = addressFor(drawerApp, drawerOptions());
     try {
       await navigator.clipboard.writeText(address);
       notify(t('web.home.linkCopied'));
     } catch (error) {
       // A browser that refuses the clipboard leaves the address to copy by hand.
-      noticeDialog(t, { title: t('web.home.copyLink'), message: t('web.home.copyLinkManual'), value: address });
+      void noticeDialog(t, { title: t('web.home.copyLink'), message: t('web.home.copyLinkManual'), value: address });
     }
   });
 
-  $('upload-button').addEventListener('click', () => $('file-input').click());
-  $('file-input').addEventListener('change', (event) => {
-    takeFile(event.target.files[0]);
-    event.target.value = '';
+  const fileInput = $('file-input', 'input');
+  $('upload-button').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    takeFile(fileInput.files ? fileInput.files[0] : undefined);
+    fileInput.value = '';
   });
   // dragenter and dragleave fire for every element crossed; the count is the depth.
   let dragDepth = 0;
-  const carriesFile = (event) => event.dataTransfer && [...event.dataTransfer.types].includes('Files');
+  const carriesFile = (event: DragEvent): boolean => Boolean(event.dataTransfer && [...event.dataTransfer.types].includes('Files'));
   window.addEventListener('dragenter', (event) => {
     if (!carriesFile(event)) return;
     dragDepth++;
@@ -1320,15 +1399,15 @@ function bindEvents() {
     event.preventDefault();
     dragDepth = 0;
     $('drop-overlay').hidden = true;
-    takeFile(event.dataTransfer.files[0]);
+    takeFile(event.dataTransfer ? event.dataTransfer.files[0] : undefined);
   });
 
   $('apps-empty-admin').addEventListener('click', () => openPage('options', { section: 'AppStore' }));
   // Landing on the page again, by any road, is when the desktops must be current.
-  const landed = () => {
+  const landed = (): void => {
     lastActive = Date.now();
-    board.refresh();
-    refreshSessions().then(() => refreshShots({ fresh: true }));
+    if (board) void board.refresh();
+    void refreshSessions().then(() => refreshShots({ fresh: true }));
   };
   // Back from a session, the page may come out of the back-forward cache as it was left: grown over, and stale.
   window.addEventListener('pageshow', (event) => {
@@ -1338,17 +1417,17 @@ function bindEvents() {
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) landed(); });
   // Using the page keeps the desktops refreshing; coming back to it after a while is a landing.
-  const active = () => {
+  const active = (): void => {
     const away = !looking();
     lastActive = Date.now();
     if (away && !document.hidden) refreshShots({ fresh: true });
   };
   ['pointermove', 'pointerdown', 'keydown', 'touchstart', 'wheel', 'focus'].forEach((type) => window.addEventListener(type, active, { passive: true }));
-  setInterval(() => { if (!document.hidden) refreshSessions(); }, SESSIONS_REFRESH_MS);
+  setInterval(() => { if (!document.hidden) void refreshSessions(); }, SESSIONS_REFRESH_MS);
   setInterval(() => { if (looking()) refreshShots(); }, SHOTS_REFRESH_MS);
 }
 
-async function init() {
+async function init(): Promise<void> {
   info = await announce();
   const signedIn = Boolean(info.config && info.config.username);
   // The page's data loads while its translations do; a failure is held until there are words to show it in.
@@ -1359,12 +1438,12 @@ async function init() {
       loadAll(),
       secureFetch('/api/branding', { method: 'GET' }).catch(() => null),
       secureFetch('/api/dashboard', { method: 'GET' }).catch(() => null),
-    ]).then((value) => ({ value }), (error) => ({ error }))
+    ]).then((value) => ({ value, error: undefined }), (error: unknown) => ({ value: undefined, error }))
     : null;
   t = await loadTranslator(info.locale);
   applyTranslations(document.body, t);
   if (!signedIn) {
-    bridge.openPage('connect');
+    void bridge.openPage('connect');
     return;
   }
 
@@ -1387,46 +1466,50 @@ async function init() {
     looking,
     isAdmin: () => Boolean(status.is_admin),
     sessionOf: (appId) => sessions.find((s) => s.app_id === appId && !stopping.has(s.session_id)),
-    shotOf: (sessionId) => (shots.get(sessionId) || {}).image || '',
-    openSession: (session, element) => openSession(session, element),
-    vpns: () => status.vpns || [],
+    shotOf: (sessionId) => String(fields(shots.get(sessionId)).image || ''),
+    openSession: (session, element) => { void openSession(session, element); },
+    vpns: () => status.vpns,
     resetLayout: async () => {
       layout = readLayout({}).layout;
-      layout.background = normalizeBackground();
+      keepBackground(normalizeBackground());
       applyBackground();
       renderTypeChips();
       await saveLayout();
     },
-    changed: () => { if (apps.length || status.settings) renderApps(); },
+    changed: () => { if (apps.length || statusRead) renderApps(); },
   });
   bindEvents();
 
   try {
-    const { value, error } = await loading;
-    if (error) throw error;
+    const outcome = await loading;
+    if (!outcome) return;
+    const { value, error } = outcome;
+    if (error || !value) throw error;
     const [pending, stored, , brandData, dashboard] = value;
-    brandInfo = brandData;
+    brandInfo = isRecord(brandData) ? brandData : null;
     // The page's own gradients start from the brand's accent; a forced wallpaper takes the customize button away.
-    if (brandInfo && brandInfo.accent) DEFAULT_BACKGROUND.color = brandInfo.accent;
+    if (brandInfo && brandInfo.accent) DEFAULT_BACKGROUND.color = String(brandInfo.accent);
     $('customize-button').hidden = Boolean(brandInfo && brandInfo.wallpaper && brandInfo.wallpaper_forced);
-    const saved = stored.simple_launch_profile || {};
-    memory = { apps: saved.apps || {}, recent: saved.recent || [] };
-    const kept = readLayout(stored[LAYOUT_KEY] || {});
-    layout = kept.layout;
-    layout.hidden = layout.hidden.filter((id) => apps.some((app) => app.id === id));
-    layout.background = normalizeBackground(layout.background);
+    const kept = fields(stored);
+    const saved = fields(kept.simple_launch_profile);
+    memory = { apps: fields(saved.apps), recent: listOf(saved.recent) };
+    const read = readLayout(fields(kept[LAYOUT_KEY]));
+    layout = read.layout;
+    layout.hidden = listOf(layout.hidden).filter((id) => apps.some((app) => app.id === id));
+    keepBackground(normalizeBackground(fields(layout.background)));
     applyBackground();
-    board.load(dashboard, kept.favorites);
+    board.load(dashboard, read.favorites);
     if (status.is_admin) attachAdmin(board.core);
-    if (pending && pending.action === 'search') {
-      const engine = info.config.searchEngineUrl || DEFAULT_SEARCH_ENGINE;
-      context = { action: 'url', targetUrl: `${engine}${encodeURIComponent(pending.selectionText)}` };
-    } else if (pending && pending.action) {
-      context = pending;
+    const opened = fields(pending);
+    if (opened.action === 'search') {
+      const engine = String(fields(info.config).searchEngineUrl || DEFAULT_SEARCH_ENGINE);
+      context = { action: 'url', targetUrl: `${engine}${encodeURIComponent(String(opened.selectionText))}` };
+    } else if (opened.action) {
+      context = opened;
     }
   } catch (error) {
     appGrid.innerHTML = '';
-    notify(t('popup.status.error', { message: error.message }), true);
+    notify(t('popup.status.error', { message: messageOf(error) }), true);
     return;
   }
   renderStatusChips();
@@ -1439,4 +1522,4 @@ async function init() {
   heroInput.focus();
 }
 
-init();
+void init();

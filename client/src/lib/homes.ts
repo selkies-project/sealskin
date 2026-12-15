@@ -42,6 +42,8 @@ export interface Cluster {
 export interface LaunchCluster extends Cluster {
   pools: string[];
   can_move_homes: boolean;
+  /** Sessions at once on all nodes, negative for no limit, as the server sent it. */
+  session_limit: unknown;
 }
 
 /**
@@ -64,6 +66,7 @@ export function clusterOf(value: unknown): LaunchCluster | null {
     homes: Object.fromEntries(Object.entries(fields(value.homes)).map(([home, node]) => [home, String(node)])),
     pools: listOf(value.pools).map(String),
     can_move_homes: Boolean(value.can_move_homes),
+    session_limit: value.session_limit,
   };
 }
 
