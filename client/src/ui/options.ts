@@ -5233,16 +5233,16 @@ function applyWebLayout(): void {
   $('web-protocol-button').addEventListener('click', () => navigator.registerProtocolHandler('web+sealskin', `${app}?url=%s`));
 }
 
-function bindEvents() {
-  document.querySelectorAll('.nav-link').forEach((button) => {
-    button.addEventListener('click', (event) => openTab(event.currentTarget.dataset.tabname));
+function bindEvents(): void {
+  queryAll(document, '.nav-link').forEach((button) => {
+    button.addEventListener('click', () => openTab(button.dataset.tabname ?? ''));
   });
 
   changeConnectionButton.addEventListener('click', () => bridge.openPage('connect'));
-  document.getElementById('sign-out-button').addEventListener('click', async () => {
-    await secureFetch('/api/auth/signout', { method: 'POST', body: '{}' }).catch((e) => console.warn('Sign-out failed:', e));
+  $('sign-out-button').addEventListener('click', async () => {
+    await secureFetch('/api/auth/signout', { method: 'POST', body: '{}' }).catch((e: unknown) => console.warn('Sign-out failed:', e));
     // The web app asks the server who is signed in and shows its sign-in.
-    bridge.openPage('connect');
+    void bridge.openPage('connect');
   });
 
   searchEngineDashboardSelect.addEventListener('change', async () => {
@@ -5251,15 +5251,15 @@ function bindEvents() {
       config.searchEngineUrl = searchEngineDashboardSelect.value;
       displayStatus(t('options.status.settingsSaved'), false);
     } catch (error) {
-      displayStatus(error.message, true);
+      displayStatus(String(messageOf(error)), true);
     }
   });
 
-  document.querySelectorAll('.close-button').forEach((btn) => btn.addEventListener('click', () => {
-    document.getElementById(btn.dataset.modalId).style.display = 'none';
+  queryAll(document, '.close-button').forEach((btn) => btn.addEventListener('click', () => {
+    $(String(btn.dataset.modalId)).style.display = 'none';
   }));
   window.addEventListener('click', (event) => {
-    if (event.target.classList.contains('modal')) event.target.style.display = 'none';
+    if (event.target instanceof HTMLElement && event.target.classList.contains('modal')) event.target.style.display = 'none';
   });
 
   copyConfigBtn.addEventListener('click', () => navigator.clipboard.writeText(generatedConfigText.value)
@@ -5269,19 +5269,20 @@ function bindEvents() {
     downloadBlob(new Blob([generatedConfigText.value], { type: 'application/json' }), `${username}-sealskin-config.json`);
   });
 
-  ['users', 'groups', 'admins', 'installedApps', 'prootCatalogs'].forEach((dataType) => {
-    const searchInput = document.getElementById(`${dataType}-search`);
+  const searchable: DrawnTable[] = ['users', 'groups', 'admins', 'installedApps', 'prootCatalogs'];
+  searchable.forEach((dataType) => {
+    const searchInput = findById(`${dataType}-search`, 'input');
     if (searchInput) {
-      searchInput.addEventListener('input', (e) => {
-        tableStates[dataType].searchTerm = e.target.value;
+      searchInput.addEventListener('input', () => {
+        tableStates[dataType].searchTerm = searchInput.value;
         tableStates[dataType].currentPage = 1;
         renderTable(dataType);
       });
     }
-    const pagination = document.getElementById(`${dataType}-pagination`);
+    const pagination = findById(`${dataType}-pagination`);
     if (pagination) {
       pagination.addEventListener('click', (e) => {
-        const button = e.target.closest('button');
+        const button = closestTo(e, 'button');
         if (!button) return;
         if (button.dataset.page === 'prev') tableStates[dataType].currentPage--;
         if (button.dataset.page === 'next') tableStates[dataType].currentPage++;
@@ -5290,36 +5291,38 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('available-apps-search').addEventListener('input', (e) => {
-    tableStates.availableApps.searchTerm = e.target.value;
+  const availableSearch = $('available-apps-search', 'input');
+  availableSearch.addEventListener('input', () => {
+    tableStates.availableApps.searchTerm = availableSearch.value;
     renderAvailableAppsGrid();
   });
 
   addAdminForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const payload = {
-      username: document.getElementById('newAdminUsername').value.trim(),
-      public_key: document.getElementById('newAdminPublicKey').value.trim() || null,
+      username: $('newAdminUsername', 'input').value.trim(),
+      public_key: $('newAdminPublicKey', 'textarea').value.trim() || null,
     };
     if (!payload.username) return displayStatus(t('common.username') + ' is required.', true);
     try {
       displayStatus(t('options.status.creatingAdmin'));
-      const response = await secureFetch('/api/admin/admins', { method: 'POST', body: JSON.stringify(payload) });
-      displayStatus(t('options.status.adminCreated', { username: response.user.username }), false);
-      if (response.private_key) showUserConfigModal(response.user, response.private_key, true);
+      const response = fields(await secureFetch('/api/admin/admins', { method: 'POST', body: JSON.stringify(payload) }));
+      const user = fields(response.user);
+      displayStatus(t('options.status.adminCreated', { username: user.username }), false);
+      if (response.private_key) showUserConfigModal(user, response.private_key, true);
       addAdminForm.reset();
       await refreshAdminData();
     } catch (error) {
-      displayStatus(t('options.status.adminCreateFailed', { error: error.message }), true);
+      displayStatus(t('options.status.adminCreateFailed', { error: messageOf(error) }), true);
     }
     return undefined;
   });
 
   tableRenderConfig.admins.tbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button');
+    const button = closestTo(e, 'button');
     if (!button) return;
     if (button.classList.contains('copy-btn')) {
-      navigator.clipboard.writeText(button.dataset.pubkey)
+      navigator.clipboard.writeText(String(button.dataset.pubkey))
         .then(() => displayStatus(t('options.status.publicKeyCopied')))
         .catch(() => displayStatus(t('options.status.keyCopyFailed'), true));
       return;
@@ -5339,7 +5342,7 @@ function bindEvents() {
           displayStatus(t('options.status.adminDeleted', { username }));
           await refreshAdminData();
         } catch (error) {
-          displayStatus(t('options.status.adminDeleteFailed', { error: error.message }), true);
+          displayStatus(t('options.status.adminDeleteFailed', { error: messageOf(error) }), true);
         }
       }
     } else if (button.classList.contains('secondary')) {
@@ -5351,32 +5354,33 @@ function bindEvents() {
   addUserForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const payload = {
-      username: document.getElementById('newUsername').value.trim(),
+      username: $('newUsername', 'input').value.trim(),
       // A user of the web app signs in through the server; null has the server generate a key file.
-      public_key: info.shell === 'web' ? '' : document.getElementById('newUserPublicKey').value.trim() || null,
+      public_key: info.shell === 'web' ? '' : $('newUserPublicKey', 'textarea').value.trim() || null,
       settings: readUserSettings('newUser'),
     };
     if (!payload.username) return displayStatus(t('common.username') + ' is required.', true);
     await submitOnce(addUserForm, async () => {
       try {
         displayStatus(t('options.status.creatingUser'));
-        const response = await secureFetch('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) });
-        displayStatus(t('options.status.userCreated', { username: response.user.username }), false);
-        if (response.private_key) showUserConfigModal(response.user, response.private_key, true);
+        const response = fields(await secureFetch('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) }));
+        const user = fields(response.user);
+        displayStatus(t('options.status.userCreated', { username: user.username }), false);
+        if (response.private_key) showUserConfigModal(user, response.private_key, true);
         addUserForm.reset();
         await refreshAdminData();
       } catch (error) {
-        await writeFailed(error, t('options.status.userCreateFailed', { error: error.message }), refreshAdminData);
+        await writeFailed(error, t('options.status.userCreateFailed', { error: messageOf(error) }), refreshAdminData);
       }
     });
     return undefined;
   });
 
   tableRenderConfig.users.tbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button');
+    const button = closestTo(e, 'button', 'button');
     if (!button || button.disabled) return;
     if (button.classList.contains('copy-btn')) {
-      navigator.clipboard.writeText(button.dataset.pubkey)
+      navigator.clipboard.writeText(String(button.dataset.pubkey))
         .then(() => displayStatus(t('options.status.publicKeyCopied')))
         .catch(() => displayStatus(t('options.status.keyCopyFailed'), true));
       return;
@@ -5401,18 +5405,18 @@ function bindEvents() {
           displayStatus(t('options.status.userDeleted', { username }));
           await refreshAdminData();
         } catch (error) {
-          await writeFailed(error, t('options.status.userDeleteFailed', { error: error.message }), refreshAdminData);
+          await writeFailed(error, t('options.status.userDeleteFailed', { error: messageOf(error) }), refreshAdminData);
         }
       }
     } else if (button.classList.contains('warning')) {
       const user = adminData.users.find((u) => u.username === username);
       if (!user) return;
-      document.getElementById('user-edit-title').textContent = t('options.modals.editUserTitle', { username });
-      document.getElementById('editUsername').value = username;
+      $('user-edit-title').textContent = t('options.modals.editUserTitle', { username });
+      $('editUsername', 'input').value = username;
       fillUserSettings('editUser', user.settings);
-      const effectiveSettingsPre = document.getElementById('effective-settings-pre');
-      const updateEffectiveSettingsDisplay = () => {
-        const settings = { ...readUserSettings('editUser'), provider_groups: user.settings.provider_groups || [] };
+      const effectiveSettingsPre = $('effective-settings-pre');
+      const updateEffectiveSettingsDisplay = (): void => {
+        const settings = { ...readUserSettings('editUser'), provider_groups: listOf(fields(user.settings).provider_groups) };
         effectiveSettingsPre.textContent = JSON.stringify(calculateEffectiveSettings({ settings }), null, 2);
       };
       userEditForm.oninput = updateEffectiveSettingsDisplay;
@@ -5427,8 +5431,8 @@ function bindEvents() {
 
   userApproveForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const username = document.getElementById('approveUsername').value;
-    const groups = [...document.getElementById('approve-groups').selectedOptions].map((option) => option.value);
+    const username = $('approveUsername', 'input').value;
+    const groups = [...$('approve-groups', 'select').selectedOptions].map((option) => option.value);
     await submitOnce(userApproveForm, async () => {
       try {
         await secureFetch(`/api/admin/users/${username}/approve`, { method: 'POST', body: JSON.stringify({ groups }) });
@@ -5436,7 +5440,7 @@ function bindEvents() {
         userApproveModal.style.display = 'none';
         await refreshAdminData();
       } catch (error) {
-        await writeFailed(error, t('options.status.userApproveFailed', { error: error.message }), async () => {
+        await writeFailed(error, t('options.status.userApproveFailed', { error: messageOf(error) }), async () => {
           userApproveModal.style.display = 'none';
           await refreshAdminData();
         });
@@ -5446,7 +5450,7 @@ function bindEvents() {
 
   userEditForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const username = document.getElementById('editUsername').value;
+    const username = $('editUsername', 'input').value;
     await submitOnce(userEditForm, async () => {
       try {
         await secureFetch(`/api/admin/users/${username}`, {
@@ -5457,7 +5461,7 @@ function bindEvents() {
         userEditModal.style.display = 'none';
         await refreshAdminData();
       } catch (error) {
-        await writeFailed(error, t('options.status.userUpdateFailed', { error: error.message }), async () => {
+        await writeFailed(error, t('options.status.userUpdateFailed', { error: messageOf(error) }), async () => {
           userEditModal.style.display = 'none';
           await refreshAdminData();
         });
@@ -5467,7 +5471,7 @@ function bindEvents() {
 
   addGroupForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const groupName = document.getElementById('newGroupName').value.trim();
+    const groupName = $('newGroupName', 'input').value.trim();
     if (!groupName) return displayStatus(t('common.group') + ' name is required.', true);
     const payload = { name: groupName, settings: readGroupSettings('newGroup') };
     await submitOnce(addGroupForm, async () => {
@@ -5477,14 +5481,14 @@ function bindEvents() {
         addGroupForm.reset();
         await refreshAdminData();
       } catch (error) {
-        await writeFailed(error, t('options.status.groupCreateFailed', { error: error.message }), refreshAdminData);
+        await writeFailed(error, t('options.status.groupCreateFailed', { error: messageOf(error) }), refreshAdminData);
       }
     });
     return undefined;
   });
 
   tableRenderConfig.groups.tbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button');
+    const button = closestTo(e, 'button');
     if (!button) return;
     const groupName = button.dataset.groupname;
     if (!groupName) return;
@@ -5501,7 +5505,7 @@ function bindEvents() {
           displayStatus(t('options.status.groupDeleted', { groupName }));
           await refreshAdminData();
         } catch (error) {
-          await writeFailed(error, t('options.status.groupDeleteFailed', { error: error.message }), refreshAdminData);
+          await writeFailed(error, t('options.status.groupDeleteFailed', { error: messageOf(error) }), refreshAdminData);
         }
       }
     } else {
@@ -5512,7 +5516,7 @@ function bindEvents() {
 
   groupEditForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const groupName = document.getElementById('editGroupName').value;
+    const groupName = $('editGroupName', 'input').value;
     const payload = { settings: readGroupSettings('editGroup') };
     try {
       await secureFetch(`/api/admin/groups/${groupName}`, { method: 'PUT', body: JSON.stringify(payload) });
@@ -5520,7 +5524,7 @@ function bindEvents() {
       groupEditModal.style.display = 'none';
       await refreshAdminData();
     } catch (error) {
-      await writeFailed(error, t('options.status.groupUpdateFailed', { error: error.message }), async () => {
+      await writeFailed(error, t('options.status.groupUpdateFailed', { error: messageOf(error) }), async () => {
         groupEditModal.style.display = 'none';
         await refreshAdminData();
       });
@@ -5529,7 +5533,7 @@ function bindEvents() {
 
   addHomeDirForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const homeNameInput = document.getElementById('newHomeDirName');
+    const homeNameInput = $('newHomeDirName', 'input');
     const homeName = homeNameInput.value.trim();
     if (!homeName) return;
     await submitOnce(addHomeDirForm, async () => {
@@ -5539,20 +5543,21 @@ function bindEvents() {
         homeNameInput.value = '';
         await refreshHomeDirs();
       } catch (error) {
-        displayStatus(t('options.status.homedirCreateFailed', { error: error.message }), true);
+        displayStatus(t('options.status.homedirCreateFailed', { error: messageOf(error) }), true);
       }
     });
   });
 
   homeDirsTbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button');
+    const button = closestTo(e, 'button');
     if (!button) return;
-    const homeName = button.dataset.homedirName;
+    const homeName = button.dataset.homedirName ?? '';
 
     if (button.classList.contains('manage-btn')) {
-      openPage('files', { home: homeName });
+      void openPage('files', { home: homeName });
     } else if (button.classList.contains('move-btn')) {
-      const elsewhere = myCluster.nodes.filter((node) => node.id !== myCluster.homes[homeName]);
+      const cluster = myCluster;
+      const elsewhere = cluster ? cluster.nodes.filter((node) => node.id !== cluster.homes[homeName]) : [];
       await moveHome(`/api/cluster/homedirs/${encodeURIComponent(homeName)}/move`, homeName, elsewhere, refreshHomeDirs);
     } else if (button.classList.contains('danger')) {
       const remove = await confirmDialog(t, {
@@ -5567,7 +5572,7 @@ function bindEvents() {
           displayStatus(t('options.status.homedirDeleted', { homeName }));
           await refreshHomeDirs();
         } catch (error) {
-          displayStatus(t('options.status.homedirDeleteFailed', { error: error.message }), true);
+          displayStatus(t('options.status.homedirDeleteFailed', { error: messageOf(error) }), true);
         }
       }
     }
@@ -5576,7 +5581,7 @@ function bindEvents() {
   adminAddHomeDirForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!currentAdminManagedUser) return;
-    const homeNameInput = document.getElementById('adminNewHomeDirName');
+    const homeNameInput = $('adminNewHomeDirName', 'input');
     const homeName = homeNameInput.value.trim();
     if (!homeName) return;
     try {
@@ -5587,14 +5592,14 @@ function bindEvents() {
       homeNameInput.value = '';
       await refreshAdminUserHomeDirs(username, isAdminUser);
     } catch (error) {
-      displayStatus(t('options.status.homedirCreateFailed', { error: error.message }), true);
+      displayStatus(t('options.status.homedirCreateFailed', { error: messageOf(error) }), true);
     }
   });
 
   userHomeDirsTbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button');
+    const button = closestTo(e, 'button');
     if (!button || !currentAdminManagedUser) return;
-    const homeName = button.dataset.homedirName;
+    const homeName = button.dataset.homedirName ?? '';
     const { username, isAdmin: isAdminUser } = currentAdminManagedUser;
     if (button.classList.contains('move-btn')) {
       if (!clusterData) await refreshCluster();
@@ -5613,7 +5618,7 @@ function bindEvents() {
         displayStatus(t('options.status.homedirDeletedFor', { homeName, username }));
         await refreshAdminUserHomeDirs(username, isAdminUser);
       } catch (error) {
-        displayStatus(t('options.status.homedirDeleteFailed', { error: error.message }), true);
+        displayStatus(t('options.status.homedirDeleteFailed', { error: messageOf(error) }), true);
       }
     }
   });
