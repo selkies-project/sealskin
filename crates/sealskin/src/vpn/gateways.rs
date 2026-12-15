@@ -1072,10 +1072,37 @@ async fn claim(
         .map_err(|why| refused(StatusCode::CONFLICT, why))
 }
 
+/// A launch's hold on a gateway, which counts it in use until the launch registers its session or
+/// ends otherwise: let go when dropped, so a launch whose request goes away mid-way leaves no
+/// count behind.
+pub struct Hold {
+    app: Arc<App>,
+    key: String,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.app.gateways.launched(Some(&self.key));
+    }
+}
+
+/// The endpoints a start under a cap reserved, given back however the start ends.
+struct Starting<'a> {
+    gateways: &'a Gateways,
+    profile: &'a str,
+    endpoint: &'a str,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.gateways.done_starting(self.profile, self.endpoint);
+    }
+}
+
 /// The gateway a session needs, started where it is not running: its `key`, `network`,
 /// `gateway_ip`, and `resolv_conf`, the engine host's path of the file the session mounts as its
-/// `/etc/resolv.conf`. The gateway counts as in use until the caller registers the session or
-/// calls [`Gateways::launched`].
+/// `/etc/resolv.conf`; and the hold that counts it in use until the caller registers the session
+/// and drops it.
 ///
 /// # Errors
 ///
@@ -1086,11 +1113,16 @@ pub async fn acquire(
     record: &Map<String, Value>,
     endpoint: &Map<String, Value>,
     step: &Step,
-) -> Result<Value, LaunchError> {
+) -> Result<(Value, Hold), LaunchError> {
     let (profile_id, endpoint_id) = (text(record, "id"), text(endpoint, "id"));
     let key = render::key_for(&profile_id, &endpoint_id);
     let lock = app.gateways.lock(&key);
     let _held = lock.lock().await;
+    let starting = Starting {
+        gateways: &app.gateways,
+        profile: &profile_id,
+        endpoint: &endpoint_id,
+    };
     let found = async {
         let client = docker::client().await.map_err(LaunchError::Failed)?;
         match running(&client, app, record, endpoint, &key).await? {
@@ -1102,11 +1134,17 @@ pub async fn acquire(
         }
     }
     .await;
-    app.gateways.done_starting(&profile_id, &endpoint_id);
+    drop(starting);
     let info = found?;
     // Held until the launch registers its session, so a release in between leaves the gateway up.
     app.gateways.hold(&key, &profile_id, &endpoint_id);
-    Ok(info)
+    Ok((
+        info,
+        Hold {
+            app: Arc::clone(app),
+            key,
+        },
+    ))
 }
 
 /// Let go of what a session held: the gateway, once no session or launch of this node uses it.

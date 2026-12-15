@@ -868,9 +868,6 @@ pub(super) async fn create_meta_app(
             "A meta-app is made from an installed application or a baked one, not from another meta-app.",
         ));
     }
-    if recipes.contains(&base_id) {
-        return Err(not_ported("make a meta-app of a baked application"));
-    }
     let new_id = catalog::uuid4();
     let template_name = format!("meta_{new_id}");
     let failed = |why: String| {

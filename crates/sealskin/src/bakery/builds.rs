@@ -577,7 +577,7 @@ async fn build_image(
                 last.clone_from(&line);
                 text = Some(line);
             }
-            for line in text.unwrap_or_default().lines() {
+            for line in crate::widgets::documents::split_lines(&text.unwrap_or_default()) {
                 if !line.trim().is_empty() {
                     log(line.trim_end());
                 }
@@ -1003,25 +1003,29 @@ fn prune_files(app: &App) {
     {
         return;
     }
-    let wanted: HashSet<String> = app
-        .bakery
-        .read()
-        .values()
-        .flat_map(|recipe| recipe["files"].as_array().cloned().unwrap_or_default())
-        .filter_map(|item| item["hash"].as_str().map(str::to_owned))
-        .collect();
-    let present: HashSet<String> = app.bakery.stored_files().into_iter().collect();
-    let now = crate::running::now();
     let mut unused = app
         .bakes
         .unused
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    sweep_files(&app.bakery, &mut unused, crate::running::now());
+}
+
+/// Remove the stored files no recipe has named since `unused` first saw them unnamed, a day
+/// before `now`.
+fn sweep_files(recipes: &super::Recipes, unused: &mut HashMap<String, f64>, now: f64) {
+    let wanted: HashSet<String> = recipes
+        .read()
+        .values()
+        .flat_map(|recipe| recipe["files"].as_array().cloned().unwrap_or_default())
+        .filter_map(|item| item["hash"].as_str().map(str::to_owned))
+        .collect();
+    let present: HashSet<String> = recipes.stored_files().into_iter().collect();
     unused.retain(|name, _| present.contains(name) && !wanted.contains(name));
     for name in present.difference(&wanted) {
         let since = *unused.entry(name.clone()).or_insert(now);
         if now - since >= UNUSED_FILE_SECONDS {
-            app.bakery.remove_file(name);
+            recipes.remove_file(name);
             unused.remove(name);
         }
     }
@@ -1042,6 +1046,38 @@ mod tests {
         assert_eq!(key_of("sha256:base", &rendered, &files), "f9e3c0ba24028293");
         let dockerfile = json!({ "dockerfile": "FROM x\n", "buildargs": { "BASE_IMAGE": "img" } });
         assert_eq!(key_of("sha256:base", &dockerfile, &[]), "5cb9d9f90d82d5c0");
+    }
+
+    #[test]
+    fn an_unnamed_file_is_removed_only_after_it_stayed_unnamed() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let recipes = super::super::Recipes::load(directory.path(), &directory.path().join("node"));
+        let draft = recipes
+            .save_file("draft.txt", b"not saved yet")
+            .expect("kept");
+        let named = recipes
+            .save_file("named.txt", b"in a recipe")
+            .expect("kept");
+        recipes.write().insert(
+            "firefox".into(),
+            json!({ "app_id": "firefox", "files": [named] }),
+        );
+        let mut unused = HashMap::new();
+        sweep_files(&recipes, &mut unused, 1000.0);
+        let mut stored = recipes.stored_files();
+        stored.sort();
+        let mut both = vec![
+            draft["hash"].as_str().expect("a hash").to_owned(),
+            named["hash"].as_str().expect("a hash").to_owned(),
+        ];
+        both.sort();
+        assert_eq!(stored, both);
+        sweep_files(&recipes, &mut unused, 1000.0 + UNUSED_FILE_SECONDS);
+        assert_eq!(
+            recipes.stored_files(),
+            [named["hash"].as_str().expect("a hash")]
+        );
+        assert!(unused.is_empty());
     }
 
     #[test]

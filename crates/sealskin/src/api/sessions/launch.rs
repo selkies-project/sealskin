@@ -1129,9 +1129,11 @@ pub(in crate::api) async fn launch_application(
     });
     let mut vpn_record = Value::Null;
     let mut gateway: Option<Value> = None;
+    let mut holding = None;
     let outcome = async {
         if let Some((record, endpoint)) = &vpn_choice {
-            let info = crate::vpn::gateways::acquire(app, record, endpoint, &step).await?;
+            let (info, hold) = crate::vpn::gateways::acquire(app, record, endpoint, &step).await?;
+            holding = Some(hold);
             vpn_record = json!({
                 "profile": record.get("id"),
                 "endpoint": endpoint.get("id"),
@@ -1185,9 +1187,6 @@ pub(in crate::api) async fn launch_application(
         }
     }
     .await;
-    let holding = gateway
-        .as_ref()
-        .and_then(|info| info["key"].as_str().map(str::to_owned));
     let (instance, web_root) = match outcome {
         Ok(done) => done,
         Err(failure) => {
@@ -1199,7 +1198,7 @@ pub(in crate::api) async fn launch_application(
                     let _ = std::fs::remove_dir_all(path);
                 }
             }
-            app.gateways.launched(holding.as_deref());
+            drop(holding);
             if let Some(info) = &gateway {
                 let held = if vpn_record.is_null() {
                     info
@@ -1277,7 +1276,7 @@ pub(in crate::api) async fn launch_application(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(session_id.clone(), session);
     // The registered session holds the gateway from here on.
-    app.gateways.launched(holding.as_deref());
+    drop(holding);
     save_sessions(app).await;
     if persistent {
         let cluster = Path::new(&app.settings.cluster_path);
