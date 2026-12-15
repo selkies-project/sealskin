@@ -173,14 +173,22 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
         }
     }
     save_sessions(app).await;
-    let has_vpn = |entry: Option<&Value>| entry.is_some_and(|vpn| !vpn.is_null());
-    let vpns = entries
+    let own = session
+        .get("vpn")
+        .filter(|vpn| crate::users::truthy(Some(vpn)));
+    for entry in entries
         .into_iter()
         .flatten()
-        .any(|(_, entry)| has_vpn(entry.get("vpn")))
-        || has_vpn(session.get("vpn"));
-    if vpns {
-        log::error!("[{session_id}] The session's VPN gateway is not released: not ported.");
+        .map(|(_, entry)| &entry["vpn"])
+    {
+        if crate::users::truthy(Some(entry))
+            && entry.get("spoke_public_key") != own.and_then(|vpn| vpn.get("spoke_public_key"))
+        {
+            crate::vpn::gateways::release(app, entry).await;
+        }
+    }
+    if let Some(own) = own {
+        crate::vpn::gateways::release(app, own).await;
     }
     let ephemeral = ephemeral_base(app);
     let mut paths = vec![
@@ -234,7 +242,8 @@ const RECONCILE_SECONDS: u64 = 30;
 /// Stop sessions whose instance ended and remove instances no session references, as
 /// `reconcile_sessions` does: an instance of another app in a room is dropped from its session
 /// when it ends, a backend that cannot be asked skips the pass, and an unreferenced instance is
-/// left alone for [`crate::provider::ORPHAN_GRACE`], while a launch may still own it.
+/// left alone for [`crate::provider::ORPHAN_GRACE`], while a launch may still own it. The VPN
+/// gateways are kept in step with the sessions after ([`crate::vpn::gateways::reconcile`]).
 pub(super) async fn reconcile_sessions(app: &Shared) {
     if crate::docker::unported(&app.settings.default_provider).is_some() {
         return;
@@ -313,6 +322,7 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
             }
         }
     }
+    crate::vpn::gateways::reconcile(app).await;
 }
 
 /// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], and

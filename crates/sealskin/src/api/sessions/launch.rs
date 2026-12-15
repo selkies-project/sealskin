@@ -15,9 +15,12 @@
 //! served from this node's copy; a web sign-in's session without `session_isolation` is refused
 //! where there is none.
 //!
-//! Answered 501, after the refusals the Python server makes first: a VPN profile that exists, a
-//! collaboration profile that does, a Bakery recipe, and files synced through the cluster's store
-//! (`files_sync` on).
+//! A launch through a VPN profile acquires the profile's gateway for the endpoint
+//! ([`crate::vpn::gateways`]) and holds it until the session is registered; a launch that fails
+//! past that lets it go.
+//!
+//! Answered 501, after the refusals the Python server makes first: a collaboration profile that
+//! exists, a Bakery recipe, and files synced through the cluster's store (`files_sync` on).
 
 use std::path::{Path, PathBuf};
 
@@ -910,26 +913,29 @@ pub(super) async fn launch_application(
         ));
     }
     super::backend_unported(app)?;
-    if let Some(vpn) = &vpn {
-        let kept = app.vpn.read();
-        let groups = crate::vpn::groups_of(&user.groups, effective);
-        let user_of = (username, user.is_admin, groups.as_slice());
-        crate::vpn::choose(
-            &kept,
-            vpn,
-            vpn_endpoint.as_deref(),
-            Some(user_of),
-            effective,
-            &app.settings.store_key,
-        )
-        .map_err(|(status, why)| {
-            HttpError::new(
-                StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
-                why,
+    let vpn_choice = match vpn.as_deref().filter(|vpn| !vpn.is_empty()) {
+        Some(vpn) => {
+            let kept = app.vpn.read();
+            let groups = crate::vpn::groups_of(&user.groups, effective);
+            let user_of = (username, user.is_admin, groups.as_slice());
+            let chosen = crate::vpn::choose(
+                &kept,
+                vpn,
+                vpn_endpoint.as_deref(),
+                Some(user_of),
+                effective,
+                &app.settings.store_key,
             )
-        })?;
-        return Err(not_ported("Sessions through a VPN"));
-    }
+            .map_err(|(status, why)| {
+                HttpError::new(
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                    why,
+                )
+            })?;
+            Some(chosen)
+        }
+        None => None,
+    };
     let native = user.via != "key";
     let session_id = crate::catalog::uuid4();
     let access_token = crate::application_keys::token_urlsafe(32);
@@ -1047,6 +1053,14 @@ pub(super) async fn launch_application(
     {
         spec::cap_resources(overrides, effective);
     }
+    if vpn_choice.is_some()
+        && truthy(built.app_config["provider_config"]["docker_overrides"].get("network_mode"))
+    {
+        let detail =
+            "The application's template sets a network mode, which leaves no room for a VPN.";
+        app.running.finish(followed, Map::new(), detail);
+        return Err(HttpError::new(StatusCode::BAD_REQUEST, detail));
+    }
     let mut launch_context = built.launch_context.clone();
     if let (Some((bytes, filename, open)), Some(shared)) = (&file, &shared)
         && !filename.is_empty()
@@ -1089,22 +1103,72 @@ pub(super) async fn launch_application(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let launched = provider::launch(provider::Launch {
-        session_id: &session_id,
-        spec: &built,
-        network: host.network.clone(),
-        room: master.as_ref().map(|master| provider::Room {
-            master_token: master.clone(),
-            initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null, "mk_control": true } }),
-        }),
-        host,
-        image_mirrors: &app.settings.image_mirrors,
-        registry_auth_path: &app.settings.registry_auth_path,
-        step: &step,
-    })
+    let image = installed["provider_config"]["image"]
+        .as_str()
+        .unwrap_or_default();
+    let mut vpn_record = Value::Null;
+    let mut gateway: Option<Value> = None;
+    let outcome = async {
+        if let Some((record, endpoint)) = &vpn_choice {
+            let info = crate::vpn::gateways::acquire(app, record, endpoint, &step).await?;
+            vpn_record = json!({
+                "profile": record.get("id"),
+                "endpoint": endpoint.get("id"),
+                "key": info["key"],
+                "name": record.get("name"),
+                "label": endpoint.get("label"),
+            });
+            gateway = Some(info);
+        }
+        let instance = provider::launch(provider::Launch {
+            session_id: &session_id,
+            spec: &built,
+            network: gateway
+                .as_ref()
+                .and_then(|info| info["network"].as_str().map(str::to_owned))
+                .or_else(|| host.network.clone()),
+            room: master.as_ref().map(|master| provider::Room {
+                master_token: master.clone(),
+                initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null, "mk_control": true } }),
+            }),
+            host: host.clone(),
+            image_mirrors: &app.settings.image_mirrors,
+            registry_auth_path: &app.settings.registry_auth_path,
+            step: &step,
+            vpn: gateway.as_ref().map(|info| provider::Gateway {
+                resolv_conf: info["resolv_conf"].as_str().unwrap_or_default(),
+                gateway_ip: info["gateway_ip"].as_str().unwrap_or_default(),
+                image: crate::registries::mirror(
+                    &app.settings.vpn_image,
+                    &app.settings.image_mirrors,
+                ),
+            }),
+        })
+        .await?;
+        app.running.step(followed, "client", &[]);
+        let required = native && !app.settings.session_isolation;
+        match crate::webclient::root_for_session(app, image, &built.env, required).await {
+            Ok(root) => Ok((instance, root)),
+            Err(detail) => {
+                if let Err(error) = provider::stop(&instance.instance_id).await {
+                    log::error!(
+                        "Could not remove the instance of a refused launch {}: {error}",
+                        instance.instance_id
+                    );
+                }
+                Err(provider::LaunchError::Refused(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    detail,
+                ))
+            }
+        }
+    }
     .await;
-    let instance = match launched {
-        Ok(instance) => instance,
+    let holding = gateway
+        .as_ref()
+        .and_then(|info| info["key"].as_str().map(str::to_owned));
+    let (instance, web_root) = match outcome {
+        Ok(done) => done,
         Err(failure) => {
             for path in [Some(home.as_path()), shared.as_deref()]
                 .into_iter()
@@ -1114,47 +1178,26 @@ pub(super) async fn launch_application(
                     let _ = std::fs::remove_dir_all(path);
                 }
             }
-            let (status, detail) = match failure {
-                provider::LaunchError::Refused(status, detail) => (status, detail),
+            app.gateways.launched(holding.as_deref());
+            if let Some(info) = &gateway {
+                let held = if vpn_record.is_null() {
+                    info
+                } else {
+                    &vpn_record
+                };
+                crate::vpn::gateways::release(app, held).await;
+            }
+            let (status, detail, why) = match failure {
+                provider::LaunchError::Refused(status, detail) => (status, detail.clone(), detail),
                 provider::LaunchError::Failed(why) => {
-                    log::error!(
-                        "[{session_id}] Unhandled exception during launch for app '{application_id}': {why}"
-                    );
-                    (StatusCode::INTERNAL_SERVER_ERROR, INTERNAL.to_owned())
+                    (StatusCode::INTERNAL_SERVER_ERROR, INTERNAL.to_owned(), why)
                 }
             };
-            app.running.finish(followed, Map::new(), &detail);
-            return Err(HttpError::new(status, &detail));
-        }
-    };
-    app.running.step(followed, "client", &[]);
-    let image = installed["provider_config"]["image"]
-        .as_str()
-        .unwrap_or_default();
-    let required = native && !app.settings.session_isolation;
-    let web_root = match crate::webclient::root_for_session(app, image, &built.env, required).await
-    {
-        Ok(root) => root,
-        Err(detail) => {
-            if let Err(error) = provider::stop(&instance.instance_id).await {
-                log::error!(
-                    "Could not remove the instance of a refused launch {}: {error}",
-                    instance.instance_id
-                );
-            }
-            for path in [Some(home.as_path()), shared.as_deref()]
-                .into_iter()
-                .flatten()
-            {
-                if under_ephemeral(path) {
-                    let _ = std::fs::remove_dir_all(path);
-                }
-            }
             log::error!(
-                "[{session_id}] Unhandled exception during launch for app '{application_id}': {detail}"
+                "[{session_id}] Unhandled exception during launch for app '{application_id}': {why}"
             );
             app.running.finish(followed, Map::new(), &detail);
-            return Err(HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, &detail));
+            return Err(HttpError::new(status, &detail));
         }
     };
     let now = crate::running::now();
@@ -1185,7 +1228,7 @@ pub(super) async fn launch_application(
         "provider_groups": user.provider_groups,
         "wayland_mode": wayland,
         "timezone": timezone,
-        "vpn": null,
+        "vpn": vpn_record.clone(),
         "container_registry": {
             application_id.clone(): {
                 "instance_id": instance.instance_id,
@@ -1212,6 +1255,8 @@ pub(super) async fn launch_application(
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(session_id.clone(), session);
+    // The registered session holds the gateway from here on.
+    app.gateways.launched(holding.as_deref());
     save_sessions(app).await;
     if persistent {
         let cluster = Path::new(&app.settings.cluster_path);
@@ -1246,6 +1291,7 @@ pub(super) async fn launch_application(
                 },
             ),
             ("room", if room { json!(true) } else { Value::Null }),
+            ("vpn", vpn_record["name"].clone()),
         ],
     );
     log::info!(

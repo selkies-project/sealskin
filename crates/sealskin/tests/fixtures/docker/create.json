@@ -329,5 +329,178 @@
     "app.kubernetes.io/component": "web-export"
    }
   }
+ },
+ {
+  "options": {
+   "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+   "name": "sealskin-vpn-5290d3bca48e",
+   "labels": {
+    "sealskin.managed-by": "sealskin-vpn",
+    "app.kubernetes.io/instance": "node",
+    "sealskin.vpn": "5290d3bca48e",
+    "sealskin.vpn.profile": "b3366f9ea988",
+    "sealskin.vpn.endpoint": "aa87b62241bd"
+   },
+   "cap_add": [
+    "NET_ADMIN"
+   ],
+   "devices": [
+    "/dev/net/tun:/dev/net/tun"
+   ],
+   "sysctls": {
+    "net.ipv4.ip_forward": "1",
+    "net.ipv6.conf.all.disable_ipv6": "1"
+   },
+   "volumes": {
+    "/srv/node/vpn/5290d3bca48e": {
+     "bind": "/run/sealskin-vpn",
+     "mode": "ro"
+    }
+   },
+   "restart_policy": {
+    "Name": "on-failure",
+    "MaximumRetryCount": 5
+   },
+   "network": "sealskin-vpn-5290d3bca48e",
+   "networking_config": {
+    "sealskin-vpn-5290d3bca48e": {
+     "IPAMConfig": {
+      "IPv4Address": "10.230.0.2"
+     }
+    }
+   }
+  },
+  "params": {
+   "name": "sealskin-vpn-5290d3bca48e"
+  },
+  "body": {
+   "Tty": false,
+   "OpenStdin": false,
+   "StdinOnce": false,
+   "AttachStdin": false,
+   "AttachStdout": true,
+   "AttachStderr": true,
+   "Image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+   "Volumes": {
+    "/run/sealskin-vpn": {}
+   },
+   "NetworkDisabled": false,
+   "HostConfig": {
+    "NetworkMode": "sealskin-vpn-5290d3bca48e",
+    "RestartPolicy": {
+     "Name": "on-failure",
+     "MaximumRetryCount": 5
+    },
+    "CapAdd": [
+     "NET_ADMIN"
+    ],
+    "Devices": [
+     {
+      "PathOnHost": "/dev/net/tun",
+      "PathInContainer": "/dev/net/tun",
+      "CgroupPermissions": "rwm"
+     }
+    ],
+    "Sysctls": {
+     "net.ipv4.ip_forward": "1",
+     "net.ipv6.conf.all.disable_ipv6": "1"
+    },
+    "Binds": [
+     "/srv/node/vpn/5290d3bca48e:/run/sealskin-vpn:ro"
+    ]
+   },
+   "NetworkingConfig": {
+    "EndpointsConfig": {
+     "sealskin-vpn-5290d3bca48e": {
+      "IPAMConfig": {
+       "IPv4Address": "10.230.0.2"
+      }
+     }
+    }
+   },
+   "Labels": {
+    "sealskin.managed-by": "sealskin-vpn",
+    "app.kubernetes.io/instance": "node",
+    "sealskin.vpn": "5290d3bca48e",
+    "sealskin.vpn.profile": "b3366f9ea988",
+    "sealskin.vpn.endpoint": "aa87b62241bd"
+   }
+  }
+ },
+ {
+  "options": {
+   "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+   "command": [
+    "route",
+    "10.230.0.2"
+   ],
+   "network_mode": "container:0123abcd",
+   "cap_add": [
+    "NET_ADMIN"
+   ],
+   "labels": {
+    "app.kubernetes.io/managed-by": "sealskin-vpn-helper"
+   }
+  },
+  "params": {
+   "name": null
+  },
+  "body": {
+   "Tty": false,
+   "OpenStdin": false,
+   "StdinOnce": false,
+   "AttachStdin": false,
+   "AttachStdout": true,
+   "AttachStderr": true,
+   "Cmd": [
+    "route",
+    "10.230.0.2"
+   ],
+   "Image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+   "NetworkDisabled": false,
+   "HostConfig": {
+    "NetworkMode": "container:0123abcd",
+    "CapAdd": [
+     "NET_ADMIN"
+    ]
+   },
+   "Labels": {
+    "app.kubernetes.io/managed-by": "sealskin-vpn-helper"
+   }
+  }
+ },
+ {
+  "options": {
+   "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+   "command": [
+    "addresses"
+   ],
+   "network_mode": "host",
+   "labels": {
+    "app.kubernetes.io/managed-by": "sealskin-vpn-helper"
+   }
+  },
+  "params": {
+   "name": null
+  },
+  "body": {
+   "Tty": false,
+   "OpenStdin": false,
+   "StdinOnce": false,
+   "AttachStdin": false,
+   "AttachStdout": true,
+   "AttachStderr": true,
+   "Cmd": [
+    "addresses"
+   ],
+   "Image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+   "NetworkDisabled": false,
+   "HostConfig": {
+    "NetworkMode": "host"
+   },
+   "Labels": {
+    "app.kubernetes.io/managed-by": "sealskin-vpn-helper"
+   }
+  }
  }
 ]

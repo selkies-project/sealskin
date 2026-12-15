@@ -698,7 +698,7 @@ fn load_average() -> f64 {
 }
 
 /// What this node tells the others about itself: its load, its sessions, and the VPN gateways it
-/// holds for launches (none: VPNs are not ported).
+/// holds for launches.
 #[must_use]
 pub fn local_status(app: &App) -> Value {
     let sessions: Vec<Value> =
@@ -748,7 +748,7 @@ pub fn local_status(app: &App) -> Value {
         "gpu_slots": app.settings.node_gpu_slots,
         "store_reachable": true,
         "sessions": sessions,
-        "vpn": [],
+        "vpn": app.gateways.held(),
         "time": now(),
     })
 }

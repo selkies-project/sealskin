@@ -629,10 +629,16 @@ pub fn create_body(options: &Map<String, Value>) -> Result<(Option<String>, Valu
         }
         (None, Some(network)) => {
             host.insert("NetworkMode".into(), network.clone());
-            body.insert(
-                "NetworkingConfig".into(),
-                json!({ network.as_str().unwrap_or_default(): null }),
-            );
+            let name = network.as_str().unwrap_or_default();
+            // docker-py drops a networking config that does not name the network.
+            let config = get("networking_config")
+                .and_then(Value::as_object)
+                .filter(|config| config.contains_key(name))
+                .map_or_else(
+                    || json!({ name: null }),
+                    |config| json!({ "EndpointsConfig": config }),
+                );
+            body.insert("NetworkingConfig".into(), config);
         }
         (None, None) => {
             host.insert("NetworkMode".into(), json!("default"));
@@ -643,6 +649,9 @@ pub fn create_body(options: &Map<String, Value>) -> Result<(Option<String>, Valu
     }
     if crate::users::truthy(get("privileged")) {
         host.insert("Privileged".into(), json!(true));
+    }
+    if let Some(policy) = get("restart_policy") {
+        host.insert("RestartPolicy".into(), policy.clone());
     }
     if let Some(runtime) = get("runtime") {
         host.insert("Runtime".into(), runtime.clone());
@@ -770,6 +779,18 @@ pub struct Launch<'a> {
     pub registry_auth_path: &'a str,
     /// Notes a stage the launch reached.
     pub step: &'a Step,
+    /// The VPN gateway the instance leaves through.
+    pub vpn: Option<Gateway<'a>>,
+}
+
+/// The VPN gateway an instance leaves through, as [`crate::vpn::gateways::acquire`] wires it.
+pub struct Gateway<'a> {
+    /// The engine host's path of the file the instance mounts as its `/etc/resolv.conf`.
+    pub resolv_conf: &'a str,
+    /// The gateway's address, which becomes the instance's default route.
+    pub gateway_ip: &'a str,
+    /// The gateway image as this node pulls it, which the helper that sets the route runs.
+    pub image: String,
 }
 
 /// Seconds an instance's web endpoint gets to answer once it runs.
@@ -931,7 +952,7 @@ pub async fn pull(
 }
 
 /// Whether the engine is Podman, which serves Docker's API with GPUs of its own.
-async fn engine_is_podman(client: &Client) -> bool {
+pub(crate) async fn engine_is_podman(client: &Client) -> bool {
     static PODMAN: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
     *PODMAN
         .get_or_init(|| async {
@@ -979,6 +1000,7 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         image_mirrors,
         registry_auth_path,
         step,
+        vpn,
     } = launch;
     let config = &spec.app_config["provider_config"];
     let image =
@@ -1047,6 +1069,12 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         volumes.insert(host.translate(path), bind.clone());
     }
     volumes.extend(bind_mounts);
+    if let Some(vpn) = &vpn {
+        volumes.insert(
+            vpn.resolv_conf.to_owned(),
+            json!({ "bind": "/etc/resolv.conf", "mode": "ro" }),
+        );
+    }
     options.insert("volumes".into(), Value::Object(volumes));
     let mut devices: Vec<Value> = options["devices"].as_array().cloned().unwrap_or_default();
     let mut modeset = false;
@@ -1130,6 +1158,28 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         "[{session_id}] Launched container {} from image {image}.",
         container_id.chars().take(12).collect::<String>()
     );
+    if let Some(vpn) = &vpn
+        && let Err(failure) = route_through(&client, &container_id, vpn, registry_auth_path).await
+    {
+        if let Err(error) = stop(&container_id).await {
+            log::error!(
+                "[{session_id}] Could not remove the instance left without a route: {error}"
+            );
+        }
+        log::error!(
+            "[{session_id}] Could not route the container through the VPN gateway: {failure}"
+        );
+        return Err(LaunchError::Refused(
+            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+            "The session could not be routed through the VPN gateway.".into(),
+        ));
+    }
+    if let Some(vpn) = &vpn {
+        log::info!(
+            "[{session_id}] Routed the container through the VPN gateway at {}.",
+            vpn.gateway_ip
+        );
+    }
     let port = config["port"].clone();
     let ready = wait_until_ready(
         &client,
@@ -1198,6 +1248,134 @@ async fn run_container(
         )
         .await?;
     Ok(id)
+}
+
+/// Point a container's default route at its VPN gateway: the gateway image run in the container's
+/// network namespace with `NET_ADMIN`, which the container itself never gets; the route outlives
+/// the helper.
+async fn route_through(
+    client: &Client,
+    container_id: &str,
+    vpn: &Gateway<'_>,
+    registry_auth_path: &str,
+) -> Result<String, docker::Failure> {
+    let mut options = Map::new();
+    options.insert("image".into(), json!(vpn.image));
+    options.insert("command".into(), json!(["route", vpn.gateway_ip]));
+    options.insert(
+        "network_mode".into(),
+        json!(format!("container:{container_id}")),
+    );
+    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    options.insert(
+        "labels".into(),
+        json!({ MANAGED_BY_LABEL: crate::vpn::gateways::HELPER_VALUE }),
+    );
+    run_once(client, &options, registry_auth_path).await
+}
+
+/// docker-py's `containers.run(remove=True)` waited on: create (pulling the image first where the
+/// engine has none), inspect, start, its standard output followed to the end, the exit waited
+/// for, its standard error read where it failed, and removed; what it printed.
+///
+/// # Errors
+///
+/// The engine's refusal, or the container's own failure with what it printed on standard error.
+pub async fn run_once(
+    client: &Client,
+    options: &Map<String, Value>,
+    registry_auth_path: &str,
+) -> Result<String, docker::Failure> {
+    let (_, body) = create_body(options).map_err(|why| docker::Failure {
+        status: None,
+        message: why,
+    })?;
+    let created = match client
+        .call(Method::POST, "/containers/create", Some(&body))
+        .await
+    {
+        Err(failure) if failure.not_found() => {
+            let image = options["image"].as_str().unwrap_or_default();
+            pull(client, image, registry_auth_path).await?;
+            client
+                .call(Method::POST, "/containers/create", Some(&body))
+                .await?
+        }
+        other => other?,
+    };
+    let id = escaped(created["Id"].as_str().unwrap_or_default());
+    let container = client
+        .call(Method::GET, &format!("/containers/{id}/json"), None)
+        .await?;
+    client
+        .call(Method::POST, &format!("/containers/{id}/start"), None)
+        .await?;
+    let logged = matches!(
+        container["HostConfig"]["LogConfig"]["Type"].as_str(),
+        Some("json-file" | "journald")
+    );
+    let logs = |stdout: &'static str, stderr: &'static str, follow: &'static str| {
+        let path = format!(
+            "/containers/{id}/logs?{}",
+            query(&[
+                ("stderr", stderr),
+                ("stdout", stdout),
+                ("timestamps", "0"),
+                ("follow", follow),
+                ("tail", "all"),
+            ])
+        );
+        let inspected = format!("/containers/{id}/json");
+        async move {
+            let bytes = client
+                .raw(
+                    Method::GET,
+                    &path,
+                    None,
+                    std::time::Duration::from_secs(300),
+                )
+                .await?;
+            // docker-py asks whether the container has a TTY once the logs answer.
+            client.call(Method::GET, &inspected, None).await?;
+            Ok::<_, docker::Failure>(bytes)
+        }
+    };
+    let out = if logged {
+        docker::demux(&logs("1", "0", "1").await?, true, false)
+    } else {
+        Vec::new()
+    };
+    let waited = client
+        .call(Method::POST, &format!("/containers/{id}/wait"), None)
+        .await?;
+    let code = waited["StatusCode"].as_i64().unwrap_or(1);
+    let err = if code == 0 {
+        Vec::new()
+    } else {
+        docker::demux(&logs("0", "1", "0").await?, false, true)
+    };
+    client
+        .call(
+            Method::DELETE,
+            &format!(
+                "/containers/{id}?{}",
+                query(&[("v", "False"), ("link", "False"), ("force", "False")])
+            ),
+            None,
+        )
+        .await?;
+    if code != 0 {
+        return Err(docker::Failure {
+            status: None,
+            message: format!(
+                "Command '{}' in image '{}' returned non-zero exit status {code}: {}",
+                crate::launch::python_str(&options["command"]),
+                options["image"].as_str().unwrap_or_default(),
+                String::from_utf8_lossy(&err).trim_end()
+            ),
+        });
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// `path` of an image as the engine's archive of it, from a container of the image that never

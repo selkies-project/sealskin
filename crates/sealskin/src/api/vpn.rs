@@ -140,19 +140,7 @@ fn store_key(app: &App) -> &str {
 }
 
 async fn view(app: &App, record: &Map<String, Value>) -> Value {
-    let instance = app
-        .running
-        .host
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .instance_name
-        .clone();
-    let sessions = app
-        .sessions
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let tunnels = vpn::gateways::tunnels(record, &instance, &app.node_name, &sessions).await;
+    let tunnels = vpn::gateways::tunnels(app, record).await;
     vpn::view(record, tunnels, store_key(app))
 }
 

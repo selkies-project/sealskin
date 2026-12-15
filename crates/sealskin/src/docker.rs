@@ -293,6 +293,30 @@ where
     Ok((status, bytes))
 }
 
+/// The bytes of a container's log stream of the streams asked for: a container without a TTY
+/// sends each chunk behind an 8-byte header (the stream, then the length, big-endian), which
+/// docker-py's `frames_iter` takes apart; an answer that is no such stream is taken as it is.
+#[must_use]
+pub fn demux(bytes: &[u8], stdout: bool, stderr: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = bytes;
+    while rest.len() >= 8 {
+        let stream = rest[0];
+        if stream > 2 || rest[1..4] != [0, 0, 0] {
+            return bytes.to_vec();
+        }
+        let length = u32::from_be_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
+        let Some(chunk) = rest.get(8..8 + length) else {
+            return bytes.to_vec();
+        };
+        if (stream == 1 && stdout) || (stream == 2 && stderr) {
+            out.extend_from_slice(chunk);
+        }
+        rest = &rest[8 + length..];
+    }
+    if rest.is_empty() { out } else { bytes.to_vec() }
+}
+
 /// A value placed in a path of the Engine API as docker-py places it (`quote` keeping `/` and
 /// `:`).
 #[must_use]
@@ -353,5 +377,19 @@ mod tests {
             query(&[("name", "sealskin-e6df2bf6-f67788")]),
             "name=sealskin-e6df2bf6-f67788"
         );
+    }
+
+    #[test]
+    fn a_log_stream_is_taken_apart_by_its_headers() {
+        let mut framed = vec![1, 0, 0, 0, 0, 0, 0, 3];
+        framed.extend_from_slice(b"one");
+        framed.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 3]);
+        framed.extend_from_slice(b"two");
+        framed.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 1]);
+        framed.extend_from_slice(b"\n");
+        assert_eq!(demux(&framed, true, false), b"one\n");
+        assert_eq!(demux(&framed, false, true), b"two");
+        assert_eq!(demux(&framed, true, true), b"onetwo\n");
+        assert_eq!(demux(b"10.0.0.1\n", true, false), b"10.0.0.1\n");
     }
 }

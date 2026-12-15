@@ -1,0 +1,75 @@
+[
+ {
+  "path": "/networks/create",
+  "body": {
+   "Name": "sealskin-vpn-5290d3bca48e",
+   "Driver": "macvlan",
+   "IPAM": {
+    "Driver": "default",
+    "Config": [
+     {
+      "Subnet": "10.230.0.0/24",
+      "IPRange": null,
+      "Gateway": null,
+      "AuxiliaryAddresses": null
+     }
+    ]
+   },
+   "Labels": {
+    "sealskin.managed-by": "sealskin-vpn",
+    "app.kubernetes.io/instance": "node",
+    "sealskin.vpn": "5290d3bca48e"
+   },
+   "Internal": true
+  }
+ },
+ {
+  "path": "/networks/create",
+  "body": {
+   "Name": "sealskin-vpn-5290d3bca48e",
+   "Driver": "bridge",
+   "IPAM": {
+    "Driver": "default",
+    "Config": [
+     {
+      "Subnet": "10.230.0.0/24",
+      "IPRange": null,
+      "Gateway": null,
+      "AuxiliaryAddresses": null
+     }
+    ]
+   },
+   "Labels": {
+    "sealskin.managed-by": "sealskin-vpn",
+    "app.kubernetes.io/instance": "node",
+    "sealskin.vpn": "5290d3bca48e"
+   },
+   "Internal": true
+  }
+ },
+ {
+  "path": "/networks/netid/connect",
+  "body": {
+   "Container": "0123abcd",
+   "EndpointConfig": {}
+  }
+ },
+ {
+  "path": "/networks/netid/connect",
+  "body": {
+   "Container": "sealskin",
+   "EndpointConfig": {
+    "DriverOpts": {
+     "com.docker.network.endpoint.sysctls": "net.ipv4.conf.IFNAME.forwarding=0"
+    }
+   }
+  }
+ },
+ {
+  "path": "/networks/netid/disconnect",
+  "body": {
+   "Container": "sealskin",
+   "Force": true
+  }
+ }
+]

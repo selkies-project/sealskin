@@ -2,14 +2,44 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The gateways of this node as the Python server's `vpn` finds them on Docker: containers it
-//! labelled for a profile and an endpoint, each one connection to the provider.
+//! The gateways that carry sessions' traffic through a VPN profile on Docker, as the Python
+//! server's `vpn` keeps them.
+//!
+//! A session that chose a profile and an endpoint starts on an internal network of its own, which
+//! has no route out, beside a gateway container (`vpn_image`) that holds the one tunnel to the
+//! endpoint, forwards the sessions' traffic into it and nowhere else, and answers their DNS through
+//! it. The server's own container joins the network to reach the session, the session's
+//! `/etc/resolv.conf` names the gateway, and a one-shot helper from the same image, run in the
+//! session's network namespace, points its default route at the gateway
+//! ([`crate::provider::launch`]). Where the server joins it as a container on Docker, the network
+//! is a macvlan one on a dummy link of its own: the host holds no address on it, and its frames
+//! never cross a host bridge, whose `br_netfilter` would hand the sessions' routed packets to
+//! Docker's rules for internal networks, which drop them before they reach the gateway; a kernel
+//! without macvlan refuses the link, and the network is made again as a bridge. The server's
+//! container, which inherits the host's `ip_forward`, is held to forwarding nothing
+//! ([`SERVER_ENDPOINT`], [`SERVER_RULES`]), so it is no way out past the gateway.
+//!
+//! One gateway per profile and endpoint on a node carries every session that picked them, so a
+//! provider's device limit is spent once per endpoint in use, and `max_tunnels` caps the gateways
+//! of a profile across the deployment. A gateway starts with the first session that needs it and
+//! stops with the last; its rendered files live under `node_state_path/vpn/<key>` while it runs.
+//! [`Gateways`] holds what this node counts besides its sessions: the launches that acquired a
+//! gateway and have not registered their session, and the gateways starting under a cap.
 
-use hyper::Method;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use hyper::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 
-use crate::docker::{self, query};
-use crate::provider::INSTANCE_LABEL;
+use super::render::{self, GATEWAY_HOST};
+use super::{MESH_KINDS, mesh_egress, truthy};
+use crate::docker::{self, Client, Failure, escaped, query};
+use crate::provider::{INSTANCE_LABEL, LaunchError, MANAGED_BY_LABEL, Step};
+use crate::server::App;
 
 /// The label of every gateway container and network, and its value.
 pub const MANAGED_LABEL: &str = "sealskin.managed-by";
@@ -21,8 +51,204 @@ pub const KEY_LABEL: &str = "sealskin.vpn";
 pub const PROFILE_LABEL: &str = "sealskin.vpn.profile";
 /// The label that holds a gateway's endpoint.
 pub const ENDPOINT_LABEL: &str = "sealskin.vpn.endpoint";
+/// The start of the name of every gateway's container and network.
+pub const NAME_PREFIX: &str = "sealskin-vpn-";
+/// What the one-shot helpers run from the gateway image are labelled.
+pub const HELPER_VALUE: &str = "sealskin-vpn-helper";
+/// Seconds a gateway gets to bring its tunnel up.
+const HEALTHY_TIMEOUT: Duration = Duration::from_secs(120);
+/// Seconds a gateway no session references is left alone, while a launch may still claim it.
+const ORPHAN_GRACE: f64 = 90.0;
+/// What another node's gateway reports as: its sessions are known, its health is not.
+const REMOTE_STATE: &str = "running";
+/// Seconds a capped start waits for the others' answers.
+const CAP_POLL: Duration = Duration::from_secs(3);
+/// How the server's container joins a gateway's network: Docker turns forwarding off on its
+/// interface there as it joins, and again whenever the container starts. Podman ignores it.
+pub const SERVER_ENDPOINT: (&str, &str) = (
+    "com.docker.network.endpoint.sysctls",
+    "net.ipv4.conf.IFNAME.forwarding=0",
+);
+/// What the server's container is held to once it is on the sessions' networks, on every engine:
+/// it forwards nothing. A container inherits the host's `ip_forward` and would carry a session's
+/// packets past the gateway.
+pub const SERVER_RULES: &str = "add table inet sealskin_server; add chain inet sealskin_server forward { type filter hook forward priority 0; policy drop; }";
 
-/// How many of this node's sessions leave through a gateway.
+/// What this node holds of its gateways besides its sessions' records.
+#[derive(Default)]
+pub struct Gateways {
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Launches that acquired a gateway and have not registered their session yet, by key.
+    in_flight: Mutex<HashMap<String, usize>>,
+    /// Endpoints of each profile whose gateways this node is starting, which its cap counts too.
+    starting: Mutex<HashMap<String, BTreeSet<String>>>,
+    /// The profile and the endpoint of each key in `in_flight`.
+    launching: Mutex<HashMap<String, (String, String)>>,
+    /// Whether the server's namespace holds [`SERVER_RULES`].
+    server_held: AtomicBool,
+}
+
+impl Gateways {
+    fn lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// How many launches of this node hold a gateway for a session not registered yet.
+    #[must_use]
+    pub fn in_flight(&self, key: &str) -> usize {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Let go of the hold [`acquire`] took for a launch: its session is registered, or it gave up.
+    pub fn launched(&self, key: Option<&str>) {
+        let Some(key) = key.filter(|key| !key.is_empty()) else {
+            return;
+        };
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let left = in_flight.get(key).copied().unwrap_or(0).saturating_sub(1);
+        if left > 0 {
+            in_flight.insert(key.to_owned(), left);
+        } else {
+            in_flight.remove(key);
+            self.launching
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(key);
+        }
+    }
+
+    fn hold(&self, key: &str, profile: &str, endpoint: &str) {
+        *self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.to_owned())
+            .or_default() += 1;
+        self.launching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.to_owned(), (profile.to_owned(), endpoint.to_owned()));
+    }
+
+    /// The profile and the endpoint of each gateway of this node that is starting under a cap or
+    /// that a launch holds, as the node reports them to the others.
+    #[must_use]
+    pub fn held(&self) -> Vec<Value> {
+        let mut pairs: BTreeSet<(String, String)> = self
+            .starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .flat_map(|(profile, endpoints)| {
+                endpoints
+                    .iter()
+                    .map(|endpoint| (profile.clone(), endpoint.clone()))
+            })
+            .collect();
+        pairs.extend(
+            self.launching
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .cloned(),
+        );
+        pairs
+            .into_iter()
+            .map(|(profile, endpoint)| json!({ "profile": profile, "endpoint": endpoint }))
+            .collect()
+    }
+
+    /// Count a gateway about to start against its profile's `max_tunnels`, until its [`acquire`]
+    /// ends; `up` are the profile's gateways up across the deployment, and `node_name` this node's
+    /// name they report.
+    ///
+    /// # Errors
+    ///
+    /// What the 409 says where the gateways up and starting reach the cap.
+    pub fn reserve(
+        &self,
+        record: &Map<String, Value>,
+        endpoint: &Map<String, Value>,
+        up: &[Value],
+        node_name: &str,
+    ) -> Result<(), String> {
+        let cap = record
+            .get("max_tunnels")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let here: BTreeSet<&str> = up
+            .iter()
+            .filter(|tunnel| tunnel["node"] == node_name)
+            .filter_map(|tunnel| tunnel["endpoint"].as_str())
+            .collect();
+        let mut starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        let starting = starting.entry(text(record, "id")).or_default();
+        let held = up.len()
+            + starting
+                .iter()
+                .filter(|endpoint| !here.contains(endpoint.as_str()))
+                .count();
+        if cap > 0 && i64::try_from(held).unwrap_or(i64::MAX) >= cap {
+            return Err(format!(
+                "'{}' already has {held} of its {cap} connections up across the deployment; pick an endpoint in use, or try later.",
+                text(record, "name")
+            ));
+        }
+        starting.insert(text(endpoint, "id"));
+        Ok(())
+    }
+
+    fn done_starting(&self, profile: &str, endpoint: &str) {
+        if let Some(endpoints) = self
+            .starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(profile)
+        {
+            endpoints.remove(endpoint);
+        }
+    }
+}
+
+fn text(map: &Map<String, Value>, name: &str) -> String {
+    map.get(name)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn name_of(key: &str) -> String {
+    format!("{NAME_PREFIX}{key}")
+}
+
+fn files_dir(app: &App, key: &str) -> PathBuf {
+    Path::new(&app.settings.node_state_path)
+        .join("vpn")
+        .join(key)
+}
+
+fn host(app: &App) -> crate::running::Host {
+    app.running
+        .host
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// How many of the sessions in `sessions` leave through a gateway.
 #[must_use]
 pub fn sessions_using(sessions: &Map<String, Value>, key: &str) -> usize {
     sessions
@@ -31,12 +257,882 @@ pub fn sessions_using(sessions: &Map<String, Value>, key: &str) -> usize {
         .count()
 }
 
-/// This node's gateway containers, inspected as docker-py's `containers.list(all=True)` returns
-/// them; none where the engine does not answer.
-async fn running_gateways(instance: &str) -> Vec<Value> {
-    let Ok(client) = docker::client().await else {
-        return Vec::new();
+/// How many sessions and launches in progress of this node a gateway carries.
+fn in_use(app: &App, key: &str) -> usize {
+    let sessions = sessions_using(
+        &app.sessions.read().unwrap_or_else(PoisonError::into_inner),
+        key,
+    );
+    sessions + app.gateways.in_flight(key)
+}
+
+fn refused(status: StatusCode, detail: impl Into<String>) -> LaunchError {
+    LaunchError::Refused(status, detail.into())
+}
+
+/// The labels of a gateway and its network.
+fn labels(app: &App, key: &str, profile_id: &str, endpoint_id: &str) -> Value {
+    json!({
+        MANAGED_LABEL: MANAGED_VALUE,
+        INSTANCE_LABEL: host(app).instance_name,
+        KEY_LABEL: key,
+        PROFILE_LABEL: profile_id,
+        ENDPOINT_LABEL: endpoint_id,
+    })
+}
+
+/// The reference this node runs the gateway image by, pulled through its mirror where it is not
+/// here.
+async fn local_image(client: &Client, app: &App, step: &Step) -> Result<String, Failure> {
+    let reference = crate::registries::mirror(&app.settings.vpn_image, &app.settings.image_mirrors);
+    match client
+        .call(
+            Method::GET,
+            &format!("/images/{}/json", escaped(&reference)),
+            None,
+        )
+        .await
+    {
+        Ok(_) => Ok(reference),
+        Err(failure) if failure.not_found() => {
+            step("image", &[("image", &reference)]);
+            crate::provider::pull(client, &reference, &app.settings.registry_auth_path).await?;
+            Ok(reference)
+        }
+        Err(failure) => Err(failure),
+    }
+}
+
+/// A helper from the gateway image run to its end in a network namespace, with `NET_ADMIN` where
+/// asked; what it printed.
+async fn helper(
+    client: &Client,
+    app: &App,
+    image: &str,
+    command: &[&str],
+    network_mode: &str,
+    admin: bool,
+) -> Result<String, Failure> {
+    let mut options = Map::new();
+    options.insert("image".into(), json!(image));
+    options.insert("command".into(), json!(command));
+    options.insert("network_mode".into(), json!(network_mode));
+    if admin {
+        options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    }
+    options.insert("labels".into(), json!({ MANAGED_BY_LABEL: HELPER_VALUE }));
+    crate::provider::run_once(client, &options, &app.settings.registry_auth_path).await
+}
+
+fn ipv4(address: &str) -> bool {
+    address.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+/// The addresses of the node this server runs on, for a mesh gateway to hold its sessions off: a
+/// gateway sees only its own namespace's, and a packet a session sends to one of the node's never
+/// leaves the node. They are read by running the gateway image in the node's own namespace; what
+/// `node_address` names is added to them, and answered alone where that run fails.
+async fn own_addresses(client: &Client, app: &App, step: &Step) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    let read = async {
+        let image = local_image(client, app, step).await?;
+        helper(client, app, &image, &["addresses"], "host", false).await
     };
+    match read.await {
+        Ok(output) => {
+            found.extend(
+                output
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| super::is_address(line))
+                    .map(str::to_owned),
+            );
+        }
+        Err(failure) => log::warn!(
+            "Could not read this node's own addresses ({failure}), so a mesh profile that leaves by this node holds its sessions off the private ranges and {} alone. A service this node listens on at another address outside them is reachable from such a session.",
+            if app.settings.node_address.is_empty() {
+                "no address of its own"
+            } else {
+                &app.settings.node_address
+            }
+        ),
+    }
+    // `node_address` is the `host:port` other nodes reach this one on; a name says nothing here.
+    let node = app.settings.node_address.as_str();
+    let node_host = node.rsplit_once(':').map_or(node, |(host, _)| host);
+    let node_host = node_host.trim_matches(|ch| ch == '[' || ch == ']');
+    if super::is_address(node_host) {
+        found.insert(node_host.to_owned());
+    }
+    found.into_iter().filter(|address| ipv4(address)).collect()
+}
+
+/// The first `/24` of `vpn_subnets` no network of the engine overlaps.
+async fn free_subnet(client: &Client, app: &App) -> Result<String, LaunchError> {
+    let path = format!("/networks?{}", query(&[("filters", "{}")]));
+    let networks = client.call(Method::GET, &path, None).await?;
+    let used: Vec<String> = networks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|network| {
+            network["IPAM"]["Config"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|config| config["Subnet"].as_str().map(str::to_owned))
+        })
+        .collect();
+    render::free_subnet(&app.settings.vpn_subnets, &used)
+        .map_err(|why| refused(StatusCode::INTERNAL_SERVER_ERROR, why))
+}
+
+/// Write a gateway's rendered files under the node's state; the folder.
+fn write_files(
+    app: &App,
+    key: &str,
+    files: &indexmap::IndexMap<String, String>,
+) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    let folder = files_dir(app, key);
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
+    for (name, content) in files {
+        let path = folder.join(name);
+        std::fs::write(&path, content)?;
+        // The gateway runs as root and the session's resolv.conf is read by its user.
+        let mode = if name == "resolv.conf" { 0o644 } else { 0o600 };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(folder)
+}
+
+/// What a launch wires the session with: the gateway's key, network, address, and the engine
+/// host's path of the file the session mounts as its `/etc/resolv.conf`.
+fn info(app: &App, key: &str, network: &str, gateway_ip: &str) -> Value {
+    let resolv_conf = files_dir(app, key).join("resolv.conf");
+    json!({
+        "key": key,
+        "network": network,
+        "gateway_ip": gateway_ip,
+        "resolv_conf": host(app).translate(&resolv_conf.to_string_lossy()),
+    })
+}
+
+fn gateway_ip(container: &Value, network: &str) -> String {
+    container["NetworkSettings"]["Networks"][network]["IPAddress"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn status_of(container: &Value) -> &str {
+    container["State"]["Status"].as_str().unwrap_or_default()
+}
+
+fn health_of(container: &Value) -> Option<&str> {
+    container["State"]["Health"]["Status"]
+        .as_str()
+        .filter(|health| !health.is_empty())
+}
+
+/// A container or a network by name or id, none where the engine has none.
+async fn inspect(client: &Client, kind: &str, name: &str) -> Result<Option<Value>, Failure> {
+    let path = if kind == "containers" {
+        format!("/containers/{}/json", escaped(name))
+    } else {
+        format!("/{kind}/{}", escaped(name))
+    };
+    match client.call(Method::GET, &path, None).await {
+        Ok(found) => Ok(Some(found)),
+        Err(failure) if failure.not_found() => Ok(None),
+        Err(failure) => Err(failure),
+    }
+}
+
+/// The drivers a gateway's network is tried with, in order: macvlan first where the server joins
+/// it as a container on Docker. A server on the host reaches its sessions by the address a bridge
+/// gives the host, and Podman hangs a macvlan network off the host's own interface whatever
+/// `internal` says, so both have a bridge alone.
+async fn sessions_drivers(client: &Client, app: &App) -> &'static [&'static str] {
+    if host(app).network.is_some() && !crate::provider::engine_is_podman(client).await {
+        &["macvlan", "bridge"]
+    } else {
+        &["bridge"]
+    }
+}
+
+/// Load [`SERVER_RULES`] into the server's container, once for its namespace, from the gateway
+/// image run in it; never on the host network, whose forwarding every other container needs.
+async fn hold_server(client: &Client, app: &App, step: &Step) -> Result<(), Failure> {
+    let host = host(app);
+    if app.gateways.server_held.load(Ordering::SeqCst) || host.network.as_deref() == Some("host") {
+        return Ok(());
+    }
+    let image = local_image(client, app, step).await?;
+    helper(
+        client,
+        app,
+        &image,
+        &["nft", SERVER_RULES],
+        &format!("container:{}", host.instance_name),
+        true,
+    )
+    .await?;
+    app.gateways.server_held.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// What docker-py posts to join the server's container to a gateway's network with
+/// [`SERVER_ENDPOINT`].
+fn server_join(instance: &str) -> Value {
+    json!({
+        "Container": instance,
+        "EndpointConfig": { "DriverOpts": { SERVER_ENDPOINT.0: SERVER_ENDPOINT.1 } },
+    })
+}
+
+/// What docker-py posts to make a gateway's internal network of `driver` on `subnet`.
+fn network_body(name: &str, driver: &str, subnet: &str, labels: &Value) -> Value {
+    json!({
+        "Name": name,
+        "Driver": driver,
+        "IPAM": { "Driver": "default", "Config": [{ "Subnet": subnet, "IPRange": null, "Gateway": null, "AuxiliaryAddresses": null }] },
+        "Labels": labels,
+        "Internal": true,
+    })
+}
+
+/// Join the server's own container to a gateway's network, so it reaches the sessions there;
+/// whether the server is a container on it.
+async fn connect_server(client: &Client, app: &App, network_id: &str) -> Result<bool, Failure> {
+    let instance = host(app).instance_name;
+    if instance.is_empty() {
+        return Ok(false);
+    }
+    let body = server_join(&instance);
+    match client
+        .call(
+            Method::POST,
+            &format!("/networks/{}/connect", escaped(network_id)),
+            Some(&body),
+        )
+        .await
+    {
+        Ok(_) => Ok(true),
+        Err(failure) if failure.not_found() => {
+            log::info!(
+                "The server is not a container here; it reaches {} through the host.",
+                body["Container"].as_str().unwrap_or_default()
+            );
+            Ok(false)
+        }
+        Err(failure) if failure.message.to_lowercase().contains("already exists") => Ok(true),
+        Err(failure) => Err(failure),
+    }
+}
+
+/// Stop and remove a gateway, its network, and its files; a part already gone is not an error.
+async fn teardown(client: &Client, app: &App, key: &str) -> Result<(), Failure> {
+    let name = name_of(key);
+    if let Some(container) = inspect(client, "containers", &name).await? {
+        let id = escaped(container["Id"].as_str().unwrap_or_default());
+        let path = format!(
+            "/containers/{id}?{}",
+            query(&[("v", "True"), ("link", "False"), ("force", "True")])
+        );
+        match client.call(Method::DELETE, &path, None).await {
+            Err(failure) if !failure.not_found() => return Err(failure),
+            _ => {}
+        }
+    }
+    if let Some(network) = inspect(client, "networks", &name).await? {
+        let id = escaped(network["Id"].as_str().unwrap_or_default());
+        let disconnect = |container: String| {
+            let path = format!("/networks/{id}/disconnect");
+            async move {
+                let body = json!({ "Container": container, "Force": true });
+                // A container already gone from the network is what this asks for.
+                let _ = client.call(Method::POST, &path, Some(&body)).await;
+            }
+        };
+        let instance = host(app).instance_name;
+        if !instance.is_empty() {
+            disconnect(instance).await;
+        }
+        let mut members = Vec::new();
+        let mut gone = false;
+        for member in network["Containers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id)
+        {
+            match inspect(client, "containers", member).await? {
+                Some(container) => {
+                    members.push(container["Id"].as_str().unwrap_or(member).to_owned())
+                }
+                None => {
+                    gone = true;
+                    break;
+                }
+            }
+        }
+        // docker-py's list of the network's containers fails whole on one that is gone, and the
+        // network is left for the next pass.
+        if !gone {
+            for member in members {
+                disconnect(member).await;
+            }
+            match client
+                .call(Method::DELETE, &format!("/networks/{id}"), None)
+                .await
+            {
+                Err(failure) if !failure.not_found() => return Err(failure),
+                _ => {}
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(files_dir(app, key));
+    Ok(())
+}
+
+/// Wait until a gateway's health check passes.
+///
+/// # Errors
+///
+/// 502 where the tunnel does not come up in [`HEALTHY_TIMEOUT`], with the gateway's last words.
+async fn wait_healthy(
+    client: &Client,
+    container_id: &str,
+    record: &Map<String, Value>,
+    endpoint: &Map<String, Value>,
+    key: &str,
+) -> Result<(), LaunchError> {
+    let deadline = Instant::now() + HEALTHY_TIMEOUT;
+    let id = escaped(container_id);
+    while Instant::now() < deadline {
+        let container = client
+            .call(Method::GET, &format!("/containers/{id}/json"), None)
+            .await?;
+        if health_of(&container) == Some("healthy") {
+            return Ok(());
+        }
+        if matches!(status_of(&container), "exited" | "dead") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    let path = format!(
+        "/containers/{id}/logs?{}",
+        query(&[
+            ("stderr", "1"),
+            ("stdout", "1"),
+            ("timestamps", "0"),
+            ("follow", "0"),
+            ("tail", "3")
+        ])
+    );
+    let logged = async {
+        let bytes = client
+            .raw(Method::GET, &path, None, Duration::from_secs(60))
+            .await?;
+        // docker-py asks whether the container has a TTY once the logs answer.
+        client
+            .call(Method::GET, &format!("/containers/{id}/json"), None)
+            .await?;
+        Ok::<_, Failure>(bytes)
+    };
+    let last: Vec<String> = match logged.await {
+        Ok(bytes) => String::from_utf8_lossy(&docker::demux(&bytes, true, true))
+            .trim()
+            .lines()
+            .map(str::to_owned)
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let reason = last
+        .last()
+        .map_or("no answer from the gateway", String::as_str);
+    let (name, label) = (text(record, "name"), text(endpoint, "label"));
+    log::error!(
+        "VPN gateway {} for '{name}' ({label}) did not come up: {}",
+        name_of(key),
+        last.join(" | ")
+    );
+    Err(refused(
+        StatusCode::BAD_GATEWAY,
+        format!("The VPN '{name}' ({label}) did not connect: {reason}"),
+    ))
+}
+
+/// The gateway of a profile and an endpoint once its tunnel is up, none where one is to be
+/// started: a running one is waited for, one that stopped is brought back in place while
+/// sessions sit on its network, and torn down otherwise.
+async fn running(
+    client: &Client,
+    app: &App,
+    record: &Map<String, Value>,
+    endpoint: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<Value>, LaunchError> {
+    let network = name_of(key);
+    let Some(existing) = inspect(client, "containers", &network).await? else {
+        return Ok(None);
+    };
+    let id = existing["Id"].as_str().unwrap_or_default().to_owned();
+    let existing = client
+        .call(
+            Method::GET,
+            &format!("/containers/{}/json", escaped(&id)),
+            None,
+        )
+        .await?;
+    let status = status_of(&existing);
+    let health = health_of(&existing);
+    if status == "running" && matches!(health, Some("healthy" | "starting")) {
+        if health == Some("starting") {
+            wait_healthy(client, &id, record, endpoint, key).await?;
+        }
+        return Ok(Some(info(
+            app,
+            key,
+            &network,
+            &gateway_ip(&existing, &network),
+        )));
+    }
+    if in_use(app, key) > 0 {
+        // Sessions sit on its network; rebuilding it would cut them off, so it is brought back in place.
+        let path = if status == "running" {
+            log::info!(
+                "The VPN gateway {network} is {}; restarting it for the sessions on it.",
+                health.unwrap_or("unhealthy")
+            );
+            format!(
+                "/containers/{}/restart?{}",
+                escaped(&id),
+                query(&[("t", "5")])
+            )
+        } else {
+            log::info!(
+                "The VPN gateway {network} is {status}; starting it again for the sessions on it."
+            );
+            format!("/containers/{}/start", escaped(&id))
+        };
+        client.call(Method::POST, &path, None).await?;
+        wait_healthy(client, &id, record, endpoint, key).await?;
+        let existing = client
+            .call(
+                Method::GET,
+                &format!("/containers/{}/json", escaped(&id)),
+                None,
+            )
+            .await?;
+        return Ok(Some(info(
+            app,
+            key,
+            &network,
+            &gateway_ip(&existing, &network),
+        )));
+    }
+    log::info!("The VPN gateway {network} is {status}; starting it again.");
+    teardown(client, app, key).await?;
+    Ok(None)
+}
+
+/// What a gateway's network is made of: the gateway's key, the `/24`, the gateway's address on
+/// it, and the labels of both.
+struct Plan<'a> {
+    key: &'a str,
+    subnet: &'a str,
+    gateway_ip: &'a str,
+    labels: &'a Value,
+}
+
+/// Make a gateway's network and its container on it, joined to the server's network and
+/// started, and join the server to it; whether the server joined, and the container.
+async fn make(
+    client: &Client,
+    app: &App,
+    driver: &str,
+    image: &str,
+    plan: &Plan<'_>,
+) -> Result<(bool, String), Failure> {
+    let Plan {
+        key,
+        subnet,
+        gateway_ip,
+        labels,
+    } = *plan;
+    let network_name = name_of(key);
+    let body = network_body(&network_name, driver, subnet, labels);
+    let created = client
+        .call(Method::POST, "/networks/create", Some(&body))
+        .await?;
+    let network_id = created["Id"].as_str().unwrap_or_default().to_owned();
+    client
+        .call(
+            Method::GET,
+            &format!("/networks/{}", escaped(&network_id)),
+            None,
+        )
+        .await?;
+    let folder = files_dir(app, key);
+    let mut options = Map::new();
+    options.insert("image".into(), json!(image));
+    options.insert("name".into(), json!(network_name));
+    options.insert("labels".into(), labels.clone());
+    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    options.insert("devices".into(), json!(["/dev/net/tun:/dev/net/tun"]));
+    options.insert(
+        "sysctls".into(),
+        json!({ "net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1" }),
+    );
+    options.insert(
+        "volumes".into(),
+        json!({ host(app).translate(&folder.to_string_lossy()): { "bind": "/run/sealskin-vpn", "mode": "ro" } }),
+    );
+    options.insert(
+        "restart_policy".into(),
+        json!({ "Name": "on-failure", "MaximumRetryCount": 5 }),
+    );
+    options.insert("network".into(), json!(network_name));
+    options.insert(
+        "networking_config".into(),
+        json!({ network_name.clone(): { "IPAMConfig": { "IPv4Address": gateway_ip } } }),
+    );
+    let (_, body) = crate::provider::create_body(&options).map_err(|why| Failure {
+        status: None,
+        message: why,
+    })?;
+    let created = client
+        .call(
+            Method::POST,
+            &format!("/containers/create?{}", query(&[("name", &network_name)])),
+            Some(&body),
+        )
+        .await?;
+    let container_id = created["Id"].as_str().unwrap_or_default().to_owned();
+    client
+        .call(
+            Method::GET,
+            &format!("/containers/{}/json", escaped(&container_id)),
+            None,
+        )
+        .await?;
+    let egress = host(app).network.unwrap_or_else(|| "bridge".into());
+    let egress = client
+        .call(
+            Method::GET,
+            &format!("/networks/{}", escaped(&egress)),
+            None,
+        )
+        .await?;
+    client
+        .call(
+            Method::POST,
+            &format!(
+                "/networks/{}/connect",
+                escaped(egress["Id"].as_str().unwrap_or_default())
+            ),
+            Some(&json!({ "Container": container_id, "EndpointConfig": {} })),
+        )
+        .await?;
+    client
+        .call(
+            Method::POST,
+            &format!("/containers/{}/start", escaped(&container_id)),
+            None,
+        )
+        .await?;
+    let joined = connect_server(client, app, &network_id).await?;
+    Ok((joined, container_id))
+}
+
+/// Start the gateway of a profile and an endpoint, and wait for its tunnel.
+async fn start(
+    client: &Client,
+    app: &App,
+    record: &Map<String, Value>,
+    endpoint: &Map<String, Value>,
+    key: &str,
+    step: &Step,
+) -> Result<Value, LaunchError> {
+    let network = name_of(key);
+    let image = local_image(client, app, step).await?;
+    step(
+        "vpn",
+        &[
+            ("vpn", &text(record, "name")),
+            ("endpoint", &text(endpoint, "label")),
+        ],
+    );
+    let subnet = free_subnet(client, app).await?;
+    let gateway_ip = subnet
+        .split_once('/')
+        .and_then(|(base, _)| base.parse::<std::net::Ipv4Addr>().ok())
+        .map(|base| std::net::Ipv4Addr::from(u32::from(base) + GATEWAY_HOST).to_string())
+        .unwrap_or_default();
+    // Reading the node's addresses starts a container, and only a mesh profile that leaves by this
+    // node has anything to hold its sessions off; the other kinds send every address down a tunnel.
+    let held =
+        if MESH_KINDS.contains(&text(record, "kind").as_str()) && mesh_egress(record) == "direct" {
+            own_addresses(client, app, step).await
+        } else {
+            Vec::new()
+        };
+    let files = render::render(
+        record,
+        endpoint,
+        &gateway_ip,
+        &held,
+        &app.node_id,
+        &app.settings.store_key,
+    )
+    .map_err(|unusable| refused(StatusCode::SERVICE_UNAVAILABLE, unusable.0))?;
+    let labels = labels(app, key, &text(record, "id"), &text(endpoint, "id"));
+    let plan = Plan {
+        key,
+        subnet: &subnet,
+        gateway_ip: &gateway_ip,
+        labels: &labels,
+    };
+    let drivers = sessions_drivers(client, app).await;
+    let mut made = None;
+    for (index, driver) in drivers.iter().enumerate() {
+        write_files(app, key, &files).map_err(|error| LaunchError::Failed(error.to_string()))?;
+        match make(client, app, driver, &image, &plan).await {
+            Ok(done) => {
+                made = Some(done);
+                break;
+            }
+            Err(failure) => {
+                let _ = teardown(client, app, key).await;
+                if failure.status.is_none() || index + 1 == drivers.len() {
+                    return Err(failure.into());
+                }
+                log::warn!(
+                    "The VPN gateway {network} could not join a {driver} network ({failure}); its sessions get a bridge."
+                );
+            }
+        }
+    }
+    let Some((joined, container_id)) = made else {
+        return Err(LaunchError::Failed("no driver to try".into()));
+    };
+    let up = async {
+        if joined {
+            hold_server(client, app, step).await?;
+        }
+        wait_healthy(client, &container_id, record, endpoint, key).await
+    }
+    .await;
+    if let Err(error) = up {
+        let _ = teardown(client, app, key).await;
+        return Err(error);
+    }
+    log::info!(
+        "VPN gateway {network} is up for '{}' ({}) at {gateway_ip}.",
+        text(record, "name"),
+        text(endpoint, "label")
+    );
+    Ok(info(app, key, &network, &gateway_ip))
+}
+
+/// The gateways of a profile up across the deployment: this node's as the engine shows them, the
+/// others' as their sessions report them.
+pub async fn tunnels(app: &App, record: &Map<String, Value>) -> Vec<Value> {
+    let profile_id = text(record, "id");
+    let node_name = app.node_name.clone();
+    let sessions = app
+        .sessions
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let mut tunnels = Vec::new();
+    let gateways = match docker::client().await {
+        Ok(client) => running_gateways(&client, &host(app).instance_name)
+            .await
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    for container in gateways {
+        let labels = &container["Config"]["Labels"];
+        let status = status_of(&container);
+        if labels[PROFILE_LABEL].as_str() != Some(profile_id.as_str()) || status != "running" {
+            continue;
+        }
+        let endpoint_id = labels[ENDPOINT_LABEL].as_str().unwrap_or_default();
+        tunnels.push(json!({
+            "endpoint": endpoint_id,
+            "label": label_of(record, endpoint_id),
+            "node": node_name,
+            "sessions": sessions_using(&sessions, labels[KEY_LABEL].as_str().unwrap_or_default()),
+            "state": health_of(&container).unwrap_or(status),
+        }));
+    }
+    tunnels.extend(remote_tunnels(app, record));
+    tunnels
+}
+
+fn label_of(record: &Map<String, Value>, endpoint_id: &str) -> String {
+    super::endpoint_of(record, endpoint_id)
+        .and_then(|endpoint| {
+            endpoint
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "?".into())
+}
+
+/// The gateways of a profile the other nodes report: those of their sessions, and those they
+/// hold for a launch. A gateway there that just lost its last session is not counted, and its
+/// health is not known.
+fn remote_tunnels(app: &App, record: &Map<String, Value>) -> Vec<Value> {
+    let reports = crate::cluster::members(app, None, false)
+        .into_iter()
+        .filter(|node_id| *node_id != app.cluster.node_id)
+        .map(|node_id| {
+            let status = crate::cluster::status_of(app, &node_id).unwrap_or(Value::Null);
+            (node_id, status)
+        });
+    reported(record, reports)
+}
+
+/// The gateways of a profile in what other nodes report, by node: an endpoint their sessions
+/// leave through, with how many do, or one they hold for a launch, with none yet.
+fn reported(
+    record: &Map<String, Value>,
+    reports: impl Iterator<Item = (String, Value)>,
+) -> Vec<Value> {
+    let profile_id = text(record, "id");
+    let mut found = Vec::new();
+    for (node_id, status) in reports {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for session in status["sessions"].as_array().into_iter().flatten() {
+            let using = &session["vpn"];
+            if using["profile"].as_str() == Some(profile_id.as_str())
+                && let Some(endpoint) = using["endpoint"].as_str().filter(|id| !id.is_empty())
+            {
+                *counts.entry(endpoint.to_owned()).or_default() += 1;
+            }
+        }
+        for gateway in status["vpn"].as_array().into_iter().flatten() {
+            if gateway["profile"].as_str() == Some(profile_id.as_str())
+                && let Some(endpoint) = gateway["endpoint"].as_str().filter(|id| !id.is_empty())
+            {
+                counts.entry(endpoint.to_owned()).or_default();
+            }
+        }
+        let node = status["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&node_id)
+            .to_owned();
+        for (endpoint, sessions) in counts {
+            found.push(json!({
+                "endpoint": endpoint,
+                "label": label_of(record, &endpoint),
+                "node": node,
+                "sessions": sessions,
+                "state": REMOTE_STATE,
+            }));
+        }
+    }
+    found
+}
+
+/// Count a profile's gateways across the deployment and reserve the place of one about to start;
+/// a profile with no cap is not counted. In a cluster the count is made from what the other nodes
+/// say now, so that it has the gateways they are starting.
+async fn claim(
+    app: &App,
+    record: &Map<String, Value>,
+    endpoint: &Map<String, Value>,
+) -> Result<(), LaunchError> {
+    if !truthy(record.get("max_tunnels")) {
+        return Ok(());
+    }
+    let lock = app.gateways.lock(&format!("cap/{}", text(record, "id")));
+    let _held = lock.lock().await;
+    if app.cluster.is_clustered() {
+        // The store's lease that serializes this count across nodes is not taken here.
+        crate::cluster::peer::refresh_peers(app, CAP_POLL, true).await;
+    }
+    let up = tunnels(app, record).await;
+    app.gateways
+        .reserve(record, endpoint, &up, &app.node_name)
+        .map_err(|why| refused(StatusCode::CONFLICT, why))
+}
+
+/// The gateway a session needs, started where it is not running: its `key`, `network`,
+/// `gateway_ip`, and `resolv_conf`, the engine host's path of the file the session mounts as its
+/// `/etc/resolv.conf`. The gateway counts as in use until the caller registers the session or
+/// calls [`Gateways::launched`].
+///
+/// # Errors
+///
+/// 409 at the profile's cap, 502 when the tunnel does not come up, 503 when the profile's secrets
+/// cannot be read, 500 with no `/24` left; the engine's refusal.
+pub async fn acquire(
+    app: &App,
+    record: &Map<String, Value>,
+    endpoint: &Map<String, Value>,
+    step: &Step,
+) -> Result<Value, LaunchError> {
+    let (profile_id, endpoint_id) = (text(record, "id"), text(endpoint, "id"));
+    let key = render::key_for(&profile_id, &endpoint_id);
+    let lock = app.gateways.lock(&key);
+    let _held = lock.lock().await;
+    let found = async {
+        let client = docker::client().await.map_err(LaunchError::Failed)?;
+        match running(&client, app, record, endpoint, &key).await? {
+            Some(info) => Ok(info),
+            None => {
+                claim(app, record, endpoint).await?;
+                start(&client, app, record, endpoint, &key, step).await
+            }
+        }
+    }
+    .await;
+    app.gateways.done_starting(&profile_id, &endpoint_id);
+    let info = found?;
+    // Held until the launch registers its session, so a release in between leaves the gateway up.
+    app.gateways.hold(&key, &profile_id, &endpoint_id);
+    Ok(info)
+}
+
+/// Let go of what a session held: the gateway, once no session or launch of this node uses it.
+pub async fn release(app: &App, vpn: &Value) {
+    let Some(key) = vpn["key"].as_str().filter(|key| !key.is_empty()) else {
+        return;
+    };
+    let lock = app.gateways.lock(key);
+    let _held = lock.lock().await;
+    if in_use(app, key) > 0 {
+        return;
+    }
+    let stopped = match docker::client().await {
+        Ok(client) => teardown(&client, app, key)
+            .await
+            .map_err(|failure| failure.to_string()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = stopped {
+        log::error!("Could not stop the VPN gateway {}: {error}", name_of(key));
+    }
+}
+
+/// This node's gateway containers, inspected as docker-py's `containers.list(all=True)` returns
+/// them.
+async fn running_gateways(client: &Client, instance: &str) -> Result<Vec<Value>, Failure> {
     let filters = json!({ "label": [format!("{MANAGED_LABEL}={MANAGED_VALUE}"), format!("{INSTANCE_LABEL}={instance}")] });
     let path = format!(
         "/containers/json?{}",
@@ -48,59 +1144,83 @@ async fn running_gateways(instance: &str) -> Vec<Value> {
             ("filters", &crate::audit::python_json(&filters)),
         ])
     );
-    let Ok(listed) = client.call(Method::GET, &path, None).await else {
-        return Vec::new();
-    };
+    let listed = client.call(Method::GET, &path, None).await?;
     let mut found = Vec::new();
     for summary in listed.as_array().into_iter().flatten() {
-        let Some(id) = summary["Id"].as_str() else {
-            continue;
-        };
-        let path = format!("/containers/{}/json", docker::escaped(id));
-        match client.call(Method::GET, &path, None).await {
-            Ok(container) => found.push(container),
-            Err(_) => return Vec::new(),
-        }
+        let id = escaped(summary["Id"].as_str().unwrap_or_default());
+        found.push(
+            client
+                .call(Method::GET, &format!("/containers/{id}/json"), None)
+                .await?,
+        );
     }
-    found
+    Ok(found)
 }
 
-/// The gateways of a profile up on this node (`VpnTunnel`): the endpoint, its label, this node,
-/// the sessions leaving through it, and the container's health.
-pub async fn tunnels(
-    record: &Map<String, Value>,
-    instance: &str,
-    node_name: &str,
-    sessions: &Map<String, Value>,
-) -> Vec<Value> {
-    let profile_id = record.get("id").and_then(Value::as_str).unwrap_or_default();
-    let mut tunnels = Vec::new();
-    for container in running_gateways(instance).await {
-        let labels = &container["Config"]["Labels"];
-        let status = container["State"]["Status"].as_str().unwrap_or_default();
-        if labels[PROFILE_LABEL].as_str() != Some(profile_id) || status != "running" {
+/// Keep the gateways of this node in step with its sessions: one no session or launch references
+/// is stopped once it has been there for [`ORPHAN_GRACE`]; one that exited while sessions still
+/// reference it is started again, with the files it was rendered from.
+pub async fn reconcile(app: &App) {
+    if docker::unported(&app.settings.default_provider).is_some() {
+        return;
+    }
+    let listed = match docker::client().await {
+        Ok(client) => running_gateways(&client, &host(app).instance_name)
+            .await
+            .map(|gateways| (client, gateways))
+            .map_err(|failure| failure.to_string()),
+        Err(error) => Err(error),
+    };
+    let (client, gateways) = match listed {
+        Ok(listed) => listed,
+        Err(error) => {
+            log::warn!("Could not list the VPN gateways: {error}");
+            return;
+        }
+    };
+    if !gateways.is_empty() && host(app).network.is_some() {
+        // A server started again over its gateways' networks is on them in a namespace of its own.
+        if let Err(failure) = hold_server(&client, app, &|_: &str, _: &[(&str, &str)]| {}).await {
+            log::error!(
+                "Could not hold the server's container to forwarding nothing beside its VPN gateways: {failure}"
+            );
+        }
+    }
+    let cutoff = crate::running::now() - ORPHAN_GRACE;
+    for container in gateways {
+        let Some(key) = container["Config"]["Labels"][KEY_LABEL]
+            .as_str()
+            .filter(|key| !key.is_empty())
+        else {
+            continue;
+        };
+        let name = container["Name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_start_matches('/');
+        if in_use(app, key) == 0 {
+            let created = container["Created"]
+                .as_str()
+                .and_then(crate::provider::epoch)
+                .unwrap_or(f64::MAX);
+            if created < cutoff {
+                log::info!("Stopping the VPN gateway {name}, which no session uses.");
+                release(app, &json!({ "key": key })).await;
+            }
             continue;
         }
-        let endpoint_id = labels[ENDPOINT_LABEL].as_str().unwrap_or_default();
-        let label = super::endpoint_of(record, endpoint_id)
-            .and_then(|endpoint| {
-                endpoint
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "?".into());
-        let health = container["State"]["Health"]["Status"]
-            .as_str()
-            .filter(|health| !health.is_empty())
-            .unwrap_or(status);
-        tunnels.push(json!({
-            "endpoint": endpoint_id,
-            "label": label,
-            "node": node_name,
-            "sessions": sessions_using(sessions, labels[KEY_LABEL].as_str().unwrap_or_default()),
-            "state": health,
-        }));
+        if matches!(status_of(&container), "exited" | "dead") {
+            log::info!("Starting the VPN gateway {name} again for the sessions that use it.");
+            let id = escaped(container["Id"].as_str().unwrap_or_default());
+            if let Err(failure) = client
+                .call(Method::POST, &format!("/containers/{id}/start"), None)
+                .await
+            {
+                log::error!("Could not start the VPN gateway {name}: {failure}");
+            }
+        }
     }
-    tunnels
 }
+
+#[cfg(test)]
+mod tests;
