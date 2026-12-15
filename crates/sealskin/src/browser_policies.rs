@@ -17,6 +17,7 @@
 //! not validate left out. An installed application names at most one.
 
 use std::io;
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, RwLock};
 
@@ -535,6 +536,129 @@ fn forget_files(files: &Path, policy_id: &str) {
     }
 }
 
+/// A document as `json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)` writes it.
+fn indented(value: &Value, depth: usize) -> String {
+    let pad = |depth: usize| "  ".repeat(depth);
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let items: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{}{}: {}",
+                        pad(depth + 1),
+                        Value::String(key.clone()),
+                        indented(&map[key], depth + 1)
+                    )
+                })
+                .collect();
+            format!("{{\n{}\n{}}}", items.join(",\n"), pad(depth))
+        }
+        Value::Array(items) if !items.is_empty() => {
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| format!("{}{}", pad(depth + 1), indented(item, depth + 1)))
+                .collect();
+            format!("[\n{}\n{}]", items.join(",\n"), pad(depth))
+        }
+        Value::Number(number) if number.is_f64() => {
+            crate::yaml::python_repr(number.as_f64().unwrap_or_default())
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The files of a policy, keyed by the path a container reads each at.
+#[must_use]
+pub fn render(policy: &Map<String, Value>) -> Vec<(String, Vec<u8>)> {
+    let encoded = |document: &Value| format!("{}\n", indented(document, 0)).into_bytes();
+    let mut files = Vec::new();
+    for (level, part) in [
+        ("managed", "chromium"),
+        ("recommended", "chromium_recommended"),
+    ] {
+        let part = policy
+            .get(part)
+            .filter(|part| crate::users::truthy(Some(part)));
+        if let Some(part) = part {
+            for (_, directory) in CHROMIUM_DIRECTORIES {
+                files.push((
+                    format!("{directory}/{level}/{CHROMIUM_FILE}"),
+                    encoded(part),
+                ));
+            }
+        }
+    }
+    if let Some(part) = policy
+        .get("firefox")
+        .filter(|part| crate::users::truthy(Some(part)))
+    {
+        for (_, path) in FIREFOX_FILES {
+            files.push(((*path).to_owned(), encoded(&json!({ "policies": part }))));
+        }
+    }
+    files
+}
+
+/// Write a file by rename unless it already holds `data`, so a mounted copy stays as it was.
+fn write_once(path: &Path, data: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if std::fs::read(path).is_ok_and(|held| held == data) {
+        return Ok(());
+    }
+    let temporary =
+        path.with_extension(format!("tmp-{}", crate::catalog::uuid4().replace('-', "")));
+    std::fs::write(&temporary, data)?;
+    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::rename(&temporary, path)
+}
+
+impl Policies {
+    /// Write a policy's files on this node and return the volumes that mount them read-only, by
+    /// the path on the node: `{bind, mode: "ro"}`; none for no policy.
+    ///
+    /// # Errors
+    ///
+    /// The policy is not among this node's (`NotFound`), or its files could not be written.
+    pub fn mounts_for(&self, policy_id: Option<&str>) -> io::Result<Map<String, Value>> {
+        let Some(policy_id) = policy_id.filter(|policy_id| !policy_id.is_empty()) else {
+            return Ok(Map::new());
+        };
+        let policy = self
+            .read()
+            .get(policy_id)
+            .and_then(Value::as_object)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, policy_id.to_owned()))?;
+        let folder = crate::fsutil::safe_join(&self.files, &[policy_id])
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, policy_id.to_owned()))?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(&folder)?;
+        let mut volumes = Map::new();
+        for (container_path, data) in render(&policy) {
+            let hash =
+                aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, container_path.as_bytes());
+            let name: String = hash
+                .as_ref()
+                .iter()
+                .take(8)
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            let path = folder.join(format!("{name}.json"));
+            write_once(&path, &data)?;
+            volumes.insert(
+                path.to_string_lossy().into_owned(),
+                json!({ "bind": container_path, "mode": "ro" }),
+            );
+        }
+        Ok(volumes)
+    }
+}
+
 /// The names of the installed applications that name a policy, sorted.
 pub fn used_by<'a>(
     apps: impl Iterator<Item = &'a Map<String, Value>>,
@@ -678,6 +802,70 @@ mod tests {
             check(json!({"type": "object", "required": ["b"]}), json!({})),
             Some("P needs 'b'.".into())
         );
+    }
+
+    #[test]
+    fn each_part_renders_to_the_files_its_browsers_read() {
+        let files = render(&policy(&json!({"chromium": {"ShowHomeButton": true}})));
+        let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        let managed: Vec<String> = CHROMIUM_DIRECTORIES
+            .iter()
+            .map(|(_, directory)| format!("{directory}/managed/sealskin.json"))
+            .collect();
+        assert_eq!(paths, managed);
+        assert_eq!(files[0].1, b"{\n  \"ShowHomeButton\": true\n}\n");
+        let files = render(&policy(&json!({
+            "chromium_recommended": {"ShowHomeButton": true},
+            "firefox": {"DisableAppUpdate": true, "Homepage": {"URL": "https://é.example", "Locked": [1.5]}},
+        })));
+        assert!(
+            files
+                .iter()
+                .any(|(path, _)| path == "/etc/opt/chrome/policies/recommended/sealskin.json")
+        );
+        assert!(!files.iter().any(|(path, _)| path.contains("/managed/")));
+        let firefox = files
+            .iter()
+            .find(|(path, _)| path == "/etc/firefox/policies/policies.json")
+            .map(|(_, data)| String::from_utf8_lossy(data).into_owned());
+        assert_eq!(
+            firefox.as_deref(),
+            Some(
+                "{\n  \"policies\": {\n    \"DisableAppUpdate\": true,\n    \"Homepage\": {\n      \"Locked\": [\n        1.5\n      ],\n      \"URL\": \"https://é.example\"\n    }\n  }\n}\n"
+            )
+        );
+        assert!(render(&policy(&json!({}))).is_empty());
+    }
+
+    #[test]
+    fn a_launch_mounts_the_policy_read_only_and_a_running_session_keeps_its_file() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let directory = tempfile::tempdir().expect("a directory");
+        let files = directory.path().join("files");
+        let policies = Policies::load(&directory.path().join("policies.yml"), &files);
+        let mut kept = policy(&json!({"chromium": {"ShowHomeButton": true}}));
+        policies.put(kept.clone()).expect("kept");
+        let mounts = policies.mounts_for(Some("p1")).expect("mounts");
+        assert_eq!(mounts.len(), CHROMIUM_DIRECTORIES.len());
+        let (path, bind) = mounts
+            .iter()
+            .find(|(_, bind)| bind["bind"] == "/etc/chromium/policies/managed/sealskin.json")
+            .expect("Chromium's");
+        assert_eq!(bind["mode"], "ro");
+        assert!(path.starts_with(&files.to_string_lossy().into_owned()));
+        let metadata = std::fs::metadata(path).expect("written");
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o644);
+        policies.mounts_for(Some("p1")).expect("mounts");
+        assert_eq!(std::fs::metadata(path).expect("kept").ino(), metadata.ino());
+        kept.insert("chromium".into(), json!({"ShowHomeButton": false}));
+        policies.put(kept).expect("kept");
+        policies.mounts_for(Some("p1")).expect("mounts");
+        assert_ne!(
+            std::fs::metadata(path).expect("replaced").ino(),
+            metadata.ino()
+        );
+        assert!(policies.mounts_for(None).expect("none").is_empty());
+        assert!(policies.mounts_for(Some("gone")).is_err());
     }
 
     #[test]

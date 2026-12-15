@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -113,6 +114,15 @@ impl Remote {
     pub fn is_default(&self, default_remote: &str) -> bool {
         Self::parse(default_remote).is_ok_and(|default| default.key == self.key)
     }
+}
+
+/// The registry the short names of a session's catalog are tags of, from `proot_apps_remote`;
+/// none when the setting is no remote.
+#[must_use]
+pub fn default_repo(default_remote: &str) -> Option<String> {
+    Remote::parse(default_remote)
+        .ok()
+        .map(|remote| remote.registry)
 }
 
 /// The folder `proot-apps` keeps an image under: the reference with `/` and `:` as `_`.
@@ -541,6 +551,26 @@ impl Proot {
         log::info!("Removed the content of the deleted PRoot Apps catalog '{catalog_id}'.");
     }
 
+    /// The folder a user's sessions mount as their catalog, made where this node has no copy
+    /// yet so the session mounts an empty catalog; none without one.
+    #[must_use]
+    pub fn mount_path_for(&self, effective: &Map<String, Value>) -> Option<PathBuf> {
+        let catalog_id = effective
+            .get("proot_catalog")
+            .and_then(Value::as_str)
+            .filter(|catalog_id| !catalog_id.is_empty() && self.contains(catalog_id))?;
+        let path = crate::fsutil::safe_join(&self.apps_path, &[catalog_id])?;
+        let images = path.join("metadata").join("img");
+        if let Err(error) = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(&images)
+        {
+            log::warn!("Could not make {}: {error}", images.display());
+        }
+        Some(path)
+    }
+
     /// Bring this node's copy of a catalog to its record.
     fn start_sync(&self, catalog: &Map<String, Value>) {
         log::warn!(
@@ -694,6 +724,44 @@ mod tests {
             parse_metadata(b"\xff", "r/s"),
             Err(Fetch::Invalid(why)) if why == "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
         ));
+    }
+
+    #[test]
+    fn a_user_s_catalog_is_mounted_from_this_node_s_copy() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let mut settings = crate::settings::Settings::read(|_| None);
+        settings.proot_catalogs_path = directory
+            .path()
+            .join("catalogs.yml")
+            .to_string_lossy()
+            .into_owned();
+        settings.proot_apps_path = directory.path().join("apps").to_string_lossy().into_owned();
+        settings.node_state_path = directory
+            .path()
+            .join("state")
+            .to_string_lossy()
+            .into_owned();
+        let proot = Proot::load(&settings);
+        let catalog = model(
+            json!({"id": "c1", "name": "C"})
+                .as_object()
+                .expect("an object"),
+        )
+        .expect("a catalog");
+        proot.put(catalog).expect("kept");
+        let mut effective = Map::new();
+        assert_eq!(proot.mount_path_for(&effective), None);
+        effective.insert("proot_catalog".into(), json!("gone"));
+        assert_eq!(proot.mount_path_for(&effective), None);
+        effective.insert("proot_catalog".into(), json!("c1"));
+        let path = proot.mount_path_for(&effective).expect("a folder");
+        assert_eq!(path, directory.path().join("apps/c1"));
+        assert!(path.join("metadata/img").is_dir());
+        assert_eq!(
+            default_repo(DEFAULT).as_deref(),
+            Some("ghcr.io/linuxserver/proot-apps")
+        );
+        assert_eq!(default_repo("not a remote"), None);
     }
 
     #[test]
