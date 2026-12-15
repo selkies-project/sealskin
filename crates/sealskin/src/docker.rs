@@ -224,6 +224,26 @@ impl Place {
     }
 }
 
+/// The client certificate, presented whatever the engine asks: its chain and key as the files
+/// hold them, a version 1 certificate as OpenSSL takes it (rustls' own check of the pair parses
+/// version 3 alone).
+#[derive(Debug)]
+struct ClientCert(std::sync::Arc<rustls::sign::CertifiedKey>);
+
+impl rustls::client::ResolvesClientCert for ClientCert {
+    fn resolve(
+        &self,
+        _: &[&[u8]],
+        _: &[rustls::SignatureScheme],
+    ) -> Option<std::sync::Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
 /// docker-py's `TLSParameterError`.
 fn tls_refusal(why: &str) -> String {
     format!(
@@ -239,6 +259,7 @@ impl Tls {
         use rustls_pki_types::pem::PemObject as _;
         let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let algorithms = provider.signature_verification_algorithms;
+        let keys = provider.key_provider;
         let builder = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|error| error.to_string())?;
@@ -289,9 +310,12 @@ impl Tls {
                             crate::fetch::Unchecked(algorithms),
                         ))
                 };
-                checked
-                    .with_client_auth_cert(chain, private)
-                    .map_err(|error| error.to_string())?
+                let signing = keys
+                    .load_private_key(private)
+                    .map_err(|error| error.to_string())?;
+                checked.with_client_cert_resolver(std::sync::Arc::new(ClientCert(
+                    std::sync::Arc::new(rustls::sign::CertifiedKey::new(chain, signing)),
+                )))
             }
         };
         let name = rustls_pki_types::ServerName::try_from(host.to_owned())
@@ -680,6 +704,26 @@ mod tests {
             Ok(Place::Tcp(address, Some(_))) => format!("https://{address}"),
             Err(why) => format!("error {why}"),
         }
+    }
+
+    #[test]
+    fn a_version_1_client_certificate_is_presented_as_openssl_takes_it() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/e2ee");
+        for (from, to) in [
+            ("docker-client-v1-cert.pem", "cert.pem"),
+            ("docker-client-v1-key.pem", "key.pem"),
+            ("docker-client-v1-cert.pem", "ca.pem"),
+        ] {
+            std::fs::copy(fixtures.join(from), dir.path().join(to)).expect("copied");
+        }
+        let certs = dir.path().to_string_lossy().into_owned();
+        let environment = [
+            ("DOCKER_HOST", "tcp://localhost:2376"),
+            ("DOCKER_TLS_VERIFY", "1"),
+            ("DOCKER_CERT_PATH", certs.as_str()),
+        ];
+        assert_eq!(place_of(&environment), "https://localhost:2376");
     }
 
     #[test]
