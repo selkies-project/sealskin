@@ -26,8 +26,14 @@ export const BRIDGE_VERSION = 1;
 const SHELL: string = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
 const SHELL_VERSION: string = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
 
+/** A message for the background: the request's type and its payload. */
+export interface BackgroundMessage {
+  type: string;
+  payload: unknown;
+}
+
 /** Sends a message to the background and resolves with its `{success, data|error}` reply. */
-export type Transport = (message: { type: string; payload: unknown }) => Promise<unknown>;
+export type Transport = (message: BackgroundMessage) => Promise<unknown>;
 
 /**
  * Call the background through the transport and unwrap its reply.

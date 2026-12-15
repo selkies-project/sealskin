@@ -14,5 +14,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": []
   },
-  "include": ["src/lib/**/*.ts", "src/shell/polyfill.ts", "src/shell/background.ts"]
+  "include": ["src/lib/**/*.ts", "src/shell/polyfill.ts", "src/shell/background.ts", "src/shell/host.ts"]
 }

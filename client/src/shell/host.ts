@@ -28,24 +28,24 @@
  *
  * On the extension this module runs on its own (see the bottom); the mobile
  * and web shells import `initHost` and pass their shell name and hooks.
+ * @module
  */
 
-import { createHost, callBackground } from '../lib/host-bridge.ts';
+import { createHost, callBackground, type BackgroundMessage, type HostOptions, type Transport } from '../lib/host-bridge.ts';
 import { loadTranslator } from '../lib/i18n.ts';
 import { apiError } from '../lib/api-error.ts';
 import { REFUSED_OLDER, REFUSED_ANSWER } from '../lib/e2ee.ts';
+import { fields, isRecord, isTag, messageOf, stringOr, type Fields } from '../lib/narrow.ts';
 
-/* global __SHELL_TARGET__, __UI_VERSION__ */
-
-const SHELL = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
-const SHELL_VERSION = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
+const SHELL: string = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
+const SHELL_VERSION: string = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
 const READY_TIMEOUT_MS = 8000;
 const SERVED_PAGES = ['popup', 'home', 'options', 'files', 'upload'];
 /** The served page of that name: the list's own string, so a frame's address never holds the name asked for. */
-const servedPage = (name) => SERVED_PAGES.find((known) => known === name);
+const servedPage = (name: unknown): string | undefined => SERVED_PAGES.find((known) => known === name);
 
 // English fallbacks; replaced by the shell i18n subset (`shell.host.*`) when it loads.
-const STRINGS = {
+const STRINGS: Record<string, string> = {
   loading: 'Connecting to your SealSkin server…',
   unconfiguredTitle: 'Not connected',
   unconfiguredBody: 'SealSkin is not connected to a server yet.',
@@ -79,19 +79,21 @@ const STRINGS = {
   refusedAnswerCauses: 'Likely causes: the server was set up again with a new key, or something between this device and the server is tampering with the connection.',
   refusedRecover: 'To connect again on purpose, ask your administrator which SealSkin release the server runs and for its current key file, then choose Change connection and import that key file.',
 };
-// The prefix background.js puts on a handshake failure where plain http waits for the user.
+// The prefix background.ts puts on a handshake failure where plain http waits for the user.
 const HTTPS_HELD = 'https-held: ';
 // The panel of each refused E2EE handshake's code (`lib/e2ee.ts`).
-const REFUSED_PANELS = { [REFUSED_OLDER]: 'refusedOlder', [REFUSED_ANSWER]: 'refusedAnswer' };
+const REFUSED_PANELS: Record<string, string | undefined> = { [REFUSED_OLDER]: 'refusedOlder', [REFUSED_ANSWER]: 'refusedAnswer' };
+/** The panel of a failed call's code, where the code is a refused handshake's. */
+const refusedPanel = (code: unknown): string | undefined => (typeof code === 'string' ? REFUSED_PANELS[code] : undefined);
 // What the server answers for an application key that signs nobody in (`app.application_keys`).
-const KEY_REFUSALS = { dormant: 'dormant', unknown: 'keyUnknown', expired: 'keyExpired', disabled: 'keyDisabled', client: 'keyClient' };
+const KEY_REFUSALS: Record<string, string | undefined> = { dormant: 'dormant', unknown: 'keyUnknown', expired: 'keyExpired', disabled: 'keyDisabled', client: 'keyClient' };
 
 /**
  * The code of a refused application key in a failed call, or null for any other failure.
- *
- * @param {Error|string} error
+ * @param error The error, or its message.
+ * @returns The code the server refused the key with.
  */
-function keyRefusal(error) {
+function keyRefusal(error: unknown): string | null {
   const { status, detail } = apiError(error);
   return status === 401 && KEY_REFUSALS[detail] ? detail : null;
 }
@@ -100,7 +102,7 @@ function keyRefusal(error) {
  * Translate the host panel strings in place using the bundled i18n subset.
  * Falls back silently to the English defaults if loading fails.
  */
-async function localizeStrings() {
+async function localizeStrings(): Promise<void> {
   try {
     const t = await loadTranslator(navigator.language);
     for (const key of Object.keys(STRINGS)) {
@@ -112,7 +114,7 @@ async function localizeStrings() {
   }
 }
 
-function extensionTransport(message) {
+function extensionTransport(message: BackgroundMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     try {
       chrome.runtime.sendMessage(message, (response) => {
@@ -130,10 +132,10 @@ function extensionTransport(message) {
 
 /**
  * Relay to a background running in this window (mobile and web shells).
- *
- * @param {object} message
+ * @param message The message.
+ * @returns The background's reply.
  */
-export function pageTransport(message) {
+export function pageTransport(message: BackgroundMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (typeof window.handleMessage !== 'function') {
       reject(new Error('Background is not loaded.'));
@@ -143,37 +145,60 @@ export function pageTransport(message) {
   });
 }
 
+/** What a shell gives the host it starts, each in place of the extension's own way. */
+export interface HostOverrides extends Pick<HostOptions, 'saveBlob' | 'scanCode' | 'reserveTab' | 'streamDownload' | 'adoptLaunch' | 'onLeave'> {
+  /** `extension`, `mobile`, or `web`; the build target by default. */
+  shell?: string;
+  transport?: Transport;
+  /** The page a shell shows as its launcher in place of `popup`. */
+  launcher?: string;
+  /** Web app: shows its sign-in in the panel in place of the connect page. */
+  connect?: () => void;
+  /** Called with the page the frame turns to and its parameters: the mobile back button and the web app's address. */
+  onPageChange?: (page: string, params?: Record<string, string>) => void;
+}
+
+/** What a shell holds of the host it started. */
+export interface HostApi {
+  openPage(target: unknown, extraParams?: object): void;
+  boot(): Promise<void>;
+  /** The page the frame shows. */
+  currentPage(): string;
+  /** The base the last served page was framed from, or null before one. */
+  servedBase(): string | null;
+}
+
 /**
- * Start the host.
- *
- * @param {object} [overrides]
- * @param {'extension'|'mobile'|'web'} [overrides.shell] defaults to the build target
- * @param {function} [overrides.transport]
- * @param {function} [overrides.saveBlob] mobile native file open
- * @param {function} [overrides.scanCode] mobile camera QR code reader, see `bridge.scanCode`
- * @param {function} [overrides.reserveTab] web app tab reservation, see `bridge.reserveTab`
- * @param {function} [overrides.streamDownload] web app streamed download, see `createHost`
- * @param {function} [overrides.adoptLaunch] web app launch tab, see `createHost`
- * @param {string} [overrides.launcher] page a shell shows as its launcher in place of `popup`
- * @param {function} [overrides.connect] web app: shows its sign-in in the panel in place of the connect page
- * @param {function} [overrides.onPageChange] `(page, params) => void`, mobile back button and web app address bookkeeping
- * @param {function} [overrides.onLeave] `(leaving) => void`, web app: the framed page is growing a session over itself, see `createHost`
- * @returns {{openPage: function(string, object=): void, currentPage: function(): string, boot: function(): Promise<void>}}
+ * The frame and the panel of a host page.
+ * @returns The two elements.
+ * @throws Error On a page without them, which every host page's markup rules out.
  */
-export function initHost(overrides = {}) {
-  const params = new URLSearchParams(location.search);
+function hostElements(): { iframe: HTMLIFrameElement; panel: HTMLDivElement } {
   const iframe = document.getElementById('app-frame');
   const panel = document.getElementById('host-panel');
+  if (!isTag(iframe, 'iframe') || !isTag(panel, 'div')) throw new Error('This page is no shell host.');
+  return { iframe, panel };
+}
+
+/**
+ * Start the host.
+ * @param overrides What the shell does in place of the extension's own way.
+ * @returns The host's page navigation.
+ */
+export function initHost(overrides: HostOverrides = {}): HostApi {
+  const params = new URLSearchParams(location.search);
+  const { iframe, panel } = hostElements();
   const shell = overrides.shell || SHELL;
   const rawTransport = overrides.transport || (shell === 'extension' ? extensionTransport : pageTransport);
   // A call the server refuses for the application key's sake takes the frame over: the page could only show an error.
-  const transport = async (message) => {
+  const transport: Transport = async (message) => {
     const reply = await rawTransport(message);
-    if (!overrides.connect && message.type === 'secureFetch' && reply && reply.success === false) {
+    if (!overrides.connect && message.type === 'secureFetch' && isRecord(reply) && reply.success === false) {
       const code = keyRefusal(reply.error);
+      const refused = refusedPanel(reply.code);
       if (code && lastConfig && lastConfig.applicationKeyHeld) showPanel(code === 'dormant' ? 'dormant' : 'key', code);
       // So does a refused handshake under a served page; the connect page reports its own.
-      else if (REFUSED_PANELS[reply.code] && !framedConnect) showPanel(REFUSED_PANELS[reply.code], reply.error);
+      else if (refused && !framedConnect) showPanel(refused, stringOr(reply.error));
     }
     return reply;
   };
@@ -182,19 +207,19 @@ export function initHost(overrides = {}) {
   let page = document.body.dataset.page || params.get('page') || launcher;
   if (page === 'popup') page = launcher;
   // Extra query parameters (anything except page/tab) are forwarded to the served page.
-  let pageParams = {};
+  let pageParams: Record<string, string> = {};
   for (const [key, value] of params.entries()) {
     if (key !== 'page' && key !== 'tab') pageParams[key] = value;
   }
   const isPopupWindow = shell === 'extension' && document.body.dataset.page === 'popup' && !params.has('tab');
   let framedConnect = false;
-  let readyTimer = null;
-  let lastBase = null;
-  let lastConfig = null;
+  let readyTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastBase: string | null = null;
+  let lastConfig: Fields | null = null;
 
-  const bg = (type, payload) => callBackground(transport, type, payload);
+  const bg = (type: string, payload?: unknown): Promise<unknown> => callBackground(transport, type, payload);
 
-  function showPanel(kind, detail = '') {
+  function showPanel(kind: string | null, detail = ''): void {
     if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
     panel.innerHTML = '';
     if (!kind) {
@@ -213,14 +238,14 @@ export function initHost(overrides = {}) {
     logo.className = 'host-logo';
     box.appendChild(logo);
 
-    const addText = (tag, text, cls) => {
+    const addText = (tag: string, text: string, cls?: string): HTMLElement => {
       const el = document.createElement(tag);
       el.textContent = text;
       if (cls) el.className = cls;
       box.appendChild(el);
       return el;
     };
-    const addButton = (label, cls, onClick) => {
+    const addButton = (label: string, cls: string, onClick: () => unknown): HTMLButtonElement => {
       const b = document.createElement('button');
       b.textContent = label;
       b.className = cls;
@@ -261,7 +286,7 @@ export function initHost(overrides = {}) {
       actions.appendChild(addButton(STRINGS.retry, 'secondary', () => boot()));
       actions.appendChild(addButton(STRINGS.continuePlain, 'secondary', async () => {
         await bg('allowPlainHttp').catch(() => {});
-        boot();
+        void boot();
       }));
     } else if (kind === 'refusedOlder' || kind === 'refusedAnswer') {
       const older = kind === 'refusedOlder';
@@ -289,7 +314,8 @@ export function initHost(overrides = {}) {
       actions.appendChild(addButton(STRINGS.changeConnection, 'secondary', () => openPage('connect')));
     } else if (kind === 'key') {
       addText('h2', STRINGS.keyTitle);
-      addText('p', STRINGS[KEY_REFUSALS[detail]] || STRINGS.keyUnknown, 'host-muted');
+      const refusal = KEY_REFUSALS[detail];
+      addText('p', (refusal && STRINGS[refusal]) || STRINGS.keyUnknown, 'host-muted');
       actions.appendChild(addButton(STRINGS.changeConnection, 'primary', () => openPage('connect')));
       actions.appendChild(addButton(STRINGS.retry, 'secondary', () => boot()));
     }
@@ -297,13 +323,13 @@ export function initHost(overrides = {}) {
     panel.appendChild(box);
   }
 
-  let notice = null;
+  let notice: HTMLDivElement | null = null;
 
   /**
    * The notice above a page the extension frames over plain http, which
    * nothing authenticates, until the user dismisses it for that server.
    */
-  function setPlainNotice(base) {
+  function setPlainNotice(base: string | null): void {
     if (notice) { notice.remove(); notice = null; }
     document.documentElement.classList.remove('host-noticed');
     if (shell !== 'extension' || !base || !base.startsWith('http:')) return;
@@ -333,7 +359,7 @@ export function initHost(overrides = {}) {
     document.documentElement.classList.add('host-noticed');
   }
 
-  function servedOrigin(base) {
+  function servedOrigin(base: string): string {
     try {
       return new URL(base).origin;
     } catch (e) {
@@ -341,9 +367,9 @@ export function initHost(overrides = {}) {
     }
   }
 
-  async function openServer(path = '/ui/') {
-    const config = lastConfig || (await bg('getPublicConfig').catch(() => null));
-    if (!config || !config.serverIp) return;
+  async function openServer(path = '/ui/'): Promise<void> {
+    const config = lastConfig || fields(await bg('getPublicConfig').catch(() => null));
+    if (!config.serverIp) return;
     const url = config.sessionPort
       ? `https://${config.serverIp}:${config.sessionPort}${path}`
       : `http://${config.serverIp}:${config.apiPort}${path}`;
@@ -354,7 +380,7 @@ export function initHost(overrides = {}) {
     }
   }
 
-  function loadConnect() {
+  function loadConnect(): void {
     if (overrides.connect) {
       framedConnect = false;
       showPanel('loading');
@@ -373,7 +399,7 @@ export function initHost(overrides = {}) {
     if (overrides.onPageChange) overrides.onPageChange(page);
   }
 
-  function loadServed(base, target) {
+  function loadServed(base: string, target: string): void {
     framedConnect = false;
     lastBase = base;
     setPlainNotice(base);
@@ -389,15 +415,16 @@ export function initHost(overrides = {}) {
     if (overrides.onPageChange) overrides.onPageChange(page, pageParams);
   }
 
-  async function boot() {
+  async function boot(): Promise<void> {
     if (page === 'connect') {
       loadConnect();
       return;
     }
     showPanel('loading');
-    let config = null;
+    let config: Fields | null;
     try {
-      config = await bg('getPublicConfig');
+      const answer = await bg('getPublicConfig');
+      config = isRecord(answer) ? answer : null;
     } catch (e) {
       config = null;
     }
@@ -407,19 +434,20 @@ export function initHost(overrides = {}) {
       else loadConnect();
       return;
     }
-    let base;
+    let base: unknown;
     try {
       base = await bg('getUiBase');
     } catch (e) {
       const code = keyRefusal(e);
-      const message = e && e.message ? e.message : String(e);
+      const message = messageOf(e) || String(e);
+      const refused = refusedPanel(isRecord(e) ? e.code : undefined);
       if (code) showPanel(code === 'dormant' ? 'dormant' : 'key', code);
-      else if (e && REFUSED_PANELS[e.code]) showPanel(REFUSED_PANELS[e.code], message);
+      else if (refused) showPanel(refused, message);
       else if (message.startsWith(HTTPS_HELD)) showPanel('held', message.slice(HTTPS_HELD.length));
       else showPanel('unreachable', message);
       return;
     }
-    loadServed(base, servedPage(page) ?? launcher);
+    loadServed(String(base), servedPage(page) ?? launcher);
   }
 
   /**
@@ -427,23 +455,23 @@ export function initHost(overrides = {}) {
    * than the popup open in a tab and the popup closes; everywhere else the
    * iframe is navigated in place.
    */
-  function openPage(target, extraParams) {
-    const nextParams = extraParams && typeof extraParams === 'object' ? { ...extraParams } : {};
+  function openPage(target: unknown, extraParams?: object): void {
+    const nextParams: Record<string, string> = extraParams && typeof extraParams === 'object' ? { ...extraParams } : {};
     if (isPopupWindow) {
       if (target === 'popup') {
         pageParams = nextParams;
-        boot();
+        void boot();
         return;
       }
-      const query = new URLSearchParams({ page: target, ...nextParams }).toString();
-      chrome.tabs.create({ url: chrome.runtime.getURL(`host.html?${query}`) });
+      const query = new URLSearchParams({ page: String(target), ...nextParams }).toString();
+      void chrome.tabs.create({ url: chrome.runtime.getURL(`host.html?${query}`) });
       window.close();
       return;
     }
     pageParams = nextParams;
     page = target === 'connect' ? 'connect' : servedPage(target) ?? launcher;
     if (page === 'popup') page = launcher;
-    boot();
+    void boot();
   }
 
   const host = createHost({
@@ -465,13 +493,14 @@ export function initHost(overrides = {}) {
       showPanel(null);
     },
     onHelloMismatch: (payload) => {
-      const theirs = payload && payload.bridge !== undefined ? payload.bridge : '?';
-      showPanel('mismatch', `App bridge v1 (${SHELL_VERSION}), server UI bridge v${theirs} (${(payload && payload.uiVersion) || '?'}).`);
+      const said = fields(payload);
+      const theirs = said.bridge !== undefined ? said.bridge : '?';
+      showPanel('mismatch', `App bridge v1 (${SHELL_VERSION}), server UI bridge v${theirs} (${said.uiVersion || '?'}).`);
     },
   });
 
   document.documentElement.classList.add(`shell-${shell}`);
-  localizeStrings().finally(() => boot());
+  void localizeStrings().finally(() => boot());
 
   return {
     openPage,
