@@ -1,0 +1,1241 @@
+{
+  "title": "VPN profiles: OpenVPN configs, archives, and what an import refuses",
+  "steps": [
+    {
+      "name": "an upload is opened for an OpenVPN config that asks for credentials",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "client.ovpn",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up1": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "an OpenVPN config that asks for credentials is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up1}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/client.ovpn}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a config that asks for credentials is not imported without them",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "New York",
+          "filename": "client.ovpn",
+          "upload_id": "${up1}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The config asks for a username and password; give the provider's service credentials."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for the OpenVPN config again",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "client.ovpn",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the OpenVPN config again is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up2}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/client.ovpn}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a config is not imported as another kind than it is",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "New York",
+          "filename": "client.ovpn",
+          "upload_id": "${up2}",
+          "total_chunks": 1,
+          "kind": "wireguard",
+          "username": "service",
+          "password": "secret"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'client.ovpn' is an OpenVPN config; pick that type, or upload a WireGuard config."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for the OpenVPN config a third time",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "client.ovpn",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up3": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the OpenVPN config a third time is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up3}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/client.ovpn}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "an OpenVPN config becomes a profile with an endpoint per remote, labelled by port where the host repeats",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "New York",
+          "filename": "client.ovpn",
+          "upload_id": "${up3}",
+          "total_chunks": 1,
+          "username": "service",
+          "password": "parity-fixture-password"
+        }
+      },
+      "capture": {
+        "nyc": "/0/id",
+        "nyc_udp": "/0/endpoints/0/id",
+        "nyc_tcp": "/0/endpoints/1/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": [
+          {
+            "id": "<<hex>>",
+            "name": "New York",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "nyc.vpn.invalid:1194/udp",
+                "host": "nyc.vpn.invalid",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "nyc.vpn.invalid:443/tcp",
+                "host": "nyc.vpn.invalid",
+                "port": 443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": true,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an upload is opened for a provider's archive of configs",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "provider.zip",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up4": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a provider's archive of configs is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up4}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/provider.zip}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "an archive makes a profile per template, named apart by protocol, with an endpoint per file",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Provider",
+          "filename": "provider.zip",
+          "upload_id": "${up4}",
+          "total_chunks": 1,
+          "kind": "openvpn",
+          "username": "service",
+          "password": "parity-fixture-password"
+        }
+      },
+      "capture": {
+        "tcp": "/0/id",
+        "udp": "/1/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": [
+          {
+            "id": "<<hex>>",
+            "name": "Provider TCP",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": true,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          },
+          {
+            "id": "<<hex>>",
+            "name": "Provider UDP",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "rome",
+                "host": "203.0.113.20",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": true,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an upload is opened for a file that is no config",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "notes.txt",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up5": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a file that is no config is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up5}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/notes.txt}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "an upload that holds no config is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Notes",
+          "filename": "notes.txt",
+          "upload_id": "${up5}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Nothing in the upload is an OpenVPN (.ovpn) or WireGuard (.conf) config."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for a WireGuard config with no peer",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "broken.conf",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up6": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a WireGuard config with no peer is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up6}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/broken.conf}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a WireGuard config with no peer is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Broken",
+          "filename": "broken.conf",
+          "upload_id": "${up6}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'broken.conf' has no [Peer]."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for a WireGuard config for an OpenVPN profile",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "amsterdam.conf",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up7": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a WireGuard config for an OpenVPN profile is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up7}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/amsterdam.conf}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "WireGuard endpoints are not added to an OpenVPN profile",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/${nyc}/endpoints",
+        "body": {
+          "filename": "amsterdam.conf",
+          "upload_id": "${up7}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'amsterdam.conf' is not an OpenVPN config."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for the archive for the profile it made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "provider.zip",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up8": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the archive for the profile it made is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up8}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/provider.zip}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "endpoints a profile has are not added again; the ones of the archive's other template are",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/${udp}/endpoints",
+        "body": {
+          "filename": "provider.zip",
+          "upload_id": "${up8}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${udp}",
+          "name": "Provider UDP",
+          "kind": "openvpn",
+          "endpoints": [
+            {
+              "id": "<<hex>>",
+              "label": "paris.vpn.invalid",
+              "host": "paris.vpn.invalid",
+              "port": 1194,
+              "proto": "udp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            },
+            {
+              "id": "<<hex>>",
+              "label": "rome",
+              "host": "203.0.113.20",
+              "port": 1194,
+              "proto": "udp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            },
+            {
+              "id": "<<hex>>",
+              "label": "paris.vpn.invalid",
+              "host": "paris.vpn.invalid",
+              "port": 443,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "",
+          "mesh_direct": false,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [],
+          "max_tunnels": 0,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "has_credentials": true,
+          "needs_credentials": true,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for one chunk of an upload said to have two",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "client.ovpn",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up9": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "one chunk of an upload said to have two is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up9}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/client.ovpn}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "an import that names more chunks than were sent is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Missing",
+          "filename": "client.ovpn",
+          "upload_id": "${up9}",
+          "total_chunks": 2,
+          "username": "service"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Missing chunk 1 for upload."
+        }
+      }
+    },
+    {
+      "name": "an OpenVPN profile's credentials are dropped by an empty username",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${nyc}",
+        "body": {
+          "username": "",
+          "published": [
+            "${nyc_tcp}"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${nyc}",
+          "name": "New York",
+          "kind": "openvpn",
+          "endpoints": [
+            {
+              "id": "${nyc_udp}",
+              "label": "nyc.vpn.invalid:1194/udp",
+              "host": "nyc.vpn.invalid",
+              "port": 1194,
+              "proto": "udp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            },
+            {
+              "id": "${nyc_tcp}",
+              "label": "nyc.vpn.invalid:443/tcp",
+              "host": "nyc.vpn.invalid",
+              "port": 443,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "",
+          "mesh_direct": false,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [
+            "${nyc_tcp}"
+          ],
+          "max_tunnels": 0,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "has_credentials": false,
+          "needs_credentials": true,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "an OpenVPN endpoint keeps the protocol the edit gives it",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${nyc}",
+        "body": {
+          "endpoints": [
+            {
+              "id": "${nyc_tcp}",
+              "host": "nyc.vpn.invalid",
+              "port": 8443,
+              "proto": "tcp"
+            },
+            {
+              "host": "bos.vpn.invalid",
+              "port": 1194
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${nyc}",
+          "name": "New York",
+          "kind": "openvpn",
+          "endpoints": [
+            {
+              "id": "${nyc_tcp}",
+              "label": "nyc.vpn.invalid",
+              "host": "nyc.vpn.invalid",
+              "port": 8443,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            },
+            {
+              "id": "<<hex>>",
+              "label": "bos.vpn.invalid",
+              "host": "bos.vpn.invalid",
+              "port": 1194,
+              "proto": "udp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "",
+          "mesh_direct": false,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [
+            "${nyc_tcp}"
+          ],
+          "max_tunnels": 0,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "has_credentials": false,
+          "needs_credentials": true,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "an endpoint of a protocol that is neither is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${nyc}",
+        "body": {
+          "endpoints": [
+            {
+              "host": "bos.vpn.invalid",
+              "port": 1194,
+              "proto": "sctp"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the web app lists the profiles on the plain lane",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": [
+          {
+            "id": "${nyc}",
+            "name": "New York",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "${nyc_tcp}",
+                "label": "nyc.vpn.invalid",
+                "host": "nyc.vpn.invalid",
+                "port": 8443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "bos.vpn.invalid",
+                "host": "bos.vpn.invalid",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [
+              "${nyc_tcp}"
+            ],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": false,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          },
+          {
+            "id": "${tcp}",
+            "name": "Provider TCP",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": true,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          },
+          {
+            "id": "${udp}",
+            "name": "Provider UDP",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "rome",
+                "host": "203.0.113.20",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": true,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the web app deletes a profile",
+      "as": "web",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/vpn/${tcp}"
+      },
+      "expect": {
+        "status": 204
+      }
+    },
+    {
+      "name": "the list holds what is left",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${nyc}",
+            "name": "New York",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "${nyc_tcp}",
+                "label": "nyc.vpn.invalid",
+                "host": "nyc.vpn.invalid",
+                "port": 8443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "bos.vpn.invalid",
+                "host": "bos.vpn.invalid",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [
+              "${nyc_tcp}"
+            ],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": false,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          },
+          {
+            "id": "${udp}",
+            "name": "Provider UDP",
+            "kind": "openvpn",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "rome",
+                "host": "203.0.113.20",
+                "port": 1194,
+                "proto": "udp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              },
+              {
+                "id": "<<hex>>",
+                "label": "paris.vpn.invalid",
+                "host": "paris.vpn.invalid",
+                "port": 443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": true,
+            "needs_credentials": true,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    }
+  ]
+}

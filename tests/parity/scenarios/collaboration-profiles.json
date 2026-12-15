@@ -1,0 +1,934 @@
+{
+  "title": "Collaboration profiles as an administrator keeps them",
+  "steps": [
+    {
+      "name": "a server with no profiles lists none",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "profiles": []
+        }
+      }
+    },
+    {
+      "name": "a caller with no crypto session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a user is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator makes no profile",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": "Mine"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a profile is made with every feature on by default",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": "Classroom"
+        }
+      },
+      "capture": {
+        "classroom": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<hex>>",
+          "name": "Classroom",
+          "chat": true,
+          "webcams": true,
+          "microphones": true,
+          "app_switcher": true,
+          "gamepads": true,
+          "input_handoff": true,
+          "participant_invites": true,
+          "readonly_invites": true,
+          "participants_share": true,
+          "resolution": "follow",
+          "max_viewers": -1,
+          "used_by": {
+            "users": [],
+            "groups": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a profile is made with features off, a limit, and an id of its own ignored",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "id": "chosen",
+          "name": "audience",
+          "chat": false,
+          "webcams": false,
+          "microphones": false,
+          "app_switcher": false,
+          "gamepads": false,
+          "input_handoff": false,
+          "participant_invites": false,
+          "participants_share": false,
+          "resolution": "controller",
+          "max_viewers": 25,
+          "unknown": "left out"
+        }
+      },
+      "capture": {
+        "audience": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<hex>>",
+          "name": "audience",
+          "chat": false,
+          "webcams": false,
+          "microphones": false,
+          "app_switcher": false,
+          "gamepads": false,
+          "input_handoff": false,
+          "participant_invites": false,
+          "readonly_invites": true,
+          "participants_share": false,
+          "resolution": "controller",
+          "max_viewers": 25,
+          "used_by": {
+            "users": [],
+            "groups": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a name another profile has is refused, whatever its case",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": "CLASSROOM"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Another collaboration profile is named 'CLASSROOM'."
+        }
+      }
+    },
+    {
+      "name": "a profile with no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "chat": false
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a profile with an empty name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": ""
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a profile that turns both invites off is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": "Alone",
+          "participant_invites": false,
+          "readonly_invites": false
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a resolution that is neither follow nor controller is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": "Sized",
+          "resolution": "largest"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a limit past 1000 is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "body": {
+          "name": "Crowd",
+          "max_viewers": 1001
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a body that is not sealed is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/collaboration-profiles",
+        "text": "{\"name\": \"Plain\"}"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Failed to decrypt request"
+        }
+      }
+    },
+    {
+      "name": "the profiles are listed by name, whatever its case",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "profiles": [
+            {
+              "id": "${audience}",
+              "name": "audience",
+              "chat": false,
+              "webcams": false,
+              "microphones": false,
+              "app_switcher": false,
+              "gamepads": false,
+              "input_handoff": false,
+              "participant_invites": false,
+              "readonly_invites": true,
+              "participants_share": false,
+              "resolution": "controller",
+              "max_viewers": 25,
+              "used_by": {
+                "users": [],
+                "groups": []
+              }
+            },
+            {
+              "id": "${classroom}",
+              "name": "Classroom",
+              "chat": true,
+              "webcams": true,
+              "microphones": true,
+              "app_switcher": true,
+              "gamepads": true,
+              "input_handoff": true,
+              "participant_invites": true,
+              "readonly_invites": true,
+              "participants_share": true,
+              "resolution": "follow",
+              "max_viewers": -1,
+              "used_by": {
+                "users": [],
+                "groups": []
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a profile is replaced whole: what the body leaves out goes back to its default",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/collaboration-profiles/${audience}",
+        "body": {
+          "name": "Audience",
+          "chat": false,
+          "max_viewers": 0
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${audience}",
+          "name": "Audience",
+          "chat": false,
+          "webcams": true,
+          "microphones": true,
+          "app_switcher": true,
+          "gamepads": true,
+          "input_handoff": true,
+          "participant_invites": true,
+          "readonly_invites": true,
+          "participants_share": true,
+          "resolution": "follow",
+          "max_viewers": 0,
+          "used_by": {
+            "users": [],
+            "groups": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a profile keeps its own name on a replace",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/collaboration-profiles/${classroom}",
+        "body": {
+          "name": "Classroom",
+          "gamepads": false
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${classroom}",
+          "name": "Classroom",
+          "chat": true,
+          "webcams": true,
+          "microphones": true,
+          "app_switcher": true,
+          "gamepads": false,
+          "input_handoff": true,
+          "participant_invites": true,
+          "readonly_invites": true,
+          "participants_share": true,
+          "resolution": "follow",
+          "max_viewers": -1,
+          "used_by": {
+            "users": [],
+            "groups": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a replace that takes another profile's name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/collaboration-profiles/${audience}",
+        "body": {
+          "name": "classroom"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Another collaboration profile is named 'classroom'."
+        }
+      }
+    },
+    {
+      "name": "a replace that is no profile is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/collaboration-profiles/${audience}",
+        "body": {
+          "name": "Audience",
+          "max_viewers": -2
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a replace of a profile that is not kept is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/collaboration-profiles/nothing",
+        "body": {
+          "name": "Nothing"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Collaboration profile not found."
+        }
+      }
+    },
+    {
+      "name": "a user is placed under a profile",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "default",
+            "collaboration_profile": "${audience}"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": "${audience}",
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "a group is made under a profile",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "teachers",
+          "settings": {
+            "collaboration_profile": "${audience}"
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "teachers",
+          "settings": {
+            "active": null,
+            "admin": null,
+            "persistent_storage": null,
+            "public_sharing": null,
+            "harden_container": null,
+            "harden_openbox": null,
+            "edit_templates": null,
+            "gpu": null,
+            "gpu_share": null,
+            "home_migration": null,
+            "storage_limit": null,
+            "session_limit": null,
+            "session_cpus": null,
+            "session_memory_mb": null,
+            "session_hours": null,
+            "session_idle_minutes": null,
+            "allowance_hours": null,
+            "allowance_period": null,
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": "${audience}",
+            "vpn": null,
+            "application_keys": null,
+            "application_key_clients": null,
+            "application_key_days": null,
+            "application_key_dormant_hours": null,
+            "application_key_follow_sign_in": null,
+            "dashboard_customize": null,
+            "dashboard_links": null,
+            "dashboard_feeds": null,
+            "sso_groups": []
+          },
+          "builtin": false
+        }
+      }
+    },
+    {
+      "name": "the list names the user and the group a profile is used by",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "profiles": [
+            {
+              "id": "${audience}",
+              "name": "Audience",
+              "chat": false,
+              "webcams": true,
+              "microphones": true,
+              "app_switcher": true,
+              "gamepads": true,
+              "input_handoff": true,
+              "participant_invites": true,
+              "readonly_invites": true,
+              "participants_share": true,
+              "resolution": "follow",
+              "max_viewers": 0,
+              "used_by": {
+                "users": [
+                  "alice"
+                ],
+                "groups": [
+                  "teachers"
+                ]
+              }
+            },
+            {
+              "id": "${classroom}",
+              "name": "Classroom",
+              "chat": true,
+              "webcams": true,
+              "microphones": true,
+              "app_switcher": true,
+              "gamepads": false,
+              "input_handoff": true,
+              "participant_invites": true,
+              "readonly_invites": true,
+              "participants_share": true,
+              "resolution": "follow",
+              "max_viewers": -1,
+              "used_by": {
+                "users": [],
+                "groups": []
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a profile a user or group names is not removed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/collaboration-profiles/${audience}"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The profile is in use by teachers, alice; choose another profile for them first."
+        }
+      }
+    },
+    {
+      "name": "a profile nothing names is removed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/collaboration-profiles/${classroom}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a profile is removed once",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/collaboration-profiles/${classroom}"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Collaboration profile not found."
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the web app reads the profiles on the plain lane",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "profiles": [
+            {
+              "id": "${audience}",
+              "name": "Audience",
+              "chat": false,
+              "webcams": true,
+              "microphones": true,
+              "app_switcher": true,
+              "gamepads": true,
+              "input_handoff": true,
+              "participant_invites": true,
+              "readonly_invites": true,
+              "participants_share": true,
+              "resolution": "follow",
+              "max_viewers": 0,
+              "used_by": {
+                "users": [
+                  "alice"
+                ],
+                "groups": [
+                  "teachers"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the profiles outlive a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/collaboration-profiles"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "profiles": [
+            {
+              "id": "${audience}",
+              "name": "Audience",
+              "chat": false,
+              "webcams": true,
+              "microphones": true,
+              "app_switcher": true,
+              "gamepads": true,
+              "input_handoff": true,
+              "participant_invites": true,
+              "readonly_invites": true,
+              "participants_share": true,
+              "resolution": "follow",
+              "max_viewers": 0,
+              "used_by": {
+                "users": [
+                  "alice"
+                ],
+                "groups": [
+                  "teachers"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

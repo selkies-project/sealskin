@@ -1,0 +1,9 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Parity Notes",
+  "items": [
+    {"id": "1", "title": "A note", "url": "https://notes.example.invalid/1", "date_published": "2020-06-02T12:00:00Z"},
+    {"id": "2", "content_text": "A note with no title of its own", "external_url": "https://notes.example.invalid/2", "date_published": "2020-04-01T00:00:00+00:00"},
+    "not an item"
+  ]
+}

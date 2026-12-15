@@ -1,0 +1,953 @@
+{
+  "title": "The pages, the manifest, and the search description wearing a brand",
+  "steps": [
+    {
+      "name": "the brand is replaced, with a variant for a host name",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/branding",
+        "body": {
+          "name": "  Acme Desk  ",
+          "logo_link": "https://acme.invalid/",
+          "accent": "#FF8800",
+          "apps": [
+            {
+              "client": "firefox",
+              "url": "https://acme.invalid/firefox.xpi"
+            },
+            {
+              "client": "chrome",
+              "enabled": false
+            }
+          ],
+          "wallpaper_fit": "contain",
+          "wallpaper_blur": 4,
+          "wallpaper_dim": 55,
+          "wallpaper_forced": true,
+          "links": [
+            {
+              "name": "Handbook",
+              "url": "https://acme.invalid/handbook",
+              "icon": "fa-book"
+            },
+            {
+              "name": "Source",
+              "url": "http://git.acme.invalid/",
+              "icon": "fab   fa-github",
+              "open": "isolated"
+            }
+          ],
+          "variants": [
+            {
+              "id": "school",
+              "label": "School",
+              "hosts": [
+                " Portal.School.Example ",
+                "*.edu.example",
+                "portal.school.example"
+              ],
+              "groups": [
+                "students",
+                " students ",
+                ""
+              ],
+              "name": "Campus <Desk>",
+              "logo_link": "",
+              "accent": "#00aa55",
+              "wallpaper_dim": 0,
+              "links": [
+                {
+                  "name": "Timetable",
+                  "url": "https://school.invalid/timetable"
+                }
+              ]
+            },
+            {
+              "id": "lab",
+              "label": "Lab",
+              "hosts": [
+                "lab.example"
+              ]
+            }
+          ],
+          "unknown": "left out"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Acme Desk",
+            "logo_link": "https://acme.invalid/",
+            "accent": "#FF8800",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "contain",
+            "wallpaper_blur": 4,
+            "wallpaper_dim": 55,
+            "wallpaper_forced": true,
+            "links": [
+              {
+                "name": "Handbook",
+                "url": "https://acme.invalid/handbook",
+                "icon": "fa-book",
+                "open": "tab",
+                "image": ""
+              },
+              {
+                "name": "Source",
+                "url": "http://git.acme.invalid/",
+                "icon": "fab fa-github",
+                "open": "isolated",
+                "image": ""
+              }
+            ],
+            "variants": [],
+            "id": "",
+            "label": "",
+            "hosts": [],
+            "groups": [],
+            "logo": null,
+            "wallpaper": null,
+            "is_default": false
+          },
+          {
+            "name": "Campus <Desk>",
+            "logo_link": "",
+            "accent": "#00aa55",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 0,
+            "wallpaper_forced": false,
+            "links": [
+              {
+                "name": "Timetable",
+                "url": "https://school.invalid/timetable",
+                "icon": "",
+                "open": "tab",
+                "image": ""
+              }
+            ],
+            "variants": [],
+            "id": "school",
+            "label": "School",
+            "hosts": [
+              "portal.school.example",
+              "*.edu.example"
+            ],
+            "groups": [
+              "students"
+            ],
+            "logo": null,
+            "wallpaper": null,
+            "is_default": false
+          },
+          {
+            "name": "SealSkin",
+            "logo_link": "",
+            "accent": "",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 30,
+            "wallpaper_forced": false,
+            "links": [],
+            "variants": [],
+            "id": "lab",
+            "label": "Lab",
+            "hosts": [
+              "lab.example"
+            ],
+            "groups": [],
+            "logo": null,
+            "wallpaper": null,
+            "is_default": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "a logo is uploaded for the brand",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/branding/logo",
+        "body": {
+          "data": "${fixture64:logo.png}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Acme Desk",
+            "logo_link": "https://acme.invalid/",
+            "accent": "#FF8800",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "contain",
+            "wallpaper_blur": 4,
+            "wallpaper_dim": 55,
+            "wallpaper_forced": true,
+            "links": [
+              {
+                "name": "Handbook",
+                "url": "https://acme.invalid/handbook",
+                "icon": "fa-book",
+                "open": "tab",
+                "image": ""
+              },
+              {
+                "name": "Source",
+                "url": "http://git.acme.invalid/",
+                "icon": "fab fa-github",
+                "open": "isolated",
+                "image": ""
+              }
+            ],
+            "variants": [],
+            "id": "",
+            "label": "",
+            "hosts": [],
+            "groups": [],
+            "logo": {
+              "url": "/api/branding/logo?v=5e01cd26aa3d",
+              "width": 256,
+              "height": 256,
+              "type": "image/png"
+            },
+            "wallpaper": null,
+            "is_default": false
+          },
+          {
+            "name": "Campus <Desk>",
+            "logo_link": "",
+            "accent": "#00aa55",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 0,
+            "wallpaper_forced": false,
+            "links": [
+              {
+                "name": "Timetable",
+                "url": "https://school.invalid/timetable",
+                "icon": "",
+                "open": "tab",
+                "image": ""
+              }
+            ],
+            "variants": [],
+            "id": "school",
+            "label": "School",
+            "hosts": [
+              "portal.school.example",
+              "*.edu.example"
+            ],
+            "groups": [
+              "students"
+            ],
+            "logo": {
+              "url": "/api/branding/logo?v=5e01cd26aa3d",
+              "width": 256,
+              "height": 256,
+              "type": "image/png"
+            },
+            "wallpaper": null,
+            "is_default": false
+          },
+          {
+            "name": "SealSkin",
+            "logo_link": "",
+            "accent": "",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 30,
+            "wallpaper_forced": false,
+            "links": [],
+            "variants": [],
+            "id": "lab",
+            "label": "Lab",
+            "hosts": [
+              "lab.example"
+            ],
+            "groups": [],
+            "logo": {
+              "url": "/api/branding/logo?v=5e01cd26aa3d",
+              "width": 256,
+              "height": 256,
+              "type": "image/png"
+            },
+            "wallpaper": null,
+            "is_default": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "a logo is uploaded for the variant",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/branding/logo?brand=school",
+        "body": {
+          "data": "${fixture64:ui/icons/icon128.png}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Acme Desk",
+            "logo_link": "https://acme.invalid/",
+            "accent": "#FF8800",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "contain",
+            "wallpaper_blur": 4,
+            "wallpaper_dim": 55,
+            "wallpaper_forced": true,
+            "links": [
+              {
+                "name": "Handbook",
+                "url": "https://acme.invalid/handbook",
+                "icon": "fa-book",
+                "open": "tab",
+                "image": ""
+              },
+              {
+                "name": "Source",
+                "url": "http://git.acme.invalid/",
+                "icon": "fab fa-github",
+                "open": "isolated",
+                "image": ""
+              }
+            ],
+            "variants": [],
+            "id": "",
+            "label": "",
+            "hosts": [],
+            "groups": [],
+            "logo": {
+              "url": "/api/branding/logo?v=5e01cd26aa3d",
+              "width": 256,
+              "height": 256,
+              "type": "image/png"
+            },
+            "wallpaper": null,
+            "is_default": false
+          },
+          {
+            "name": "Campus <Desk>",
+            "logo_link": "",
+            "accent": "#00aa55",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 0,
+            "wallpaper_forced": false,
+            "links": [
+              {
+                "name": "Timetable",
+                "url": "https://school.invalid/timetable",
+                "icon": "",
+                "open": "tab",
+                "image": ""
+              }
+            ],
+            "variants": [],
+            "id": "school",
+            "label": "School",
+            "hosts": [
+              "portal.school.example",
+              "*.edu.example"
+            ],
+            "groups": [
+              "students"
+            ],
+            "logo": {
+              "url": "/api/branding/logo?v=2f9b5d6aa816&b=school",
+              "width": 128,
+              "height": 128,
+              "type": "image/png"
+            },
+            "wallpaper": null,
+            "is_default": false
+          },
+          {
+            "name": "SealSkin",
+            "logo_link": "",
+            "accent": "",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": false
+              },
+              {
+                "client": "firefox",
+                "url": "https://acme.invalid/firefox.xpi",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 30,
+            "wallpaper_forced": false,
+            "links": [],
+            "variants": [],
+            "id": "lab",
+            "label": "Lab",
+            "hosts": [
+              "lab.example"
+            ],
+            "groups": [],
+            "logo": {
+              "url": "/api/branding/logo?v=5e01cd26aa3d",
+              "width": 256,
+              "height": 256,
+              "type": "image/png"
+            },
+            "wallpaper": null,
+            "is_default": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the web app's page wears the brand: title, wordmark, favicon, metas, and the accent palette",
+      "request": {
+        "method": "GET",
+        "path": "/"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Acme Desk</title>\n  <link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"Acme Desk\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Acme Desk&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;https://acme.invalid/&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#ff8800&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://acme.invalid/firefox.xpi&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#ff8800;--accent-primary-hover:#ff941a;--accent-text:#ffb259;--accent-text-strong:#ffc480;--accent-contrast:#ffffff;--accent-soft:rgba(255, 136, 0, 0.14);--accent-border:rgba(255, 136, 0, 0.5);--accent-glow:rgba(255, 136, 0, 0.35);--accent-gradient:linear-gradient(135deg, #ff8800 0%, #d17000 100%);--brand-from:#ffa640;--brand-to:#ff8800}</style></head>\n<body>\n  <h1 class=\"brand\">Acme Desk</h1>\n  <img src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"Acme Desk\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the page wears the variant of the host name it is asked at, its name escaped",
+      "request": {
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Host": "Portal.School.Example:8443"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Campus &lt;Desk&gt;</title>\n  <link rel=\"icon\" href=\"/api/branding/logo?v=2f9b5d6aa816&amp;b=school\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"Campus &lt;Desk&gt;\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Campus &lt;Desk&gt;&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=2f9b5d6aa816&amp;b=school&quot;,&quot;logoLink&quot;:&quot;&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#00aa55&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://acme.invalid/firefox.xpi&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#00aa55;--accent-primary-hover:#1ab266;--accent-text:#59c890;--accent-text-strong:#80d4aa;--accent-contrast:#ffffff;--accent-soft:rgba(0, 170, 85, 0.14);--accent-border:rgba(0, 170, 85, 0.5);--accent-glow:rgba(0, 170, 85, 0.35);--accent-gradient:linear-gradient(135deg, #00aa55 0%, #008b46 100%);--brand-from:#40bf80;--brand-to:#00aa55}</style></head>\n<body>\n  <h1 class=\"brand\">Campus &lt;Desk&gt;</h1>\n  <img src=\"/api/branding/logo?v=2f9b5d6aa816&amp;b=school\" alt=\"Campus &lt;Desk&gt;\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "a framed page wears the brand too",
+      "request": {
+        "method": "GET",
+        "path": "/ui/popup.html"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "script-src 'self'; object-src 'none'; base-uri 'self'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Acme Desk popup</title>\n  <link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"Acme Desk\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Acme Desk&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;https://acme.invalid/&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#ff8800&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://acme.invalid/firefox.xpi&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#ff8800;--accent-primary-hover:#ff941a;--accent-text:#ffb259;--accent-text-strong:#ffc480;--accent-contrast:#ffffff;--accent-soft:rgba(255, 136, 0, 0.14);--accent-border:rgba(255, 136, 0, 0.5);--accent-glow:rgba(255, 136, 0, 0.35);--accent-gradient:linear-gradient(135deg, #ff8800 0%, #d17000 100%);--brand-from:#ffa640;--brand-to:#ff8800}</style></head>\n<body>\n  <h1 class=\"brand\">Acme Desk</h1>\n  <img src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"Acme Desk\">\n  <script type=\"module\" src=\"popup.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the manifest carries the brand's name and logo",
+      "request": {
+        "method": "GET",
+        "path": "/ui/manifest.webmanifest"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Acme Desk",
+          "start_url": "/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/api/branding/logo?v=5e01cd26aa3d",
+              "sizes": "256x256",
+              "type": "image/png"
+            }
+          ],
+          "share_target": {
+            "action": "share",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+              "title": "title",
+              "text": "text",
+              "url": "url",
+              "files": [
+                {
+                  "name": "file",
+                  "accept": [
+                    "*/*"
+                  ]
+                }
+              ]
+            }
+          },
+          "protocol_handlers": [
+            {
+              "protocol": "web+sealskin",
+              "url": "/?url=%s"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the manifest of a variant's host name carries the variant's",
+      "request": {
+        "method": "GET",
+        "path": "/ui/manifest.webmanifest",
+        "headers": {
+          "Host": "Portal.School.Example:8443"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Campus <Desk>",
+          "start_url": "/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/api/branding/logo?v=2f9b5d6aa816&b=school",
+              "sizes": "128x128",
+              "type": "image/png"
+            }
+          ],
+          "share_target": {
+            "action": "share",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+              "title": "title",
+              "text": "text",
+              "url": "url",
+              "files": [
+                {
+                  "name": "file",
+                  "accept": [
+                    "*/*"
+                  ]
+                }
+              ]
+            }
+          },
+          "protocol_handlers": [
+            {
+              "protocol": "web+sealskin",
+              "url": "/?url=%s"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the search description carries the brand's name and logo",
+      "request": {
+        "method": "GET",
+        "path": "/ui/opensearch.xml",
+        "headers": {
+          "Host": "sealskin.example:8443"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/opensearchdescription+xml"
+        },
+        "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<OpenSearchDescription xmlns=\"http://a9.com/-/spec/opensearch/1.1/\"><ShortName>Acme Desk</ShortName><Description>Search in an isolated Acme Desk session</Description><InputEncoding>UTF-8</InputEncoding><Image width=\"256\" height=\"256\" type=\"image/png\">http://sealskin.example:8443/api/branding/logo?v=5e01cd26aa3d</Image><Url type=\"text/html\" method=\"get\" template=\"http://sealskin.example:8443/?q={searchTerms}\"/></OpenSearchDescription>"
+      }
+    },
+    {
+      "name": "a signed-in browser's page wears the brand of its host name",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the page of a signed-in browser is the same page",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Host": "Portal.School.Example:8443"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Campus &lt;Desk&gt;</title>\n  <link rel=\"icon\" href=\"/api/branding/logo?v=2f9b5d6aa816&amp;b=school\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"Campus &lt;Desk&gt;\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Campus &lt;Desk&gt;&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=2f9b5d6aa816&amp;b=school&quot;,&quot;logoLink&quot;:&quot;&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#00aa55&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://acme.invalid/firefox.xpi&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#00aa55;--accent-primary-hover:#1ab266;--accent-text:#59c890;--accent-text-strong:#80d4aa;--accent-contrast:#ffffff;--accent-soft:rgba(0, 170, 85, 0.14);--accent-border:rgba(0, 170, 85, 0.5);--accent-glow:rgba(0, 170, 85, 0.35);--accent-gradient:linear-gradient(135deg, #00aa55 0%, #008b46 100%);--brand-from:#40bf80;--brand-to:#00aa55}</style></head>\n<body>\n  <h1 class=\"brand\">Campus &lt;Desk&gt;</h1>\n  <img src=\"/api/branding/logo?v=2f9b5d6aa816&amp;b=school\" alt=\"Campus &lt;Desk&gt;\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the brand is reset",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/branding"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "SealSkin",
+            "logo_link": "https://github.com/selkies-project/sealskin",
+            "accent": "",
+            "apps": [
+              {
+                "client": "chrome",
+                "url": "https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk",
+                "enabled": true
+              },
+              {
+                "client": "firefox",
+                "url": "https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/",
+                "enabled": true
+              },
+              {
+                "client": "android",
+                "url": "https://play.google.com/store/apps/details?id=io.linuxserver.sealskin",
+                "enabled": true
+              },
+              {
+                "client": "ios",
+                "url": "https://apps.apple.com/us/app/sealskin/id6758210210",
+                "enabled": true
+              }
+            ],
+            "wallpaper_fit": "cover",
+            "wallpaper_blur": 0,
+            "wallpaper_dim": 30,
+            "wallpaper_forced": false,
+            "links": [],
+            "variants": [],
+            "id": "",
+            "label": "",
+            "hosts": [],
+            "groups": [],
+            "logo": null,
+            "wallpaper": null,
+            "is_default": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "the page is as built again",
+      "request": {
+        "method": "GET",
+        "path": "/"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin</title>\n  <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the manifest is as built again",
+      "request": {
+        "method": "GET",
+        "path": "/ui/manifest.webmanifest"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "SealSkin",
+          "start_url": "/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "icons/icon128.png",
+              "sizes": "192x192",
+              "type": "image/png"
+            },
+            {
+              "src": "icons/logo.png",
+              "sizes": "1024x1024",
+              "type": "image/png"
+            }
+          ],
+          "share_target": {
+            "action": "share",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+              "title": "title",
+              "text": "text",
+              "url": "url",
+              "files": [
+                {
+                  "name": "file",
+                  "accept": [
+                    "*/*"
+                  ]
+                }
+              ]
+            }
+          },
+          "protocol_handlers": [
+            {
+              "protocol": "web+sealskin",
+              "url": "/?url=%s"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

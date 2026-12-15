@@ -1,0 +1,955 @@
+{
+  "title": "The Bakery with nothing installed and no container engine: what each route refuses, and recipe files",
+  "seed": {
+    "config/.config/sealskin/bakery/recipes.yml": "bakery/recipes.yml"
+  },
+  "steps": [
+    {
+      "name": "the Bakery lists the recipes kept, each with this node's state of its image, and the families a step renders for",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "app_id": "firefox",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "enabled": true,
+              "revision": 3,
+              "app_name": "",
+              "app_logo": "",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "app_id": "ghost",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "enabled": false,
+              "revision": 1,
+              "app_name": "",
+              "app_logo": "",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "a caller with no crypto session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a user is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator bakes nothing",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/apps",
+        "body": {
+          "name": "Mine",
+          "base_app_id": "firefox"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the base of an application that is not installed is not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/base/firefox"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "the packages of an application that is not installed are not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/packages/firefox?q=vim"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a draft for an application that is not installed is not rendered",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/preview/firefox",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The recipe's application is not installed."
+        }
+      }
+    },
+    {
+      "name": "a draft of a mode that is neither guided nor dockerfile is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/preview/firefox",
+        "body": {
+          "mode": "magic"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a draft with a step of no known kind is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/preview/firefox",
+        "body": {
+          "steps": [
+            {
+              "kind": "teleport"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a draft for an application that is not installed is not built",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/builds/firefox",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The recipe's application is not installed."
+        }
+      }
+    },
+    {
+      "name": "a draft that is no recipe is not built",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/builds/firefox",
+        "body": {
+          "steps": "none"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a baked application is not made on a base that is not installed",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/apps",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ],
+          "name": "Baked Firefox",
+          "base_app_id": "firefox"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a baked application is not made with no base at all",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/apps",
+        "body": {
+          "name": "Baked"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "the last build's output of a recipe never built is empty",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/recipes/ghost/log"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "lines": []
+        }
+      }
+    },
+    {
+      "name": "the output of a recipe that is not kept is not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/recipes/nothing/log"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such recipe."
+        }
+      }
+    },
+    {
+      "name": "a recipe that is not kept is not replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/nothing",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such baked application."
+        }
+      }
+    },
+    {
+      "name": "a recipe whose application is not installed is not replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/ghost",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The recipe's application is not installed."
+        }
+      }
+    },
+    {
+      "name": "a recipe that is not kept is not built",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/nothing/build"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such recipe."
+        }
+      }
+    },
+    {
+      "name": "a recipe whose application is not installed is not built",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/ghost/build?fresh=true"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The recipe's application is not installed."
+        }
+      }
+    },
+    {
+      "name": "a build this node does not remember is not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/builds/123e4567-e89b-42d3-a456-426614174000?after=3"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node remembers no such build."
+        }
+      }
+    },
+    {
+      "name": "a build this node does not remember is not tried",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/try",
+        "body": {
+          "build_id": "123e4567-e89b-42d3-a456-426614174000",
+          "language": "en_US.UTF-8"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node remembers no such build."
+        }
+      }
+    },
+    {
+      "name": "a trial that names no build is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/try",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for a recipe file",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "motd.txt",
+          "total_size": 1000
+        }
+      },
+      "capture": {
+        "up1": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the file is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up1}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:bakery/motd.txt}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "an upload is kept as a recipe file, named by the hash of its content, its folders dropped from its name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/files",
+        "body": {
+          "upload_id": "${up1}",
+          "total_chunks": 1,
+          "filename": "docs/motd.txt"
+        }
+      },
+      "capture": {
+        "motd": "/hash"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "motd.txt",
+          "hash": "5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2",
+          "size": 39
+        }
+      }
+    },
+    {
+      "name": "an upload is kept once",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/files",
+        "body": {
+          "upload_id": "${up1}",
+          "total_chunks": 1,
+          "filename": "motd.txt"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "a recipe file with no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/files",
+        "body": {
+          "upload_id": "${up1}",
+          "total_chunks": 1
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for a file with a name no build context can hold",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "..",
+          "total_size": 1000
+        }
+      },
+      "capture": {
+        "up2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "its one chunk is sent",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up2}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:bakery/motd.txt}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a recipe file named as a folder is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/files",
+        "body": {
+          "upload_id": "${up2}",
+          "total_chunks": 1,
+          "filename": "docs/.."
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A file's name is at most 128 characters, with no slash."
+        }
+      }
+    },
+    {
+      "name": "the recipes are as they were: nothing a refused request asked for was kept",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "app_id": "firefox",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "enabled": true,
+              "revision": 3,
+              "app_name": "",
+              "app_logo": "",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "app_id": "ghost",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "enabled": false,
+              "revision": 1,
+              "app_name": "",
+              "app_logo": "",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    }
+  ]
+}

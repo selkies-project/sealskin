@@ -1,0 +1,828 @@
+{
+  "title": "The Bakery's recipes of an installed application, short of building them",
+  "seed": {
+    "config/.config/sealskin/bakery/recipes.yml": "bakery/recipes.yml"
+  },
+  "steps": [
+    {
+      "name": "an upload is opened for a recipe file",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "motd.txt",
+          "total_size": 1000
+        }
+      },
+      "capture": {
+        "up1": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the file is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up1}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:bakery/motd.txt}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "the upload is kept as a recipe file",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/files",
+        "body": {
+          "upload_id": "${up1}",
+          "total_chunks": 1,
+          "filename": "motd.txt"
+        }
+      },
+      "capture": {
+        "motd": "/hash"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "motd.txt",
+          "hash": "5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2",
+          "size": 39
+        }
+      }
+    },
+    {
+      "name": "the application a kept recipe names is installed",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the recipe's view names its application and image, its image pending",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/recipes/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "app_id": "ghost",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "enabled": false,
+              "revision": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "app_id": "firefox",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "enabled": true,
+              "revision": 3,
+              "app_name": "Firefox",
+              "app_logo": "<<string>>",
+              "image": "registry.invalid/parity/firefox:latest",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "a recipe is replaced and switched off, which builds nothing; its revision counts the save",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "mode": "guided",
+          "enabled": false,
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ],
+          "app_id": "other",
+          "revision": 99,
+          "unknown": "left out"
+        }
+      },
+      "mask": {
+        "/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "app_id": "firefox",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "enabled": true,
+              "packages": [
+                "curl",
+                "jq"
+              ],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "note": "",
+              "enabled": true,
+              "packages": [],
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "<<hex>>",
+              "kind": "env",
+              "note": "",
+              "enabled": false,
+              "packages": [],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "script": "",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ],
+          "enabled": false,
+          "revision": 4,
+          "app_name": "Firefox",
+          "app_logo": "<<string>>",
+          "image": "registry.invalid/parity/firefox:latest",
+          "status": {
+            "state": "pending",
+            "image": "",
+            "built_at": 0,
+            "error": "",
+            "build": ""
+          }
+        }
+      }
+    },
+    {
+      "name": "a recipe that names a file never uploaded is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "enabled": false,
+          "files": [
+            {
+              "name": "missing.txt",
+              "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The file 'missing.txt' is not on the server; upload it again."
+        }
+      }
+    },
+    {
+      "name": "a recipe that names a file by no hash is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "enabled": false,
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "../recipes.yml"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A recipe file is named by its SHA-256."
+        }
+      }
+    },
+    {
+      "name": "a recipe that names one file twice is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "enabled": false,
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}"
+            },
+            {
+              "name": "motd.txt",
+              "hash": "${motd}"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'motd.txt' is not a file name, or is there twice."
+        }
+      }
+    },
+    {
+      "name": "a recipe for a family the Bakery does not know is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "enabled": false,
+          "family": "bsd"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'bsd' is not a distribution family: alpine, arch, debian, fedora."
+        }
+      }
+    },
+    {
+      "name": "a recipe with a step of no known kind is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "enabled": false,
+          "steps": [
+            {
+              "kind": "teleport"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a baked application is not made under a name an application has, whatever its case",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/apps",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ],
+          "name": " FIREFOX ",
+          "base_app_id": "firefox"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An application named 'FIREFOX' exists already."
+        }
+      }
+    },
+    {
+      "name": "a baked application is not made with no name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/apps",
+        "body": {
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "packages": [
+                "curl"
+              ]
+            }
+          ],
+          "name": "  ",
+          "base_app_id": "firefox"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A baked application has a name."
+        }
+      }
+    },
+    {
+      "name": "the last build's output of the recipe is empty: nothing was built",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/recipes/firefox/log"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "lines": []
+        }
+      }
+    },
+    {
+      "name": "the installed application is listed as baked",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "mask": {
+        "/0/logo": "string",
+        "/0/pull_status": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": true,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a recipe kept on an installed application is deleted alone",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a recipe is deleted once",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/firefox"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such baked application."
+        }
+      }
+    },
+    {
+      "name": "a recipe whose application is not installed is deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/ghost"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the Bakery is left with no recipes, and the application stays installed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "the application is listed as it was installed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "mask": {
+        "/0/logo": "string",
+        "/0/pull_status": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          }
+        ]
+      }
+    }
+  ]
+}

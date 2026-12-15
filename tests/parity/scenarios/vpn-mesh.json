@@ -1,0 +1,551 @@
+{
+  "title": "VPN profiles: mesh profiles that join a coordination plane",
+  "steps": [
+    {
+      "name": "a mesh profile is the plane's address and a key, its one endpoint the plane",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "  Tailnet  ",
+          "control_url": " https://headscale.invalid:8443/base ",
+          "join_key": " tskey-auth-parity-fixture ",
+          "hostname": "desk",
+          "tags": "tag:sealskin",
+          "direct": false,
+          "egress": "exit",
+          "exit_node": " gateway-1 ",
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "ops"
+          ]
+        }
+      },
+      "capture": {
+        "mesh": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<hex>>",
+          "name": "Tailnet",
+          "kind": "tailscale",
+          "endpoints": [
+            {
+              "id": "<<hex>>",
+              "label": "headscale.invalid",
+              "host": "headscale.invalid",
+              "port": 8443,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "https://headscale.invalid:8443/base",
+          "mesh_direct": false,
+          "mesh_egress": "exit",
+          "mesh_exit_node": "gateway-1",
+          "published": [
+            "<<hex>>"
+          ],
+          "max_tunnels": 0,
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "ops"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "a plane on plain HTTP answers on port 80, and the sessions leave by this node unless told otherwise",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Plain",
+          "control_url": "http://plane.invalid",
+          "join_key": "k"
+        }
+      },
+      "capture": {
+        "plain": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<hex>>",
+          "name": "Plain",
+          "kind": "tailscale",
+          "endpoints": [
+            {
+              "id": "<<hex>>",
+              "label": "plane.invalid",
+              "host": "plane.invalid",
+              "port": 80,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "http://plane.invalid",
+          "mesh_direct": true,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [
+            "<<hex>>"
+          ],
+          "max_tunnels": 0,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "a plane that is no URL is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Bad",
+          "control_url": "plane.invalid",
+          "join_key": "k"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Give the coordination plane as a URL, such as 'https://controlplane.tailscale.com'."
+        }
+      }
+    },
+    {
+      "name": "a plane on a port that is no port is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Bad",
+          "control_url": "https://plane.invalid:99999",
+          "join_key": "k"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The coordination plane's address has no usable port."
+        }
+      }
+    },
+    {
+      "name": "leaving by a peer needs a peer to name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Bad",
+          "control_url": "https://plane.invalid",
+          "join_key": "k",
+          "egress": "exit"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Name the peer the sessions leave by, or let them leave by this node instead."
+        }
+      }
+    },
+    {
+      "name": "a key of spaces alone is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Bad",
+          "control_url": "https://plane.invalid",
+          "join_key": "  "
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Give a pre-authentication key the gateway joins the coordination plane with."
+        }
+      }
+    },
+    {
+      "name": "a mesh of a kind the server does not know is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Bad",
+          "kind": "zerotier",
+          "control_url": "https://plane.invalid",
+          "join_key": "k"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a mesh with no key is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Bad",
+          "control_url": "https://plane.invalid"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a mesh profile's way out and key are changed by an edit",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${plain}",
+        "body": {
+          "egress": "mesh",
+          "join_key": "tskey-auth-parity-renewed"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${plain}",
+          "name": "Plain",
+          "kind": "tailscale",
+          "endpoints": [
+            {
+              "id": "<<hex>>",
+              "label": "plane.invalid",
+              "host": "plane.invalid",
+              "port": 80,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "http://plane.invalid",
+          "mesh_direct": true,
+          "mesh_egress": "mesh",
+          "mesh_exit_node": "",
+          "published": [
+            "<<hex>>"
+          ],
+          "max_tunnels": 0,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "an edit that leaves by a peer without naming one is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${plain}",
+        "body": {
+          "egress": "exit"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Name the peer the sessions leave by, or let them leave by this node instead."
+        }
+      }
+    },
+    {
+      "name": "a mesh profile is renamed and opened to everyone",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${mesh}",
+        "body": {
+          "name": "Tailnet two",
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${mesh}",
+          "name": "Tailnet two",
+          "kind": "tailscale",
+          "endpoints": [
+            {
+              "id": "<<hex>>",
+              "label": "headscale.invalid",
+              "host": "headscale.invalid",
+              "port": 8443,
+              "proto": "tcp",
+              "public_key": "",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "https://headscale.invalid:8443/base",
+          "mesh_direct": false,
+          "mesh_egress": "exit",
+          "mesh_exit_node": "gateway-1",
+          "published": [
+            "<<hex>>"
+          ],
+          "max_tunnels": 0,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "the profiles are listed by name, with no gateway up",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${plain}",
+            "name": "Plain",
+            "kind": "tailscale",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "plane.invalid",
+                "host": "plane.invalid",
+                "port": 80,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "http://plane.invalid",
+            "mesh_direct": true,
+            "mesh_egress": "mesh",
+            "mesh_exit_node": "",
+            "published": [
+              "<<hex>>"
+            ],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": false,
+            "needs_credentials": false,
+            "tunnels": [],
+            "created": "<<time>>"
+          },
+          {
+            "id": "${mesh}",
+            "name": "Tailnet two",
+            "kind": "tailscale",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "headscale.invalid",
+                "host": "headscale.invalid",
+                "port": 8443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "https://headscale.invalid:8443/base",
+            "mesh_direct": false,
+            "mesh_egress": "exit",
+            "mesh_exit_node": "gateway-1",
+            "published": [
+              "<<hex>>"
+            ],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": false,
+            "needs_credentials": false,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a mesh profile is deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/vpn/${plain}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the profiles outlive a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${mesh}",
+            "name": "Tailnet two",
+            "kind": "tailscale",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "headscale.invalid",
+                "host": "headscale.invalid",
+                "port": 8443,
+                "proto": "tcp",
+                "public_key": "",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "https://headscale.invalid:8443/base",
+            "mesh_direct": false,
+            "mesh_egress": "exit",
+            "mesh_exit_node": "gateway-1",
+            "published": [
+              "<<hex>>"
+            ],
+            "max_tunnels": 0,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "has_credentials": false,
+            "needs_credentials": false,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    }
+  ]
+}

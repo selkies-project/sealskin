@@ -1,0 +1,23 @@
+# Bakery recipes the parity scenarios start with: one for an application a scenario installs, one for an application nobody installed.
+recipes:
+- app_id: firefox
+  mode: guided
+  steps:
+  - id: tools
+    kind: packages
+    note: Command line tools
+    packages:
+    - curl
+    - jq
+  - id: hello
+    kind: run
+    script: echo hello
+  revision: 3
+- app_id: ghost
+  mode: dockerfile
+  dockerfile: |
+    ARG BASE_IMAGE
+    FROM ${BASE_IMAGE}
+    RUN true
+  enabled: false
+  revision: 1

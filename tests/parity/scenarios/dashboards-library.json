@@ -1,0 +1,799 @@
+{
+  "title": "The dashboards' widget library: what it refuses, and that it is kept",
+  "seed": {
+    "config/.config/sealskin/widget_secrets/API_TOKEN": "dashboards/API_TOKEN"
+  },
+  "steps": [
+    {
+      "name": "the widget library is replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "unknown": "left out"
+              }
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed."
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a widget of no known type is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "ticker"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "widgets.0: Value error, A widget is one of: clock, notes, weather, stocks, feed, calendar, api, monitor, text, frame, embed."
+        }
+      }
+    },
+    {
+      "name": "two widgets of one id are refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "unknown": "left out"
+              }
+            },
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "unknown": "left out"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Every one of the widgets has its own id."
+        }
+      }
+    },
+    {
+      "name": "a notice with no text is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "text",
+              "config": {}
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a clock in a time zone the server does not know is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "clock",
+              "config": {
+                "timezone": "Mars/Olympus"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "widgets.0: Value error, timezone: Value error, Unknown time zone."
+        }
+      }
+    },
+    {
+      "name": "a notice whose start is no time is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "text",
+              "config": {
+                "text": "t",
+                "starts": "next week"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "widgets.0: Value error, starts: Value error, A time is written as 2026-11-14T22:00 or with an offset."
+        }
+      }
+    },
+    {
+      "name": "a feed at an address that is not on the web is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "ftp://feeds.example.invalid/a.xml"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "widgets.0: Value error, urls: Value error, An address is http or https."
+        }
+      }
+    },
+    {
+      "name": "stocks with a symbol that is no ticker are refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "stocks",
+              "config": {
+                "symbols": [
+                  "ACME/../x"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "widgets.0: Value error, symbols: Value error, A symbol is letters, digits, and . ^ = - alone, such as AAPL or ^GSPC."
+        }
+      }
+    },
+    {
+      "name": "an API widget with more than a dozen values is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "name": "W",
+              "type": "api",
+              "config": {
+                "url": "https://api.example.invalid/",
+                "mappings": [
+                  {
+                    "field": "f0"
+                  },
+                  {
+                    "field": "f1"
+                  },
+                  {
+                    "field": "f2"
+                  },
+                  {
+                    "field": "f3"
+                  },
+                  {
+                    "field": "f4"
+                  },
+                  {
+                    "field": "f5"
+                  },
+                  {
+                    "field": "f6"
+                  },
+                  {
+                    "field": "f7"
+                  },
+                  {
+                    "field": "f8"
+                  },
+                  {
+                    "field": "f9"
+                  },
+                  {
+                    "field": "f10"
+                  },
+                  {
+                    "field": "f11"
+                  },
+                  {
+                    "field": "f12"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "widgets.0: Value error, mappings: Value error, A widget shows at most 12 values."
+        }
+      }
+    },
+    {
+      "name": "a widget with no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "w",
+              "type": "clock"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a body with no widgets is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a refused replace keeps the library as it was, each configuration as its type keeps it",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "secrets": [
+            "API_TOKEN"
+          ],
+          "schemes": [
+            "http",
+            "https",
+            "mailto",
+            "tel",
+            "ssh",
+            "sftp",
+            "rdp",
+            "vnc"
+          ],
+          "types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar",
+            "api",
+            "monitor",
+            "text",
+            "frame",
+            "embed"
+          ],
+          "groups": [
+            "default"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the web app reads the administrator's page on the plain lane",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "boards": [
+            {
+              "id": "default",
+              "name": "Home",
+              "icon": "",
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "policy": {
+            "customize": true,
+            "links": true,
+            "feeds": true,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the library outlives a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "secrets": [
+            "API_TOKEN"
+          ],
+          "schemes": [
+            "http",
+            "https",
+            "mailto",
+            "tel",
+            "ssh",
+            "sftp",
+            "rdp",
+            "vnc"
+          ],
+          "types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar",
+            "api",
+            "monitor",
+            "text",
+            "frame",
+            "embed"
+          ],
+          "groups": [
+            "default"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Parity Releases</title>
+  <entry>
+    <title>Release <b>2.0</b></title>
+    <link rel="self" href="https://releases.example.invalid/2.0.atom"/>
+    <link rel="alternate" href="https://releases.example.invalid/2.0"/>
+    <updated>2020-06-03T10:00:00Z</updated>
+  </entry>
+  <entry>
+    <title>Release 1.0</title>
+    <link href="https://releases.example.invalid/1.0"/>
+    <published>2020-05-01T10:00:00+00:00</published>
+    <updated>2020-05-02T10:00:00+00:00</updated>
+  </entry>
+</feed>

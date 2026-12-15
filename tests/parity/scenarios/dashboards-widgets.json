@@ -1,0 +1,3076 @@
+{
+  "title": "What each dashboard widget reads, for whom, and a link's status",
+  "seed": {
+    "config/.config/sealskin/widget_secrets/API_TOKEN": "dashboards/API_TOKEN"
+  },
+  "steps": [
+    {
+      "name": "a user is made: alice",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user is made: bob",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "dashboard_customize": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": false,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user is made: carol",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "carol",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "dashboard_links": false,
+            "dashboard_feeds": false
+          }
+        }
+      },
+      "capture": {
+        "carol": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "carol",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": false,
+              "dashboard_feeds": false,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a library of every widget type is kept, each configuration as its type keeps it",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "news",
+              "name": "News",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/news.xml",
+                  "${origin}/feeds/atom.xml",
+                  "${origin}/feeds/feed.json"
+                ],
+                "limit": 6
+              }
+            },
+            {
+              "id": "some-news",
+              "name": "Some news",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/atom.xml",
+                  "${origin}/feeds/missing.xml",
+                  "${origin}/feeds/broken.txt"
+                ]
+              }
+            },
+            {
+              "id": "no-news",
+              "name": "No news",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/missing.xml"
+                ]
+              }
+            },
+            {
+              "id": "standup",
+              "name": "Standup",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/standup.ics"
+                ],
+                "days": 7,
+                "limit": 3
+              }
+            },
+            {
+              "id": "on-call",
+              "name": "On call",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/holidays.ics",
+                  "${origin}/calendar/missing.ics"
+                ],
+                "days": 5,
+                "limit": 2
+              }
+            },
+            {
+              "id": "no-calendar",
+              "name": "No calendar",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/broken.ics"
+                ]
+              }
+            },
+            {
+              "id": "status",
+              "name": "Status",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json?token={{secret.API_TOKEN}}",
+                "headers": {
+                  "Authorization": "Bearer {{ secret.API_TOKEN }}"
+                },
+                "mappings": [
+                  {
+                    "field": "state",
+                    "label": "State",
+                    "remap": [
+                      {
+                        "value": "running",
+                        "to": "Up"
+                      },
+                      {
+                        "any": true,
+                        "to": "Down"
+                      }
+                    ]
+                  },
+                  {
+                    "field": "uptime",
+                    "label": "Uptime",
+                    "format": "duration",
+                    "scale": 0.001,
+                    "prefix": "~",
+                    "suffix": " ks"
+                  },
+                  {
+                    "field": {
+                      "cpu": "load"
+                    },
+                    "label": "Load",
+                    "format": "percent",
+                    "scale": 100
+                  },
+                  {
+                    "field": "cpu.cores"
+                  },
+                  {
+                    "field": "disks.1.name",
+                    "label": "Second disk"
+                  },
+                  {
+                    "field": "disks.-1.used",
+                    "label": "Last disk",
+                    "format": "bytes"
+                  },
+                  {
+                    "field": "tags",
+                    "label": "Tags",
+                    "format": "size"
+                  },
+                  {
+                    "field": "cpu",
+                    "label": "A structure"
+                  },
+                  {
+                    "field": "healthy",
+                    "label": "Healthy"
+                  },
+                  {
+                    "field": "missing.path",
+                    "label": "Missing"
+                  },
+                  {
+                    "field": "version",
+                    "label": "Version",
+                    "remap": [
+                      {
+                        "value": "9.9.9",
+                        "to": "Latest"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "refresh": 15
+            },
+            {
+              "id": "disks",
+              "name": "Disks",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json",
+                "method": "POST",
+                "requestBody": {
+                  "query": "disks"
+                },
+                "display": "dynamic-list",
+                "mappings": {
+                  "items": "disks",
+                  "name": "name",
+                  "label": "used",
+                  "format": "bytes",
+                  "target": "url",
+                  "limit": 2
+                }
+              }
+            },
+            {
+              "id": "state",
+              "name": "State",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json",
+                "display": "list",
+                "mappings": [
+                  {
+                    "field": "state"
+                  }
+                ]
+              },
+              "groups": [
+                "ops"
+              ]
+            },
+            {
+              "id": "no-json",
+              "name": "No JSON",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/broken.json"
+              }
+            },
+            {
+              "id": "no-api",
+              "name": "No API",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/missing.json"
+              }
+            },
+            {
+              "id": "no-secret",
+              "name": "No secret",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json",
+                "headers": {
+                  "X-Api-Key": "{{secret.ABSENT}}"
+                }
+              }
+            },
+            {
+              "id": "sites",
+              "name": "Sites",
+              "type": "monitor",
+              "config": {
+                "sites": [
+                  {
+                    "name": "Up",
+                    "url": "${origin}/monitor/up"
+                  },
+                  {
+                    "name": "Gone",
+                    "url": "${origin}/monitor/gone"
+                  },
+                  {
+                    "name": "Silent",
+                    "url": "http://127.0.0.1:1/"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "seoul",
+              "name": "Seoul",
+              "type": "weather",
+              "config": {
+                "latitude": 37.5665,
+                "longitude": 126.978,
+                "label": "Seoul"
+              }
+            },
+            {
+              "id": "market",
+              "name": "Market",
+              "type": "stocks",
+              "config": {
+                "symbols": [
+                  " acme ",
+                  "NEWCO",
+                  "empty",
+                  "ACME",
+                  "gone"
+                ]
+              }
+            },
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "info",
+                "starts": "2020-01-01T00:00",
+                "ends": "2099-01-01T09:00:00+09:00"
+              }
+            },
+            {
+              "id": "old-notice",
+              "name": "Old notice",
+              "type": "text",
+              "config": {
+                "text": "Over.",
+                "ends": "2020-01-01T00:00:00Z"
+              }
+            },
+            {
+              "id": "frame",
+              "name": "Frame",
+              "type": "frame",
+              "config": {
+                "html": "<b id=\"v\"></b><script>onmessage = (e) => { v.textContent = e.data.version }</script>",
+                "source": {
+                  "url": "${origin}/api/status.json"
+                }
+              }
+            },
+            {
+              "id": "bare-frame",
+              "name": "Bare frame",
+              "type": "frame",
+              "config": {
+                "html": "<i>static</i>"
+              }
+            },
+            {
+              "id": "embed",
+              "name": "Embed",
+              "type": "embed",
+              "config": {
+                "url": " https://status.example.invalid/embed "
+              }
+            },
+            {
+              "id": "clock",
+              "name": "Clock",
+              "type": "clock",
+              "config": {
+                "timezone": "Europe/Berlin",
+                "label": "Berlin"
+              }
+            },
+            {
+              "id": "notes",
+              "name": "Notes",
+              "type": "notes",
+              "config": {
+                "anything": "left out"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "widgets": [
+            {
+              "id": "news",
+              "name": "News",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/news.xml",
+                  "${origin}/feeds/atom.xml",
+                  "${origin}/feeds/feed.json"
+                ],
+                "limit": 6
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "some-news",
+              "name": "Some news",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/atom.xml",
+                  "${origin}/feeds/missing.xml",
+                  "${origin}/feeds/broken.txt"
+                ],
+                "limit": 8
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "no-news",
+              "name": "No news",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/missing.xml"
+                ],
+                "limit": 8
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "standup",
+              "name": "Standup",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/standup.ics"
+                ],
+                "days": 7,
+                "limit": 3
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "on-call",
+              "name": "On call",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/holidays.ics",
+                  "${origin}/calendar/missing.ics"
+                ],
+                "days": 5,
+                "limit": 2
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "no-calendar",
+              "name": "No calendar",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/broken.ics"
+                ],
+                "days": 14,
+                "limit": 8
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "status",
+              "name": "Status",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json?token={{secret.API_TOKEN}}",
+                "method": "GET",
+                "headers": {
+                  "Authorization": "Bearer {{ secret.API_TOKEN }}"
+                },
+                "body": "",
+                "display": "block",
+                "mappings": [
+                  {
+                    "field": "state",
+                    "label": "State",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": [
+                      {
+                        "value": "running",
+                        "to": "Up"
+                      },
+                      {
+                        "any": true,
+                        "to": "Down"
+                      }
+                    ]
+                  },
+                  {
+                    "field": "uptime",
+                    "label": "Uptime",
+                    "format": "duration",
+                    "scale": 0.001,
+                    "prefix": "~",
+                    "suffix": " ks",
+                    "remap": []
+                  },
+                  {
+                    "field": {
+                      "cpu": "load"
+                    },
+                    "label": "Load",
+                    "format": "percent",
+                    "scale": 100,
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "cpu.cores",
+                    "label": "",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "disks.1.name",
+                    "label": "Second disk",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "disks.-1.used",
+                    "label": "Last disk",
+                    "format": "bytes",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "tags",
+                    "label": "Tags",
+                    "format": "size",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "cpu",
+                    "label": "A structure",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "healthy",
+                    "label": "Healthy",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "missing.path",
+                    "label": "Missing",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  },
+                  {
+                    "field": "version",
+                    "label": "Version",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": [
+                      {
+                        "value": "9.9.9",
+                        "to": "Latest"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 15,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "disks",
+              "name": "Disks",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json",
+                "method": "POST",
+                "headers": {},
+                "body": "{\"query\": \"disks\"}",
+                "display": "dynamic-list",
+                "mappings": {
+                  "items": "disks",
+                  "name": "name",
+                  "label": "used",
+                  "limit": 2,
+                  "format": "bytes",
+                  "target": "url"
+                }
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "state",
+              "name": "State",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json",
+                "method": "GET",
+                "headers": {},
+                "body": "",
+                "display": "list",
+                "mappings": [
+                  {
+                    "field": "state",
+                    "label": "",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": "",
+                    "remap": []
+                  }
+                ]
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "no-json",
+              "name": "No JSON",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/broken.json",
+                "method": "GET",
+                "headers": {},
+                "body": "",
+                "display": "block",
+                "mappings": []
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "no-api",
+              "name": "No API",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/missing.json",
+                "method": "GET",
+                "headers": {},
+                "body": "",
+                "display": "block",
+                "mappings": []
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "no-secret",
+              "name": "No secret",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json",
+                "method": "GET",
+                "headers": {
+                  "X-Api-Key": "{{secret.ABSENT}}"
+                },
+                "body": "",
+                "display": "block",
+                "mappings": []
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "sites",
+              "name": "Sites",
+              "type": "monitor",
+              "config": {
+                "sites": [
+                  {
+                    "name": "Up",
+                    "url": "${origin}/monitor/up"
+                  },
+                  {
+                    "name": "Gone",
+                    "url": "${origin}/monitor/gone"
+                  },
+                  {
+                    "name": "Silent",
+                    "url": "http://127.0.0.1:1/"
+                  }
+                ]
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "seoul",
+              "name": "Seoul",
+              "type": "weather",
+              "config": {
+                "latitude": 37.5665,
+                "longitude": 126.978,
+                "label": "Seoul",
+                "units": "metric"
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "market",
+              "name": "Market",
+              "type": "stocks",
+              "config": {
+                "symbols": [
+                  "ACME",
+                  "NEWCO",
+                  "EMPTY",
+                  "GONE"
+                ]
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "info",
+                "starts": "2020-01-01T00:00:00+00:00",
+                "ends": "2099-01-01T00:00:00+00:00"
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "old-notice",
+              "name": "Old notice",
+              "type": "text",
+              "config": {
+                "text": "Over.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": "2020-01-01T00:00:00+00:00"
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "frame",
+              "name": "Frame",
+              "type": "frame",
+              "config": {
+                "html": "<b id=\"v\"></b><script>onmessage = (e) => { v.textContent = e.data.version }</script>",
+                "source": {
+                  "url": "${origin}/api/status.json",
+                  "method": "GET",
+                  "headers": {},
+                  "body": "",
+                  "display": "block",
+                  "mappings": []
+                }
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "bare-frame",
+              "name": "Bare frame",
+              "type": "frame",
+              "config": {
+                "html": "<i>static</i>"
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "embed",
+              "name": "Embed",
+              "type": "embed",
+              "config": {
+                "url": "https://status.example.invalid/embed"
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "clock",
+              "name": "Clock",
+              "type": "clock",
+              "config": {
+                "timezone": "Europe/Berlin",
+                "label": "Berlin",
+                "seconds": false
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "notes",
+              "name": "Notes",
+              "type": "notes",
+              "config": {},
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a feed widget merges RSS, Atom, and JSON Feed, newest first, and keeps web links alone",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "news",
+              "widget": "news"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "news": {
+              "ok": true,
+              "data": {
+                "items": [
+                  {
+                    "title": "Release 2.0",
+                    "link": "https://releases.example.invalid/2.0",
+                    "published": 1591178400,
+                    "source": "Parity Releases"
+                  },
+                  {
+                    "title": "A note",
+                    "link": "https://notes.example.invalid/1",
+                    "published": 1591099200,
+                    "source": "Parity Notes"
+                  },
+                  {
+                    "title": "The second story",
+                    "link": "https://news.example.invalid/second",
+                    "published": 1591090200,
+                    "source": "Parity News"
+                  },
+                  {
+                    "title": "The first story",
+                    "link": "http://news.example.invalid/first",
+                    "published": 1590991200,
+                    "source": "Parity News"
+                  },
+                  {
+                    "title": "A story whose link a browser would run",
+                    "link": "",
+                    "published": 1590926400,
+                    "source": "Parity News"
+                  },
+                  {
+                    "title": "Release 1.0",
+                    "link": "https://releases.example.invalid/1.0",
+                    "published": 1588327200,
+                    "source": "Parity Releases"
+                  }
+                ],
+                "failed": 0
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a feed widget counts the addresses that failed beside what it read",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "some-news",
+              "widget": "some-news"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "some-news": {
+              "ok": true,
+              "data": {
+                "items": [
+                  {
+                    "title": "Release 2.0",
+                    "link": "https://releases.example.invalid/2.0",
+                    "published": 1591178400,
+                    "source": "Parity Releases"
+                  },
+                  {
+                    "title": "Release 1.0",
+                    "link": "https://releases.example.invalid/1.0",
+                    "published": 1588327200,
+                    "source": "Parity Releases"
+                  }
+                ],
+                "failed": 2
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a feed widget whose every address failed says so",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "no-news",
+              "widget": "no-news"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "no-news": {
+              "ok": false,
+              "error": "The address answered 404.",
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a calendar widget lists the coming occurrences of a repeating event",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "standup",
+              "widget": "standup"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "standup": {
+              "ok": true,
+              "data": {
+                "events": [
+                  {
+                    "title": "Standup, every day",
+                    "start": "<<time>>",
+                    "end": "<<time>>",
+                    "all_day": false,
+                    "location": "Room 1; second floor"
+                  },
+                  {
+                    "title": "Standup, every day",
+                    "start": "<<time>>",
+                    "end": "<<time>>",
+                    "all_day": false,
+                    "location": "Room 1; second floor"
+                  },
+                  {
+                    "title": "Standup, every day",
+                    "start": "<<time>>",
+                    "end": "<<time>>",
+                    "all_day": false,
+                    "location": "Room 1; second floor"
+                  }
+                ],
+                "failed": 0
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a calendar widget lists whole days, and counts the address that failed",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "on-call",
+              "widget": "on-call"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "on-call": {
+              "ok": true,
+              "data": {
+                "events": [
+                  {
+                    "title": "On call",
+                    "start": "<<time>>",
+                    "end": "<<time>>",
+                    "all_day": true,
+                    "location": ""
+                  },
+                  {
+                    "title": "On call",
+                    "start": "<<time>>",
+                    "end": "<<time>>",
+                    "all_day": true,
+                    "location": ""
+                  }
+                ],
+                "failed": 1
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a calendar widget whose file is no calendar says so",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "no-calendar",
+              "widget": "no-calendar"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "no-calendar": {
+              "ok": false,
+              "error": "The calendar is not an iCalendar file.",
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an API widget picks values by path and sends them remapped, scaled, and never as structures",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "status",
+              "widget": "status"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "status": {
+              "ok": true,
+              "data": {
+                "display": "block",
+                "fields": [
+                  {
+                    "label": "State",
+                    "value": "Up",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Uptime",
+                    "value": 86.4,
+                    "format": "duration",
+                    "prefix": "~",
+                    "suffix": " ks"
+                  },
+                  {
+                    "label": "Load",
+                    "value": 42,
+                    "format": "percent",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "cpu.cores",
+                    "value": 8,
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Second disk",
+                    "value": "data",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Last disk",
+                    "value": 0,
+                    "format": "bytes",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Tags",
+                    "value": 2,
+                    "format": "size",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "A structure",
+                    "value": "{\"load\": 0.42, \"cores\": 8}",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Healthy",
+                    "value": true,
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Missing",
+                    "value": null,
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "label": "Version",
+                    "value": "1.2.3",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an API widget lists the rows of an array",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "disks",
+              "widget": "disks"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "disks": {
+              "ok": true,
+              "data": {
+                "display": "dynamic-list",
+                "format": "bytes",
+                "rows": [
+                  {
+                    "name": "root",
+                    "value": 1024,
+                    "link": "https://status.example.invalid/disks/root"
+                  },
+                  {
+                    "name": "data",
+                    "value": 4096,
+                    "link": ""
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an API widget whose address answers no JSON, or an error, or needs a secret the node lacks, says so",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "no-json",
+              "widget": "no-json"
+            },
+            {
+              "key": "no-api",
+              "widget": "no-api"
+            },
+            {
+              "key": "no-secret",
+              "widget": "no-secret"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "no-json": {
+              "ok": false,
+              "error": "The address did not answer with JSON.",
+              "at": "<<time>>"
+            },
+            "no-api": {
+              "ok": false,
+              "error": "The address answered 404.",
+              "at": "<<time>>"
+            },
+            "no-secret": {
+              "ok": false,
+              "error": "This node holds no secret named ABSENT.",
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a monitor widget tells which addresses answer",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "sites",
+              "widget": "sites"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/results/sites/data/sites/0/ms": "number",
+        "/results/sites/data/sites/1/ms": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "sites": {
+              "ok": true,
+              "data": {
+                "sites": [
+                  {
+                    "name": "Up",
+                    "up": true,
+                    "status": 200,
+                    "ms": "<<number>>"
+                  },
+                  {
+                    "name": "Gone",
+                    "up": false,
+                    "status": 404,
+                    "ms": "<<number>>"
+                  },
+                  {
+                    "name": "Silent",
+                    "up": false,
+                    "status": 0,
+                    "ms": null
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a weather widget reads the forecast: now, the coming hours, the coming days",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "seoul",
+              "widget": "seoul"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "seoul": {
+              "ok": true,
+              "data": {
+                "label": "Seoul",
+                "units": "metric",
+                "temperature": 21.5,
+                "feels": 20.9,
+                "humidity": 55,
+                "wind": 7.2,
+                "code": 2,
+                "day": false,
+                "hours": [
+                  {
+                    "time": "2020-06-01T09:00",
+                    "temperature": 21.5,
+                    "code": 2,
+                    "rain": 0,
+                    "day": true
+                  },
+                  {
+                    "time": "2020-06-01T10:00",
+                    "temperature": 22.4,
+                    "code": 3,
+                    "rain": 10,
+                    "day": true
+                  },
+                  {
+                    "time": "2020-06-01T11:00",
+                    "temperature": 23.1,
+                    "code": 61,
+                    "rain": null,
+                    "day": true
+                  }
+                ],
+                "days": [
+                  {
+                    "date": "2020-06-01",
+                    "code": 3,
+                    "max": 24.8,
+                    "min": 15.1,
+                    "rain": 10,
+                    "sunrise": "2020-06-01T05:12",
+                    "sunset": "2020-06-01T19:47"
+                  },
+                  {
+                    "date": "2020-06-02",
+                    "code": 61,
+                    "max": 19.2,
+                    "min": 14,
+                    "rain": 80,
+                    "sunrise": "2020-06-02T05:11",
+                    "sunset": ""
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a stocks widget reads each symbol once: its price, its change, its closes",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "market",
+              "widget": "market"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "market": {
+              "ok": true,
+              "data": {
+                "quotes": [
+                  {
+                    "symbol": "ACME",
+                    "ok": true,
+                    "name": "Acme Corporation",
+                    "currency": "USD",
+                    "price": 104.5,
+                    "change": 2.3765439999999955,
+                    "percent": 2.3271284512737167,
+                    "points": [
+                      100,
+                      101.25,
+                      102.1235,
+                      104.5
+                    ]
+                  },
+                  {
+                    "symbol": "NEWCO",
+                    "ok": true,
+                    "name": "Newco SE",
+                    "currency": "EUR",
+                    "price": 12.5,
+                    "change": 2.5,
+                    "percent": 25,
+                    "points": [
+                      12.5
+                    ]
+                  },
+                  {
+                    "symbol": "EMPTY",
+                    "ok": false
+                  },
+                  {
+                    "symbol": "GONE",
+                    "ok": false
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a notice is active between its times, and told as inactive past them",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "notice",
+              "widget": "notice"
+            },
+            {
+              "key": "old-notice",
+              "widget": "old-notice"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "notice": {
+              "ok": true,
+              "data": {
+                "text": "Maintenance on Sunday.",
+                "tone": "info",
+                "starts": "2020-01-01T00:00:00+00:00",
+                "ends": "2099-01-01T00:00:00+00:00",
+                "active": true
+              },
+              "at": "<<time>>"
+            },
+            "old-notice": {
+              "ok": true,
+              "data": {
+                "text": "Over.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": "2020-01-01T00:00:00+00:00",
+                "active": false
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a frame widget hands its page the answer of its source",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "frame",
+              "widget": "frame"
+            },
+            {
+              "key": "bare-frame",
+              "widget": "bare-frame"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "frame": {
+              "ok": true,
+              "data": {
+                "html": "<b id=\"v\"></b><script>onmessage = (e) => { v.textContent = e.data.version }</script>",
+                "data": {
+                  "state": "running",
+                  "version": "1.2.3",
+                  "uptime": 86400,
+                  "cpu": {
+                    "load": 0.42,
+                    "cores": 8
+                  },
+                  "healthy": true,
+                  "tags": [
+                    "blue",
+                    "green"
+                  ],
+                  "disks": [
+                    {
+                      "name": "root",
+                      "used": 1024,
+                      "state": "ok",
+                      "url": "https://status.example.invalid/disks/root"
+                    },
+                    {
+                      "name": "data",
+                      "used": 4096,
+                      "state": "degraded",
+                      "url": "javascript:alert(1)"
+                    },
+                    {
+                      "name": "scratch",
+                      "used": 0,
+                      "state": "ok",
+                      "url": ""
+                    }
+                  ]
+                }
+              },
+              "at": "<<time>>"
+            },
+            "bare-frame": {
+              "ok": true,
+              "data": {
+                "html": "<i>static</i>",
+                "data": null
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the widgets the page draws itself answer their configuration",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "embed",
+              "widget": "embed"
+            },
+            {
+              "key": "clock",
+              "widget": "clock"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "embed": {
+              "ok": true,
+              "data": {
+                "url": "https://status.example.invalid/embed"
+              },
+              "at": "<<time>>"
+            },
+            "clock": {
+              "ok": true,
+              "data": {
+                "timezone": "Europe/Berlin",
+                "label": "Berlin",
+                "seconds": false
+              },
+              "at": "<<time>>"
+            },
+            "notes": {
+              "ok": true,
+              "data": {},
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a widget for others, and one the library lacks, are no widget to a user",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "state",
+              "widget": "state"
+            },
+            {
+              "key": "gone",
+              "widget": "gone"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "state": {
+              "ok": false,
+              "error": "No such widget."
+            },
+            "gone": {
+              "ok": false,
+              "error": "No such widget."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an administrator reads every widget, afresh on request",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "state",
+              "widget": "state"
+            }
+          ],
+          "fresh": true
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "state": {
+              "ok": true,
+              "data": {
+                "display": "list",
+                "fields": [
+                  {
+                    "label": "state",
+                    "value": "running",
+                    "format": "text",
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an item with no key, or a key past 120 characters, is left out",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "widget": "notes"
+            },
+            {
+              "key": 7,
+              "widget": "notes"
+            },
+            {
+              "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+              "widget": "notes"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {}
+        }
+      }
+    },
+    {
+      "name": "a user's own clock, weather, and stocks are read",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "c",
+              "type": "clock",
+              "config": {
+                "timezone": "UTC"
+              }
+            },
+            {
+              "key": "w",
+              "type": "weather",
+              "config": {
+                "latitude": 51.5,
+                "longitude": -0.12,
+                "units": "imperial"
+              }
+            },
+            {
+              "key": "s",
+              "type": "stocks",
+              "config": {
+                "symbols": [
+                  "NEWCO"
+                ]
+              }
+            },
+            {
+              "key": "n",
+              "type": "notes"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "c": {
+              "ok": true,
+              "data": {
+                "timezone": "UTC",
+                "label": "",
+                "seconds": false
+              },
+              "at": "<<time>>"
+            },
+            "w": {
+              "ok": true,
+              "data": {
+                "label": "",
+                "units": "imperial",
+                "temperature": 21.5,
+                "feels": 20.9,
+                "humidity": 55,
+                "wind": 7.2,
+                "code": 2,
+                "day": false,
+                "hours": [
+                  {
+                    "time": "2020-06-01T09:00",
+                    "temperature": 21.5,
+                    "code": 2,
+                    "rain": 0,
+                    "day": true
+                  },
+                  {
+                    "time": "2020-06-01T10:00",
+                    "temperature": 22.4,
+                    "code": 3,
+                    "rain": 10,
+                    "day": true
+                  },
+                  {
+                    "time": "2020-06-01T11:00",
+                    "temperature": 23.1,
+                    "code": 61,
+                    "rain": null,
+                    "day": true
+                  }
+                ],
+                "days": [
+                  {
+                    "date": "2020-06-01",
+                    "code": 3,
+                    "max": 24.8,
+                    "min": 15.1,
+                    "rain": 10,
+                    "sunrise": "2020-06-01T05:12",
+                    "sunset": "2020-06-01T19:47"
+                  },
+                  {
+                    "date": "2020-06-02",
+                    "code": 61,
+                    "max": 19.2,
+                    "min": 14,
+                    "rain": 80,
+                    "sunrise": "2020-06-02T05:11",
+                    "sunset": ""
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            },
+            "s": {
+              "ok": true,
+              "data": {
+                "quotes": [
+                  {
+                    "symbol": "NEWCO",
+                    "ok": true,
+                    "name": "Newco SE",
+                    "currency": "EUR",
+                    "price": 12.5,
+                    "change": 2.5,
+                    "percent": 25,
+                    "points": [
+                      12.5
+                    ]
+                  }
+                ]
+              },
+              "at": "<<time>>"
+            },
+            "n": {
+              "ok": true,
+              "data": {},
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a user's own feed and calendar are fetched from the public internet alone",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "f",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "${origin}/feeds/news.xml"
+                ]
+              }
+            },
+            {
+              "key": "cal",
+              "type": "calendar",
+              "config": {
+                "urls": [
+                  "${origin}/calendar/standup.ics"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "f": {
+              "ok": false,
+              "error": "127.0.0.1 does not resolve to an address of the public internet.",
+              "at": "<<time>>"
+            },
+            "cal": {
+              "ok": false,
+              "error": "127.0.0.1 does not resolve to an address of the public internet.",
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a user's own widget of a type users may not configure, or with a configuration its type refuses, is no widget",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "api",
+              "type": "api",
+              "config": {
+                "url": "${origin}/api/status.json"
+              }
+            },
+            {
+              "key": "none",
+              "config": {}
+            },
+            {
+              "key": "bad",
+              "type": "weather",
+              "config": {
+                "latitude": 91,
+                "longitude": 0
+              }
+            },
+            {
+              "key": "zone",
+              "type": "clock",
+              "config": {
+                "timezone": "Mars/Olympus"
+              }
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/results/bad/error": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "api": {
+              "ok": false,
+              "error": "No such widget."
+            },
+            "none": {
+              "ok": false,
+              "error": "No such widget."
+            },
+            "bad": {
+              "ok": false,
+              "error": "<<string>>"
+            },
+            "zone": {
+              "ok": false,
+              "error": "timezone: Value error, Unknown time zone."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny changes has no widget of their own, and still reads the library's",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "c",
+              "type": "clock"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "c": {
+              "ok": false,
+              "error": "No such widget."
+            },
+            "notes": {
+              "ok": true,
+              "data": {},
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny feeds has no feed of their own, and still a clock",
+      "as": "key:carol",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "f",
+              "type": "feed",
+              "config": {
+                "urls": [
+                  "https://feeds.example.invalid/a.xml"
+                ]
+              }
+            },
+            {
+              "key": "c",
+              "type": "clock"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "f": {
+              "ok": false,
+              "error": "Your administrator has turned off feeds of your own."
+            },
+            "c": {
+              "ok": true,
+              "data": {
+                "timezone": "",
+                "label": "",
+                "seconds": false
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a request for more than 60 widgets is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            },
+            {
+              "key": "notes",
+              "widget": "notes"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a request that names no widgets is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential reads no widget",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "notes",
+              "widget": "notes"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "dashboards with links that ask for a status dot are kept",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "status",
+              "name": "Status",
+              "groups": [
+                "all"
+              ],
+              "tiles": [
+                {
+                  "id": "up",
+                  "kind": "link",
+                  "name": "Up",
+                  "url": "${origin}/monitor/up?user={username}",
+                  "status": true
+                },
+                {
+                  "id": "gone",
+                  "kind": "link",
+                  "name": "Gone",
+                  "url": "${origin}/monitor/gone",
+                  "status": true
+                },
+                {
+                  "id": "quiet",
+                  "kind": "link",
+                  "name": "Not asked",
+                  "url": "${origin}/monitor/up"
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "groups": [
+                "ops"
+              ],
+              "tiles": [
+                {
+                  "id": "up",
+                  "kind": "link",
+                  "name": "Up",
+                  "url": "${origin}/monitor/up",
+                  "status": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "status",
+              "name": "Status",
+              "icon": "",
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "up",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Up",
+                  "app": "",
+                  "url": "${origin}/monitor/up?user={username}",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "gone",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Gone",
+                  "app": "",
+                  "url": "${origin}/monitor/gone",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "quiet",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Not asked",
+                  "app": "",
+                  "url": "${origin}/monitor/up",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "icon": "",
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "up",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Up",
+                  "app": "",
+                  "url": "${origin}/monitor/up",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a link's status is told to a user its dashboard names: whether the address answers, the user's name filled in",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "up",
+              "board": "status",
+              "link": "up"
+            },
+            {
+              "key": "gone",
+              "board": "status",
+              "link": "gone"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/results/up/data/ms": "number",
+        "/results/gone/data/ms": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "up": {
+              "ok": true,
+              "data": {
+                "up": true,
+                "status": 200,
+                "ms": "<<number>>"
+              },
+              "at": "<<time>>"
+            },
+            "gone": {
+              "ok": true,
+              "data": {
+                "up": true,
+                "status": 404,
+                "ms": "<<number>>"
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a link that asks for no status, a link of a dashboard for others, and a link that is not there have none",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "quiet",
+              "board": "status",
+              "link": "quiet"
+            },
+            {
+              "key": "ops",
+              "board": "ops",
+              "link": "up"
+            },
+            {
+              "key": "none",
+              "board": "status",
+              "link": "none"
+            },
+            {
+              "key": "board",
+              "board": "none",
+              "link": "up"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "quiet": {
+              "ok": false,
+              "error": "No such link."
+            },
+            "ops": {
+              "ok": false,
+              "error": "No such link."
+            },
+            "none": {
+              "ok": false,
+              "error": "No such link."
+            },
+            "board": {
+              "ok": false,
+              "error": "No such link."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an administrator is told the status of any dashboard's link",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/data",
+        "body": {
+          "items": [
+            {
+              "key": "ops",
+              "board": "ops",
+              "link": "up"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/results/ops/data/ms": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "results": {
+            "ops": {
+              "ok": true,
+              "data": {
+                "up": true,
+                "status": 200,
+                "ms": "<<number>>"
+              },
+              "at": "<<time>>"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

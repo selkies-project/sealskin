@@ -1,0 +1,4746 @@
+{
+  "title": "Dashboards as an administrator lays them out, and the page each user reads",
+  "seed": {
+    "config/.config/sealskin/widget_secrets/API_TOKEN": "dashboards/API_TOKEN"
+  },
+  "steps": [
+    {
+      "name": "a server with no dashboards has none, an empty library, the secrets it holds by name, the link schemes, the widget types, and the groups",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [],
+          "widgets": [],
+          "secrets": [
+            "API_TOKEN"
+          ],
+          "schemes": [
+            "http",
+            "https",
+            "mailto",
+            "tel",
+            "ssh",
+            "sftp",
+            "rdp",
+            "vnc"
+          ],
+          "types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar",
+            "api",
+            "monitor",
+            "text",
+            "frame",
+            "embed"
+          ],
+          "groups": [
+            "default"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a caller with no crypto session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential reads no page",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a user is made: alice",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user is made: bob",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "dashboard_customize": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": false,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user is made: carol",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "carol",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "dashboard_links": false,
+            "dashboard_feeds": false
+          }
+        }
+      },
+      "capture": {
+        "carol": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "carol",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": false,
+              "dashboard_feeds": false,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator writes no dashboards",
+      "as": "key:alice",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": []
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user no dashboard names gets the page as it is without dashboards: the applications",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "default",
+              "name": "Home",
+              "icon": "",
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [],
+          "policy": {
+            "customize": true,
+            "links": true,
+            "feeds": true,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny changes reads so in the page's policy",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "default",
+              "name": "Home",
+              "icon": "",
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [],
+          "policy": {
+            "customize": false,
+            "links": false,
+            "feeds": false,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny links and feeds reads so",
+      "as": "key:carol",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "default",
+              "name": "Home",
+              "icon": "",
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [],
+          "policy": {
+            "customize": true,
+            "links": false,
+            "feeds": false,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "a picture is kept as an icon, named by the hash of the PNG made of it",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/icons",
+        "body": {
+          "data": "data:image/png;base64,${fixture64:logo.png}"
+        }
+      },
+      "capture": {
+        "icon": "/icon",
+        "icon_image": "/image"
+      },
+      "mask": {
+        "/icon": "string",
+        "/image": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "icon": "<<string>>",
+          "image": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an icon that is not base64 is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/icons",
+        "body": {
+          "data": "***"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The icon is not base64 encoded."
+        }
+      }
+    },
+    {
+      "name": "an icon that is no picture is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/icons",
+        "body": {
+          "data": "bm90IGEgcGljdHVyZQ=="
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture."
+        }
+      }
+    },
+    {
+      "name": "an empty icon is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/icons",
+        "body": {
+          "data": ""
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An icon is at most 1 MB."
+        }
+      }
+    },
+    {
+      "name": "an icon upload with no data is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/icons",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an uploaded icon is served to anyone as the PNG made of it, cached for a year under its hash",
+      "request": {
+        "method": "GET",
+        "path": "${icon_image}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "image/png",
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-content-type-options": "nosniff"
+        },
+        "bytes": {
+          "type": "image/png",
+          "length": 4862,
+          "sha256": "28d5078222de773a7ac9610fa0f078f17fee39ad2f3623787ccd8f4ff44f019a"
+        }
+      }
+    },
+    {
+      "name": "an icon nobody uploaded is not found",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard/icons/0000000000000000"
+      },
+      "expect": {
+        "status": 404
+      }
+    },
+    {
+      "name": "the widget library is replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/widgets",
+        "body": {
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "unknown": "left out"
+              }
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed."
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the dashboards are replaced: tiles held to the grid, links trimmed, what a kind does not carry dropped, a sessions tile left out",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas  fa-house",
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "name": "Start here",
+                  "scale": "l",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "app": "firefox",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "icon": "${icon}",
+                  "description": "The browser"
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "name": "Your files",
+                  "url": "https://files.example.invalid/~{username}/",
+                  "icon": "fa-folder",
+                  "x": 2,
+                  "y": 1,
+                  "status": true
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "name": "Intranet",
+                  "url": "http://intranet.example.invalid/",
+                  "open": "isolated",
+                  "app": "firefox",
+                  "vpn": "office",
+                  "vpn_endpoint": "ams",
+                  "x": 3,
+                  "y": 1
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "name": "Shell",
+                  "url": "SSH://{username}@bastion.example.invalid",
+                  "x": 11,
+                  "y": 0
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "name": "Bastion",
+                  "url": "https://bastion.example.invalid/",
+                  "open": "same",
+                  "vpn": "dropped",
+                  "x": 4,
+                  "y": 1,
+                  "w": 12
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "name": "Morning",
+                  "urls": [
+                    " https://mail.example.invalid/ ",
+                    "https://chat.example.invalid/{username}"
+                  ],
+                  "x": 5,
+                  "y": 1,
+                  "status": true
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "widget": "notice",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2
+                },
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "widget": "ops-notice",
+                  "x": 9,
+                  "y": 1
+                },
+                {
+                  "id": "w-gone",
+                  "kind": "widget",
+                  "widget": "gone",
+                  "x": 10,
+                  "y": 1
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 5,
+                  "y": 4,
+                  "w": 2,
+                  "h": 3
+                },
+                {
+                  "id": "running",
+                  "kind": "sessions",
+                  "y": 9
+                }
+              ],
+              "unknown": "left out"
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "groups": [
+                "ops"
+              ],
+              "users": [
+                "carol"
+              ],
+              "locked": true,
+              "kiosk": true,
+              "tiles": [
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "widget": "ops-notice"
+                }
+              ]
+            },
+            {
+              "id": "legacy",
+              "name": "Kept as sections",
+              "groups": [],
+              "users": [
+                "alice"
+              ],
+              "sections": [
+                {
+                  "id": "s-running",
+                  "kind": "sessions"
+                },
+                {
+                  "id": "s-links",
+                  "name": "Links",
+                  "tiles": [
+                    {
+                      "id": "a",
+                      "kind": "link",
+                      "name": "A",
+                      "url": "https://a.example.invalid/",
+                      "w": 7
+                    },
+                    {
+                      "id": "b",
+                      "kind": "link",
+                      "name": "B",
+                      "url": "https://b.example.invalid/",
+                      "w": 7,
+                      "h": 2
+                    },
+                    {
+                      "id": "c",
+                      "kind": "link",
+                      "name": "C",
+                      "url": "https://c.example.invalid/"
+                    }
+                  ]
+                },
+                {
+                  "id": "s-apps",
+                  "kind": "apps"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~{username}/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams"
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://{username}@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/{username}"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 9,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-gone",
+                  "kind": "widget",
+                  "x": 10,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "gone",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "icon": "",
+              "groups": [
+                "ops"
+              ],
+              "users": [
+                "carol"
+              ],
+              "locked": true,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": true,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "legacy",
+              "name": "Kept as sections",
+              "icon": "",
+              "groups": [],
+              "users": [
+                "alice"
+              ],
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "s-links",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Links",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "a",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 1,
+                  "w": 7,
+                  "h": 1,
+                  "name": "A",
+                  "app": "",
+                  "url": "https://a.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "b",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 2,
+                  "w": 7,
+                  "h": 2,
+                  "name": "B",
+                  "app": "",
+                  "url": "https://b.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "c",
+                  "kind": "link",
+                  "x": 7,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "name": "C",
+                  "app": "",
+                  "url": "https://c.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "s-apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the dashboards and the library are read as kept",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~{username}/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams"
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://{username}@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/{username}"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 9,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-gone",
+                  "kind": "widget",
+                  "x": 10,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "gone",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "icon": "",
+              "groups": [
+                "ops"
+              ],
+              "users": [
+                "carol"
+              ],
+              "locked": true,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": true,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "legacy",
+              "name": "Kept as sections",
+              "icon": "",
+              "groups": [],
+              "users": [
+                "alice"
+              ],
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "s-links",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Links",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "a",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 1,
+                  "w": 7,
+                  "h": 1,
+                  "name": "A",
+                  "app": "",
+                  "url": "https://a.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "b",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 2,
+                  "w": 7,
+                  "h": 2,
+                  "name": "B",
+                  "app": "",
+                  "url": "https://b.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "c",
+                  "kind": "link",
+                  "x": 7,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "name": "C",
+                  "app": "",
+                  "url": "https://c.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "s-apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "secrets": [
+            "API_TOKEN"
+          ],
+          "schemes": [
+            "http",
+            "https",
+            "mailto",
+            "tel",
+            "ssh",
+            "sftp",
+            "rdp",
+            "vnc"
+          ],
+          "types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar",
+            "api",
+            "monitor",
+            "text",
+            "frame",
+            "embed"
+          ],
+          "groups": [
+            "default"
+          ]
+        }
+      }
+    },
+    {
+      "name": "two dashboards of one id are refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "twice",
+              "name": "One"
+            },
+            {
+              "id": "twice",
+              "name": "Two"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Every one of the dashboards has its own id."
+        }
+      }
+    },
+    {
+      "name": "two tiles of one id are refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "https://l.example.invalid/"
+                },
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "https://l.example.invalid/"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0: Value error, Every tile of a dashboard has its own id."
+        }
+      }
+    },
+    {
+      "name": "a second catalog is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "a",
+                  "kind": "apps"
+                },
+                {
+                  "id": "b",
+                  "kind": "apps"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0: Value error, A dashboard has one apps tile at most."
+        }
+      }
+    },
+    {
+      "name": "an application tile that names no application is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "a",
+                  "kind": "app"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, An application tile names its application."
+        }
+      }
+    },
+    {
+      "name": "a link a browser would run is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "JavaScript:alert(1)"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, A link starts with one of: http:, https:, mailto:, tel:, ssh:, sftp:, rdp:, vnc:."
+        }
+      }
+    },
+    {
+      "name": "a link of a scheme the settings do not list is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "steam://run/1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, A link starts with one of: http:, https:, mailto:, tel:, ssh:, sftp:, rdp:, vnc:."
+        }
+      }
+    },
+    {
+      "name": "a web link that names no host is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "https://"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, A web link names a host."
+        }
+      }
+    },
+    {
+      "name": "a link with a space in it is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "https://l.example.invalid/a b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, A link is an address without spaces, at most 2000 characters."
+        }
+      }
+    },
+    {
+      "name": "a link with no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "  ",
+                  "url": "https://l.example.invalid/"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, The tile needs a name."
+        }
+      }
+    },
+    {
+      "name": "a bundle with no links is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "b",
+                  "kind": "bundle",
+                  "name": "Empty"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, A bundle holds at least one link."
+        }
+      }
+    },
+    {
+      "name": "a widget tile that names no widget is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "w",
+                  "kind": "widget"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0: Value error, A widget tile names a widget of the library."
+        }
+      }
+    },
+    {
+      "name": "an icon that is neither classes, a pack's name, an upload, nor an https address is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "l",
+                  "kind": "link",
+                  "name": "L",
+                  "url": "https://l.example.invalid/",
+                  "icon": "http://icons.example.invalid/a.png"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.tiles.0.icon: Value error, An icon is a Font Awesome class, a name such as di-plex or si-github, an uploaded picture, or an https address."
+        }
+      }
+    },
+    {
+      "name": "a dashboard's own icon is Font Awesome classes alone",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "icon": "${icon}"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "boards.0.icon: Value error, A dashboard's icon is a Font Awesome class."
+        }
+      }
+    },
+    {
+      "name": "a tile of no known kind is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {
+          "boards": [
+            {
+              "id": "bad",
+              "name": "Bad",
+              "tiles": [
+                {
+                  "id": "x",
+                  "kind": "portal"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a body with no dashboards is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/dashboards/boards",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a refused replace keeps the dashboards as they were",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/dashboards"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~{username}/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams"
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://{username}@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/{username}"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 9,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "w-gone",
+                  "kind": "widget",
+                  "x": 10,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "gone",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "icon": "",
+              "groups": [
+                "ops"
+              ],
+              "users": [
+                "carol"
+              ],
+              "locked": true,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": true,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            },
+            {
+              "id": "legacy",
+              "name": "Kept as sections",
+              "icon": "",
+              "groups": [],
+              "users": [
+                "alice"
+              ],
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "s-links",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Links",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "a",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 1,
+                  "w": 7,
+                  "h": 1,
+                  "name": "A",
+                  "app": "",
+                  "url": "https://a.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "b",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 2,
+                  "w": 7,
+                  "h": 2,
+                  "name": "B",
+                  "app": "",
+                  "url": "https://b.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "c",
+                  "kind": "link",
+                  "x": 7,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "name": "C",
+                  "app": "",
+                  "url": "https://c.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                },
+                {
+                  "id": "s-apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "config": {
+                "text": "Maintenance on Sunday.",
+                "tone": "warning",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "all"
+              ],
+              "users": [],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "config": {
+                "text": "Pager rota changed.",
+                "tone": "neutral",
+                "starts": "",
+                "ends": ""
+              },
+              "groups": [
+                "ops"
+              ],
+              "users": [],
+              "refresh": 30,
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "config": {
+                "timezone": "Asia/Seoul",
+                "label": "Seoul",
+                "seconds": true
+              },
+              "groups": [],
+              "users": [
+                "bob"
+              ],
+              "refresh": 0,
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "secrets": [
+            "API_TOKEN"
+          ],
+          "schemes": [
+            "http",
+            "https",
+            "mailto",
+            "tel",
+            "ssh",
+            "sftp",
+            "rdp",
+            "vnc"
+          ],
+          "types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar",
+            "api",
+            "monitor",
+            "text",
+            "frame",
+            "embed"
+          ],
+          "groups": [
+            "default"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a user gets the dashboards that name them, in the administrator's order, their name filled into the links, each icon's picture on this server, and no widget meant for others",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": "${icon_image}"
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~alice/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams",
+                  "image": ""
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://alice@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/alice"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            },
+            {
+              "id": "legacy",
+              "name": "Kept as sections",
+              "icon": "",
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "s-links",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Links",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "a",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 1,
+                  "w": 7,
+                  "h": 1,
+                  "name": "A",
+                  "app": "",
+                  "url": "https://a.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "b",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 2,
+                  "w": 7,
+                  "h": 2,
+                  "name": "B",
+                  "app": "",
+                  "url": "https://b.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "c",
+                  "kind": "link",
+                  "x": 7,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "name": "C",
+                  "app": "",
+                  "url": "https://c.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "s-apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "policy": {
+            "customize": true,
+            "links": true,
+            "feeds": true,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "a user a dashboard names by name gets it, with the widget it may see",
+      "as": "key:carol",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": "${icon_image}"
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~carol/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams",
+                  "image": ""
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://carol@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/carol"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "icon": "",
+              "locked": true,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": true,
+              "isolated_app": "",
+              "tiles": []
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "policy": {
+            "customize": true,
+            "links": false,
+            "feeds": false,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "a user a widget names may place it",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": "${icon_image}"
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~bob/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams",
+                  "image": ""
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://bob@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/bob"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "policy": {
+            "customize": false,
+            "links": false,
+            "feeds": false,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "a group is made for a dashboard's users",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "ops",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "ops",
+          "settings": {
+            "active": null,
+            "admin": null,
+            "persistent_storage": null,
+            "public_sharing": null,
+            "harden_container": null,
+            "harden_openbox": null,
+            "edit_templates": null,
+            "gpu": null,
+            "gpu_share": null,
+            "home_migration": null,
+            "storage_limit": null,
+            "session_limit": null,
+            "session_cpus": null,
+            "session_memory_mb": null,
+            "session_hours": null,
+            "session_idle_minutes": null,
+            "allowance_hours": null,
+            "allowance_period": null,
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": null,
+            "application_keys": null,
+            "application_key_clients": null,
+            "application_key_days": null,
+            "application_key_dormant_hours": null,
+            "application_key_follow_sign_in": null,
+            "dashboard_customize": null,
+            "dashboard_links": null,
+            "dashboard_feeds": null,
+            "sso_groups": []
+          },
+          "builtin": false
+        }
+      }
+    },
+    {
+      "name": "the user is placed in the group",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "ops"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "ops",
+            "groups": [
+              "ops"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "a member of a dashboard's group gets it too",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": "${icon_image}"
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~alice/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams",
+                  "image": ""
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://alice@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/alice"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 9,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            },
+            {
+              "id": "ops",
+              "name": "Operations",
+              "icon": "",
+              "locked": true,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": true,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            },
+            {
+              "id": "legacy",
+              "name": "Kept as sections",
+              "icon": "",
+              "locked": false,
+              "look": {
+                "style": "solid",
+                "labels": true,
+                "density": "normal",
+                "width": "normal"
+              },
+              "kiosk": false,
+              "isolated_app": "",
+              "tiles": [
+                {
+                  "id": "s-links",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Links",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "a",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 1,
+                  "w": 7,
+                  "h": 1,
+                  "name": "A",
+                  "app": "",
+                  "url": "https://a.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "b",
+                  "kind": "link",
+                  "x": 0,
+                  "y": 2,
+                  "w": 7,
+                  "h": 2,
+                  "name": "B",
+                  "app": "",
+                  "url": "https://b.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "c",
+                  "kind": "link",
+                  "x": 7,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "name": "C",
+                  "app": "",
+                  "url": "https://c.example.invalid/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "s-apps",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "w": 4,
+              "h": 1
+            }
+          ],
+          "policy": {
+            "customize": true,
+            "links": true,
+            "feeds": true,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    },
+    {
+      "name": "an administrator gets the dashboards that name them, and every widget of the library",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "boards": [
+            {
+              "id": "everyone",
+              "name": "Everyone",
+              "icon": "fas fa-house",
+              "locked": false,
+              "look": {
+                "style": "glass",
+                "labels": false,
+                "density": "compact",
+                "width": "wide"
+              },
+              "kiosk": false,
+              "isolated_app": "firefox",
+              "tiles": [
+                {
+                  "id": "top",
+                  "kind": "heading",
+                  "x": 0,
+                  "y": 0,
+                  "w": 12,
+                  "h": 1,
+                  "name": "Start here",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "l",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "browser",
+                  "kind": "app",
+                  "x": 0,
+                  "y": 1,
+                  "w": 2,
+                  "h": 2,
+                  "name": "",
+                  "app": "firefox",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "${icon}",
+                  "description": "The browser",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": "${icon_image}"
+                },
+                {
+                  "id": "files",
+                  "kind": "link",
+                  "x": 2,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Your files",
+                  "app": "",
+                  "url": "https://files.example.invalid/~admin/",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "fa-folder",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": true,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "intranet",
+                  "kind": "link",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Intranet",
+                  "app": "firefox",
+                  "url": "http://intranet.example.invalid/",
+                  "urls": [],
+                  "open": "isolated",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "office",
+                  "vpn_endpoint": "ams",
+                  "image": ""
+                },
+                {
+                  "id": "ssh",
+                  "kind": "link",
+                  "x": 11,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Shell",
+                  "app": "",
+                  "url": "SSH://admin@bastion.example.invalid",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "shell",
+                  "kind": "link",
+                  "x": 4,
+                  "y": 1,
+                  "w": 8,
+                  "h": 1,
+                  "name": "Bastion",
+                  "app": "",
+                  "url": "https://bastion.example.invalid/",
+                  "urls": [],
+                  "open": "same",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "morning",
+                  "kind": "bundle",
+                  "x": 5,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "Morning",
+                  "app": "",
+                  "url": "",
+                  "urls": [
+                    "https://mail.example.invalid/",
+                    "https://chat.example.invalid/admin"
+                  ],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-notice",
+                  "kind": "widget",
+                  "x": 6,
+                  "y": 1,
+                  "w": 3,
+                  "h": 2,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "w-ops",
+                  "kind": "widget",
+                  "x": 9,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "ops-notice",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                },
+                {
+                  "id": "catalog",
+                  "kind": "apps",
+                  "x": 0,
+                  "y": 4,
+                  "w": 12,
+                  "h": 1,
+                  "name": "",
+                  "app": "",
+                  "url": "",
+                  "urls": [],
+                  "open": "tab",
+                  "icon": "",
+                  "description": "",
+                  "widget": "",
+                  "scale": "m",
+                  "status": false,
+                  "vpn": "",
+                  "vpn_endpoint": "",
+                  "image": ""
+                }
+              ]
+            }
+          ],
+          "widgets": [
+            {
+              "id": "notice",
+              "name": "Notice",
+              "type": "text",
+              "w": 3,
+              "h": 2
+            },
+            {
+              "id": "ops-notice",
+              "name": "For operations",
+              "type": "text",
+              "w": 4,
+              "h": 1
+            },
+            {
+              "id": "for-bob",
+              "name": "For one user",
+              "type": "clock",
+              "w": 3,
+              "h": 2
+            }
+          ],
+          "policy": {
+            "customize": true,
+            "links": true,
+            "feeds": true,
+            "schemes": [
+              "http",
+              "https",
+              "mailto",
+              "tel",
+              "ssh",
+              "sftp",
+              "rdp",
+              "vnc"
+            ]
+          },
+          "user_types": [
+            "clock",
+            "notes",
+            "weather",
+            "stocks",
+            "feed",
+            "calendar"
+          ],
+          "columns": 12
+        }
+      }
+    }
+  ]
+}

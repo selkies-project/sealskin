@@ -1,0 +1,3084 @@
+{
+  "title": "The web app's page, the built UI, the manifest, and the template schema",
+  "steps": [
+    {
+      "name": "the root is the web app's page, its assets under /ui/, isolated and never cached",
+      "request": {
+        "method": "GET",
+        "path": "/"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin</title>\n  <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the page is the same whatever the query",
+      "request": {
+        "method": "GET",
+        "path": "/?url=https%3A%2F%2Fexample.invalid%2F"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin</title>\n  <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the root takes GET alone",
+      "request": {
+        "method": "POST",
+        "path": "/"
+      },
+      "expect": {
+        "status": 405,
+        "headers": {
+          "content-type": "application/json",
+          "allow": "GET"
+        },
+        "body": {
+          "detail": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "the web app's old address leads to the root",
+      "request": {
+        "method": "GET",
+        "path": "/ui/"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "location": "/"
+        }
+      }
+    },
+    {
+      "name": "the old address keeps its query",
+      "request": {
+        "method": "GET",
+        "path": "/ui/?q=terms&url=https%3A%2F%2Fexample.invalid%2F"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "location": {
+            "to": "/",
+            "query": {
+              "q": "terms",
+              "url": "https://example.invalid/"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the built page's own name leads to the root",
+      "request": {
+        "method": "GET",
+        "path": "/ui/index.html"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "location": "/"
+        }
+      }
+    },
+    {
+      "name": "the built page's own name keeps its query",
+      "request": {
+        "method": "GET",
+        "path": "/ui/index.html?q=terms"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "location": {
+            "to": "/",
+            "query": {
+              "q": "terms"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a content-hashed script is cached for a year",
+      "request": {
+        "method": "GET",
+        "path": "/ui/app.ABCD2345.js"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "public, max-age=31536000, immutable",
+          "accept-ranges": "bytes"
+        },
+        "text": "console.log(\"parity\");\n"
+      }
+    },
+    {
+      "name": "a content-hashed language file is a script cached for a year",
+      "request": {
+        "method": "GET",
+        "path": "/ui/i18n/en.0A1B2C3D.js"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "public, max-age=31536000, immutable",
+          "accept-ranges": "bytes"
+        },
+        "text": "export default {\"common\":{\"cancel\":\"Cancel\"},\"options\":{\"status\":{\"sessionStopped\":\"This session has stopped.\"}}};\n"
+      }
+    },
+    {
+      "name": "a content-hashed style sheet is cached for a year",
+      "request": {
+        "method": "GET",
+        "path": "/ui/css/app.0A1B2C3D.css"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/css; charset=utf-8",
+          "cache-control": "public, max-age=31536000, immutable",
+          "accept-ranges": "bytes"
+        },
+        "text": "body { color: #c9d1d9; }\n"
+      }
+    },
+    {
+      "name": "the service worker is asked for again on every load",
+      "request": {
+        "method": "GET",
+        "path": "/ui/sw.js"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "no-cache",
+          "accept-ranges": "bytes"
+        },
+        "text": "self.addEventListener(\"fetch\", () => {});\n"
+      }
+    },
+    {
+      "name": "an icon is asked for again on every load",
+      "request": {
+        "method": "GET",
+        "path": "/ui/icons/icon128.png"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "image/png",
+          "cache-control": "no-cache",
+          "accept-ranges": "bytes"
+        },
+        "bytes": {
+          "type": "image/png",
+          "length": 631,
+          "sha256": "2f9b5d6aa816a568015ce34f83f7f6d21ba350dbfb28f36ba53aea72b24f6e4f"
+        }
+      }
+    },
+    {
+      "name": "a part of a file is served by range",
+      "request": {
+        "method": "GET",
+        "path": "/ui/sw.js",
+        "headers": {
+          "Range": "bytes=0-3"
+        }
+      },
+      "expect": {
+        "status": 206,
+        "headers": {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "no-cache",
+          "accept-ranges": "bytes",
+          "content-range": "bytes 0-3/42"
+        },
+        "text": "self"
+      }
+    },
+    {
+      "name": "a range past the end of a file is refused",
+      "request": {
+        "method": "GET",
+        "path": "/ui/sw.js",
+        "headers": {
+          "Range": "bytes=900-"
+        }
+      },
+      "expect": {
+        "status": 416,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8",
+          "content-range": "bytes */42"
+        }
+      }
+    },
+    {
+      "name": "a framed page runs its own scripts alone and wears the brand",
+      "request": {
+        "method": "GET",
+        "path": "/ui/popup.html"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "script-src 'self'; object-src 'none'; base-uri 'self'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin popup</title>\n  <link rel=\"icon\" href=\"icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"popup.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "another framed page carries the same policy",
+      "request": {
+        "method": "GET",
+        "path": "/ui/open.html"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "script-src 'self'; object-src 'none'; base-uri 'self'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin open</title>\n  <link rel=\"icon\" href=\"icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"open.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the launching page is never framed",
+      "request": {
+        "method": "GET",
+        "path": "/ui/launching.html"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin launching</title>\n  <link rel=\"icon\" href=\"icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"launching.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the page of a frame widget is sandboxed into an origin of its own",
+      "request": {
+        "method": "GET",
+        "path": "/ui/widget-frame.html"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; base-uri 'none'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin widget-frame</title>\n  <link rel=\"icon\" href=\"icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"widget-frame.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the room's page may build its workers from blobs",
+      "request": {
+        "method": "GET",
+        "path": "/ui/room/room.html"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "script-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"../icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"../css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"../icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"../app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "a file the build does not hold is not found",
+      "request": {
+        "method": "GET",
+        "path": "/ui/app.00000000.js"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "a directory of the build is not listed",
+      "request": {
+        "method": "GET",
+        "path": "/ui/i18n"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "a directory with no index page is not found",
+      "request": {
+        "method": "GET",
+        "path": "/ui/room/"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "a path that climbs out of the build is not found",
+      "request": {
+        "method": "GET",
+        "path": "/ui/%2e%2e/%2e%2e/config/admin.json"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "a built file takes GET and HEAD alone",
+      "request": {
+        "method": "POST",
+        "path": "/ui/sw.js"
+      },
+      "expect": {
+        "status": 405,
+        "headers": {
+          "content-type": "application/json",
+          "allow": "GET, HEAD"
+        },
+        "body": {
+          "detail": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "the manifest describes the web app, with no file handlers while nothing is installed",
+      "request": {
+        "method": "GET",
+        "path": "/ui/manifest.webmanifest"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "SealSkin",
+          "start_url": "/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "icons/icon128.png",
+              "sizes": "192x192",
+              "type": "image/png"
+            },
+            {
+              "src": "icons/logo.png",
+              "sizes": "1024x1024",
+              "type": "image/png"
+            }
+          ],
+          "share_target": {
+            "action": "share",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+              "title": "title",
+              "text": "text",
+              "url": "url",
+              "files": [
+                {
+                  "name": "file",
+                  "accept": [
+                    "*/*"
+                  ]
+                }
+              ]
+            }
+          },
+          "protocol_handlers": [
+            {
+              "protocol": "web+sealskin",
+              "url": "/?url=%s"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the search description names the address the browser used",
+      "request": {
+        "method": "GET",
+        "path": "/ui/opensearch.xml",
+        "headers": {
+          "Host": "sealskin.example:8443"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/opensearchdescription+xml"
+        },
+        "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<OpenSearchDescription xmlns=\"http://a9.com/-/spec/opensearch/1.1/\"><ShortName>SealSkin</ShortName><Description>Search in an isolated SealSkin session</Description><InputEncoding>UTF-8</InputEncoding><Image width=\"192\" height=\"192\" type=\"image/png\">http://sealskin.example:8443/ui/icons/icon128.png</Image><Url type=\"text/html\" method=\"get\" template=\"http://sealskin.example:8443/?q={searchTerms}\"/></OpenSearchDescription>"
+      }
+    },
+    {
+      "name": "the search description names the API port when asked there",
+      "request": {
+        "method": "GET",
+        "path": "/ui/opensearch.xml"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/opensearchdescription+xml"
+        },
+        "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<OpenSearchDescription xmlns=\"http://a9.com/-/spec/opensearch/1.1/\"><ShortName>SealSkin</ShortName><Description>Search in an isolated SealSkin session</Description><InputEncoding>UTF-8</InputEncoding><Image width=\"192\" height=\"192\" type=\"image/png\">http://127.0.0.1:${api_port}/ui/icons/icon128.png</Image><Url type=\"text/html\" method=\"get\" template=\"http://127.0.0.1:${api_port}/?q={searchTerms}\"/></OpenSearchDescription>"
+      }
+    },
+    {
+      "name": "the version names the server and the bridge it speaks",
+      "request": {
+        "method": "GET",
+        "path": "/api/ui/version"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "version": "${version}",
+          "bridge": 1
+        }
+      }
+    },
+    {
+      "name": "the template schema lists the editor's sections and settings",
+      "request": {
+        "method": "GET",
+        "path": "/api/ui/template_schema"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "sections": [
+            {
+              "id": "appearance",
+              "icon": "fa-palette"
+            },
+            {
+              "id": "display",
+              "icon": "fa-desktop"
+            },
+            {
+              "id": "input",
+              "icon": "fa-keyboard"
+            },
+            {
+              "id": "audio",
+              "icon": "fa-volume-up"
+            },
+            {
+              "id": "webcam",
+              "icon": "fa-video"
+            },
+            {
+              "id": "performance",
+              "icon": "fa-tachometer-alt"
+            },
+            {
+              "id": "gpu",
+              "icon": "fa-microchip"
+            },
+            {
+              "id": "clipboard",
+              "icon": "fa-clipboard"
+            },
+            {
+              "id": "sharing",
+              "icon": "fa-users"
+            },
+            {
+              "id": "hardening",
+              "icon": "fa-shield-alt"
+            },
+            {
+              "id": "lifecycle",
+              "icon": "fa-play-circle"
+            },
+            {
+              "id": "integrations",
+              "icon": "fa-plug"
+            },
+            {
+              "id": "webrtc",
+              "icon": "fa-network-wired"
+            },
+            {
+              "id": "container",
+              "icon": "fab fa-docker"
+            }
+          ],
+          "settings": [
+            {
+              "name": "TITLE",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "text",
+              "default": "Selkies",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SHOW_LOGO",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_TITLE",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "text",
+              "default": "Selkies",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_LAYOUT",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "select",
+              "default": "",
+              "docker": false,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "default"
+                },
+                {
+                  "value": "wish,default,edge",
+                  "label": null,
+                  "label_key": "wish"
+                },
+                {
+                  "value": "edge,default,wish",
+                  "label": null,
+                  "label_key": "edge"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_COLOR_SCHEME",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "select",
+              "default": "",
+              "docker": false,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "auto"
+                },
+                {
+                  "value": "dark",
+                  "label": null,
+                  "label_key": "dark"
+                },
+                {
+                  "value": "light",
+                  "label": null,
+                  "label_key": "light"
+                },
+                {
+                  "value": "off",
+                  "label": null,
+                  "label_key": "off"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_UI_SHOW_SIDEBAR",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SHOW_CORE_BUTTONS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SHOW_CONNECTION_INDICATOR",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_SOFT_BUTTONS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_VIDEO_SETTINGS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_SCREEN_SETTINGS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_AUDIO_SETTINGS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_STATS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_SHORTCUTS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_CLIPBOARD",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_FILES",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_APPS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_SHARING",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_GAMEPADS",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_WEBCAM",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_FULLSCREEN",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_GAMING_MODE",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_TRACKPAD",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UI_SIDEBAR_SHOW_KEYBOARD_BUTTON",
+              "category": "ui",
+              "section": "appearance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MANUAL_RESOLUTION",
+              "category": "general",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MANUAL_WIDTH",
+              "category": "general",
+              "section": "display",
+              "group": "",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MANUAL_HEIGHT",
+              "category": "general",
+              "section": "display",
+              "group": "",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_RESIZE",
+              "category": "app",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_FORCE_ALIGNED_RESOLUTION",
+              "category": "app",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_USE_CSS_SCALING",
+              "category": "app",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_SCALING_DPI",
+              "category": "app",
+              "section": "display",
+              "group": "",
+              "type": "select",
+              "default": "96",
+              "docker": false,
+              "options": [
+                {
+                  "value": "96",
+                  "label": "100%",
+                  "label_key": null
+                },
+                {
+                  "value": "120",
+                  "label": "125%",
+                  "label_key": null
+                },
+                {
+                  "value": "144",
+                  "label": "150%",
+                  "label_key": null
+                },
+                {
+                  "value": "168",
+                  "label": "175%",
+                  "label_key": null
+                },
+                {
+                  "value": "192",
+                  "label": "200%",
+                  "label_key": null
+                },
+                {
+                  "value": "216",
+                  "label": "225%",
+                  "label_key": null
+                },
+                {
+                  "value": "240",
+                  "label": "250%",
+                  "label_key": null
+                },
+                {
+                  "value": "264",
+                  "label": "275%",
+                  "label_key": null
+                },
+                {
+                  "value": "288",
+                  "label": "300%",
+                  "label_key": null
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_SECOND_SCREEN",
+              "category": "app",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "NO_FULL",
+              "category": "general",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "PIXELFLUX_WAYLAND",
+              "category": "general",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "NO_DECOR",
+              "category": "general",
+              "section": "display",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_KEYBOARD_SHORTCUTS",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MAC_CMD_AS_CTRL",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_USE_BROWSER_CURSORS",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_CURSORS",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_CURSOR_SIZE",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "text",
+              "default": "-1",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_RAW_POINTER_MOTION",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_PUBLISH_INPUT_DEVICES",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_GAMEPAD_ENABLED",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_GAMEPAD_ON_START",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_UINPUT_GAMEPAD",
+              "category": "app",
+              "section": "input",
+              "group": "",
+              "type": "select",
+              "default": "auto",
+              "docker": false,
+              "options": [
+                {
+                  "value": "auto",
+                  "label": null,
+                  "label_key": "auto"
+                },
+                {
+                  "value": "true",
+                  "label": null,
+                  "label_key": "always"
+                },
+                {
+                  "value": "false",
+                  "label": null,
+                  "label_key": "never"
+                }
+              ]
+            },
+            {
+              "name": "NO_GAMEPAD",
+              "category": "general",
+              "section": "input",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIO_ENABLED",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIO_ON_START",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MICROPHONE_ENABLED",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MICROPHONE_ON_START",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "select",
+              "default": "false",
+              "docker": false,
+              "options": [
+                {
+                  "value": "true",
+                  "label": null,
+                  "label_key": "atConnect"
+                },
+                {
+                  "value": "false",
+                  "label": null,
+                  "label_key": "onToggle"
+                },
+                {
+                  "value": "demand",
+                  "label": null,
+                  "label_key": "onDemand"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_AUDIO_BITRATE",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "select",
+              "default": "128000",
+              "docker": false,
+              "options": [
+                {
+                  "value": "32000",
+                  "label": "32kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "48000",
+                  "label": "48kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "64000",
+                  "label": "64kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "96000",
+                  "label": "96kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "128000",
+                  "label": "128kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "192000",
+                  "label": "192kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "256000",
+                  "label": "256kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "320000",
+                  "label": "320kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "384000",
+                  "label": "384kbps",
+                  "label_key": null
+                },
+                {
+                  "value": "510000",
+                  "label": "510kbps",
+                  "label_key": null
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_AUDIO_FRAME_DURATION_MS",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "select",
+              "default": "10",
+              "docker": false,
+              "options": [
+                {
+                  "value": "2.5",
+                  "label": "2.5 ms",
+                  "label_key": null
+                },
+                {
+                  "value": "5",
+                  "label": "5 ms",
+                  "label_key": null
+                },
+                {
+                  "value": "10",
+                  "label": "10 ms",
+                  "label_key": null
+                },
+                {
+                  "value": "20",
+                  "label": "20 ms",
+                  "label_key": null
+                },
+                {
+                  "value": "40",
+                  "label": "40 ms",
+                  "label_key": null
+                },
+                {
+                  "value": "60",
+                  "label": "60 ms",
+                  "label_key": null
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_AUDIO_CHANNELS",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "text",
+              "default": "2",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIO_DEVICE_NAME",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "text",
+              "default": "output.monitor",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIO_REDUNDANCY",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIO_REDUNDANCY_DISTANCE",
+              "category": "app",
+              "section": "audio",
+              "group": "",
+              "type": "text",
+              "default": "2",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBCAM_ENABLED",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBCAM_ON_START",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "select",
+              "default": "false",
+              "docker": false,
+              "options": [
+                {
+                  "value": "true",
+                  "label": null,
+                  "label_key": "atConnect"
+                },
+                {
+                  "value": "false",
+                  "label": null,
+                  "label_key": "onToggle"
+                },
+                {
+                  "value": "demand",
+                  "label": null,
+                  "label_key": "onDemand"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_WEBCAM_WIDTH",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "text",
+              "default": "1280",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBCAM_HEIGHT",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "text",
+              "default": "720",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBCAM_ENCODER",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "select",
+              "default": "auto",
+              "docker": false,
+              "options": [
+                {
+                  "value": "auto",
+                  "label": null,
+                  "label_key": "auto"
+                },
+                {
+                  "value": "h264",
+                  "label": "H.264",
+                  "label_key": null
+                },
+                {
+                  "value": "h265",
+                  "label": "H.265",
+                  "label_key": null
+                },
+                {
+                  "value": "vp8",
+                  "label": "VP8",
+                  "label_key": null
+                },
+                {
+                  "value": "vp9",
+                  "label": "VP9",
+                  "label_key": null
+                },
+                {
+                  "value": "av1",
+                  "label": "AV1",
+                  "label_key": null
+                },
+                {
+                  "value": "mjpeg",
+                  "label": "MJPEG",
+                  "label_key": null
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_WEBCAM_PIXEL_FORMAT",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "select",
+              "default": "auto",
+              "docker": false,
+              "options": [
+                {
+                  "value": "auto",
+                  "label": null,
+                  "label_key": "auto"
+                },
+                {
+                  "value": "I420",
+                  "label": "I420",
+                  "label_key": null
+                },
+                {
+                  "value": "NV12",
+                  "label": "NV12",
+                  "label_key": null
+                },
+                {
+                  "value": "YUYV",
+                  "label": "YUYV",
+                  "label_key": null
+                },
+                {
+                  "value": "MJPEG",
+                  "label": "MJPEG",
+                  "label_key": null
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_WEBCAM_DEVICE",
+              "category": "app",
+              "section": "webcam",
+              "group": "",
+              "type": "text",
+              "default": "auto",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "NO_WEBCAM",
+              "category": "general",
+              "section": "webcam",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_ON_START",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENCODER",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "h264enc,h265enc,vp8enc,vp9enc,av1enc,jpeg",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_FRAMERATE",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "8-240",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_RATE_CONTROL_MODE",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "select",
+              "default": "crf,cbr",
+              "docker": false,
+              "options": [
+                {
+                  "value": "crf,cbr",
+                  "label": null,
+                  "label_key": "crfCbr"
+                },
+                {
+                  "value": "cbr,crf",
+                  "label": null,
+                  "label_key": "cbrCrf"
+                },
+                {
+                  "value": "crf",
+                  "label": null,
+                  "label_key": "crf"
+                },
+                {
+                  "value": "cbr",
+                  "label": null,
+                  "label_key": "cbr"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_ENABLE_RATE_CONTROL",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_CRF",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "5-50",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_BITRATE",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "100-1000000",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_MIN_QP",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_MAX_QP",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_KEYFRAME_INTERVAL",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_JPEG_QUALITY",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "1-100",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_FULLCOLOR",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_10BIT",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_STREAMING_MODE",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_CPU_ENCODE_THREADING",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_USE_PAINT_OVER_QUALITY",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_PAINT_OVER_JPEG_QUALITY",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "1-100",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_PAINTOVER_CRF",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "5-50",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_VIDEO_PAINTOVER_BURST_FRAMES",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "1-30",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_BACKPRESSURE_QUEUE_SIZE",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "120",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_CONGESTION_CONTROL",
+              "category": "app",
+              "section": "performance",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "WATERMARK_PNG",
+              "category": "ui",
+              "section": "performance",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "WATERMARK_LOCATION",
+              "category": "ui",
+              "section": "performance",
+              "group": "",
+              "type": "select",
+              "default": "-1",
+              "docker": false,
+              "options": [
+                {
+                  "value": "-1",
+                  "label": null,
+                  "label_key": "disabled"
+                },
+                {
+                  "value": "1",
+                  "label": null,
+                  "label_key": "topLeft"
+                },
+                {
+                  "value": "2",
+                  "label": null,
+                  "label_key": "topRight"
+                },
+                {
+                  "value": "3",
+                  "label": null,
+                  "label_key": "bottomLeft"
+                },
+                {
+                  "value": "4",
+                  "label": null,
+                  "label_key": "bottomRight"
+                },
+                {
+                  "value": "5",
+                  "label": null,
+                  "label_key": "centered"
+                },
+                {
+                  "value": "6",
+                  "label": null,
+                  "label_key": "animated"
+                }
+              ]
+            },
+            {
+              "name": "AUTO_GPU",
+              "category": "general",
+              "section": "gpu",
+              "group": "",
+              "type": "text",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DRI_NODE",
+              "category": "general",
+              "section": "gpu",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_GPU_ID",
+              "category": "general",
+              "section": "gpu",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DRINODE",
+              "category": "general",
+              "section": "gpu",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_DRI3",
+              "category": "general",
+              "section": "gpu",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_USE_CPU",
+              "category": "app",
+              "section": "gpu",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_CLIPBOARD",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "select",
+              "default": "true",
+              "docker": false,
+              "options": [
+                {
+                  "value": "true",
+                  "label": null,
+                  "label_key": "both"
+                },
+                {
+                  "value": "in",
+                  "label": null,
+                  "label_key": "inOnly"
+                },
+                {
+                  "value": "out",
+                  "label": null,
+                  "label_key": "outOnly"
+                },
+                {
+                  "value": "false",
+                  "label": null,
+                  "label_key": "disabled"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_ENABLE_BINARY_CLIPBOARD",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_CLIPBOARD_SEAMLESS",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_FILE_TRANSFERS",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "text",
+              "default": "upload,download",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_FILE_TRANSFER_LIMIT_MBPS",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "FILE_MANAGER_PATH",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "text",
+              "default": "~/Desktop",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_PRINTING_ENABLED",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_PRINT_SPOOL_PATH",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_COMMAND_ENABLED",
+              "category": "app",
+              "section": "clipboard",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_SHARING",
+              "category": "app",
+              "section": "sharing",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_SHARED",
+              "category": "app",
+              "section": "sharing",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_COLLAB",
+              "category": "app",
+              "section": "sharing",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_PLAYER2",
+              "category": "app",
+              "section": "sharing",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_PLAYER3",
+              "category": "app",
+              "section": "sharing",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_PLAYER4",
+              "category": "app",
+              "section": "sharing",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "HARDEN_DESKTOP",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "HARDEN_OPENBOX",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_OPEN_TOOLS",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_SUDO",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_TERMINALS",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_CLOSE_BUTTON",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_WINDOW_BUTTONS",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_MOUSE_BUTTONS",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "HARDEN_KEYBINDS",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "RESTART_APP",
+              "category": "hardening",
+              "section": "hardening",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_RUN_AFTER_CONNECT",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_RUN_AFTER_DISCONNECT",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_APP_WAIT_READY",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_APP_READY_FILE",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "text",
+              "default": "/tmp/selkies-appready",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_APP_LOGS",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "START_DOCKER",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "NO_STEAM",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DISABLE_IPV6",
+              "category": "general",
+              "section": "lifecycle",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIT_WEBHOOK_URL",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIT_WEBHOOK_TOKEN",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_AUDIT_WEBHOOK_TIMEOUT",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "text",
+              "default": "2.0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_COMPUTER_USE_BIND",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_COMPUTER_USE_TOKEN",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_RECORDING_SOCKET",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_METRICS_HTTP",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_DEBUG",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "PELORUS",
+              "category": "general",
+              "section": "integrations",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_MODE",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "mode",
+              "type": "select",
+              "default": "",
+              "docker": false,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "auto"
+                },
+                {
+                  "value": "websockets",
+                  "label": null,
+                  "label_key": "websockets"
+                },
+                {
+                  "value": "webrtc",
+                  "label": null,
+                  "label_key": "webrtc"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_ENABLE_DUAL_MODE",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "mode",
+              "type": "select",
+              "default": "",
+              "docker": false,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "auto"
+                },
+                {
+                  "value": "true",
+                  "label": null,
+                  "label_key": "enabled"
+                },
+                {
+                  "value": "false",
+                  "label": null,
+                  "label_key": "disabled"
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_WEBRTC_PACER",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "transport",
+              "type": "boolean",
+              "default": "true",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBRTC_ICE_LITE",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "transport",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBRTC_PORT_RANGE",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "transport",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBRTC_UDP_MUX_PORT",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "transport",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBRTC_TCP_MUX_PORT",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "transport",
+              "type": "text",
+              "default": "0",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_WEBRTC_PUBLIC_IP",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "transport",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_STUN_HOST",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "stun",
+              "type": "text",
+              "default": "stun.l.google.com",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_STUN_PORT",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "stun",
+              "type": "text",
+              "default": "19302",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_HOST",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "text",
+              "default": "staticauth.openrelay.metered.ca",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_PORT",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "text",
+              "default": "443",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_PROTOCOL",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "select",
+              "default": "udp",
+              "docker": false,
+              "options": [
+                {
+                  "value": "udp",
+                  "label": "UDP",
+                  "label_key": null
+                },
+                {
+                  "value": "tcp",
+                  "label": "TCP",
+                  "label_key": null
+                }
+              ]
+            },
+            {
+              "name": "SELKIES_TURN_TLS",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_SHARED_SECRET",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "text",
+              "default": "openrelayprojectsecret",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_USERNAME",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_PASSWORD",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turn",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_REST_URI",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turnRest",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_REST_API_KEY",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turnRest",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_REST_USERNAME",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turnRest",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_REST_USERNAME_AUTH_HEADER",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turnRest",
+              "type": "text",
+              "default": "x-auth-user",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_REST_PROTOCOL_HEADER",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turnRest",
+              "type": "text",
+              "default": "x-turn-protocol",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_TURN_REST_TLS_HEADER",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "turnRest",
+              "type": "text",
+              "default": "x-turn-tls",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_CLOUDFLARE_TURN",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "cloudflare",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_CLOUDFLARE_TURN_TOKEN_ID",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "cloudflare",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_CLOUDFLARE_TURN_API_TOKEN",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "cloudflare",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_RTC_CONFIG_JSON",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "extra",
+              "type": "text",
+              "default": "",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "SELKIES_ENABLE_WEBRTC_STATISTICS",
+              "category": "webrtc",
+              "section": "webrtc",
+              "group": "extra",
+              "type": "boolean",
+              "default": "false",
+              "docker": false,
+              "options": null
+            },
+            {
+              "name": "DOCKER_PRIVILEGED",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "boolean",
+              "default": "false",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_BIND_MOUNTS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_ENV",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_CAP_ADD",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_CAP_DROP",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_SECURITY_OPT",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_DEVICES",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_SHM_SIZE",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_MEM_LIMIT",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_CPU_SHARES",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_NANO_CPUS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_NETWORK_MODE",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "select",
+              "default": "",
+              "docker": true,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "default"
+                },
+                {
+                  "value": "host",
+                  "label": null,
+                  "label_key": "host"
+                },
+                {
+                  "value": "none",
+                  "label": null,
+                  "label_key": "none"
+                },
+                {
+                  "value": "bridge",
+                  "label": null,
+                  "label_key": "bridge"
+                }
+              ]
+            },
+            {
+              "name": "DOCKER_IPC_MODE",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "select",
+              "default": "",
+              "docker": true,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "default"
+                },
+                {
+                  "value": "host",
+                  "label": null,
+                  "label_key": "host"
+                },
+                {
+                  "value": "private",
+                  "label": null,
+                  "label_key": "private"
+                },
+                {
+                  "value": "shareable",
+                  "label": null,
+                  "label_key": "shareable"
+                }
+              ]
+            },
+            {
+              "name": "DOCKER_PID_MODE",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "select",
+              "default": "",
+              "docker": true,
+              "options": [
+                {
+                  "value": "",
+                  "label": null,
+                  "label_key": "default"
+                },
+                {
+                  "value": "host",
+                  "label": null,
+                  "label_key": "host"
+                }
+              ]
+            },
+            {
+              "name": "DOCKER_DNS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_EXTRA_HOSTS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_SYSCTLS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_ULIMITS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_TMPFS",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "DOCKER_GROUP_ADD",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "KUBERNETES_POD_TEMPLATE",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "text",
+              "default": "",
+              "docker": true,
+              "options": null
+            },
+            {
+              "name": "KUBERNETES_POD_OVERLAY",
+              "category": "docker",
+              "section": "container",
+              "group": "",
+              "type": "yaml",
+              "default": "",
+              "docker": true,
+              "options": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "a browser that just signed in gets the page with no new cookie",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'",
+          "cross-origin-opener-policy": "same-origin-allow-popups"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin</title>\n  <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "an application that opens files is installed",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the manifest offers the files installed applications open, by media type",
+      "request": {
+        "method": "GET",
+        "path": "/ui/manifest.webmanifest"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "SealSkin",
+          "start_url": "/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "icons/icon128.png",
+              "sizes": "192x192",
+              "type": "image/png"
+            },
+            {
+              "src": "icons/logo.png",
+              "sizes": "1024x1024",
+              "type": "image/png"
+            }
+          ],
+          "share_target": {
+            "action": "share",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+              "title": "title",
+              "text": "text",
+              "url": "url",
+              "files": [
+                {
+                  "name": "file",
+                  "accept": [
+                    "*/*"
+                  ]
+                }
+              ]
+            }
+          },
+          "protocol_handlers": [
+            {
+              "protocol": "web+sealskin",
+              "url": "/?url=%s"
+            }
+          ],
+          "file_handlers": [
+            {
+              "action": "/",
+              "accept": {
+                "text/html": [
+                  ".htm",
+                  ".html"
+                ],
+                "application/pdf": [
+                  ".pdf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

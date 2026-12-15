@@ -1,0 +1,22 @@
+{
+  "latitude": 37.57,
+  "longitude": 126.98,
+  "timezone": "Asia/Seoul",
+  "current": {"time": "2020-06-01T09:00", "temperature_2m": 21.5, "apparent_temperature": 20.9, "relative_humidity_2m": 55, "weather_code": 2, "wind_speed_10m": 7.2, "is_day": 0},
+  "hourly": {
+    "time": ["2020-06-01T09:00", "2020-06-01T10:00", "2020-06-01T11:00"],
+    "temperature_2m": [21.5, 22.4, 23.1],
+    "weather_code": [2, 3, 61],
+    "precipitation_probability": [0, 10, null],
+    "is_day": [1, 1, null]
+  },
+  "daily": {
+    "time": ["2020-06-01", "2020-06-02"],
+    "weather_code": [3, 61],
+    "temperature_2m_max": [24.8, 19.2],
+    "temperature_2m_min": [15.1, 14.0],
+    "precipitation_probability_max": [10, 80],
+    "sunrise": ["2020-06-01T05:12", "2020-06-02T05:11"],
+    "sunset": ["2020-06-01T19:47"]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "state": "running",
+  "version": "1.2.3",
+  "uptime": 86400,
+  "cpu": {"load": 0.42, "cores": 8},
+  "healthy": true,
+  "tags": ["blue", "green"],
+  "disks": [
+    {"name": "root", "used": 1024, "state": "ok", "url": "https://status.example.invalid/disks/root"},
+    {"name": "data", "used": 4096, "state": "degraded", "url": "javascript:alert(1)"},
+    {"name": "scratch", "used": 0, "state": "ok", "url": ""}
+  ]
+}

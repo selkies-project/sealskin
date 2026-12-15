@@ -1,0 +1,986 @@
+{
+  "title": "The dashboards' tools: trying a widget, importing one, places, icon packs, and a site's icon",
+  "seed": {
+    "config/.config/sealskin/widget_secrets/API_TOKEN": "dashboards/API_TOKEN"
+  },
+  "steps": [
+    {
+      "name": "a user is made: alice",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user is made: bob",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "dashboard_customize": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": false,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user is made: carol",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "carol",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "dashboard_links": false,
+            "dashboard_feeds": false
+          }
+        }
+      },
+      "capture": {
+        "carol": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "carol",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": false,
+              "dashboard_feeds": false,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a widget is tried before it is saved: read as configured, afresh",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "type": "api",
+          "config": {
+            "url": "${origin}/api/status.json",
+            "mappings": [
+              {
+                "field": "version",
+                "label": "Version",
+                "prefix": "v"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": true,
+          "data": {
+            "display": "block",
+            "fields": [
+              {
+                "label": "Version",
+                "value": "1.2.3",
+                "format": "text",
+                "prefix": "v",
+                "suffix": ""
+              }
+            ]
+          },
+          "at": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "a widget the page draws itself is tried: its configuration as its type keeps it",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "type": "clock",
+          "config": {
+            "timezone": "Asia/Seoul"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": true,
+          "data": {
+            "timezone": "Asia/Seoul",
+            "label": "",
+            "seconds": false
+          },
+          "at": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "a trial of a widget whose address fails says so, as its tile would",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "type": "feed",
+          "config": {
+            "urls": [
+              "${origin}/feeds/broken.txt"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "The feed is not RSS, Atom, or JSON Feed.",
+          "at": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "a trial with a configuration the type refuses is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "type": "api",
+          "config": {
+            "url": "ftp://api.example.invalid/"
+          }
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "url: Value error, An address is http or https."
+        }
+      }
+    },
+    {
+      "name": "a trial of no known type is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "type": "ticker"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A widget is one of: clock, notes, weather, stocks, feed, calendar, api, monitor, text, frame, embed."
+        }
+      }
+    },
+    {
+      "name": "a trial that names no type is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "config": {}
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator tries no widget",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/test",
+        "body": {
+          "type": "clock"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a Homepage customapi definition, wherever it sits in the pasted YAML, becomes an API widget's configuration and refresh",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {
+          "text": "- Media:\n    - Sonarr:\n        href: http://sonarr.example.invalid\n        widget:\n          type: customapi\n          url: http://sonarr.example.invalid/api/v3/queue\n          refreshInterval: 30000\n          method: POST\n          requestBody:\n            page: 1\n          headers:\n            X-Api-Key: \"{{secret.SONARR}}\"\n            X-Count: 3\n          display: list\n          mappings:\n            - field: totalRecords\n              label: Queue\n              format: number\n            - field:\n                records:\n                  0: title\n              additionalField:\n                field: status\n"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "config": {
+            "url": "http://sonarr.example.invalid/api/v3/queue",
+            "method": "POST",
+            "headers": {
+              "X-Api-Key": "{{secret.SONARR}}",
+              "X-Count": "3"
+            },
+            "body": "{\"page\": 1}",
+            "display": "list",
+            "mappings": [
+              {
+                "field": "totalRecords",
+                "label": "Queue",
+                "format": "number",
+                "prefix": "",
+                "suffix": "",
+                "remap": []
+              },
+              {
+                "field": {
+                  "records": {
+                    "0": "title"
+                  }
+                },
+                "label": "",
+                "format": "text",
+                "prefix": "",
+                "suffix": "",
+                "remap": []
+              }
+            ]
+          },
+          "refresh": 30
+        }
+      }
+    },
+    {
+      "name": "a definition with its mappings as the rows of a list is taken too",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {
+          "text": "url: https://api.example.invalid/items\nrefreshInterval: soon\ndisplay: dynamic-list\nmappings:\n  items: data.items\n  name: title\n  label: size\n  limit: 5\n  format: bytes\n"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "config": {
+            "url": "https://api.example.invalid/items",
+            "method": "GET",
+            "headers": {},
+            "body": "",
+            "display": "dynamic-list",
+            "mappings": {
+              "items": "data.items",
+              "name": "title",
+              "label": "size",
+              "limit": 5,
+              "format": "bytes",
+              "target": ""
+            }
+          },
+          "refresh": 0
+        }
+      }
+    },
+    {
+      "name": "text that is not YAML is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {
+          "text": "url: [unclosed"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The text is not YAML."
+        }
+      }
+    },
+    {
+      "name": "text that holds no customapi widget is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {
+          "text": "- just: a list\n- type: customapi\n"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The text holds no customapi widget: a mapping with a url and mappings."
+        }
+      }
+    },
+    {
+      "name": "a definition whose address is not on the web is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {
+          "text": "widget: {type: customapi, url: 'ftp://api.example.invalid/', mappings: []}"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "url: Value error, An address is http or https."
+        }
+      }
+    },
+    {
+      "name": "an import with no text is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator imports nothing",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/dashboards/widgets/homepage",
+        "body": {
+          "text": "url: https://api.example.invalid/\nmappings: []\n"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the places a name may mean are looked up, those with no coordinates left out",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/places",
+        "body": {
+          "name": "  Springfield  "
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "places": [
+            {
+              "label": "Springfield, Illinois, United States",
+              "latitude": 39.8,
+              "longitude": -89.64
+            },
+            {
+              "label": "Springfield, Australia",
+              "latitude": -37.33,
+              "longitude": 144.73
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name of one letter is looked up nowhere",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/places",
+        "body": {
+          "name": " S "
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "places": []
+        }
+      }
+    },
+    {
+      "name": "a lookup with no name is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/places",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a name past 80 characters is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/places",
+        "body": {
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny changes looks up no place",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/places",
+        "body": {
+          "name": "Springfield"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Your administrator has turned off changes to the page."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential looks up no place",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/places",
+        "body": {
+          "name": "Springfield"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "icon pack names are told where the page loads each from, on this server; a name of no pack is left out",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/icons",
+        "body": {
+          "names": [
+            "di-plex",
+            "sh-jellyfin",
+            "si-github",
+            "mdi-home",
+            "fa-home",
+            "di-",
+            "xx-plex",
+            "icon:0000000000000000",
+            "DI-PLEX"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "images": {
+            "di-plex": "/api/logos/0051d629ae84b9c3792dc844e5eec405",
+            "sh-jellyfin": "/api/logos/6746517e2802dc0ac3378b46baf7738b",
+            "si-github": "/api/logos/83f413c4b5801de58c485428660287f9",
+            "mdi-home": "/api/logos/ee5b2f4bcad0825bbfbd4ac8214aafce"
+          }
+        }
+      }
+    },
+    {
+      "name": "no names give no pictures",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/icons",
+        "body": {
+          "names": []
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "images": {}
+        }
+      }
+    },
+    {
+      "name": "names that are no list are refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/icons",
+        "body": {
+          "names": "di-plex"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential is told no pictures",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/icons",
+        "body": {
+          "names": [
+            "di-plex"
+          ]
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a site's own icon is read for an administrator's link, from an address of the node's own network too, as a PNG data URL",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {
+          "url": "${origin}/site/index.html"
+        }
+      },
+      "mask": {
+        "/data": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "data": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a site with no icon the server can read has none",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {
+          "url": "${origin}/site/bare.html"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The site has no icon this server can read."
+        }
+      }
+    },
+    {
+      "name": "a user's site is read on the public internet alone",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {
+          "url": "${origin}/site/index.html"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The site has no icon this server can read."
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny links reads no site's icon",
+      "as": "key:carol",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {
+          "url": "${origin}/site/index.html"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Your administrator has turned off links of your own."
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny changes reads no site's icon either",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {
+          "url": "${origin}/site/index.html"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Your administrator has turned off links of your own."
+        }
+      }
+    },
+    {
+      "name": "a site's icon asked for with no address is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential reads no site's icon",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/site-icon",
+        "body": {
+          "url": "${origin}/site/index.html"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    }
+  ]
+}

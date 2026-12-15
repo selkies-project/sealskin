@@ -1,0 +1,1117 @@
+{
+  "title": "VPN profiles: a WireGuard import, its endpoints, edits, and deletion",
+  "steps": [
+    {
+      "name": "a server with no VPN profiles lists none",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "a caller with no crypto session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a user is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator joins no mesh",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/mesh",
+        "body": {
+          "name": "Mine",
+          "control_url": "https://plane.invalid",
+          "join_key": "k"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for a WireGuard config",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "amsterdam.conf",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up1": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a WireGuard config is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up1}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/amsterdam.conf}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a WireGuard config becomes a profile with its peer as the one endpoint; the keys stay on the server",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Amsterdam",
+          "filename": "amsterdam.conf",
+          "upload_id": "${up1}",
+          "total_chunks": 1,
+          "kind": "wireguard",
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "ops"
+          ]
+        }
+      },
+      "capture": {
+        "wg": "/0/id",
+        "ams": "/0/endpoints/0/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": [
+          {
+            "id": "<<hex>>",
+            "name": "Amsterdam",
+            "kind": "wireguard",
+            "endpoints": [
+              {
+                "id": "<<hex>>",
+                "label": "ams.vpn.invalid",
+                "host": "ams.vpn.invalid",
+                "port": 51820,
+                "proto": "udp",
+                "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctYW1zMDAwMDAwMDAwMDA=",
+                "allowed_ips": "0.0.0.0/0, ::/0",
+                "has_preshared_key": true
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [],
+            "max_tunnels": 0,
+            "users": [
+              "alice"
+            ],
+            "groups": [
+              "ops"
+            ],
+            "has_credentials": false,
+            "needs_credentials": false,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an upload is imported once",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Again",
+          "filename": "amsterdam.conf",
+          "upload_id": "${up1}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "an import with no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "filename": "amsterdam.conf",
+          "upload_id": "${up1}",
+          "total_chunks": 1
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an import of a kind that is neither WireGuard nor OpenVPN is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Other",
+          "filename": "amsterdam.conf",
+          "upload_id": "${up1}",
+          "total_chunks": 1,
+          "kind": "ipsec"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an import whose upload id is no id is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/import",
+        "body": {
+          "name": "Other",
+          "filename": "amsterdam.conf",
+          "upload_id": "../../etc",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid upload id."
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for a config of the same interface with more peers",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "more.conf",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a config of the same interface with more peers is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up2}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/more.conf}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "the endpoints of another upload are added to a profile, the one it has left out",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/${wg}/endpoints",
+        "body": {
+          "filename": "more.conf",
+          "upload_id": "${up2}",
+          "total_chunks": 1
+        }
+      },
+      "capture": {
+        "fra": "/endpoints/1/id",
+        "six": "/endpoints/2/id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${wg}",
+          "name": "Amsterdam",
+          "kind": "wireguard",
+          "endpoints": [
+            {
+              "id": "${ams}",
+              "label": "ams.vpn.invalid",
+              "host": "ams.vpn.invalid",
+              "port": 51820,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctYW1zMDAwMDAwMDAwMDA=",
+              "allowed_ips": "0.0.0.0/0, ::/0",
+              "has_preshared_key": true
+            },
+            {
+              "id": "<<hex>>",
+              "label": "198.51.100.7",
+              "host": "198.51.100.7",
+              "port": 51821,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctZnJhMDAwMDAwMDAwMDA=",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            },
+            {
+              "id": "<<hex>>",
+              "label": "2001:db8::7",
+              "host": "2001:db8::7",
+              "port": 51820,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctc2l4MDAwMDAwMDAwMDA=",
+              "allowed_ips": "::/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "",
+          "mesh_direct": false,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [],
+          "max_tunnels": 0,
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "ops"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "endpoints are not added to a profile that is not kept",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/nothing/endpoints",
+        "body": {
+          "filename": "more.conf",
+          "upload_id": "${up2}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "VPN profile not found."
+        }
+      }
+    },
+    {
+      "name": "endpoints are not added from an upload that is not there",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/${wg}/endpoints",
+        "body": {
+          "filename": "more.conf",
+          "upload_id": "${up2}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "endpoints are not added without a file name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/${wg}/endpoints",
+        "body": {
+          "upload_id": "${up2}",
+          "total_chunks": 1
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an upload is opened for an OpenVPN config for a WireGuard profile",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "client.ovpn",
+          "total_size": 100000
+        }
+      },
+      "capture": {
+        "up3": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "an OpenVPN config for a WireGuard profile is sent as the upload's one chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up3}",
+          "chunk_index": 0,
+          "chunk_data_b64": "${fixture64:vpn/client.ovpn}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "endpoints of another kind are not added",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/vpn/${wg}/endpoints",
+        "body": {
+          "filename": "client.ovpn",
+          "upload_id": "${up3}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'client.ovpn' is not a WireGuard config."
+        }
+      }
+    },
+    {
+      "name": "a profile is renamed, capped, opened to other users and another group, and its endpoints published in order",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${wg}",
+        "body": {
+          "name": "Amsterdam and more",
+          "max_tunnels": 2,
+          "users": [
+            "alice",
+            "bob"
+          ],
+          "groups": [
+            "default"
+          ],
+          "published": [
+            "${fra}",
+            "${ams}",
+            "${fra}"
+          ],
+          "labels": {
+            "${fra}": "  Frankfurt  ",
+            "nothing": "ignored",
+            "${six}": " "
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${wg}",
+          "name": "Amsterdam and more",
+          "kind": "wireguard",
+          "endpoints": [
+            {
+              "id": "${ams}",
+              "label": "ams.vpn.invalid",
+              "host": "ams.vpn.invalid",
+              "port": 51820,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctYW1zMDAwMDAwMDAwMDA=",
+              "allowed_ips": "0.0.0.0/0, ::/0",
+              "has_preshared_key": true
+            },
+            {
+              "id": "${fra}",
+              "label": "Frankfurt",
+              "host": "198.51.100.7",
+              "port": 51821,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctZnJhMDAwMDAwMDAwMDA=",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": false
+            },
+            {
+              "id": "${six}",
+              "label": "2001:db8::7",
+              "host": "2001:db8::7",
+              "port": 51820,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctc2l4MDAwMDAwMDAwMDA=",
+              "allowed_ips": "::/0",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "",
+          "mesh_direct": false,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [
+            "${fra}",
+            "${ams}"
+          ],
+          "max_tunnels": 2,
+          "users": [
+            "alice",
+            "bob"
+          ],
+          "groups": [
+            "default"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "publishing an endpoint the profile lacks is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${wg}",
+        "body": {
+          "published": [
+            "nothing"
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Unknown endpoint: nothing"
+        }
+      }
+    },
+    {
+      "name": "a cap below zero is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${wg}",
+        "body": {
+          "max_tunnels": -1
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "the endpoint list is replaced as edited: one kept by id, one new, the rest removed",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${wg}",
+        "body": {
+          "endpoints": [
+            {
+              "id": "${fra}",
+              "label": "Frankfurt",
+              "host": "198.51.100.7",
+              "port": 51900,
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctZnJhMDAwMDAwMDAwMDA=",
+              "preshared_key": "cGFyaXR5LWZpeHR1cmUtd2ctcHNrMDAwMDAwMDAwMDA=",
+              "proto": "tcp"
+            },
+            {
+              "id": "new-1",
+              "host": "lon.vpn.invalid",
+              "port": 51820,
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctbG9uMDAwMDAwMDAwMDA=",
+              "allowed_ips": "10.0.0.0/8"
+            }
+          ],
+          "published": [
+            "new-1",
+            "${fra}"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${wg}",
+          "name": "Amsterdam and more",
+          "kind": "wireguard",
+          "endpoints": [
+            {
+              "id": "${fra}",
+              "label": "Frankfurt",
+              "host": "198.51.100.7",
+              "port": 51900,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctZnJhMDAwMDAwMDAwMDA=",
+              "allowed_ips": "0.0.0.0/0",
+              "has_preshared_key": true
+            },
+            {
+              "id": "<<hex>>",
+              "label": "lon.vpn.invalid",
+              "host": "lon.vpn.invalid",
+              "port": 51820,
+              "proto": "udp",
+              "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctbG9uMDAwMDAwMDAwMDA=",
+              "allowed_ips": "10.0.0.0/8",
+              "has_preshared_key": false
+            }
+          ],
+          "control_url": "",
+          "mesh_direct": false,
+          "mesh_egress": "direct",
+          "mesh_exit_node": "",
+          "published": [
+            "<<hex>>",
+            "${fra}"
+          ],
+          "max_tunnels": 2,
+          "users": [
+            "alice",
+            "bob"
+          ],
+          "groups": [
+            "default"
+          ],
+          "has_credentials": false,
+          "needs_credentials": false,
+          "tunnels": [],
+          "created": "<<time>>"
+        }
+      }
+    },
+    {
+      "name": "a WireGuard endpoint with no public key is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${wg}",
+        "body": {
+          "endpoints": [
+            {
+              "host": "osl.vpn.invalid",
+              "port": 51820
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The endpoint osl.vpn.invalid:51820 needs the server's public key."
+        }
+      }
+    },
+    {
+      "name": "an endpoint with a port past 65535 is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/${wg}",
+        "body": {
+          "endpoints": [
+            {
+              "host": "osl.vpn.invalid",
+              "port": 70000,
+              "public_key": "k"
+            }
+          ]
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a change to a profile that is not kept is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/vpn/nothing",
+        "body": {
+          "name": "Nothing"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "VPN profile not found."
+        }
+      }
+    },
+    {
+      "name": "the profiles are listed by name, with no gateway up",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${wg}",
+            "name": "Amsterdam and more",
+            "kind": "wireguard",
+            "endpoints": [
+              {
+                "id": "${fra}",
+                "label": "Frankfurt",
+                "host": "198.51.100.7",
+                "port": 51900,
+                "proto": "udp",
+                "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctZnJhMDAwMDAwMDAwMDA=",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": true
+              },
+              {
+                "id": "<<hex>>",
+                "label": "lon.vpn.invalid",
+                "host": "lon.vpn.invalid",
+                "port": 51820,
+                "proto": "udp",
+                "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctbG9uMDAwMDAwMDAwMDA=",
+                "allowed_ips": "10.0.0.0/8",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [
+              "<<hex>>",
+              "${fra}"
+            ],
+            "max_tunnels": 2,
+            "users": [
+              "alice",
+              "bob"
+            ],
+            "groups": [
+              "default"
+            ],
+            "has_credentials": false,
+            "needs_credentials": false,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the profile outlives a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${wg}",
+            "name": "Amsterdam and more",
+            "kind": "wireguard",
+            "endpoints": [
+              {
+                "id": "${fra}",
+                "label": "Frankfurt",
+                "host": "198.51.100.7",
+                "port": 51900,
+                "proto": "udp",
+                "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctZnJhMDAwMDAwMDAwMDA=",
+                "allowed_ips": "0.0.0.0/0",
+                "has_preshared_key": true
+              },
+              {
+                "id": "<<hex>>",
+                "label": "lon.vpn.invalid",
+                "host": "lon.vpn.invalid",
+                "port": 51820,
+                "proto": "udp",
+                "public_key": "cGFyaXR5LWZpeHR1cmUtd2ctbG9uMDAwMDAwMDAwMDA=",
+                "allowed_ips": "10.0.0.0/8",
+                "has_preshared_key": false
+              }
+            ],
+            "control_url": "",
+            "mesh_direct": false,
+            "mesh_egress": "direct",
+            "mesh_exit_node": "",
+            "published": [
+              "<<hex>>",
+              "${fra}"
+            ],
+            "max_tunnels": 2,
+            "users": [
+              "alice",
+              "bob"
+            ],
+            "groups": [
+              "default"
+            ],
+            "has_credentials": false,
+            "needs_credentials": false,
+            "tunnels": [],
+            "created": "<<time>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a profile is deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/vpn/${wg}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a profile is deleted once",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/vpn/${wg}"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "VPN profile not found."
+        }
+      }
+    },
+    {
+      "name": "a profile that is not kept is not deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/vpn/nothing"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "VPN profile not found."
+        }
+      }
+    },
+    {
+      "name": "the list is empty again",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/vpn"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    }
+  ]
+}
