@@ -74,13 +74,26 @@ fn stop_caddy(caddy: Option<&tokio::process::Child>) {
     );
 }
 
+/// The start past the server's state failed, as a lifespan that raises fails uvicorn's.
+#[derive(Debug)]
+struct StartupFailed(String);
+
+impl std::fmt::Display for StartupFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StartupFailed {}
+
 async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     let port = u16::try_from(settings.api_port)?;
     let app = App::start(settings)?;
     let caddy = app.run_caddy();
     if let Err(error) = app.prepare().await {
         stop_caddy(caddy.as_ref());
-        return Err(error.into());
+        log::error!("Application startup failed. Exiting.");
+        return Err(Box::new(StartupFailed(error.0)));
     }
     log::info!(
         "SealSkin API server {} starting up on port {port}...",
@@ -120,6 +133,11 @@ fn main() -> ExitCode {
     };
     match runtime.block_on(serve(settings)) {
         Ok(()) => ExitCode::SUCCESS,
+        // uvicorn's status for a lifespan that failed to start.
+        Err(error) if error.is::<StartupFailed>() => {
+            log::error!("{error}");
+            ExitCode::from(3)
+        }
         Err(error) => {
             log::error!("{error}");
             ExitCode::FAILURE
