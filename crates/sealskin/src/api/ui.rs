@@ -50,16 +50,18 @@ pub(super) struct Original(pub Method);
 
 /// The id of the brand a page request wears: the host name's, or the groups' of the web sign-in
 /// its cookie names where a variant is worn by a group.
-pub(super) fn brand_of(app: &App, headers: &HeaderMap) -> String {
+pub(super) async fn brand_of(app: &App, headers: &HeaderMap) -> String {
     let host = header_text(headers, "host").unwrap_or_default();
-    let brand = app
+    let by_group = app
         .brand
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .any_group_variant();
     let mut groups = Vec::new();
     if let Some(token) = cookie(headers, sso::SESSION_COOKIE).filter(|token| !token.is_empty())
-        && brand.any_group_variant()
+        && by_group
     {
+        super::providers::refresh(app, headers).await;
         let current = app
             .sign_ins
             .lock()
@@ -89,7 +91,10 @@ pub(super) fn brand_of(app: &App, headers: &HeaderMap) -> String {
                 .collect();
         }
     }
-    brand.choose(host, &groups)
+    app.brand
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .choose(host, &groups)
 }
 
 /// `posixpath.normpath` of an absolute path.
@@ -169,7 +174,7 @@ pub(super) async fn web_app(
     State(app): State<Shared>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
-    let page = built_page(&app, "index.html", &brand_of(&app, &headers))?;
+    let page = built_page(&app, "index.html", &brand_of(&app, &headers).await)?;
     let mut response = html(StatusCode::OK, page);
     set(&mut response, header::CACHE_CONTROL, "no-cache");
     set(&mut response, header::CONTENT_SECURITY_POLICY, WEB_APP_CSP);
@@ -219,8 +224,8 @@ fn renew_root_cookie(app: &App, headers: &HeaderMap, response: &mut Response) {
 
 /// The page that opens an installed application, `/app/<id>/`, with the web app's isolation; a
 /// root sign-in's cookie is handed out again here too.
-pub(super) fn open_page(app: &App, headers: &HeaderMap) -> Result<Response, HttpError> {
-    let page = built_page(app, "open.html", &brand_of(app, headers))?;
+pub(super) async fn open_page(app: &App, headers: &HeaderMap) -> Result<Response, HttpError> {
+    let page = built_page(app, "open.html", &brand_of(app, headers).await)?;
     let mut response = html(StatusCode::OK, page);
     set(&mut response, header::CACHE_CONTROL, "no-cache");
     set(&mut response, header::CONTENT_SECURITY_POLICY, WEB_APP_CSP);
@@ -279,7 +284,7 @@ pub(super) async fn manifest(State(app): State<Shared>, headers: HeaderMap) -> R
             }
         }
     }
-    let brand_id = brand_of(&app, &headers);
+    let brand_id = brand_of(&app, &headers).await;
     let brand = app
         .brand
         .read()
@@ -347,7 +352,7 @@ pub(super) async fn opensearch(State(app): State<Shared>, request: Request) -> R
     } else {
         format!("{public}/")
     };
-    let brand_id = brand_of(&app, headers);
+    let brand_id = brand_of(&app, headers).await;
     let brand = app
         .brand
         .read()
@@ -556,7 +561,7 @@ pub(super) async fn ui_static(State(app): State<Shared>, request: Request) -> Re
         .get::<Original>()
         .map_or_else(|| request.method().clone(), |original| original.0.clone());
     let headers = request.headers().clone();
-    let brand = brand_of(&app, &headers);
+    let brand = brand_of(&app, &headers).await;
     if method != Method::GET && method != Method::HEAD {
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED);
         set(&mut response, header::ALLOW, "GET, HEAD");

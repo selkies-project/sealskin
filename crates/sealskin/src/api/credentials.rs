@@ -126,12 +126,6 @@ fn web_user(
                 "This sign-in ended.",
             ));
         }
-        Current::Unported => {
-            return Err(HttpError::new(
-                StatusCode::NOT_IMPLEMENTED,
-                "This server does not refresh an identity provider's sign-in yet.",
-            ));
-        }
     };
     if !same_origin(app, method, headers) {
         return Err(HttpError::new(

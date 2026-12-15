@@ -30,6 +30,8 @@ use crate::settings::Settings;
 pub const CACHE_SECONDS: f64 = 3600.0;
 /// Seconds a flow may take.
 pub const FLOW_SECONDS: f64 = 600.0;
+/// Seconds a grant of a finished flow may wait for its registration.
+pub const GRANT_SECONDS: f64 = 120.0;
 /// Seconds a SAML time may be off this server's clock.
 pub const CLOCK_SKEW_SECONDS: f64 = 120.0;
 /// Entries each table keeps at most.
@@ -117,11 +119,11 @@ impl std::fmt::Display for Failure {
     }
 }
 
-fn refused(code: &'static str, why: impl Into<String>) -> Failure {
+pub(super) fn refused(code: &'static str, why: impl Into<String>) -> Failure {
     Failure::Refused(code, why.into())
 }
 
-fn now() -> f64 {
+pub(super) fn now() -> f64 {
     crate::running::now()
 }
 
@@ -129,11 +131,14 @@ fn now() -> f64 {
 #[derive(Debug, Default)]
 pub struct Flows {
     tables: Mutex<Tables>,
+    refreshing: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(Debug, Default)]
 struct Tables {
     flows: IndexMap<String, Map<String, Value>>,
+    /// Grants by token: when issued, the identity, and the binding of the browser it is for.
+    grants: IndexMap<String, (f64, Map<String, Value>, String)>,
     replays: HashMap<String, f64>,
     cache: HashMap<String, (f64, Value)>,
 }
@@ -150,6 +155,11 @@ impl Flows {
             .retain(|_, flow| now - flow["created"].as_f64().unwrap_or(0.0) <= FLOW_SECONDS);
         let over = tables.flows.len().saturating_sub(MAX_PENDING);
         tables.flows.drain(..over);
+        tables
+            .grants
+            .retain(|_, (created, _, _)| now - *created <= GRANT_SECONDS);
+        let over = tables.grants.len().saturating_sub(MAX_PENDING);
+        tables.grants.drain(..over);
         tables.replays.retain(|_, until| *until >= now);
     }
 
@@ -174,6 +184,60 @@ impl Flows {
                 "expired",
                 "no sign-in is waiting for this response",
             )),
+        }
+    }
+
+    /// A one-time grant the web app of the browser holding `binding` exchanges for a sign-in.
+    pub fn issue_grant(&self, identity: Map<String, Value>, binding: &str) -> String {
+        let grant = crate::application_keys::token_urlsafe(32);
+        let mut tables = self.held();
+        tables
+            .grants
+            .insert(grant.clone(), (now(), identity, binding.to_owned()));
+        Self::prune(&mut tables);
+        grant
+    }
+
+    /// Take a grant's identity, in the browser it was issued to; a grant another browser shows
+    /// is spent all the same.
+    ///
+    /// # Errors
+    ///
+    /// `expired` for one spent or never issued, `browser`.
+    pub fn take_grant(&self, grant: &str, binding: &str) -> Result<Map<String, Value>, Failure> {
+        let entry = {
+            let mut tables = self.held();
+            Self::prune(&mut tables);
+            tables.grants.shift_remove(grant)
+        };
+        let Some((_, identity, expected)) = entry else {
+            return Err(refused("expired", "the grant was spent or never issued"));
+        };
+        check_binding(&expected, binding)?;
+        Ok(identity)
+    }
+
+    /// The lock a sign-in's refresh holds, so one request at a time asks the provider.
+    pub fn refreshing(&self, kid: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        self.refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(kid.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Forget a sign-in's refresh lock once nobody waits on it.
+    pub fn refreshed(&self, kid: &str) {
+        let mut locks = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if locks
+            .get(kid)
+            .is_some_and(|lock| std::sync::Arc::strong_count(lock) == 1)
+        {
+            locks.remove(kid);
         }
     }
 
@@ -484,7 +548,7 @@ pub async fn test(settings: &Settings, flows: &Flows, kind: &str) -> Value {
 }
 
 /// Python's `urlencode` of pairs.
-fn urlencode(pairs: &[(&str, &str)]) -> String {
+pub(super) fn urlencode(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
         .map(|(name, value)| format!("{}={}", quote_plus(name), quote_plus(value)))
@@ -739,7 +803,7 @@ const ASYMMETRIC: [&str; 10] = [
 
 /// A token's claims once its signature checks with the provider key its header names, fetching
 /// the key set again once where none is known.
-async fn signed_claims(
+pub(super) async fn signed_claims(
     token: &str,
     doc: &Map<String, Value>,
     flows: &Flows,
@@ -812,7 +876,7 @@ async fn signed_claims(
 }
 
 /// Claims as PyJWT's `decode` checks them for an audience and an issuer, with `required` present.
-fn check_claims(
+pub(super) fn check_claims(
     claims: &Map<String, Value>,
     audience: &str,
     issuer: &str,

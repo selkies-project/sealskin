@@ -1058,7 +1058,12 @@ impl FromRequestParts<Shared> for SignedIn {
         // A peer token is good once: the user it gave is kept for the rest of the request.
         let user = match parts.extensions.get::<Forwarded>() {
             Some(Forwarded(user)) => user.clone(),
-            None => credentials::verify_token(app, parts)?,
+            None => {
+                if is_plain(app, &parts.headers) {
+                    providers::refresh(app, &parts.headers).await;
+                }
+                credentials::verify_token(app, parts)?
+            }
         };
         if user.forwarded {
             parts.extensions.insert(Forwarded(user.clone()));

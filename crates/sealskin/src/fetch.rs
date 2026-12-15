@@ -330,6 +330,53 @@ pub async fn get(
         .map_err(|_| "timed out".to_owned())?
 }
 
+/// `POST` an urlencoded form to an address of the node's own as httpx posts `data=`: one exchange,
+/// no redirect followed, `headers` beside the client's own, within `timeout`.
+///
+/// # Errors
+///
+/// What httpx raises as a `RequestError` (see [`get`]).
+pub async fn post_form(
+    url: &str,
+    headers: &[(&str, String)],
+    body: String,
+    timeout: Duration,
+) -> Result<Answer, String> {
+    let exchange = async {
+        let url = parse(url)?;
+        let mut request = hyper::Request::post(url.as_str())
+            .header(hyper::header::USER_AGENT, "python-httpx/0.29.0")
+            .header(hyper::header::ACCEPT, "*/*")
+            .header(hyper::header::CONTENT_LENGTH, body.len())
+            .header(
+                hyper::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(http_body_util::Full::new(Bytes::from(body)))
+            .map_err(|error| error.to_string())?;
+        for (name, value) in headers {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                request.headers_mut().insert(name, value);
+            }
+        }
+        let client: Client<_, http_body_util::Full<Bytes>> =
+            Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector(
+                hyper_util::client::legacy::connect::dns::GaiResolver::new(),
+            ));
+        let response = client
+            .request(request)
+            .await
+            .map_err(|error| describe(&error))?;
+        read(response, &url, None).await
+    };
+    tokio::time::timeout(timeout, exchange)
+        .await
+        .map_err(|_| "timed out".to_owned())?
+}
+
 /// A fetch of somebody else's address refused, or what failed.
 #[derive(Debug)]
 pub struct Refused(pub String);

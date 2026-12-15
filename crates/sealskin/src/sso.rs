@@ -14,8 +14,10 @@
 //! replaced at most once a day ([`SignIns::renew_root`]); the old one answers until the new one
 //! is first used and [`RENEWED_GRACE_SECONDS`] after.
 //!
-//! A provider's sign-in (OpenID Connect, SAML) is taken while it lasts; one this server would have
-//! to refresh with the provider is answered 501 ([`Current::Unported`]).
+//! A provider's sign-in (OpenID Connect, SAML) is taken while it lasts. An OpenID Connect one with
+//! a refresh token is refreshed with the provider when its last check is older than
+//! [`CHECK_SECONDS`] ([`SignIns::refresh_due`], then [`SignIns::refreshed`]): a refusal ends it, an
+//! unreachable provider does not.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{application_keys, audit, persistence};
 
+pub mod oidc;
 pub mod provider;
 
 /// The cookie of a web sign-in.
@@ -79,8 +82,6 @@ pub enum Current {
     Signed(Map<String, Value>),
     /// None, or one that ended.
     Ended,
-    /// A provider's sign-in due for a refresh this server cannot make yet.
-    Unported,
 }
 
 /// This node's web sign-ins.
@@ -231,14 +232,68 @@ impl SignIns {
             self.save_or_log();
             return Current::Signed(record);
         }
-        let refreshes = via == "oidc"
-            && record
-                .get("refresh_token")
-                .is_some_and(|token| crate::users::truthy(Some(token)));
-        if refreshes && now - number(record.get("checked")) >= CHECK_SECONDS {
-            return Current::Unported;
-        }
         Current::Signed(record)
+    }
+
+    /// The OpenID Connect sign-in kept under `kid`, where it lasts, holds a refresh token, and was
+    /// last checked [`CHECK_SECONDS`] ago or more.
+    #[must_use]
+    pub fn refresh_due(&self, kid: &str) -> Option<Map<String, Value>> {
+        let record = self.keys.get(kid)?.as_object()?;
+        let due = record.get("via").and_then(Value::as_str) == Some("oidc")
+            && crate::users::truthy(record.get("refresh_token"))
+            && !lapsed(&self.keys[kid], now())
+            && now() - number(record.get("checked")) >= CHECK_SECONDS;
+        due.then(|| record.clone())
+    }
+
+    /// Take what a refresh of the sign-in kept under `kid` came to, where it still lasts: an end
+    /// the provider gave revokes it; otherwise it is checked now, with the refresh token, groups,
+    /// and end the provider gave, `admin` where the groups it names now grant administration.
+    /// Whether it goes on.
+    pub fn refreshed(
+        &mut self,
+        kid: &str,
+        outcome: oidc::Refreshed,
+        admin: bool,
+        max_age: f64,
+    ) -> bool {
+        let Some(Value::Object(record)) = self.keys.get_mut(kid) else {
+            return false;
+        };
+        let username = record
+            .get("username")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(why) = outcome.ended {
+            log::info!("The identity provider ended the sign-in of '{username}': {why:?}");
+            self.revoke(kid);
+            return false;
+        }
+        if let Some(token) = outcome.refresh_token {
+            record.insert("refresh_token".into(), token);
+        }
+        let now = now();
+        record.insert("checked".into(), json!(now));
+        if let Some(groups) = outcome.groups {
+            record.insert("groups".into(), json!(groups));
+            record.insert("admin".into(), json!(admin));
+        }
+        if let Some(seconds) = outcome.expires_in {
+            let created = number(record.get("created"));
+            record.insert(
+                "expires".into(),
+                json!((now + seconds).min(created + max_age)),
+            );
+        }
+        if let Some(why) = outcome.failed {
+            log::warn!(
+                "Could not check the sign-in of '{username}' with the identity provider: {why:?}"
+            );
+        }
+        self.save_or_log();
+        true
     }
 
     fn save_or_log(&self) {

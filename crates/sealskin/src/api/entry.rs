@@ -119,7 +119,7 @@ pub(super) async fn address_page(
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     installed(&app, &app_id).await?;
-    super::ui::open_page(&app, &headers)
+    super::ui::open_page(&app, &headers).await
 }
 
 /// `GET /app/{app_id}/manifest.json`: the application with the address's options, for

@@ -6,11 +6,11 @@
 //! SAML 2.0 flows, their logouts, this server's SAML metadata, and the registration of a finished
 //! flow's grant.
 //!
-//! A flow is started here and finished here, so a callback, an assertion, a ticket, or a grant
-//! that names none this server started is refused as the Python server refuses one it never
-//! issued, and the metadata is this server's own. What needs the provider itself, starting a flow
-//! or checking a logout, is refused as the Python server refuses it where no provider is
-//! configured, and answered 501 where one is: the exchanges with a provider are not ported yet.
+//! A flow is started here and finished here: an OpenID Connect callback exchanges its code and
+//! hands the web app a grant, which the browser that went through the provider registers for a
+//! sign-in. A SAML assertion and a logout by form that carries an XML signature answer 501 once
+//! what Python refuses before them is refused: no XML-DSig implementation meets the port's rule
+//! yet, so no SAML ticket is issued here.
 
 use axum::body::Bytes;
 use axum::extract::{Query, Request, State};
@@ -22,6 +22,8 @@ use super::auth::{http_date, model_body, now_seconds, with_cookie};
 use super::credentials::same_origin;
 use super::{HttpError, Shared, header_text};
 use crate::form::{Field, Kind};
+use crate::server::App;
+use crate::sso::oidc;
 
 const FLOW_COOKIE: &str = COOKIE;
 const SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
@@ -31,25 +33,31 @@ const POST: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
 
 use crate::sso::provider::{self, COOKIE, Failure};
 
-/// Send the browser to the web app with the code of what went wrong, ending the flow's cookie.
-fn failed(code: &str) -> Response {
-    log::warn!("Refused an identity provider sign-in: {code:?}");
-    let response = (
+/// The flow cookie taken back, as Starlette's `delete_cookie` writes it.
+fn flow_cookie_deleted() -> String {
+    format!(
+        "{FLOW_COOKIE}=\"\"; expires={}; Max-Age=0; Path=/api/auth/; SameSite=lax",
+        http_date(now_seconds())
+    )
+}
+
+/// Send the browser to the web app with `fragment`.
+fn to_app(fragment: &str) -> Response {
+    (
         StatusCode::SEE_OTHER,
         [(
             header::LOCATION,
-            HeaderValue::from_str(&format!("/#sso-error={code}"))
+            HeaderValue::from_str(&format!("/#{fragment}"))
                 .unwrap_or_else(|_| HeaderValue::from_static("/")),
         )],
     )
-        .into_response();
-    with_cookie(
-        response,
-        &format!(
-            "{FLOW_COOKIE}=\"\"; expires={}; Max-Age=0; Path=/api/auth/; SameSite=lax",
-            http_date(now_seconds())
-        ),
-    )
+        .into_response()
+}
+
+/// Send the browser to the web app with the code of what went wrong, ending the flow's cookie.
+fn failed(code: &str) -> Response {
+    log::warn!("Refused an identity provider sign-in: {code:?}");
+    with_cookie(to_app(&format!("sso-error={code}")), &flow_cookie_deleted())
 }
 
 /// What a failed exchange answers on a route the browser follows: the code it is sent back
@@ -135,30 +143,88 @@ pub(super) struct Callback {
     #[serde(default)]
     state: String,
     #[serde(default)]
+    code: String,
+    #[serde(default)]
     error: String,
 }
 
-/// `GET /api/auth/oidc/callback`: a provider's error is refused, a response of no flow this
-/// browser started too; exchanging the code is not ported.
+/// `GET /api/auth/oidc/callback`: finish an OpenID Connect flow in the browser that started it
+/// and hand the web app its grant.
 pub(super) async fn oidc_callback(
     State(app): State<Shared>,
     headers: HeaderMap,
     Query(callback): Query<Callback>,
 ) -> Response {
     if !callback.error.is_empty() {
+        log::warn!(
+            "Refused an identity provider sign-in: \"the provider answered {:?}\"",
+            callback.error
+        );
         return failed("refused");
     }
-    let finished = app
-        .sso_flows
-        .take(&callback.state, "oidc")
-        .and_then(|flow| {
-            let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
-            provider::check_binding(flow["binding"].as_str().unwrap_or_default(), binding)
-        });
-    match finished {
-        Ok(()) => unported("exchange an OpenID Connect code").into_response(),
+    let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
+    let finished = async {
+        let flow = app.sso_flows.take(&callback.state, "oidc")?;
+        provider::check_binding(flow["binding"].as_str().unwrap_or_default(), binding)?;
+        let asserted = oidc::finish(&app.settings, &app.sso_flows, &flow, &callback.code).await?;
+        let directory = app
+            .users
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        oidc::identity(&directory, &app.settings, asserted)
+    };
+    match finished.await {
+        Ok(identity) => to_app(&format!(
+            "sso={}",
+            app.sso_flows.issue_grant(identity, binding)
+        )),
         Err(failure) => refused_flow(&failure),
     }
+}
+
+/// Refresh the OpenID Connect sign-in a request's cookie names where one is due, as the Python
+/// server's `sso.current` does before it answers: one request at a time asks the provider.
+pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
+    let Some(token) = super::credentials::cookie(headers, crate::sso::SESSION_COOKIE)
+        .filter(|token| !token.is_empty())
+    else {
+        return;
+    };
+    let kid = crate::sso::session_id(token);
+    let due = |app: &App| {
+        app.sign_ins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .refresh_due(&kid)
+    };
+    if due(app).is_none() {
+        return;
+    }
+    let lock = app.sso_flows.refreshing(&kid);
+    {
+        let _held = lock.lock().await;
+        if let Some(record) = due(app) {
+            let outcome = oidc::refresh(&app.settings, &app.sso_flows, &record).await;
+            let admin = outcome.groups.as_ref().is_some_and(|groups| {
+                let groups: Vec<serde_json::Value> = groups
+                    .iter()
+                    .map(|group| serde_json::json!(group))
+                    .collect();
+                app.users
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .in_admin_group(&groups)
+            });
+            #[expect(clippy::cast_precision_loss, reason = "seconds")]
+            let max_age = app.settings.sso_max_age_seconds as f64;
+            app.sign_ins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .refreshed(&kid, outcome, admin, max_age);
+        }
+    }
+    drop(lock);
+    app.sso_flows.refreshed(&kid);
 }
 
 /// A form's fields, as Starlette reads an urlencoded body.
@@ -345,15 +411,15 @@ pub(super) async fn saml_metadata(State(app): State<Shared>, request: Request) -
         .into_response()
 }
 
-/// `POST /api/auth/register`: the grant of a finished flow, in the browser that went through it;
-/// this server issues none yet, so every grant is one never issued.
+/// `POST /api/auth/register`: start the sign-in a finished flow granted, in the browser that went
+/// through the provider, the user made or bound as the sign-in vouches.
 pub(super) async fn register(
     State(app): State<Shared>,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, HttpError> {
-    model_body(
+    let request = model_body(
         &headers,
         &body,
         "SignInRegistrationRequest",
@@ -367,21 +433,85 @@ pub(super) async fn register(
             "Sign in from the web app, over HTTPS.",
         ));
     }
-    log::warn!("Refused a sign-in: 'the grant was spent or never issued'");
-    Err(HttpError::new(StatusCode::BAD_REQUEST, "expired"))
+    let refused = |failure: Failure| {
+        log::warn!("Refused a sign-in: {:?}", failure.to_string());
+        HttpError::new(StatusCode::BAD_REQUEST, failure.code())
+    };
+    let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
+    let identity = app
+        .sso_flows
+        .take_grant(request["grant"].as_str().unwrap_or_default(), binding)
+        .map_err(refused)?;
+    let text = |name: &str| {
+        identity
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (username, via, subject) = (text("username"), text("via"), text("subject"));
+    let groups = oidc::groups(identity.get("groups"));
+    let ensured = {
+        let mut directory = app
+            .users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        oidc::admit(&directory, identity.get("username"), &subject).map_err(refused)?;
+        directory.ensure_user(
+            &username,
+            &via,
+            &subject,
+            &groups,
+            app.settings.sso_create_users,
+            app.settings.sso_hold_new_users,
+        )
+    };
+    match ensured {
+        Ok(crate::users::Ensured::NoAccount(why)) => {
+            return Err(refused(Failure::Refused("noAccount", why)));
+        }
+        Ok(crate::users::Ensured::Created { held: true, groups }) => crate::audit::record(
+            &app.settings.node_state_path,
+            "user_held",
+            &username,
+            &[
+                ("via", serde_json::json!(via)),
+                ("groups", serde_json::json!(groups)),
+            ],
+        ),
+        Ok(_) => {}
+        Err(crate::users::Refused::Invalid(why)) => {
+            return Err(refused(Failure::Refused("refused", why)));
+        }
+        Err(crate::users::Refused::Failed(error)) => {
+            return Err(super::accounts::internal(&error.to_string()));
+        }
+    }
+    let token = app
+        .sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .open_session(&identity)
+        .map_err(|error| super::accounts::internal(&error.to_string()))?;
+    let expires = identity.get("expires").cloned().unwrap_or_default();
+    if let Err(error) = app
+        .users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .note_web_sign_in(&username, expires.as_f64().unwrap_or(0.0), true)
+    {
+        log::warn!("Could not note the web sign-in of '{username}': {error}");
+    }
+    let response = super::answer(
+        StatusCode::OK,
+        &serde_json::json!({ "username": username, "via": via, "expires": expires }),
+    );
+    let response = with_cookie(response, &flow_cookie_deleted());
+    Ok(with_cookie(
+        response,
+        &super::auth::session_cookie(&token, &via),
+    ))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_attribute_is_quoted_as_python_quotes_it() {
-        assert_eq!(
-            quoteattr("https://a/b?x=1&y=2"),
-            "\"https://a/b?x=1&amp;y=2\""
-        );
-        assert_eq!(quoteattr("say \"hi\""), "'say \"hi\"'");
-        assert_eq!(quoteattr("both \" and '"), "\"both &quot; and '\"");
-    }
-}
+mod tests;

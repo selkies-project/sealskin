@@ -1,0 +1,868 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The identity providers' routes against a stand-in OpenID Connect provider on the loopback
+//! address: `server/tests/test_sso.py`'s sign-in, grant, refresh, and token request cases.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{self, EcdsaKeyPair, KeyPair as _};
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::api::tests::{call_full, start_with, web};
+use crate::sso::SESSION_COOKIE;
+
+#[test]
+fn an_attribute_is_quoted_as_python_quotes_it() {
+    assert_eq!(
+        quoteattr("https://a/b?x=1&y=2"),
+        "\"https://a/b?x=1&amp;y=2\""
+    );
+    assert_eq!(quoteattr("say \"hi\""), "'say \"hi\"'");
+    assert_eq!(quoteattr("both \" and '"), "\"both &quot; and '\"");
+}
+
+/// What the stand-in's token endpoint answers a refresh with.
+#[derive(Clone)]
+enum Refresh {
+    Answer(u16, Value),
+    Down,
+}
+
+/// A stand-in identity provider serving discovery, keys, tokens, and UserInfo.
+struct Provider {
+    issuer: String,
+    key: EcdsaKeyPair,
+    codes: HashMap<String, (String, Value)>,
+    refresh: Refresh,
+    token_calls: Vec<HashMap<String, String>>,
+    /// What UserInfo answers; none is published while this is `None`.
+    userinfo: Option<Value>,
+}
+
+fn key() -> EcdsaKeyPair {
+    let document = EcdsaKeyPair::generate_pkcs8(
+        &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+        &SystemRandom::new(),
+    )
+    .expect("a key");
+    EcdsaKeyPair::from_pkcs8(
+        &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+        document.as_ref(),
+    )
+    .expect("a key")
+}
+
+impl Provider {
+    fn id_token(&self, claims: &Value, key: Option<&EcdsaKeyPair>) -> String {
+        #[expect(clippy::cast_possible_truncation, reason = "whole seconds")]
+        let now = crate::running::now() as i64;
+        let mut body =
+            json!({ "iss": self.issuer, "aud": "sealskin", "iat": now, "exp": now + 300 });
+        for (name, value) in claims.as_object().into_iter().flatten() {
+            body[name] = value.clone();
+        }
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256","kid":"k1","typ":"JWT"}"#);
+        let signed = format!("{header}.{}", URL_SAFE_NO_PAD.encode(body.to_string()));
+        let signature = key
+            .unwrap_or(&self.key)
+            .sign(&SystemRandom::new(), signed.as_bytes())
+            .expect("signed");
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
+    }
+
+    fn issue_code(&mut self, claims: &Value, challenge: &str, tokens: &Value) -> String {
+        let code = crate::application_keys::token_urlsafe(16);
+        let mut answer = json!({ "id_token": self.id_token(claims, None), "refresh_token": "r1" });
+        for (name, value) in tokens.as_object().into_iter().flatten() {
+            answer[name] = value.clone();
+        }
+        self.codes
+            .insert(code.clone(), (challenge.to_owned(), answer));
+        code
+    }
+
+    fn handle(
+        &mut self,
+        method: &str,
+        path: &str,
+        authorization: Option<&str>,
+        body: &str,
+    ) -> Option<(u16, Value)> {
+        let issuer = self.issuer.clone();
+        match (method, path) {
+            ("GET", "/.well-known/openid-configuration") => {
+                let mut doc = json!({
+                    "issuer": issuer,
+                    "authorization_endpoint": format!("{issuer}/auth"),
+                    "token_endpoint": format!("{issuer}/token"),
+                    "jwks_uri": format!("{issuer}/certs"),
+                    "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+                });
+                if self.userinfo.is_some() {
+                    doc["userinfo_endpoint"] = json!(format!("{issuer}/userinfo"));
+                }
+                Some((200, doc))
+            }
+            ("GET", "/certs") => {
+                let point = self.key.public_key().as_ref().to_vec();
+                Some((
+                    200,
+                    json!({ "keys": [{
+                        "kty": "EC", "crv": "P-256", "kid": "k1", "use": "sig", "alg": "ES256",
+                        "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+                        "y": URL_SAFE_NO_PAD.encode(&point[33..]),
+                    }] }),
+                ))
+            }
+            ("GET", "/userinfo") if authorization == Some("Bearer at-1") => {
+                Some((200, self.userinfo.clone().unwrap_or_default()))
+            }
+            ("POST", "/token") => {
+                let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+                    .into_owned()
+                    .collect();
+                self.token_calls.push(form.clone());
+                let basic = format!("Basic {}", STANDARD.encode("sealskin:s3cret"));
+                if authorization != Some(basic.as_str()) {
+                    return Some((401, json!({ "error": "invalid_client" })));
+                }
+                if form.get("grant_type").map(String::as_str) == Some("refresh_token") {
+                    return match self.refresh.clone() {
+                        Refresh::Answer(status, answer) => Some((status, answer)),
+                        Refresh::Down => None,
+                    };
+                }
+                let verifier = form.get("code_verifier").cloned().unwrap_or_default();
+                let challenge = URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(
+                    &aws_lc_rs::digest::SHA256,
+                    verifier.as_bytes(),
+                ));
+                match self
+                    .codes
+                    .remove(form.get("code").map_or("", String::as_str))
+                {
+                    Some((expected, tokens)) if expected == challenge => Some((200, tokens)),
+                    _ => Some((400, json!({ "error": "invalid_grant" }))),
+                }
+            }
+            _ => Some((404, json!({}))),
+        }
+    }
+}
+
+type Shared = Arc<Mutex<Provider>>;
+
+/// Serve a stand-in provider on the loopback address; a reply of `None` closes the connection
+/// unanswered.
+async fn provider() -> Shared {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = socket.local_addr().expect("an address").port();
+    let shared = Arc::new(Mutex::new(Provider {
+        issuer: format!("http://127.0.0.1:{port}"),
+        key: key(),
+        codes: HashMap::new(),
+        refresh: Refresh::Answer(200, json!({ "refresh_token": "r2", "expires_in": 300 })),
+        token_calls: Vec::new(),
+        userinfo: None,
+    }));
+    let served = shared.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = socket.accept().await {
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let head_end = loop {
+                if let Some(at) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break at + 4;
+                }
+                match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break request.len(),
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            };
+            let head = String::from_utf8_lossy(&request[..head_end]).into_owned();
+            let header = |name: &str| {
+                head.lines().find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case(name)
+                        .then(|| value.trim().to_owned())
+                })
+            };
+            let length: usize = header("content-length")
+                .and_then(|length| length.parse().ok())
+                .unwrap_or(0);
+            while request.len() < head_end + length {
+                match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let body = String::from_utf8_lossy(&request[head_end..]).into_owned();
+            let mut words = head.split_whitespace();
+            let (method, path) = (
+                words.next().unwrap_or_default().to_owned(),
+                words.next().unwrap_or_default().to_owned(),
+            );
+            let reply = served.lock().expect("the provider").handle(
+                &method,
+                &path,
+                header("authorization").as_deref(),
+                &body,
+            );
+            let Some((status, answer)) = reply else {
+                continue;
+            };
+            let text = answer.to_string();
+            let head = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                text.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(text.as_bytes()).await;
+        }
+    });
+    shared
+}
+
+fn server(state: &std::path::Path, idp: &Shared, own: &[(&str, &str)]) -> crate::api::Shared {
+    let issuer = idp.lock().expect("the provider").issuer.clone();
+    let mut settings = vec![
+        ("oidc_issuer", issuer.as_str()),
+        ("oidc_client_id", "sealskin"),
+        ("oidc_client_secret", "s3cret"),
+        ("sso_admin_group", "admins"),
+        ("sso_groups_claim", "groups"),
+        ("sso_username_claim", ""),
+    ];
+    settings.extend_from_slice(own);
+    let admins = state.join("config/.config/sealskin/keys/admins");
+    std::fs::create_dir_all(&admins).expect("a directory");
+    std::fs::write(admins.join("tester"), "a key\n").expect("written");
+    start_with(state, &settings)
+}
+
+fn cookies(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A browser: the flow cookie it was handed, and the query the provider was sent.
+struct Browser {
+    flow: String,
+    query: HashMap<String, String>,
+}
+
+async fn begin(app: &crate::api::Shared) -> Browser {
+    let (status, headers, _) = call_full(app, "GET", "/api/auth/oidc/login", &web(app), "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = header_text(&headers, "location").expect("a location");
+    let query = url::Url::parse(location)
+        .expect("an address")
+        .query_pairs()
+        .into_owned()
+        .collect();
+    let flow = cookies(&headers)[0]
+        .split(';')
+        .next()
+        .expect("a pair")
+        .to_owned();
+    Browser { flow, query }
+}
+
+/// The fragment the callback sends the browser to the web app with.
+async fn callback(
+    app: &crate::api::Shared,
+    flow: &str,
+    state: &str,
+    code: &str,
+) -> (String, String) {
+    let path = format!("/api/auth/oidc/callback?state={state}&code={code}");
+    let (status, headers, _) =
+        call_full(app, "GET", &path, &[("cookie", flow.to_owned())], "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = header_text(&headers, "location").expect("a location");
+    let (kind, value) = location
+        .strip_prefix("/#")
+        .and_then(|fragment| fragment.split_once('='))
+        .expect("a fragment");
+    (kind.to_owned(), value.to_owned())
+}
+
+async fn sign_in_callback(
+    app: &crate::api::Shared,
+    idp: &Shared,
+    claims: Value,
+    tokens: Value,
+) -> (Browser, (String, String)) {
+    let browser = begin(app).await;
+    let mut claims = claims;
+    claims["nonce"] = claims
+        .get("nonce")
+        .cloned()
+        .unwrap_or_else(|| json!(browser.query["nonce"]));
+    let code = idp.lock().expect("the provider").issue_code(
+        &claims,
+        &browser.query["code_challenge"],
+        &tokens,
+    );
+    let fragment = callback(app, &browser.flow, &browser.query["state"], &code).await;
+    (browser, fragment)
+}
+
+async fn register(
+    app: &crate::api::Shared,
+    flow: &str,
+    grant: &str,
+) -> (StatusCode, Vec<String>, Value) {
+    let mut headers = web(app);
+    headers.push(("cookie", flow.to_owned()));
+    let body = json!({ "grant": grant }).to_string();
+    let (status, headers, answer) =
+        call_full(app, "POST", "/api/auth/register", &headers, &body).await;
+    (status, cookies(&headers), answer)
+}
+
+/// The web app's requests with a sign-in's cookie.
+struct SignedIn {
+    cookie: String,
+    kid: String,
+}
+
+impl SignedIn {
+    async fn call(
+        &self,
+        app: &crate::api::Shared,
+        method: &str,
+        path: &str,
+    ) -> (StatusCode, Value) {
+        let mut headers = web(app);
+        headers.push(("cookie", self.cookie.clone()));
+        let body = if method == "POST" { "{}" } else { "" };
+        let (status, _, answer) = call_full(app, method, path, &headers, body).await;
+        (status, answer)
+    }
+
+    async fn status(&self, app: &crate::api::Shared) -> (StatusCode, Value) {
+        self.call(app, "POST", "/api/admin/status").await
+    }
+}
+
+async fn sign_in(app: &crate::api::Shared, idp: &Shared, claims: Value, tokens: Value) -> SignedIn {
+    let (browser, (kind, grant)) = sign_in_callback(app, idp, claims, tokens).await;
+    assert_eq!(kind, "sso", "{grant}");
+    let (status, set, answer) = register(app, &browser.flow, &grant).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(set[0].starts_with("sealskin_sso=\"\"; expires="), "{set:?}");
+    let cookie = set[1].split(';').next().expect("a pair").to_owned();
+    let token = cookie
+        .strip_prefix(&format!("{SESSION_COOKIE}="))
+        .expect("the sign-in's cookie");
+    SignedIn {
+        kid: crate::sso::session_id(token),
+        cookie,
+    }
+}
+
+fn age(app: &crate::api::Shared, kid: &str, name: &str, value: Value) {
+    let mut sign_ins = app
+        .sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(Value::Object(record)) = sign_ins.keys_mut().get_mut(kid) {
+        record.insert(name.into(), value);
+    }
+}
+
+#[tokio::test]
+async fn an_oidc_sign_in_creates_the_user_and_starts_a_web_sign_in() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice", "groups": ["users"] }),
+        json!({}),
+    )
+    .await;
+    let (status, data) = client.status(&app).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(
+        (
+            &data["username"],
+            &data["is_admin"],
+            &data["provider_groups"]
+        ),
+        (&json!("alice"), &json!(false), &json!(["users"]))
+    );
+    assert!(data["expires"].as_f64().unwrap_or(0.0) > crate::running::now());
+    let user = app
+        .users
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get("alice")
+        .expect("made");
+    assert_eq!(user.public_key, "");
+    let settings = user.settings.expect("settings");
+    assert_eq!(
+        (&settings["auth"], &settings["approved"]),
+        (
+            &json!({ "oidc": format!("oidc {} a-1", idp.lock().expect("the provider").issuer) }),
+            &json!(false)
+        )
+    );
+    let mode = std::fs::metadata(&app.settings.sso_keys_path)
+        .map(|meta| std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777)
+        .ok();
+    assert_eq!(mode, Some(0o600));
+    // A held user is told so and may do nothing else.
+    assert_eq!(data["held"], json!(true));
+    assert_eq!(
+        client.call(&app, "GET", "/api/sessions").await.0,
+        StatusCode::FORBIDDEN
+    );
+    // Registrations survive a restart.
+    let restarted = server(state.path(), &idp, &[]);
+    assert_eq!(client.status(&restarted).await.0, StatusCode::OK);
+    // A sign-in past its end is refused; signing out ends one.
+    let other = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        client.call(&app, "POST", "/api/auth/signout").await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+    age(
+        &app,
+        &other.kid,
+        "expires",
+        json!(crate::running::now() - 1.0),
+    );
+    assert_eq!(other.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_sign_in_for_a_user_nobody_created_names_the_missing_account() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[("sso_create_users", "false")]);
+    let (browser, (kind, grant)) = sign_in_callback(
+        &app,
+        &idp,
+        json!({ "sub": "n-1", "preferred_username": "nobody" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(kind, "sso");
+    let (status, set, answer) = register(&app, &browser.flow, &grant).await;
+    assert_eq!(
+        (status, &answer["detail"], set.len()),
+        (StatusCode::BAD_REQUEST, &json!("noAccount"), 0)
+    );
+}
+
+#[tokio::test]
+async fn the_user_and_groups_an_id_token_leaves_out_come_from_userinfo_for_its_account() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    idp.lock().expect("the provider").userinfo =
+        Some(json!({ "sub": "b-1", "preferred_username": "bob", "groups": ["admins"] }));
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "b-1" }),
+        json!({ "access_token": "at-1" }),
+    )
+    .await;
+    let (_, data) = client.status(&app).await;
+    assert_eq!(
+        (&data["username"], &data["is_admin"]),
+        (&json!("bob"), &json!(true))
+    );
+    // UserInfo for another account signs nobody in.
+    idp.lock().expect("the provider").userinfo =
+        Some(json!({ "sub": "someone-else", "preferred_username": "bob" }));
+    let (_, fragment) = sign_in_callback(
+        &app,
+        &idp,
+        json!({ "sub": "b-1" }),
+        json!({ "access_token": "at-1" }),
+    )
+    .await;
+    assert_eq!(fragment, ("sso-error".into(), "failed".into()));
+    // An ID token that names the user is not checked against UserInfo.
+    idp.lock().expect("the provider").userinfo =
+        Some(json!({ "sub": "c-1", "preferred_username": "mallory", "groups": ["admins"] }));
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "c-1", "preferred_username": "carol", "groups": [] }),
+        json!({ "access_token": "at-1" }),
+    )
+    .await;
+    let (_, data) = client.status(&app).await;
+    assert_eq!(
+        (&data["username"], &data["is_admin"]),
+        (&json!("carol"), &json!(false))
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_takes_the_groups_the_provider_names_now_and_its_refusal_ends_the_sign_in() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "b-1", "preferred_username": "bob", "groups": ["/admins"] }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(client.status(&app).await.1["is_admin"], json!(true));
+    let token = idp
+        .lock()
+        .expect("the provider")
+        .id_token(&json!({ "sub": "b-1", "groups": ["users"] }), None);
+    idp.lock().expect("the provider").refresh =
+        Refresh::Answer(200, json!({ "refresh_token": "r2", "id_token": token }));
+    age(&app, &client.kid, "checked", json!(0.0));
+    let (status, data) = client.status(&app).await;
+    assert_eq!((status, &data["is_admin"]), (StatusCode::OK, &json!(false)));
+    let calls = idp.lock().expect("the provider").token_calls.clone();
+    assert_eq!(
+        calls.last().map(|form| form["refresh_token"].as_str()),
+        Some("r1")
+    );
+    // An unreachable provider keeps the sign-in, and the next refresh sends the new token.
+    idp.lock().expect("the provider").refresh = Refresh::Down;
+    age(&app, &client.kid, "checked", json!(0.0));
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    // An ID token of another account ends it, as does the provider's refusal.
+    idp.lock().expect("the provider").refresh =
+        Refresh::Answer(400, json!({ "error": "invalid_grant" }));
+    age(&app, &client.kid, "checked", json!(0.0));
+    let (status, data) = client.status(&app).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(
+        data["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("ended"))
+    );
+    let calls = idp.lock().expect("the provider").token_calls.clone();
+    assert_eq!(
+        calls.last().map(|form| form["refresh_token"].as_str()),
+        Some("r2")
+    );
+    assert!(
+        app.sign_ins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .refresh_due(&client.kid)
+            .is_none()
+    );
+    let other = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "b-1", "preferred_username": "bob" }),
+        json!({}),
+    )
+    .await;
+    let token = idp
+        .lock()
+        .expect("the provider")
+        .id_token(&json!({ "sub": "b-2" }), None);
+    idp.lock().expect("the provider").refresh = Refresh::Answer(200, json!({ "id_token": token }));
+    age(&app, &other.kid, "checked", json!(0.0));
+    assert_eq!(other.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_id_token_that_does_not_verify_or_answers_another_flow_is_refused() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    #[expect(clippy::cast_possible_truncation, reason = "whole seconds")]
+    let now = crate::running::now() as i64;
+    for claims in [
+        json!({ "aud": "someone-else" }),
+        json!({ "exp": now - 600, "iat": now - 900 }),
+        json!({ "iss": "https://evil.example" }),
+        json!({ "nonce": "other" }),
+        json!({ "aud": ["sealskin", "other"] }),
+    ] {
+        let mut claims = claims;
+        claims["sub"] = json!("a-1");
+        claims["preferred_username"] = json!("alice");
+        let (_, fragment) = sign_in_callback(&app, &idp, claims.clone(), json!({})).await;
+        assert_eq!(fragment, ("sso-error".into(), "failed".into()), "{claims}");
+    }
+    let browser = begin(&app).await;
+    let forged = idp.lock().expect("the provider").id_token(
+        &json!({ "sub": "a-1", "preferred_username": "alice", "nonce": browser.query["nonce"] }),
+        Some(&key()),
+    );
+    let code = crate::application_keys::token_urlsafe(16);
+    idp.lock().expect("the provider").codes.insert(
+        code.clone(),
+        (
+            browser.query["code_challenge"].clone(),
+            json!({ "id_token": forged }),
+        ),
+    );
+    let fragment = callback(&app, &browser.flow, &browser.query["state"], &code).await;
+    assert_eq!(fragment, ("sso-error".into(), "failed".into()));
+}
+
+#[tokio::test]
+async fn a_flow_and_its_grant_finish_once_and_only_in_their_browser() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let browser = begin(&app).await;
+    let code = idp.lock().expect("the provider").issue_code(
+        &json!({ "sub": "a-1", "preferred_username": "alice", "nonce": browser.query["nonce"] }),
+        &browser.query["code_challenge"],
+        &json!({}),
+    );
+    let state_token = &browser.query["state"];
+    assert_eq!(
+        callback(&app, "sealskin_sso=stranger", state_token, &code).await,
+        ("sso-error".into(), "browser".into())
+    );
+    assert_eq!(
+        callback(&app, &browser.flow, state_token, &code).await,
+        ("sso-error".into(), "expired".into())
+    );
+    assert_eq!(
+        callback(&app, &browser.flow, "unknown", "x").await,
+        ("sso-error".into(), "expired".into())
+    );
+    let (browser, (_, grant)) = sign_in_callback(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        register(&app, &browser.flow, &grant).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        register(&app, &browser.flow, &grant).await.2["detail"],
+        json!("expired")
+    );
+    let (browser, (_, grant)) = sign_in_callback(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        register(&app, "sealskin_sso=victim", &grant).await.2["detail"],
+        json!("browser")
+    );
+    assert_eq!(
+        register(&app, &browser.flow, &grant).await.2["detail"],
+        json!("expired")
+    );
+}
+
+#[tokio::test]
+async fn a_name_sealskin_cannot_take_or_one_bound_to_another_account_is_refused() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    for (claims, code) in [
+        (
+            json!({ "sub": "d-1", "preferred_username": "dave.smith@example.com" }),
+            "invalidUsername",
+        ),
+        (json!({ "sub": "d-1" }), "invalidUsername"),
+        (
+            json!({ "sub": "t-1", "preferred_username": "tester" }),
+            "adminName",
+        ),
+        (
+            json!({ "sub": "t-1", "preferred_username": "admin" }),
+            "adminName",
+        ),
+    ] {
+        let (_, fragment) = sign_in_callback(&app, &idp, claims.clone(), json!({})).await;
+        assert_eq!(fragment, ("sso-error".into(), code.into()), "{claims}");
+    }
+    sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let (_, fragment) = sign_in_callback(
+        &app,
+        &idp,
+        json!({ "sub": "a-2", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(fragment, ("sso-error".into(), "otherIdentity".into()));
+    sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_backchannel_logout_ends_the_session_its_token_names() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let first = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "sid": "s-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let second = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "sid": "s-2", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let token = idp.lock().expect("the provider").id_token(
+        &json!({
+            "sid": "s-1", "sub": "a-1", "jti": "j-1",
+            "events": { "http://schemas.openid.net/event/backchannel-logout": {} },
+        }),
+        None,
+    );
+    let body = format!("logout_token={token}");
+    let typed = [(
+        "content-type",
+        "application/x-www-form-urlencoded".to_owned(),
+    )];
+    let (status, _, _) = call_full(
+        &app,
+        "POST",
+        "/api/auth/oidc/backchannel-logout",
+        &typed,
+        &body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first.status(&app).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(second.status(&app).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_token_request_is_not_replayed_to_another_origin() {
+    let idp = provider().await;
+    let port = idp
+        .lock()
+        .expect("the provider")
+        .issuer
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse::<u16>().ok())
+        .expect("a port");
+    // A listener that moves /token to another origin (another host name for the same address)
+    // and /moved to /token-here on its own.
+    let (relay, seen) = crate::fetch::tests::listener(vec![
+        (
+            "/token",
+            307,
+            "application/json",
+            format!("http://localhost:{port}/token").into_bytes(),
+        ),
+        ("/moved", 308, "application/json", b"/token-here".to_vec()),
+        (
+            "/token-here",
+            200,
+            "application/json",
+            br#"{"access_token": "a"}"#.to_vec(),
+        ),
+    ])
+    .await;
+    let settings = crate::settings::Settings::read(|name| match name {
+        "oidc_client_id" => Some("sealskin".into()),
+        "oidc_client_secret" => Some("s3cret".into()),
+        _ => None,
+    });
+    for methods in [
+        json!(["client_secret_basic"]),
+        json!(["client_secret_post"]),
+    ] {
+        let doc = json!({
+            "token_endpoint": format!("http://127.0.0.1:{relay}/token"),
+            "token_endpoint_auth_methods_supported": methods,
+        });
+        let doc = doc.as_object().expect("an object");
+        let refused = oidc::token_request(
+            &settings,
+            doc,
+            &[("grant_type", "refresh_token"), ("refresh_token", "rt")],
+        )
+        .await
+        .expect("no 500");
+        assert!(
+            matches!(refused, Err(oidc::TokenFailure::Failed(_))),
+            "{refused:?}"
+        );
+        assert!(
+            idp.lock().expect("the provider").token_calls.is_empty(),
+            "nothing reaches the other origin"
+        );
+        let mut moved = doc.clone();
+        moved["token_endpoint"] = json!(format!("http://127.0.0.1:{relay}/moved"));
+        let tokens = oidc::token_request(
+            &settings,
+            &moved,
+            &[("grant_type", "refresh_token"), ("refresh_token", "rt")],
+        )
+        .await
+        .expect("no 500")
+        .expect("tokens");
+        assert_eq!(tokens.get("access_token"), Some(&json!("a")));
+    }
+    let seen = seen.lock().expect("the notes").clone();
+    let paths: Vec<&str> = seen.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/token",
+            "/moved",
+            "/token-here",
+            "/token",
+            "/moved",
+            "/token-here"
+        ]
+    );
+    let basic = format!("Basic {}", STANDARD.encode("sealskin:s3cret"));
+    assert_eq!(
+        seen[2].1.as_deref(),
+        Some(basic.as_str()),
+        "the same origin is followed as it was"
+    );
+    assert_eq!(
+        seen[5].1, None,
+        "the client is in the form where the provider takes no Basic"
+    );
+}

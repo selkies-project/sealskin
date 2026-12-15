@@ -55,7 +55,7 @@ pub(crate) async fn listener(
                     (404, "text/plain", b"no".to_vec()),
                     |(_, status, kind, body)| (*status, *kind, body.clone()),
                 );
-            let location = if status == 302 {
+            let location = if matches!(status, 302 | 307 | 308) {
                 String::from_utf8_lossy(&body).replace("{port}", &port.to_string())
             } else {
                 String::new()

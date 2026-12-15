@@ -707,6 +707,18 @@ pub enum Refused {
     Failed(io::Error),
 }
 
+/// What [`Directory::ensure_user`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ensured {
+    /// A user there was, bound now where it was not.
+    Known,
+    /// A user made at its first sign-in, `held` where it waits for an administrator, with the
+    /// provider's groups as the record keeps them.
+    Created { held: bool, groups: Vec<String> },
+    /// No such user, and sign-ins create none: why.
+    NoAccount(String),
+}
+
 impl From<io::Error> for Refused {
     fn from(error: io::Error) -> Self {
         Self::Failed(error)
@@ -1015,6 +1027,99 @@ impl Directory {
         self.write_user_file(username, &user.public_key, &merged)?;
         self.reload()?;
         Ok(())
+    }
+
+    /// The user a sign-in through `via` vouches for, the record created or bound where needed:
+    /// the first sign-in through each protocol binds the user to the provider's `subject`, and the
+    /// groups the provider named are kept on the record. A user created while `hold` is on waits
+    /// for an administrator (see [`Directory::held`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for a name SealSkin cannot use, a key-file administrator's, or a user
+    /// bound to another subject.
+    pub fn ensure_user(
+        &mut self,
+        username: &str,
+        via: &str,
+        subject: &str,
+        provider_groups: &[String],
+        create: bool,
+        hold: bool,
+    ) -> Result<Ensured, Refused> {
+        validate_name(username)?;
+        if username == ADMIN {
+            return invalid(
+                "The built-in administrator signs in with the root key or its key file alone.",
+            );
+        }
+        let user = self.users.get(username).cloned();
+        if user.as_ref().is_some_and(|user| user.is_admin) {
+            return invalid(format!("'{username}' is a key-file administrator."));
+        }
+        if user.is_none() && !create {
+            return Ok(Ensured::NoAccount(format!(
+                "No user '{username}' exists and sign-ins create none."
+            )));
+        }
+        let mut current = user
+            .as_ref()
+            .and_then(|user| user.settings.clone())
+            .unwrap_or_else(default_user_settings);
+        if user.is_none() && hold {
+            current.insert("approved".into(), Value::Bool(false));
+        }
+        let bound = current
+            .get("auth")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if !subject.is_empty()
+            && bound
+                .get(via)
+                .is_some_and(|bound| bound.as_str() != Some(subject))
+        {
+            return invalid(format!(
+                "'{username}' is bound to another account of the provider."
+            ));
+        }
+        let mut listed: Vec<String> = provider_groups
+            .iter()
+            .filter(|group| !group.trim().is_empty())
+            .map(|group| group.trim().trim_start_matches('/').to_owned())
+            .collect();
+        listed.sort();
+        listed.dedup();
+        let mut wanted = bound.clone();
+        if !subject.is_empty() {
+            wanted.insert(via.to_owned(), json!(subject));
+        }
+        let mut kept: Vec<String> = items(current.get("provider_groups"))
+            .iter()
+            .map(text_of)
+            .collect();
+        kept.sort();
+        if user.is_some() && wanted == bound && listed == kept {
+            return Ok(Ensured::Known);
+        }
+        current.insert("auth".into(), Value::Object(wanted));
+        current.insert("provider_groups".into(), json!(listed));
+        let key = user.as_ref().map(|user| user.public_key.clone());
+        self.write_user_file(username, key.as_deref().unwrap_or_default(), &current)?;
+        self.reload()?;
+        if user.is_some() {
+            return Ok(Ensured::Known);
+        }
+        log::info!("Created user '{username}' at its first sign-in through {via}.");
+        let groups: Vec<Value> = provider_groups.iter().map(|group| json!(group)).collect();
+        let held = self.held(username, Some(&groups));
+        if held {
+            log::info!("'{username}' is held until an administrator places the user in a group.");
+        }
+        Ok(Ensured::Created {
+            held,
+            groups: listed,
+        })
     }
 
     /// Let a held user in, placed in `groups` beside those the record names.
