@@ -18,49 +18,51 @@
  * key it holds `applicationKey` and `signIn: 'app_key'` in place of the two
  * key fields, and both ports name the session port. The web app frames no
  * connection page: it signs in with the server's cookie (`ui/app.js`).
+ * @module
  */
 
-import { bridge, request } from '../lib/bridge.ts';
-import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { bridge, request, type HelloInfo } from '../lib/bridge.ts';
+import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { generateRsaKeyPair } from '../lib/crypto-utils.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
+import { byId as $, inputText } from '../lib/elements.ts';
+import { fields, isRecord, messageOf, type Fields } from '../lib/narrow.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
-
-const $ = (id) => document.getElementById(id);
 
 const connectedView = $('connected-view');
 const keyConfigView = $('key-config-view');
 const simpleConfigView = $('simple-config-view');
 const advancedConfigView = $('advanced-config-view');
-const applicationKeyInput = $('applicationKey');
-const scanKeyButton = $('scanKey');
+const applicationKeyInput = $('applicationKey', 'textarea');
+const scanKeyButton = $('scanKey', 'button');
 const statusDiv = $('status');
-const configFileUpload = $('configFileUpload');
-const configTextArea = $('configTextArea');
-const serverIpInput = $('serverIp');
-const apiPortInput = $('apiPort');
-const sessionPortInput = $('sessionPort');
-const usernameInput = $('username');
-const clientPrivateKeyInput = $('clientPrivateKey');
-const serverPublicKeyInput = $('serverPublicKey');
+const configFileUpload = $('configFileUpload', 'input');
+const configTextArea = $('configTextArea', 'textarea');
+const serverIpInput = $('serverIp', 'input');
+const apiPortInput = $('apiPort', 'input');
+const sessionPortInput = $('sessionPort', 'input');
+const usernameInput = $('username', 'input');
+const clientPrivateKeyInput = $('clientPrivateKey', 'textarea');
+const serverPublicKeyInput = $('serverPublicKey', 'textarea');
 
-let t = (key) => key;
-let info = null;
-let currentConfig = null;
+let t: Translator = (key) => key;
+let info: HelloInfo | null = null;
+/** The stored connection, each field as the store holds it. */
+let currentConfig: Fields | null = null;
 /** The handshake version the last key file or stored configuration asked of the server key it named. */
-let e2eeFor = null;
+let e2eeFor: { serverPublicKey: string; version: number } | null = null;
 /** The server key of a key file imported on this page and not yet saved, whose saving lifts the server's E2EE pin. */
-let importedKeyFor = null;
+let importedKeyFor: string | null = null;
 
-function displayStatus(message, isError = false) {
-  statusDiv.textContent = message;
+function displayStatus(message: string | undefined, isError = false): void {
+  statusDiv.textContent = message ?? null;
   statusDiv.classList.toggle('error', isError);
   statusDiv.hidden = !message;
 }
 
-function showView(view) {
+function showView(view: string): void {
   connectedView.hidden = view !== 'connected';
   keyConfigView.hidden = view !== 'key';
   simpleConfigView.hidden = view !== 'simple';
@@ -68,27 +70,25 @@ function showView(view) {
 }
 
 /** Whether a configuration signs in with an application key rather than a key file. */
-const usesKey = (config) => Boolean(config && config.applicationKey);
+const usesKey = (config: Fields | null): boolean => Boolean(config && config.applicationKey);
 
 /**
  * Split a key as the web app hands it out, `ssk_<id>_<secret>@<host>:<port>`,
  * into the key the server takes and the server's address.
- *
- * @param {string} text
- * @returns {{key: string, address: string}}
+ * @param text The key as handed out.
+ * @returns The key and the address, which is empty where the text names none.
  */
-function splitKey(text) {
+function splitKey(text: string): { key: string; address: string } {
   const [key, address = ''] = text.trim().split('@', 2);
   return { key, address };
 }
 
 /**
  * Split a server address as typed, `host`, `host:port`, or a URL, into host and port; the port is 443 unless given.
- *
- * @param {string} text
- * @returns {{host: string, port: string}|null}
+ * @param text The address as typed.
+ * @returns The host and the port, or null for a text that names no server.
  */
-function parseAddress(text) {
+function parseAddress(text: string): { host: string; port: string } | null {
   let value = text.trim().replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '');
   if (!value) return null;
   let port = '443';
@@ -107,18 +107,18 @@ function parseAddress(text) {
   return { host: value, port };
 }
 
-function fillForm(config) {
+function fillForm(config: Fields | null): void {
   if (!config) return;
-  serverIpInput.value = config.serverIp || '';
-  apiPortInput.value = config.apiPort || '8000';
-  sessionPortInput.value = config.sessionPort || '8443';
-  usernameInput.value = config.username || '';
-  clientPrivateKeyInput.value = config.clientPrivateKey || '';
-  serverPublicKeyInput.value = config.serverPublicKey || '';
-  e2eeFor = config.e2ee ? { serverPublicKey: (config.serverPublicKey || '').trim(), version: Number(config.e2ee) } : null;
+  serverIpInput.value = String(config.serverIp || '');
+  apiPortInput.value = String(config.apiPort || '8000');
+  sessionPortInput.value = String(config.sessionPort || '8443');
+  usernameInput.value = String(config.username || '');
+  clientPrivateKeyInput.value = String(config.clientPrivateKey || '');
+  serverPublicKeyInput.value = String(config.serverPublicKey || '');
+  e2eeFor = config.e2ee ? { serverPublicKey: String(config.serverPublicKey || '').trim(), version: Number(config.e2ee) } : null;
 }
 
-function formConfig() {
+function formConfig(): Fields {
   return {
     serverIp: serverIpInput.value.trim(),
     apiPort: apiPortInput.value.trim(),
@@ -130,12 +130,18 @@ function formConfig() {
   };
 }
 
-function parseAndApplyConfig(configText) {
+/**
+ * Fill the form from a key file's text.
+ * @param configText The file's JSON.
+ * @returns `'key'` for a file that carries an application key, true for one that carries a key pair, and false for
+ *   one that does not parse or lacks a value, which the status line then says.
+ */
+function parseAndApplyConfig(configText: string): boolean | 'key' {
   try {
-    const config = JSON.parse(configText);
+    const config = fields(JSON.parse(configText));
     // A file exported from a connection with an application key carries the key in place of the key pair.
-    if (config && config.application_key) {
-      const { key, address } = splitKey(config.application_key);
+    if (config.application_key) {
+      const { key, address } = splitKey(String(config.application_key));
       applicationKeyInput.value = `${key}@${address || `${config.server_endpoint}:${config.session_port || '443'}`}`;
       showView('key');
       configFileUpload.value = '';
@@ -149,13 +155,13 @@ function parseAndApplyConfig(configText) {
         throw new Error(`Missing required key in configuration: ${key}`);
       }
     }
-    serverIpInput.value = config.server_endpoint;
-    apiPortInput.value = config.api_port;
-    sessionPortInput.value = config.session_port;
-    usernameInput.value = config.username;
-    clientPrivateKeyInput.value = config.private_key;
-    serverPublicKeyInput.value = config.server_public_key;
-    e2eeFor = Number.isInteger(config.e2ee) ? { serverPublicKey: String(config.server_public_key).trim(), version: config.e2ee } : null;
+    serverIpInput.value = inputText(config.server_endpoint);
+    apiPortInput.value = inputText(config.api_port);
+    sessionPortInput.value = inputText(config.session_port);
+    usernameInput.value = inputText(config.username);
+    clientPrivateKeyInput.value = inputText(config.private_key);
+    serverPublicKeyInput.value = inputText(config.server_public_key);
+    e2eeFor = Number.isInteger(config.e2ee) ? { serverPublicKey: String(config.server_public_key).trim(), version: Number(config.e2ee) } : null;
     importedKeyFor = String(config.server_public_key).trim();
 
     displayStatus(t('options.status.configApplied'), false);
@@ -165,13 +171,13 @@ function parseAndApplyConfig(configText) {
     $('config-file-name').textContent = '';
     return true;
   } catch (error) {
-    displayStatus(t('options.status.configApplyFailed', { error: error.message }), true);
+    displayStatus(t('options.status.configApplyFailed', { error: messageOf(error) }), true);
     return false;
   }
 }
 
-function showConnected(config) {
-  $('connected-username').textContent = config.username || '';
+function showConnected(config: Fields): void {
+  $('connected-username').textContent = String(config.username || '');
   $('connected-server').textContent = `${config.serverIp}:${config.sessionPort || config.apiPort}`;
   $('connected-how').textContent = t(usesKey(config) ? 'options.config.connectedWithKey' : 'options.config.connectedWithKeyFile');
   showView('connected');
@@ -179,10 +185,9 @@ function showConnected(config) {
 
 /**
  * Save the application key, and the server it names, as the configuration and ask the server who the key is.
- *
- * @returns {Promise<boolean>} True when the server took the key.
+ * @returns True when the server took the key.
  */
-async function handleKeyLogin() {
+async function handleKeyLogin(): Promise<boolean> {
   const { key, address: named } = splitKey(applicationKeyInput.value);
   if (!key) {
     displayStatus(t('options.status.keyMissing'), true);
@@ -194,7 +199,7 @@ async function handleKeyLogin() {
     return false;
   }
   displayStatus(t('options.status.loggingIn'));
-  const config = {
+  const config: Fields = {
     serverIp: address.host,
     apiPort: address.port,
     sessionPort: address.port,
@@ -205,9 +210,9 @@ async function handleKeyLogin() {
   try {
     await request('saveConfig', { config });
     await bridge.storageRemove(['sealskinPendingConfig']);
-    const statusData = await bridge.secureFetch('/api/admin/status', { method: 'POST', body: JSON.stringify({}) });
+    const statusData = fields(await bridge.secureFetch('/api/admin/status', { method: 'POST', body: JSON.stringify({}) }));
     config.username = statusData.username;
-    config.userSettings = { ...statusData.settings, is_admin: statusData.is_admin };
+    config.userSettings = { ...fields(statusData.settings), is_admin: statusData.is_admin };
     await request('saveConfig', { config });
     currentConfig = config;
     applicationKeyInput.value = '';
@@ -221,13 +226,13 @@ async function handleKeyLogin() {
     // A refused key is a 401 with its code; a locked-out address is a 429 with `locked`.
     const reason = (status === 401 || status === 429) && /^[a-z]+$/.test(detail) ? t(`options.status.keyRefused.${detail}`) : null;
     const known = reason && reason !== `options.status.keyRefused.${detail}`;
-    displayStatus(known ? reason : t('options.status.loginFailed', { error: error.message }), true);
+    displayStatus(known ? reason : t('options.status.loginFailed', { error: messageOf(error) }), true);
     return false;
   }
 }
 
 /** Read an application key from the QR code the web app shows and sign in with it. */
-async function handleScan() {
+async function handleScan(): Promise<void> {
   scanKeyButton.disabled = true;
   try {
     const text = await bridge.scanCode(t('options.config.keyScanInstructions'));
@@ -240,7 +245,7 @@ async function handleScan() {
     applicationKeyInput.value = text.trim();
     await handleKeyLogin();
   } catch (error) {
-    displayStatus(t('options.status.scanFailed', { error: error.message }), true);
+    displayStatus(t('options.status.scanFailed', { error: messageOf(error) }), true);
   } finally {
     scanKeyButton.disabled = false;
   }
@@ -248,12 +253,11 @@ async function handleScan() {
 
 /**
  * Save the form as the active configuration and test it against the server.
- *
- * @returns {Promise<boolean>} True when `/api/admin/status` answered.
+ * @returns True when `/api/admin/status` answered.
  */
-async function handleLogin() {
+async function handleLogin(): Promise<boolean> {
   displayStatus(t('options.status.loggingIn'));
-  const config = {
+  const config: Fields = {
     ...formConfig(),
     searchEngineUrl: (currentConfig && currentConfig.searchEngineUrl) || DEFAULT_SEARCH_ENGINE,
   };
@@ -263,11 +267,11 @@ async function handleLogin() {
   try {
     await request('saveConfig', { config, keyFile });
     await bridge.storageRemove(['sealskinPendingConfig']);
-    const statusData = await bridge.secureFetch('/api/admin/status', {
+    const statusData = fields(await bridge.secureFetch('/api/admin/status', {
       method: 'POST',
       body: JSON.stringify({}),
-    });
-    config.userSettings = { ...statusData.settings, is_admin: statusData.is_admin };
+    }));
+    config.userSettings = { ...fields(statusData.settings), is_admin: statusData.is_admin };
     await bridge.updateConfig({ userSettings: config.userSettings });
     currentConfig = config;
     displayStatus(t(statusData.is_admin ? 'options.status.loggedInAdmin' : 'options.status.loggedInUser', {
@@ -279,23 +283,23 @@ async function handleLogin() {
     return true;
   } catch (error) {
     currentConfig = config;
-    displayStatus(t('options.status.loginFailed', { error: error.message }), true);
+    displayStatus(t('options.status.loginFailed', { error: messageOf(error) }), true);
     return false;
   }
 }
 
-function readFileAsText(file) {
+function readFileAsText(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (event) => resolve(event.target.result);
+    reader.onload = () => resolve(String(reader.result));
     reader.onerror = (error) => reject(error);
     reader.readAsText(file);
   });
 }
 
-async function exportConfig() {
+async function exportConfig(): Promise<void> {
   const form = formConfig();
-  const source = usesKey(currentConfig) || (currentConfig && currentConfig.clientPrivateKey) ? currentConfig : form;
+  const source = currentConfig && (usesKey(currentConfig) || currentConfig.clientPrivateKey) ? currentConfig : form;
   if (!source.username || !(source.clientPrivateKey || source.applicationKey)) {
     displayStatus(t('options.status.generateConfigFailed'), true);
     return;
@@ -318,12 +322,12 @@ async function exportConfig() {
     };
   const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
   // The name is a suggestion for the saved file, so it keeps no path or control characters.
-  const filename = `${source.username}-sealskin-config.json`.replace(/[\\/\x00-\x1f\x7f]/g, '_');
+  const filename = Array.from(`${source.username}-sealskin-config.json`, (char) => (char < ' ' || '\\/\x7f'.includes(char) ? '_' : char)).join('');
   if (info && info.capabilities && info.capabilities.nativeFileOpen) {
     try {
       await bridge.saveBlob(blob, filename);
     } catch (e) {
-      displayStatus(e.message, true);
+      displayStatus(messageOf(e), true);
     }
     return;
   }
@@ -336,13 +340,16 @@ async function exportConfig() {
   URL.revokeObjectURL(url);
 }
 
-async function init() {
-  info = await bridge.hello();
-  document.documentElement.classList.add(`shell-${info.shell}`);
-  t = await loadTranslator(info.locale || navigator.language);
+async function init(): Promise<void> {
+  const hello = await bridge.hello();
+  info = hello;
+  document.documentElement.classList.add(`shell-${hello.shell}`);
+  t = await loadTranslator(hello.locale || navigator.language);
   applyTranslations(document.body, t);
 
-  const { config, pendingConfig } = await request('getConnectConfig');
+  const stored = fields(await request('getConnectConfig'));
+  const config = isRecord(stored.config) ? stored.config : null;
+  const pendingConfig = isRecord(stored.pendingConfig) ? stored.pendingConfig : null;
   currentConfig = config;
   fillForm(pendingConfig || config);
 
@@ -357,12 +364,12 @@ async function init() {
   $('open-app').addEventListener('click', () => bridge.openPage('options'));
   $('edit-connection').addEventListener('click', () => showView(usesKey(currentConfig) ? 'key' : 'advanced'));
   $('connectKey').addEventListener('click', handleKeyLogin);
-  scanKeyButton.hidden = !(info.capabilities && info.capabilities.scanCode);
+  scanKeyButton.hidden = !(hello.capabilities && hello.capabilities.scanCode);
   scanKeyButton.addEventListener('click', handleScan);
   applicationKeyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleKeyLogin();
+      void handleKeyLogin();
     }
   });
   $('show-keyfile-link').addEventListener('click', (e) => { e.preventDefault(); showView('simple'); });
@@ -388,17 +395,19 @@ async function init() {
   $('hide-advanced-link').addEventListener('click', (e) => { e.preventDefault(); showView('simple'); });
 
   configFileUpload.addEventListener('change', () => {
-    $('config-file-name').textContent = configFileUpload.files.length > 0 ? configFileUpload.files[0].name : '';
+    const [file] = configFileUpload.files || [];
+    $('config-file-name').textContent = file ? file.name : '';
   });
 
   $('applyConfig').addEventListener('click', async () => {
     try {
       const text = configTextArea.value.trim();
+      const [file] = configFileUpload.files || [];
       let configText;
       if (text) {
         configText = text;
-      } else if (configFileUpload.files.length > 0) {
-        configText = await readFileAsText(configFileUpload.files[0]);
+      } else if (file) {
+        configText = await readFileAsText(file);
       } else {
         displayStatus(t('options.status.noConfig'), true);
         return;
@@ -416,7 +425,7 @@ async function init() {
       await bridge.storageSet({ sealskinPendingConfig: formConfig() });
       displayStatus(t('options.status.pendingConfigSaved'), false);
     } catch (error) {
-      displayStatus(error.message, true);
+      displayStatus(messageOf(error), true);
     }
   });
 
@@ -426,16 +435,16 @@ async function init() {
     try {
       const keyPair = await generateRsaKeyPair();
       clientPrivateKeyInput.value = keyPair.privateKey;
-      $('generatedPubKey').value = keyPair.publicKey;
+      $('generatedPubKey', 'textarea').value = keyPair.publicKey;
       $('pubKeyDisplay').hidden = false;
       displayStatus(t('options.status.keyGenerated'));
     } catch (error) {
-      displayStatus(t('options.status.keyGenFailed', { error: error.message }), true);
+      displayStatus(t('options.status.keyGenFailed', { error: messageOf(error) }), true);
     }
   });
 
   $('copyPubKeyBtn').addEventListener('click', () => {
-    navigator.clipboard.writeText($('generatedPubKey').value).then(
+    void navigator.clipboard.writeText($('generatedPubKey', 'textarea').value).then(
       () => displayStatus(t('options.status.publicKeyCopied')),
       () => displayStatus(t('options.status.keyCopyFailed'), true),
     );
@@ -443,9 +452,9 @@ async function init() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  init().catch((error) => {
+  init().catch((error: unknown) => {
     console.error(error);
-    displayStatus(error.message, true);
+    displayStatus(messageOf(error), true);
     showView('key');
   });
 });
