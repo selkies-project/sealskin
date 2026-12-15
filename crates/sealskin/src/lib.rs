@@ -12,6 +12,7 @@ pub mod application_keys;
 pub mod audit;
 pub mod branding;
 pub mod catalog;
+pub mod collaboration_profiles;
 pub mod config_store;
 pub mod docker;
 pub mod e2ee;

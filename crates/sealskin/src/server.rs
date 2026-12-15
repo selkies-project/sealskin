@@ -113,6 +113,8 @@ pub struct App {
     pub templates: RwLock<Templates>,
     /// The app stores, their catalogs, and the installed applications.
     pub catalog: tokio::sync::RwLock<Catalog>,
+    /// The collaboration profiles.
+    pub collaboration_profiles: crate::collaboration_profiles::Profiles,
 }
 
 impl std::fmt::Debug for App {
@@ -487,6 +489,9 @@ impl App {
             templates: RwLock::new(Templates::load(
                 Path::new(&settings.app_templates_path),
                 Path::new(&settings.default_app_templates_path),
+            )),
+            collaboration_profiles: crate::collaboration_profiles::Profiles::load(Path::new(
+                &settings.collaboration_profiles_path,
             )),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,

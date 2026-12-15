@@ -14,6 +14,7 @@
     "auth.json": true,
     "branding-pages.json": true,
     "branding.json": true,
+    "collaboration-profiles.json": true,
     "entry.json": true,
     "handshake.json": true,
     "homedirs.json": true,

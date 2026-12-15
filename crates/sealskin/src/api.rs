@@ -200,6 +200,7 @@ pub fn router(app: Shared) -> Router {
             "/api/admin/branding/{kind}",
             post(branding::upload_picture).delete(branding::delete_picture),
         )
+        .merge(managed_routes())
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -362,10 +363,25 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/branding/{}", "POST"),
 ];
 
+/// The administrators' routes of the dashboards, browser policies, collaboration profiles, and
+/// PRoot Apps catalogs.
+fn managed_routes() -> Router<Shared> {
+    Router::new()
+        .route(
+            "/api/admin/collaboration-profiles",
+            get(profiles::list_profiles).post(profiles::create_profile),
+        )
+        .route(
+            "/api/admin/collaboration-profiles/{profile_id}",
+            put(profiles::update_profile).delete(profiles::delete_profile),
+        )
+}
+
 /// The first route whose path a request's is, a parameter taking any one segment that is not
 /// empty: the methods Starlette's `allow` names for it.
 fn route_of(path: &str) -> Option<&'static str> {
-    ROUTES.iter().find_map(|(pattern, methods)| {
+    let managed = profiles::ROUTES.iter();
+    ROUTES.iter().chain(managed).find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
         loop {
             match (given.next(), wanted.next()) {
@@ -452,6 +468,7 @@ mod auth;
 mod branding;
 mod credentials;
 mod entry;
+mod profiles;
 mod providers;
 mod ui;
 

@@ -153,10 +153,7 @@ fn require_collaboration_profile(
     else {
         return Ok(());
     };
-    let known = named_records(&app.settings.collaboration_profiles_path)
-        .iter()
-        .any(|record| record["id"] == profile);
-    if known {
+    if app.collaboration_profiles.contains(profile) {
         Ok(())
     } else {
         Err(HttpError::new(
@@ -261,7 +258,7 @@ pub(super) async fn management_data(
             "proot_catalogs": named_records(&app.settings.proot_catalogs_path),
             "proot_remote": app.settings.proot_apps_remote,
             "browser_policies": named_records(&app.settings.browser_policies_path),
-            "collaboration_profiles": named_records(&app.settings.collaboration_profiles_path),
+            "collaboration_profiles": app.collaboration_profiles.names(),
         }),
     ))
 }
