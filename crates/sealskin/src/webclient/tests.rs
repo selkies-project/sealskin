@@ -144,6 +144,30 @@ fn an_export_that_escapes_the_bundle_is_refused_whole() {
     let data = builder.into_inner().expect("an archive");
     let refused = unpack(&data, &bundle, "selkies").expect_err("refused");
     assert!(refused.contains("links outside the bundle"), "{refused}");
+    // Links that pass a lexical check one by one and lead out together.
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, link) in [("d/l", ".."), ("d/l/m", "../..")] {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        builder
+            .append_link(&mut header, name, link)
+            .expect("appended");
+    }
+    let mut header = tar::Header::new_ustar();
+    header.set_size(1);
+    header.set_mode(0o644);
+    header.set_entry_type(tar::EntryType::Regular);
+    builder
+        .append_data(&mut header, "d/l/m/x", &b"x"[..])
+        .expect("appended");
+    let data = builder.into_inner().expect("an archive");
+    let refused = unpack(&data, &bundle, "selkies").expect_err("refused");
+    assert_eq!(refused, "The export places 'd/l/m' outside the bundle.");
+    assert!(
+        !place.path().join("x").exists()
+            && !place.path().parent().expect("a parent").join("x").exists()
+    );
 }
 
 #[test]

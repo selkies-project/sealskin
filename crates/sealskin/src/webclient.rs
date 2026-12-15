@@ -201,7 +201,33 @@ fn set_times(path: &Path, mtime: u64) {
     }
 }
 
-/// Unpack an export into `target`, refusing anything that would land outside it.
+/// Where a path lands as `os.path.realpath` resolves it: the links of the part that exists
+/// followed, the rest taken as written.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut existing = path.to_path_buf();
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            let joined = rest
+                .iter()
+                .rev()
+                .fold(real, |path: PathBuf, part: &std::ffi::OsString| {
+                    path.join(part)
+                });
+            return PathBuf::from(normpath(&joined.to_string_lossy()));
+        }
+        match (existing.file_name(), existing.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name.to_os_string());
+                existing = parent.to_path_buf();
+            }
+            _ => return PathBuf::from(normpath(&path.to_string_lossy())),
+        }
+    }
+}
+
+/// Unpack an export into `target`, refusing anything that would land outside it, as the data
+/// filter does: each entry's place and each link's target resolved against what is on disk then.
 ///
 /// # Errors
 ///
@@ -213,6 +239,7 @@ pub fn unpack(data: &[u8], target: &Path, top: &str) -> Result<(), String> {
     let wanted: HashMap<usize, &Kept> = kept.iter().map(|entry| (entry.index, entry)).collect();
     let failed = |error: std::io::Error| error.to_string();
     let mut directories = Vec::new();
+    let root = target.canonicalize().map_err(failed)?;
     let mut archive = archive(data)?;
     for (index, entry) in archive.entries().map_err(failed)?.enumerate() {
         let mut entry = entry.map_err(failed)?;
@@ -220,6 +247,18 @@ pub fn unpack(data: &[u8], target: &Path, top: &str) -> Result<(), String> {
             continue;
         };
         let path = target.join(&member.name);
+        let outside = |path: &Path| !resolved(path).starts_with(&root);
+        let link_outside = match &member.kind {
+            Kind::Symlink(linkname) => outside(&path.parent().unwrap_or(target).join(linkname)),
+            Kind::Hardlink(linkname) => outside(&target.join(linkname)),
+            _ => false,
+        };
+        if outside(&path) || link_outside {
+            return Err(format!(
+                "The export places '{}' outside the bundle.",
+                member.name
+            ));
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(failed)?;
         }
