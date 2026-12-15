@@ -711,14 +711,21 @@ impl App {
         }
     }
 
-    /// What the Python server's start does past its state before it listens: the stores'
-    /// catalogs and autostart scripts fetched, the installed applications read and resolved,
-    /// and their images asked after, which a Docker provider with no engine cannot answer.
+    /// What the Python server's start does past its state before it listens: the GPUs sessions
+    /// may request on Kubernetes, the stores' catalogs and autostart scripts fetched, the
+    /// installed applications read and resolved, and their images asked after, which a Docker
+    /// provider with no engine cannot answer.
     ///
     /// # Errors
     ///
-    /// Installed applications whose images no engine answers for.
+    /// Installed applications whose images no engine answers for, or a GPU scan the API server
+    /// did not answer.
     pub async fn prepare(&self) -> Result<(), StartError> {
+        if let Some(kube) = crate::backend::kube(self) {
+            crate::kubernetes::gpus::detect(self, kube.map_err(StartError)?)
+                .await
+                .map_err(|error| StartError(error.to_string()))?;
+        }
         log::info!("Populating app store cache...");
         crate::catalog::refresh_store_caches(&self.catalog).await;
         log::info!("Performing initial population of autostart script cache...");
@@ -752,7 +759,7 @@ impl App {
 
     /// What the engine shows of the server's own container, which a Docker provider maps its
     /// sessions' paths and network by; on Kubernetes, the server's own pod, whose volumes and
-    /// owner its session pods take, and the GPUs sessions may request.
+    /// owner its session pods take.
     ///
     /// # Errors
     ///
@@ -760,12 +767,9 @@ impl App {
     pub async fn inspect_self(&self) -> Result<(), StartError> {
         if let Some(kube) = crate::backend::kube(self) {
             let kube = kube.map_err(StartError)?;
-            crate::kubernetes::sessions::inspect_self(self, kube)
+            return crate::kubernetes::sessions::inspect_self(self, kube)
                 .await
-                .map_err(StartError)?;
-            return crate::kubernetes::gpus::detect(self, kube)
-                .await
-                .map_err(|error| StartError(error.to_string()));
+                .map_err(StartError);
         }
         if crate::docker::unported(&self.settings.default_provider).is_some() {
             return Ok(());
