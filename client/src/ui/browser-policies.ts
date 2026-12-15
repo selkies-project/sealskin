@@ -12,26 +12,68 @@
  * properties, and JSON for anything deeper. The JSON view shows an engine's
  * part as the file a browser reads and takes a pasted one. A deprecated
  * policy is listed only while the policy sets it or once asked for.
+ * @module
  */
 
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { escapeHtml, showToast } from '../lib/dom.ts';
+import { byId as $, checkedIn, closestTo, inputText, query as part, queryAll, valueIn } from '../lib/elements.ts';
+import type { Translator } from '../lib/i18n.ts';
+import { fields, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 
-const $ = (id) => document.getElementById(id);
-const copy = (value) => JSON.parse(JSON.stringify(value));
+const copy = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const ENGINES = ['chromium', 'firefox'];
 const MAX_RESULTS = 60;
+// The schema types whose control already shows every value a policy can hold.
+const SCALARS = new Set<unknown>(['boolean', 'integer', 'number']);
 
-let t;
-let deps;
+/** What the page that shows the tab gives it. */
+export interface BrowserPolicyOptions {
+  t: Translator;
+  /** The locale the catalogs are asked for in. */
+  locale?: string;
+  /** Takes the policies' ids and names, for the installed application form. */
+  setPolicies: (policies: { id: unknown; name: unknown }[]) => void;
+}
+
+/** A policy of an engine's catalog, read field by field but for what the lists search and sort by. */
+type Definition = Fields & {
+  name: string;
+  schema: Fields;
+  /** The name, the title, and the description in lower case, which a search runs over. */
+  hay: string;
+};
+
+/** An engine's catalog, with its policies by name. */
+interface Catalog {
+  policies: Definition[];
+  groups: Fields[];
+  byName: Record<string, Definition | undefined>;
+  common: Definition[];
+}
+
+/** The policy in the editor: its engines' parts, each policy's value by its name. */
+interface Draft {
+  id: unknown;
+  name: unknown;
+  chromium: Fields;
+  chromium_recommended: Fields;
+  firefox: Fields;
+}
+
+/** What takes a control's new value; `undefined` leaves an optional value out. */
+type Change = (value: unknown) => void;
+
+let t: Translator;
+let deps: BrowserPolicyOptions;
 let wired = false;
 // What the server said last: the policies and where each engine's file is mounted.
-let data = { policies: [], paths: {} };
+let data: { policies: Fields[]; paths: Fields } = { policies: [], paths: {} };
 // Each engine's catalog once fetched, with its policies by name.
-const catalogs = {};
+const catalogs: Record<string, Catalog | undefined> = {};
 // The policy in the editor and what of it is shown.
-let draft = null;
+let draft: Draft | null = null;
 let dirty = false;
 let engine = 'chromium';
 let query = '';
@@ -40,19 +82,33 @@ let onlySet = false;
 let showDeprecated = false;
 let jsonMode = false;
 // JSON boxes holding text that does not parse, which holds a save back.
-const invalid = new Set();
-let searchTimer = null;
+const invalid = new Set<string>();
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-const tk = (key, vars) => t(`options.browserPolicies.${key}`, vars);
+const tk = (key: string, vars?: Record<string, unknown>): string => t(`options.browserPolicies.${key}`, vars);
 
-function el(tag, attrs = {}, ...children) {
+/** What an attribute of `el` holds: text, a flag, or, under `on<event>`, a listener. */
+type AttrValue = string | number | boolean | null | undefined | ((event: Event) => void);
+/** What `el` puts into an element: a node or text, and nothing for the rest. */
+type Child = Node | string | null | undefined | false;
+
+/**
+ * Make an element.
+ * @param tag Its tag.
+ * @param attrs Its attributes: `class` and `text` set those, `on<event>` listens, a true flag is set empty, and
+ *   false, null, and undefined leave the attribute out.
+ * @param children What goes into it, lists of them included.
+ * @returns The element.
+ */
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, AttrValue> = {}, ...children: (Child | Child[])[]): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   Object.entries(attrs).forEach(([key, value]) => {
     if (value === false || value === null || value === undefined) return;
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = value;
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value === true ? '' : value);
+    if (typeof value === 'function') {
+      if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    } else if (key === 'class') node.className = String(value);
+    else if (key === 'text') node.textContent = String(value);
+    else node.setAttribute(key, value === true ? '' : String(value));
   });
   children.flat().forEach((child) => {
     if (child !== null && child !== undefined && child !== false) node.append(child);
@@ -60,44 +116,68 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const count = (part) => Object.keys(part || {}).length;
+/** A value of the catalog as an attribute of `el`: a flag as it is, nothing for null, and any other as its text. */
+const attr = (value: unknown): string | boolean | undefined => (typeof value === 'boolean' ? value : value === null || value === undefined ? undefined : String(value));
+
+const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
+const count = (held: unknown): number => Object.keys(fields(held)).length;
 
 // --- The draft: an engine's enforced part, and Chromium's defaults ----------------
 
-function levelOf(kind, name) {
-  return kind === 'chromium' && name in draft.chromium_recommended ? 'recommended' : 'managed';
+/**
+ * The policy in the editor.
+ * @returns The draft.
+ * @throws Error Where the editor holds none.
+ */
+function editing(): Draft {
+  if (!draft) throw new Error('No policy is in the editor.');
+  return draft;
 }
 
-function partOf(kind, level) {
-  if (kind === 'firefox') return draft.firefox;
-  return level === 'recommended' ? draft.chromium_recommended : draft.chromium;
+/**
+ * The catalog of the engine shown.
+ * @returns The catalog.
+ * @throws Error Before the catalogs were fetched.
+ */
+function shownCatalog(): Catalog {
+  const catalog = catalogs[engine];
+  if (!catalog) throw new Error(`The ${engine} catalog is not loaded.`);
+  return catalog;
 }
 
-const isSet = (kind, name) => name in partOf(kind, 'managed') || (kind === 'chromium' && name in draft.chromium_recommended);
-const valueOf = (kind, name) => partOf(kind, levelOf(kind, name))[name];
-const setCount = (kind) => count(partOf(kind, 'managed')) + (kind === 'chromium' ? count(draft.chromium_recommended) : 0);
+function levelOf(kind: string | undefined, name: string): string {
+  return kind === 'chromium' && name in editing().chromium_recommended ? 'recommended' : 'managed';
+}
 
-function setValue(kind, name, value) {
+function partOf(kind: string | undefined, level: string): Fields {
+  if (kind === 'firefox') return editing().firefox;
+  return level === 'recommended' ? editing().chromium_recommended : editing().chromium;
+}
+
+const isSet = (kind: string | undefined, name: string): boolean => name in partOf(kind, 'managed') || (kind === 'chromium' && name in editing().chromium_recommended);
+const valueOf = (kind: string, name: string): unknown => partOf(kind, levelOf(kind, name))[name];
+const setCount = (kind: string | undefined): number => count(partOf(kind, 'managed')) + (kind === 'chromium' ? count(editing().chromium_recommended) : 0);
+
+function setValue(kind: string, name: string, value: unknown): void {
   partOf(kind, levelOf(kind, name))[name] = value;
   touched();
 }
 
-function unset(kind, name) {
+function unset(kind: string, name: string): void {
   delete partOf(kind, 'managed')[name];
-  if (kind === 'chromium') delete draft.chromium_recommended[name];
+  if (kind === 'chromium') delete editing().chromium_recommended[name];
   touched();
 }
 
-function touched() {
+function touched(): void {
   dirty = true;
   paintTabs();
 }
 
 /** What a policy holds when it is first ticked. */
-function initial(definition) {
-  const schema = definition.schema || {};
-  if (schema.enum) return schema.enum[0];
+function initial(definition: Definition): unknown {
+  const { schema } = definition;
+  if (schema.enum) return listOf(schema.enum)[0];
   if (schema.type === 'boolean') return true;
   if (schema.type === 'integer' || schema.type === 'number') return schema.minimum ?? 0;
   if (schema.type === 'string') return '';
@@ -108,25 +188,26 @@ function initial(definition) {
 
 // --- The list --------------------------------------------------------------------
 
-async function refresh() {
+async function refresh(): Promise<void> {
   try {
-    data = await secureFetch('/api/admin/browser-policies', { method: 'GET' });
+    const answer = fields(await secureFetch('/api/admin/browser-policies', { method: 'GET' }));
+    data = { policies: recordsOf(answer.policies), paths: fields(answer.paths) };
   } catch (error) {
-    showToast(error.message, true);
+    showToast(messageOf(error) ?? '', true);
     return;
   }
   deps.setPolicies(data.policies.map(({ id, name }) => ({ id, name })));
   renderList();
 }
 
-function renderList() {
-  const tbody = document.querySelector('#bp-table tbody');
+function renderList(): void {
+  const tbody = part(document, '#bp-table tbody');
   if (!data.policies.length) {
     tbody.innerHTML = `<tr><td colspan="5" class="bp-empty">${escapeHtml(tk('none'))}</td></tr>`;
     return;
   }
   tbody.innerHTML = data.policies.map((policy) => {
-    const used = policy.used_by || [];
+    const used = listOf(policy.used_by);
     return `
       <tr data-id="${escapeHtml(policy.id)}">
         <td>${escapeHtml(policy.name)}</td>
@@ -142,10 +223,11 @@ function renderList() {
   }).join('');
 }
 
-async function onListClick(event) {
-  const button = event.target.closest('button[data-act]');
-  if (!button) return;
-  const policy = data.policies.find((item) => item.id === button.closest('tr').dataset.id);
+async function onListClick(event: Event): Promise<void> {
+  const button = closestTo(event, 'button[data-act]');
+  const listed = closestTo(event, 'tr');
+  if (!button || !listed) return;
+  const policy = data.policies.find((item) => item.id === listed.dataset.id);
   if (!policy) return;
   if (button.dataset.act === 'edit') {
     await openEditor(policy);
@@ -159,7 +241,7 @@ async function onListClick(event) {
     try {
       await secureFetch(`/api/admin/browser-policies/${policy.id}`, { method: 'DELETE' });
     } catch (error) {
-      showToast(error.message, true);
+      showToast(messageOf(error) ?? '', true);
     }
     await refresh();
   }
@@ -167,33 +249,35 @@ async function onListClick(event) {
 
 // --- The editor ------------------------------------------------------------------
 
-async function loadCatalogs() {
+async function loadCatalogs(): Promise<void> {
   await Promise.all(ENGINES.filter((kind) => !catalogs[kind]).map(async (kind) => {
-    const catalog = await secureFetch(`/api/admin/browser-policies/catalog/${kind}?lang=${encodeURIComponent(deps.locale || '')}`, { method: 'GET' });
-    catalog.byName = {};
-    catalog.policies.forEach((policy) => {
-      policy.hay = `${policy.name}\n${policy.title}\n${policy.description}`.toLowerCase();
-      catalog.byName[policy.name] = policy;
+    const answer = fields(await secureFetch(`/api/admin/browser-policies/catalog/${kind}?lang=${encodeURIComponent(deps.locale || '')}`, { method: 'GET' }));
+    const byName: Record<string, Definition | undefined> = {};
+    const policies = recordsOf(answer.policies).map((policy): Definition => {
+      const definition = { ...policy, name: String(policy.name), schema: fields(policy.schema), hay: `${policy.name}\n${policy.title}\n${policy.description}`.toLowerCase() };
+      byName[definition.name] = definition;
+      return definition;
     });
-    catalog.common = catalog.policies.filter((policy) => policy.common).sort((a, b) => a.common - b.common);
-    catalogs[kind] = catalog;
+    const common = policies.filter((policy) => policy.common).sort((a, b) => Number(a.common) - Number(b.common));
+    catalogs[kind] = { policies, groups: recordsOf(answer.groups), byName, common };
   }));
 }
 
-async function openEditor(policy, changed = false) {
+async function openEditor(policy: Fields, changed = false): Promise<void> {
   try {
     await loadCatalogs();
   } catch (error) {
-    showToast(error.message, true);
+    showToast(messageOf(error) ?? '', true);
     return;
   }
-  draft = {
+  const opened: Draft = {
     id: policy.id || '',
     name: policy.name || '',
-    chromium: copy(policy.chromium || {}),
-    chromium_recommended: copy(policy.chromium_recommended || {}),
-    firefox: copy(policy.firefox || {}),
+    chromium: fields(copy(policy.chromium || {})),
+    chromium_recommended: fields(copy(policy.chromium_recommended || {})),
+    firefox: fields(copy(policy.firefox || {})),
   };
+  draft = opened;
   dirty = changed;
   engine = 'chromium';
   query = '';
@@ -202,16 +286,16 @@ async function openEditor(policy, changed = false) {
   jsonMode = false;
   $('bp-list').style.display = 'none';
   $('bp-editor').style.display = '';
-  $('bp-editor-title').textContent = draft.id ? tk('editPolicy', { name: draft.name }) : tk('newPolicy');
-  $('bp-name').value = draft.name;
-  $('bp-search').value = '';
-  $('bp-only-set').checked = false;
-  $('bp-deprecated').checked = false;
+  $('bp-editor-title').textContent = opened.id ? tk('editPolicy', { name: opened.name }) : tk('newPolicy');
+  $('bp-name', 'input').value = inputText(opened.name);
+  $('bp-search', 'input').value = '';
+  $('bp-only-set', 'input').checked = false;
+  $('bp-deprecated', 'input').checked = false;
   showDeprecated = false;
   paint();
 }
 
-async function closeEditor() {
+async function closeEditor(): Promise<void> {
   if (dirty) {
     const sure = await confirmDialog(t, { title: tk('discardTitle'), message: tk('confirmDiscard'), confirm: tk('discard'), danger: true });
     if (!sure) return;
@@ -222,16 +306,17 @@ async function closeEditor() {
   await refresh();
 }
 
-async function save() {
+async function save(): Promise<void> {
   if (invalid.size) {
     showToast(tk('fixJson'), true);
     return;
   }
+  const edited = editing();
   const body = {
-    name: $('bp-name').value.trim(),
-    chromium: draft.chromium,
-    chromium_recommended: draft.chromium_recommended,
-    firefox: draft.firefox,
+    name: $('bp-name', 'input').value.trim(),
+    chromium: edited.chromium,
+    chromium_recommended: edited.chromium_recommended,
+    firefox: edited.firefox,
   };
   if (!body.name) {
     showToast(tk('nameRequired'), true);
@@ -239,11 +324,11 @@ async function save() {
     return;
   }
   try {
-    await secureFetch(draft.id ? `/api/admin/browser-policies/${draft.id}` : '/api/admin/browser-policies', {
-      method: draft.id ? 'PUT' : 'POST', body: JSON.stringify(body),
+    await secureFetch(edited.id ? `/api/admin/browser-policies/${edited.id}` : '/api/admin/browser-policies', {
+      method: edited.id ? 'PUT' : 'POST', body: JSON.stringify(body),
     });
   } catch (error) {
-    showToast(error.message, true);
+    showToast(messageOf(error) ?? '', true);
     return;
   }
   showToast(tk('saved', { name: body.name }));
@@ -251,41 +336,41 @@ async function save() {
   await closeEditor();
 }
 
-function paintTabs() {
-  document.querySelectorAll('#bp-engines button').forEach((button) => {
+function paintTabs(): void {
+  queryAll(document, '#bp-engines button').forEach((button) => {
     const kind = button.dataset.engine;
     button.classList.toggle('active', kind === engine);
-    button.querySelector('.bp-tab-count').textContent = setCount(kind) || '';
+    part(button, '.bp-tab-count').textContent = String(setCount(kind) || '');
   });
 }
 
-function paint() {
-  const catalog = catalogs[engine];
+function paint(): void {
+  const catalog = shownCatalog();
   paintTabs();
-  const select = $('bp-group');
+  const select = $('bp-group', 'select');
   select.innerHTML = '';
   select.add(new Option(tk('allGroups'), ''));
-  catalog.groups.forEach((item) => select.add(new Option(item.title, item.id)));
+  catalog.groups.forEach((item) => select.add(new Option(stringOr(item.title), stringOr(item.id))));
   select.value = group;
-  $('bp-search').placeholder = tk('searchPlaceholder', { count: catalog.policies.length });
+  $('bp-search', 'input').placeholder = tk('searchPlaceholder', { count: catalog.policies.length });
   $('bp-json').classList.toggle('active', jsonMode);
-  document.querySelector('#bp-editor .bp-toolbar').classList.toggle('bp-json-on', jsonMode);
+  part(document, '#bp-editor .bp-toolbar').classList.toggle('bp-json-on', jsonMode);
 
   const paths = $('bp-paths');
   paths.innerHTML = '';
   paths.append(
     el('summary', { text: tk('whereApplied') }),
     el('p', { class: 'description', text: tk(engine === 'firefox' ? 'pathsFirefox' : 'pathsChromium') }),
-    el('ul', {}, (data.paths[engine] || []).map((item) => el('li', {}, `${item.browser} `, el('code', { text: item.path })))),
+    el('ul', {}, recordsOf(data.paths[engine]).map((item) => el('li', {}, `${item.browser} `, el('code', { text: attr(item.path) })))),
   );
   paintBody();
 }
 
 /** A deprecated policy stays out of the lists unless the policy sets it or it was asked for. */
-const hidden = (policy) => policy.deprecated && !showDeprecated && !isSet(engine, policy.name);
+const hidden = (policy: Definition): boolean => Boolean(policy.deprecated) && !showDeprecated && !isSet(engine, policy.name);
 
-function matches() {
-  const catalog = catalogs[engine];
+function matches(): Definition[] {
+  const catalog = shownCatalog();
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = catalog.policies.filter((policy) => {
     if (group && policy.group !== group) return false;
@@ -293,18 +378,18 @@ function matches() {
     return words.every((word) => policy.hay.includes(word));
   });
   const first = words[0] || '';
-  const rank = (policy) => (policy.name.toLowerCase().includes(first) ? 0 : policy.title.toLowerCase().includes(first) ? 1 : 2);
+  const rank = (policy: Definition): number => (policy.name.toLowerCase().includes(first) ? 0 : String(policy.title).toLowerCase().includes(first) ? 1 : 2);
   return first ? found.sort((a, b) => rank(a) - rank(b)) : found;
 }
 
 /** The policies the part holds that the catalog lacks, as definitions that take any JSON. */
-function uncatalogued() {
-  const catalog = catalogs[engine];
-  const names = [...Object.keys(partOf(engine, 'managed')), ...(engine === 'chromium' ? Object.keys(draft.chromium_recommended) : [])];
-  return names.filter((name) => !catalog.byName[name]).sort().map((name) => ({ name, title: name, description: tk('uncataloguedHelp'), schema: {}, unknown: true }));
+function uncatalogued(): Definition[] {
+  const catalog = shownCatalog();
+  const names = [...Object.keys(partOf(engine, 'managed')), ...(engine === 'chromium' ? Object.keys(editing().chromium_recommended) : [])];
+  return names.filter((name) => !catalog.byName[name]).sort().map((name) => ({ name, title: name, description: tk('uncataloguedHelp'), schema: {}, unknown: true, hay: '' }));
 }
 
-function paintBody() {
+function paintBody(): void {
   const body = $('bp-body');
   invalid.clear();
   body.innerHTML = '';
@@ -312,9 +397,9 @@ function paintBody() {
     body.append(jsonView());
     return;
   }
-  const catalog = catalogs[engine];
-  const keep = (list) => (onlySet ? list.filter((policy) => isSet(engine, policy.name)) : list);
-  const section = (title, list, note) => {
+  const catalog = shownCatalog();
+  const keep = (list: Definition[]): Definition[] => (onlySet ? list.filter((policy) => isSet(engine, policy.name)) : list);
+  const section = (title: string, list: Definition[], note: string): void => {
     if (!list.length && !note) return;
     body.append(el('h4', { class: 'bp-section', text: title }));
     if (note) body.append(el('p', { class: 'description', text: note }));
@@ -334,7 +419,7 @@ function paintBody() {
   section(tk('others', { count: others.length }), others, others.length ? '' : tk('othersHelp', { count: catalog.policies.length }));
 }
 
-function row(definition) {
+function row(definition: Definition): HTMLElement {
   const kind = engine;
   const set = isSet(kind, definition.name);
   const badges = [];
@@ -342,18 +427,18 @@ function row(definition) {
   if (definition.deprecated) badges.push(el('span', { class: 'pill off', text: tk('deprecated') }));
   if (definition.since) badges.push(el('span', { class: 'pill', text: tk(kind === 'firefox' ? 'sinceFirefox' : 'sinceChromium', { version: definition.since }) }));
   if (definition.restart) badges.push(el('span', { class: 'pill', text: tk('restart') }));
-  const description = el('p', {
+  const description: HTMLParagraphElement = el('p', {
     class: 'bp-desc',
-    text: definition.description,
+    text: attr(definition.description),
     title: tk('showAll'),
-    onclick: (event) => event.currentTarget.classList.toggle('open'),
+    onclick: () => description.classList.toggle('open'),
   });
   const box = el('input', {
     type: 'checkbox',
     checked: set,
     'aria-label': definition.name,
     onchange: (event) => {
-      if (event.target.checked) setValue(kind, definition.name, initial(definition));
+      if (checkedIn(event)) setValue(kind, definition.name, initial(definition));
       else unset(kind, definition.name);
       node.replaceWith(row(definition));
     },
@@ -363,7 +448,7 @@ function row(definition) {
   const head = el('div', { class: 'bp-row-head' },
     el('label', { class: 'bp-set' }, box),
     el('div', { class: 'bp-row-text' },
-      el('div', { class: 'bp-row-title' }, named ? el('strong', { text: definition.title }) : null, el('code', { text: definition.name }), badges),
+      el('div', { class: 'bp-row-title' }, named ? el('strong', { text: attr(definition.title) }) : null, el('code', { text: definition.name }), badges),
       description,
     ),
   );
@@ -371,9 +456,9 @@ function row(definition) {
   if (!set) return node;
 
   const bodyNode = el('div', { class: 'bp-row-body' });
-  const draw = () => {
+  const draw = (): void => {
     bodyNode.innerHTML = '';
-    bodyNode.append(control(definition.schema || {}, valueOf(kind, definition.name), (value) => setValue(kind, definition.name, value), false, 0, definition.name));
+    bodyNode.append(control(definition.schema, valueOf(kind, definition.name), (value) => setValue(kind, definition.name, value), false, 0, definition.name));
     const extras = el('div', { class: 'bp-extras' });
     if (kind === 'chromium' && (definition.recommended || levelOf(kind, definition.name) === 'recommended')) {
       const soft = el('input', {
@@ -381,14 +466,14 @@ function row(definition) {
         onchange: (event) => {
           const value = valueOf(kind, definition.name);
           unset(kind, definition.name);
-          partOf(kind, event.target.checked ? 'recommended' : 'managed')[definition.name] = value;
+          partOf(kind, checkedIn(event) ? 'recommended' : 'managed')[definition.name] = value;
           touched();
         },
       });
       soft.checked = levelOf(kind, definition.name) === 'recommended';
       extras.append(el('label', { class: 'bk-check', title: tk('userMayChangeHelp') }, soft, tk('userMayChange')));
     }
-    if (definition.example !== undefined && !['boolean', 'integer', 'number'].includes((definition.schema || {}).type) && !(definition.schema || {}).enum) {
+    if (definition.example !== undefined && !SCALARS.has(definition.schema.type) && !definition.schema.enum) {
       extras.append(el('button', {
         type: 'button',
         class: 'secondary',
@@ -410,26 +495,26 @@ function row(definition) {
 
 /**
  * Make the control of a value.
- *
- * @param {object} schema The catalog's schema of the value.
- * @param {*} value What it holds.
- * @param {function} change Called with the new value; `undefined` leaves an optional value out.
- * @param {boolean} optional A property of an object, which an empty control leaves out.
- * @param {number} depth How many objects the control is inside.
- * @param {string} key What names the control among the JSON boxes.
+ * @param schema The catalog's schema of the value.
+ * @param value What it holds.
+ * @param change Called with the new value; `undefined` leaves an optional value out.
+ * @param optional A property of an object, which an empty control leaves out.
+ * @param depth How many objects the control is inside.
+ * @param key What names the control among the JSON boxes.
+ * @returns The control.
  */
-function control(schema, value, change, optional, depth, key) {
-  if (schema.enum) return choice(schema.enum, schema['x-labels'], value, change, optional);
+function control(schema: Fields, value: unknown, change: Change, optional: boolean, depth: number, key: string): HTMLElement {
+  if (schema.enum) return choice(listOf(schema.enum), listOf(schema['x-labels']), value, change, optional);
   if (schema.type === 'boolean') return choice([true, false], [tk('enabled'), tk('disabled')], value, change, optional);
   if (schema.type === 'integer' || schema.type === 'number') {
     return el('input', {
       type: 'number',
-      value: value ?? '',
-      min: schema.minimum,
-      max: schema.maximum,
+      value: attr(value ?? ''),
+      min: attr(schema.minimum),
+      max: attr(schema.maximum),
       step: schema.type === 'integer' ? 1 : 'any',
       oninput: (event) => {
-        const text = event.target.value;
+        const text = valueIn(event);
         if (text === '') change(optional ? undefined : 0);
         else change(Number(text));
       },
@@ -441,19 +526,19 @@ function control(schema, value, change, optional, depth, key) {
       value: typeof value === 'string' ? value : '',
       spellcheck: 'false',
       placeholder: schema.format === 'url' ? 'https://' : null,
-      oninput: (event) => change(optional && !event.target.value ? undefined : event.target.value),
+      oninput: (event) => change(optional && !valueIn(event) ? undefined : valueIn(event)),
     });
   }
-  const items = schema.items || {};
-  if (schema.type === 'array' && items.enum) return checks(items, Array.isArray(value) ? value : [], change, optional);
+  const items = fields(schema.items);
+  if (schema.type === 'array' && items.enum) return checks(items, listOf(value), change, optional);
   if (schema.type === 'array' && items.type === 'string') {
-    const lines = Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
+    const lines = listOf(value).filter((item) => typeof item === 'string');
     const area = el('textarea', {
       rows: Math.min(10, Math.max(3, lines.length + 1)),
       spellcheck: 'false',
       placeholder: tk('onePerLine'),
       oninput: (event) => {
-        const list = event.target.value.split('\n').map((line) => line.trim()).filter(Boolean);
+        const list = valueIn(event).split('\n').map((line) => line.trim()).filter(Boolean);
         change(optional && !list.length ? undefined : list);
       },
     });
@@ -461,16 +546,16 @@ function control(schema, value, change, optional, depth, key) {
     return area;
   }
   if (schema.type === 'object' && schema.properties && depth < 2 && (value === undefined || isObject(value))) {
-    return fields(schema, isObject(value) ? value : {}, change, optional, depth, key);
+    return objectFields(schema, isObject(value) ? value : {}, change, optional, depth, key);
   }
   return json(value, change, optional, key);
 }
 
-function choice(values, labels, value, change, optional) {
-  const select = el('select', { onchange: (event) => change(event.target.value === '' ? undefined : JSON.parse(event.target.value)) });
+function choice(values: unknown[], labels: unknown[], value: unknown, change: Change, optional: boolean): HTMLSelectElement {
+  const select = el('select', { onchange: (event) => change(valueIn(event) === '' ? undefined : JSON.parse(valueIn(event))) });
   if (optional) select.add(new Option(tk('notSet'), ''));
   values.forEach((item, index) => {
-    const label = labels && labels[index] && String(labels[index]) !== String(item) ? `${labels[index]} (${item})` : String((labels && labels[index]) || item);
+    const label = labels[index] && String(labels[index]) !== String(item) ? `${labels[index]} (${item})` : String(labels[index] || item);
     select.add(new Option(label, JSON.stringify(item)));
   });
   const held = JSON.stringify(value);
@@ -479,30 +564,33 @@ function choice(values, labels, value, change, optional) {
   return select;
 }
 
-function checks(items, value, change, optional) {
+function checks(items: Fields, value: unknown[], change: Change, optional: boolean): HTMLElement {
   const picked = new Set(value);
-  return el('div', { class: 'bp-checks' }, items.enum.map((item, index) => {
+  const offered = listOf(items.enum);
+  return el('div', { class: 'bp-checks' }, offered.map((item, index) => {
     const box = el('input', {
       type: 'checkbox',
       onchange: (event) => {
-        if (event.target.checked) picked.add(item);
+        if (checkedIn(event)) picked.add(item);
         else picked.delete(item);
-        const list = items.enum.filter((entry) => picked.has(entry));
+        const list = offered.filter((entry) => picked.has(entry));
         change(optional && !list.length ? undefined : list);
       },
     });
     box.checked = picked.has(item);
-    return el('label', { class: 'bk-check' }, box, String((items['x-labels'] || [])[index] || item));
+    return el('label', { class: 'bk-check' }, box, String(listOf(items['x-labels'])[index] || item));
   }));
 }
 
-function fields(schema, value, change, optional, depth, key) {
+/** The fields of an object's properties, each the control of its own schema. */
+function objectFields(schema: Fields, value: Fields, change: Change, optional: boolean, depth: number, key: string): HTMLElement {
   const held = { ...value };
-  const report = () => change(optional && !Object.keys(held).length ? undefined : { ...held });
-  const required = new Set(schema.required || []);
-  const known = Object.entries(schema.properties).map(([name, sub]) => el('div', { class: 'bp-field' },
+  const report = (): void => change(optional && !Object.keys(held).length ? undefined : { ...held });
+  const required = new Set(listOf(schema.required));
+  const properties = fields(schema.properties);
+  const known = Object.entries(properties).map(([name, property]): [string, Fields] => [name, fields(property)]).map(([name, sub]) => el('div', { class: 'bp-field' },
     el('div', { class: 'bp-field-name' }, el('code', { text: name }), required.has(name) ? el('em', { class: 'bk-required', text: ' *' }) : null,
-      sub.description ? el('small', { text: sub.description }) : null),
+      sub.description ? el('small', { text: attr(sub.description) }) : null),
     control(sub, held[name], (next) => {
       if (next === undefined) delete held[name];
       else held[name] = next;
@@ -510,32 +598,32 @@ function fields(schema, value, change, optional, depth, key) {
     }, true, depth + 1, `${key}.${name}`),
   ));
   // Properties the schema does not name stay in the value untouched.
-  const extra = Object.keys(held).filter((name) => !(name in schema.properties));
+  const extra = Object.keys(held).filter((name) => !(name in properties));
   const note = extra.length ? el('p', { class: 'description', text: tk('extraProperties', { names: extra.join(', ') }) }) : null;
   return el('div', { class: 'bp-fields' }, known, note);
 }
 
-function json(value, change, optional, key) {
-  const area = el('textarea', {
+function json(value: unknown, change: Change, optional: boolean, key: string): HTMLTextAreaElement {
+  const area: HTMLTextAreaElement = el('textarea', {
     class: 'bp-json',
     rows: 6,
     spellcheck: 'false',
     placeholder: tk('jsonPlaceholder'),
-    oninput: (event) => {
-      const text = event.target.value.trim();
+    oninput: () => {
+      const text = area.value.trim();
       if (!text && optional) {
         invalid.delete(key);
-        event.target.classList.remove('invalid');
+        area.classList.remove('invalid');
         change(undefined);
         return;
       }
       try {
         change(JSON.parse(text));
         invalid.delete(key);
-        event.target.classList.remove('invalid');
+        area.classList.remove('invalid');
       } catch {
         invalid.add(key);
-        event.target.classList.add('invalid');
+        area.classList.add('invalid');
       }
     },
   });
@@ -546,12 +634,13 @@ function json(value, change, optional, key) {
 
 // --- The JSON view: an engine's part as the file a browser reads -------------------
 
-function jsonView() {
-  const boxes = engine === 'firefox'
-    ? [{ label: tk('jsonFirefox'), read: () => ({ policies: draft.firefox }), write: (value) => { draft.firefox = isObject(value.policies) ? value.policies : value; } }]
+function jsonView(): HTMLElement {
+  const edited = editing();
+  const boxes: { label: string; read: () => Fields; write: (value: Fields) => void }[] = engine === 'firefox'
+    ? [{ label: tk('jsonFirefox'), read: () => ({ policies: edited.firefox }), write: (value) => { edited.firefox = isObject(value.policies) ? value.policies : value; } }]
     : [
-      { label: tk('jsonManaged'), read: () => draft.chromium, write: (value) => { draft.chromium = value; } },
-      { label: tk('jsonRecommended'), read: () => draft.chromium_recommended, write: (value) => { draft.chromium_recommended = value; } },
+      { label: tk('jsonManaged'), read: () => edited.chromium, write: (value) => { edited.chromium = value; } },
+      { label: tk('jsonRecommended'), read: () => edited.chromium_recommended, write: (value) => { edited.chromium_recommended = value; } },
     ];
   const areas = boxes.map((box) => {
     const area = el('textarea', { class: 'bp-json', rows: 14, spellcheck: 'false' });
@@ -563,10 +652,10 @@ function jsonView() {
     class: 'primary',
     text: tk('applyJson'),
     onclick: () => {
-      const parsed = [];
+      const parsed: Fields[] = [];
       for (const area of areas) {
         try {
-          const value = JSON.parse(area.value.trim() || '{}');
+          const value: unknown = JSON.parse(area.value.trim() || '{}');
           if (!isObject(value)) throw new Error('not an object');
           parsed.push(value);
           area.classList.remove('invalid');
@@ -577,7 +666,7 @@ function jsonView() {
         }
       }
       boxes.forEach((box, index) => box.write(parsed[index]));
-      if (engine === 'chromium') Object.keys(draft.chromium_recommended).forEach((name) => delete draft.chromium[name]);
+      if (engine === 'chromium') Object.keys(edited.chromium_recommended).forEach((name) => delete edited.chromium[name]);
       jsonMode = false;
       touched();
       paint();
@@ -592,16 +681,16 @@ function jsonView() {
 
 // --- Wiring ----------------------------------------------------------------------
 
-function wire() {
+function wire(): void {
   wired = true;
   $('bp-new').addEventListener('click', () => openEditor({}));
-  document.querySelector('#bp-table tbody').addEventListener('click', onListClick);
+  part(document, '#bp-table tbody').addEventListener('click', onListClick);
   $('bp-cancel').addEventListener('click', closeEditor);
   $('bp-save').addEventListener('click', save);
   $('bp-name').addEventListener('input', () => { dirty = true; });
   $('bp-engines').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-engine]');
-    if (!button || button.dataset.engine === engine) return;
+    const button = closestTo(event, 'button[data-engine]');
+    if (!button || button.dataset.engine === undefined || button.dataset.engine === engine) return;
     if (invalid.size) {
       showToast(tk('fixJson'), true);
       return;
@@ -613,20 +702,20 @@ function wire() {
   $('bp-search').addEventListener('input', (event) => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
-      query = event.target.value.trim();
+      query = valueIn(event).trim();
       paintBody();
     }, 150);
   });
   $('bp-group').addEventListener('change', (event) => {
-    group = event.target.value;
+    group = valueIn(event);
     paintBody();
   });
   $('bp-only-set').addEventListener('change', (event) => {
-    onlySet = event.target.checked;
+    onlySet = checkedIn(event);
     paintBody();
   });
   $('bp-deprecated').addEventListener('change', (event) => {
-    showDeprecated = event.target.checked;
+    showDeprecated = checkedIn(event);
     paintBody();
   });
   $('bp-json').addEventListener('click', () => {
@@ -641,12 +730,10 @@ function wire() {
 
 /**
  * Show the tab.
- *
- * @param {{t: function, locale: string, setPolicies: function}} options The translator, the
- *   locale the catalogs are asked for in, and what takes the policies' names for the
- *   installed application form.
+ * @param options The translator, the locale the catalogs are asked for in, and what takes the policies' names
+ *   for the installed application form.
  */
-export async function openBrowserPolicies(options) {
+export async function openBrowserPolicies(options: BrowserPolicyOptions): Promise<void> {
   t = options.t;
   deps = options;
   if (!wired) wire();

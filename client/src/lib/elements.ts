@@ -93,3 +93,22 @@ export function query(root: ParentNode, selector: string): HTMLElement {
 export function queryAll(root: ParentNode, selector: string): HTMLElement[] {
   return [...root.querySelectorAll(selector)].filter((found) => found instanceof HTMLElement);
 }
+
+/**
+ * The value of the control an event happened on.
+ * @param event An event of an input, a select, or a text area.
+ * @returns The control's value, and nothing where the event's target is no control.
+ */
+export function valueIn(event: Event): string {
+  const { target } = event;
+  return isTag(target, 'input') || isTag(target, 'select') || isTag(target, 'textarea') ? target.value : '';
+}
+
+/**
+ * Whether the checkbox an event happened on is ticked.
+ * @param event An event of a checkbox.
+ * @returns Its `checked`, and false where the event's target is no input.
+ */
+export function checkedIn(event: Event): boolean {
+  return isTag(event.target, 'input') && event.target.checked;
+}
