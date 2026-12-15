@@ -20,13 +20,13 @@ release-notes/       one Markdown file per stable release
 ```
 
 The server is a FastAPI application; the client is TypeScript (`client/src`),
-bundled by esbuild with no framework; the shells are the same sources
+bundled by esbuild (`client/build.ts`) with no framework; the shells are the same sources
 packaged for Chrome, Firefox, and Capacitor.
 
 ## Prerequisites
 
 * Python 3.11 or newer (3.13 in CI)
-* Node.js 22 or newer
+* Node.js 22.18 or newer, which runs the client's build and tests as the TypeScript they are
 * Caddy on the `PATH` (the server starts it as a child process)
 * Docker, with your user able to reach `/var/run/docker.sock`
 * For the mobile shells: Android Studio with a JDK 21, or Xcode
@@ -201,17 +201,18 @@ checks the entrypoint's commands with stand-ins and needs none of this.
 ```bash
 cd client
 npm install
+npm install --prefix test/browserstack  # the BrowserStack driver, whose types the checks read
 npm run build                         # dist/ui, dist/extension, dist/mobile
 npm run build -- --target ui          # one target
 npm run watch                         # rebuild on change under src/
 SEALSKIN_BUILD_STRICT=1 npm run build # fail if any page or entry is missing
 npm test                              # the tests under test/, over the build
 npm run test:ci                       # the same with lcov.info and junit.xml, which CI uploads
-npm run typecheck                     # tsc, without emitting: src and the parity harness
+npm run typecheck                     # tsc, without emitting: src, the build and tests, the parity harness
 npm run lint                          # ESLint over the same TypeScript
 ```
 
-The modules under `src` are TypeScript, checked strictly and held to the
+The modules under `src`, the build and the tests are TypeScript, checked strictly and held to the
 typed ESLint rules [Selkies](https://github.com/selkies-project/selkies)' web
 core is: no `any`, no type assertion that narrows (a value of unknown shape
 is `unknown` and narrowed, `lib/narrow.ts`), no promise left unhandled, and
@@ -220,8 +221,10 @@ the tests with the types stripped and esbuild bundles them as they are; what
 the build defines and what a shell's runtime puts on the page are declared in
 `lib/build-defines.d.ts` and `lib/shell-globals.d.ts`. `build.ts` hands
 esbuild no `tsconfig.json`: the type check's options are not the build's.
+The build and the tests are checked as Node runs them, with Node's types, by
+`tsconfig.node.json`, which `src`'s own project leaves out.
 
-The E2EE tests (`test/e2ee.test.mjs`) also run in the real browsers BrowserStack provides, each against its
+The E2EE tests (`test/e2ee.test.ts`) also run in the real browsers BrowserStack provides, each against its
 own WebCrypto: nightly, and on a change to the handshake, its tests or the vector it shares with the server
 (`.github/workflows/browserstack.yml`; the credentials are the organization's, so a fork skips it).
 `test/browserstack/` bundles the file for a page with esbuild, stands in for Node's test runner, `assert` and
@@ -230,7 +233,7 @@ own WebCrypto: nightly, and on a change to the handshake, its tests or the vecto
 browser whose WebCrypto has none; the run's summary and annotations say which browsers have it, so a browser
 gaining it, in release, beta or behind a preference, shows there with its ML-KEM cases already run. After `npm ci` in `client/` and in
 `client/test/browserstack/`, with `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` set,
-`node test/browserstack/run.mjs` runs it (`BROWSERSTACK_CASES=safari-macos` picks platforms).
+`node test/browserstack/run.ts` runs it (`BROWSERSTACK_CASES=safari-macos` picks platforms).
 
 | Output | Consumer | Hashed | Minified |
 | --- | --- | --- | --- |

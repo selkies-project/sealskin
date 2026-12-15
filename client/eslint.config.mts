@@ -52,8 +52,7 @@ export default [
   // A rule holds everywhere it applies: no comment turns one off or
   // reconfigures it, so a finding is fixed in the code.
   { linterOptions: { noInlineConfig: true } },
-  // The build and its tests are JavaScript still, and held to no rule here.
-  { ignores: ['dist/', 'node_modules/', 'vendor/', '**/*.js', '**/*.mjs'] },
+  { ignores: ['dist/', 'node_modules/', 'vendor/'] },
   {
     files: ['src/**/*.ts'],
     languageOptions: {
