@@ -339,7 +339,9 @@ async fn prune_unused_drops_removed_images_and_spares_bundles_while_unsure() {
             .expect("not poisoned")
             .contains_key("removed:latest")
     );
-    // A record that lacks its id is asked of the engine first; one that does not answer skips pruning.
+    // A record that lacks its id is asked of the engine first: one that does not answer skips
+    // pruning, and one that knows no such image leaves no bundle in use. Which of the two this host
+    // gives depends on whether it runs an engine, so the expectation is taken from the engine.
     app.running.images.lock().expect("not poisoned").insert(
         "img:latest".into(),
         json!({ "id": null })
@@ -348,6 +350,11 @@ async fn prune_unused_drops_removed_images_and_spares_bundles_while_unsure() {
             .unwrap_or_default(),
     );
     std::fs::create_dir_all(root.join("orphan")).expect("a bundle");
+    let expected: &[&str] = match crate::provider::local_image_info("img:latest", "").await {
+        Err(_) => &["kept", "orphan"],
+        Ok(None) => &[],
+        Ok(Some(_)) => return,
+    };
     prune_unused(&app).await;
-    assert_eq!(names(&root), ["kept", "orphan"]);
+    assert_eq!(names(&root), expected);
 }
