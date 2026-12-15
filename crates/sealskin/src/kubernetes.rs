@@ -30,7 +30,7 @@ pub mod images;
 pub mod pods;
 pub mod sessions;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
@@ -163,7 +163,7 @@ impl Default for Waits {
 }
 
 /// The registry credentials the session template's pull secrets hold, by registry host.
-pub type Auths = HashMap<String, (String, String)>;
+pub type Auths = crate::registries::Auths;
 
 /// A minimal API client authenticated as the pod's service account, with what the provider keeps
 /// between calls.

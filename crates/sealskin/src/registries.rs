@@ -112,7 +112,7 @@ pub fn mirror(image: &str, image_mirrors: &str) -> String {
     format!("{replacement}/{repository}{separator}{reference}")
 }
 
-pub(crate) fn host_of(key: &str) -> String {
+fn host_of(key: &str) -> String {
     let key = key.trim();
     let key = key
         .strip_prefix("https://")
@@ -152,37 +152,68 @@ pub fn parse_docker_config(document: &Value) -> HashMap<String, (String, String)
     auths
 }
 
-/// The credentials of the node's registry file, none without one.
-#[must_use]
-pub fn file_auths(path: &str) -> HashMap<String, (String, String)> {
-    match std::fs::read(path) {
-        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(document) => {
-                if document.get("credsStore").is_some() || document.get("credHelpers").is_some() {
-                    log::warn!(
-                        "{path} names a credential helper, which this server cannot run; only its `auths` serve."
-                    );
-                }
-                parse_docker_config(&document)
-            }
-            Err(error) => {
-                log::warn!("Registry credentials not read from {path}: {error}");
-                HashMap::new()
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+/// Registry credentials by host: a username and password each.
+pub type Auths = HashMap<String, (String, String)>;
+
+/// The text of a Docker configuration file, none where there is none or it cannot be read.
+fn read_config(path: &std::path::Path) -> Option<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
-            log::warn!("Registry credentials not read from {path}: {error}");
-            HashMap::new()
+            log::warn!(
+                "Registry credentials not read from {}: {error}",
+                path.display()
+            );
+            None
         }
     }
 }
 
-/// The `auth_config` the Docker SDK pulls `reference` with, from the file alone.
+/// The credentials of the node's registry file, none without one.
+fn file_auths(path: &str) -> Auths {
+    let Some(text) = read_config(std::path::Path::new(path)) else {
+        return Auths::new();
+    };
+    match serde_json::from_str::<Value>(&text) {
+        Ok(document) => {
+            if document.get("credsStore").is_some() || document.get("credHelpers").is_some() {
+                log::warn!(
+                    "{path} names a credential helper, which this server cannot run; only its `auths` serve."
+                );
+            }
+            parse_docker_config(&document)
+        }
+        Err(error) => {
+            log::warn!("Registry credentials not read from {path}: {error}");
+            Auths::new()
+        }
+    }
+}
+
+/// Every registry credential this node holds, as the Python server's `registry_auths` gathers
+/// them: `backend`'s (a Kubernetes provider's pull secrets; none on Docker) with the node's file's
+/// over them. Whoever sends one sends it to its own registry alone: a redirect to another origin
+/// is followed without it.
+#[must_use]
+pub fn registry_auths(backend: Auths, registry_auth_path: &str) -> Auths {
+    let mut auths = backend;
+    auths.extend(file_auths(registry_auth_path));
+    auths
+}
+
+/// The credential of `registry` (a host, or a key as a configuration writes it) among `auths`.
+#[must_use]
+pub fn credential(registry: &str, auths: &Auths) -> Option<(String, String)> {
+    auths.get(&host_of(registry)).cloned()
+}
+
+/// The `auth_config` the Docker SDK pulls `reference` with: the node's credentials, which on Docker
+/// are the file's alone.
 #[must_use]
 pub fn docker_auth(reference: &str, registry_auth_path: &str) -> Option<(String, String)> {
     let (registry, _, _) = split_reference(reference);
-    file_auths(registry_auth_path).remove(&host_of(&registry))
+    credential(&registry, &registry_auths(Auths::new(), registry_auth_path))
 }
 
 /// Docker Hub as the SDK names it in its configuration.
@@ -308,10 +339,7 @@ impl ClientConfig {
     /// The configuration the SDK loads, none where there is no file.
     #[must_use]
     pub fn load() -> Self {
-        let Some(path) = client_config_file() else {
-            return Self::default();
-        };
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = client_config_file().and_then(|path| read_config(&path)) else {
             return Self::default();
         };
         match serde_json::from_str::<Value>(&text) {
@@ -590,5 +618,42 @@ mod tests {
         assert_eq!(registry_of("index.docker.io/library/alpine"), "docker.io");
         assert_eq!(registry_of("alpine:3"), "docker.io");
         assert_eq!(registry_of("localhost/a"), "localhost");
+    }
+
+    #[test]
+    fn the_files_credentials_lie_over_the_backends_and_are_found_by_host() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("config.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({ "auths": { "https://ghcr.io/v2/": { "auth": STANDARD.encode("file:pw") } } })
+                .to_string(),
+        )
+        .expect("written");
+        let backend: Auths = [
+            ("ghcr.io".to_owned(), ("secret".to_owned(), "x".to_owned())),
+            (DOCKER_HUB.to_owned(), ("hub".to_owned(), "y".to_owned())),
+        ]
+        .into();
+        let path = path.to_string_lossy();
+        let auths = registry_auths(backend, &path);
+        assert_eq!(
+            credential("ghcr.io", &auths),
+            Some(("file".to_owned(), "pw".to_owned()))
+        );
+        assert_eq!(
+            credential("docker.io", &auths),
+            Some(("hub".to_owned(), "y".to_owned()))
+        );
+        assert_eq!(credential("quay.io", &auths), None);
+        assert_eq!(
+            docker_auth("ghcr.io/a/b:1", &path),
+            Some(("file".to_owned(), "pw".to_owned()))
+        );
+        assert_eq!(
+            docker_auth("alpine", &path),
+            None,
+            "a backend's credential is not the file's"
+        );
     }
 }

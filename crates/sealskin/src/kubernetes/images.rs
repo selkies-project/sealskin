@@ -159,19 +159,17 @@ pub async fn registry_credentials(app: &App, kube: &Kube) -> Result<Auths, KubeE
     Ok(auths)
 }
 
-/// Every registry credential this node holds: the pull secrets under the credentials file's.
+/// Every registry credential this node holds ([`crate::registries::registry_auths`]): the pull
+/// secrets under the credentials file's.
 pub async fn registry_auths(app: &App, kube: &Kube) -> Auths {
-    let mut auths = match registry_credentials(app, kube).await {
+    let secrets = match registry_credentials(app, kube).await {
         Ok(auths) => auths,
         Err(error) => {
             log::warn!("The backend's registry credentials were not read: {error}");
             Auths::new()
         }
     };
-    auths.extend(crate::registries::file_auths(
-        &app.settings.registry_auth_path,
-    ));
-    auths
+    crate::registries::registry_auths(secrets, &app.settings.registry_auth_path)
 }
 
 /// A registry's answer: its status, headers, and body.
@@ -283,7 +281,7 @@ pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<Stri
         return Some(tag);
     }
     let auths = registry_auths(app, kube).await;
-    let found = auths.get(&crate::registries::host_of(&registry)).cloned();
+    let found = crate::registries::credential(&registry, &auths);
     let url = format!("https://{registry}/v2/{repository}/manifests/{tag}");
     let asked = async {
         let mut headers = vec![("Accept", MANIFEST_TYPES.join(", "))];
