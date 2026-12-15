@@ -60,7 +60,7 @@ scrypt = { version = "0.12", default-features = false }
 # SAML messages of the HTTP-Redirect binding, deflated as Python's zlib
 flate2 = { version = "1", default-features = false, features = ["zlib"] }
 # Provider archives of VPN configs, inflated through the zlib above
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib", "bzip2", "lzma"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib", "lzma"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }

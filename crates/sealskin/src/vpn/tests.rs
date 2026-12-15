@@ -665,20 +665,20 @@ fn an_endpoint_the_model_refuses_is_worded_as_pydantic_words_it() {
 }
 
 #[test]
-fn an_archive_is_told_by_its_central_directory_and_one_python_cannot_read_is_no_refusal() {
+fn an_archive_is_told_by_its_end_record_and_one_python_cannot_read_is_no_refusal() {
     let config = "client\nremote a.b 1194\n<ca>\nx\n</ca>\n";
     let mut archive = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
     let packed =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Bzip2);
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     archive.start_file("a.ovpn", packed).expect("a member");
     archive.write_all(config.as_bytes()).expect("written");
-    let bzipped = archive.finish().expect("an archive").into_inner();
-    assert!(is_zipfile(&bzipped) && !is_zipfile(config.as_bytes()));
+    let packed_archive = archive.finish().expect("an archive").into_inner();
+    assert!(is_zipfile(&packed_archive) && !is_zipfile(config.as_bytes()));
     assert_eq!(
-        parse_bundle("a.zip", &bzipped).expect("parsed")[0].endpoints[0].host,
+        parse_bundle("a.zip", &packed_archive).expect("parsed")[0].endpoints[0].host,
         "a.b"
     );
-    let mut cut = bzipped;
+    let mut cut = packed_archive;
     let middle = cut.len() / 3;
     cut[middle..middle + 8].fill(0);
     assert!(matches!(
@@ -812,5 +812,28 @@ fn choose_resolves_a_launch_to_a_profile_and_an_endpoint() {
         choose(&kept, &id, None, bob, &allowed(true), "a-store-key").map(|_| ()),
         Ok(()),
         "kept in the clear, read without a key"
+    );
+}
+
+#[test]
+fn archives_python_cannot_read_or_that_hold_nothing_are_answered_as_python_answers_them() {
+    use base64::Engine as _;
+    // Python's deflated archive with eight bytes zeroed: zipfile raises BadZipFile (Bad CRC-32).
+    let cut = base64::engine::general_purpose::STANDARD
+        .decode("UEsDBBQAAAAIAPe5j10V6zTCKwAAANACAAAGAAAAYS5vdnBuS87JTM0r4SpKzc0vSVVIAAAAAAAAAACySU6046rgstEH0cmjakbVDBE1AFBLAQIUAxQAAAAIAPe5j10V6zTCKwAAANACAAAGAAAAAAAAAAAAAACAAQAAAABhLm92cG5QSwUGAAAAAAEAAQA0AAAATwAAAAAA")
+        .expect("base64");
+    assert!(matches!(
+        parse_bundle("a.zip", &cut),
+        Err(EditRefused::Broken(_))
+    ));
+    // A config that ends in an empty end record is an empty archive to Python's zipfile.
+    let mut fake = b"client\nremote a.b 1194\n<ca>\nx\n</ca>\n".to_vec();
+    fake.extend(b"PK\x05\x06");
+    fake.extend([0u8; 18]);
+    assert_eq!(
+        parse_bundle("a.ovpn", &fake).map(|_| ()),
+        Err(EditRefused::Refused(Refused(
+            "Nothing in the upload is an OpenVPN (.ovpn) or WireGuard (.conf) config.".into()
+        )))
     );
 }

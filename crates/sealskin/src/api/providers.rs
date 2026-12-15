@@ -274,7 +274,7 @@ pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> 
     let base = base_url(&app, &request);
     let query = request.uri().query().unwrap_or_default().to_owned();
     let fields = if request.method() == Method::POST {
-        let body = axum::body::to_bytes(request.into_body(), usize::MAX)
+        let body = axum::body::to_bytes(request.into_body(), 1 << 20)
             .await
             .unwrap_or_default();
         form(&body)

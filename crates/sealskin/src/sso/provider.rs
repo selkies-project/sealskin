@@ -717,6 +717,22 @@ fn jwk_verifies(jwk: &Map<String, Value>, alg: &str, signed: &[u8], signature: &
     }
 }
 
+/// Whether `PyJWK` makes a key of a JWK for an algorithm: its type is the algorithm's, with its
+/// parameters.
+fn jwk_fits(jwk: &Map<String, Value>, alg: &str) -> bool {
+    let has = |names: &[&str]| {
+        names
+            .iter()
+            .all(|name| jwk.get(*name).is_some_and(Value::is_string))
+    };
+    match jwk.get("kty").and_then(Value::as_str) {
+        Some("RSA") => alg.starts_with("RS") || alg.starts_with("PS"),
+        Some("EC") => alg.starts_with("ES") && has(&["crv", "x", "y"]),
+        Some("OKP") => alg == "EdDSA" && has(&["crv", "x"]),
+        _ => false,
+    }
+}
+
 const ASYMMETRIC: [&str; 10] = [
     "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA",
 ];
@@ -771,11 +787,12 @@ async fn signed_claims(
         {
             let usable = jwk.get("use").and_then(Value::as_str).unwrap_or("sig") == "sig"
                 && kid.is_none_or(|kid| jwk.get("kid") == Some(kid));
-            if usable {
+            if usable && jwk_fits(jwk, alg) {
                 matched = true;
                 if jwk_verifies(jwk, alg, signed.as_bytes(), &signature) {
                     return Ok(claims);
                 }
+                break;
             }
         }
         if matched {
@@ -810,20 +827,8 @@ fn check_claims(
     if let Some(missing) = required.iter().find(|name| !claims.contains_key(**name)) {
         return bad(&format!("Token is missing the \"{missing}\" claim"));
     }
-    let time = |name: &str| {
-        claims.get(name).map(|value| {
-            value
-                .as_f64()
-                .filter(|_| value.is_i64() || value.is_u64())
-                .or_else(|| value.as_i64().map(|whole| whole as f64))
-        })
-    };
+    let time = |name: &str| claims.get(name).map(crate::jwt::integer);
     let now = now();
-    match time("exp") {
-        Some(None) => return bad("Expiration Time claim (exp) must be an integer."),
-        Some(Some(exp)) if exp <= now - LEEWAY => return bad("Signature has expired"),
-        _ => {}
-    }
     match time("iat") {
         Some(None) => return bad("Issued At claim (iat) must be an integer."),
         Some(Some(iat)) if iat > now + LEEWAY => return bad("The token is not yet valid (iat)"),
@@ -832,6 +837,11 @@ fn check_claims(
     match time("nbf") {
         Some(None) => return bad("Not Before claim (nbf) must be an integer."),
         Some(Some(nbf)) if nbf > now + LEEWAY => return bad("The token is not yet valid (nbf)"),
+        _ => {}
+    }
+    match time("exp") {
+        Some(None) => return bad("Expiration Time claim (exp) must be an integer."),
+        Some(Some(exp)) if exp <= now - LEEWAY => return bad("Signature has expired"),
         _ => {}
     }
     let audiences: Vec<&str> = match claims.get("aud") {
@@ -849,6 +859,12 @@ fn check_claims(
         Some(Value::String(iss)) if iss == issuer => {}
         None => return bad("Token is missing the \"iss\" claim"),
         _ => return bad("Invalid issuer"),
+    }
+    if claims.get("sub").is_some_and(|sub| !sub.is_string()) {
+        return bad("Subject must be a string");
+    }
+    if claims.get("jti").is_some_and(|jti| !jti.is_string()) {
+        return bad("JWT ID must be a string");
     }
     Ok(())
 }

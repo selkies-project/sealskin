@@ -991,39 +991,21 @@ pub fn parse_wireguard(path: &str, text: &str) -> Result<Parsed, Refused> {
     })
 }
 
-/// Python's `zipfile.is_zipfile`: an end of central directory record in the last 64 KiB, and the
-/// central directory where it says, or an empty archive.
+/// Python's `zipfile.is_zipfile`: an end of central directory record at the end, or in the
+/// last 64 KiB with a whole record after it.
 fn is_zipfile(data: &[u8]) -> bool {
     const END: &[u8] = b"PK\x05\x06";
     if data.len() < 22 {
         return false;
     }
-    let record = if data[data.len() - 22..].starts_with(END) && data.ends_with(b"\0\0") {
-        data.len() - 22
-    } else {
-        let from = data.len().saturating_sub((1 << 16) + 22);
-        match data[from..].windows(4).rposition(|window| window == END) {
-            Some(at) if from + at + 22 <= data.len() => from + at,
-            _ => return false,
-        }
-    };
-    let field = |at: usize, width: usize| {
-        data[record + at..record + at + width]
-            .iter()
-            .rev()
-            .fold(0usize, |value, byte| (value << 8) | usize::from(*byte))
-    };
-    let (disk, start, entries, size, offset) = (
-        field(4, 2),
-        field(6, 2),
-        field(10, 2),
-        field(12, 4),
-        field(16, 4),
-    );
-    if entries == 0 && size == 0 && offset == 0 {
+    if data[data.len() - 22..].starts_with(END) && data.ends_with(b"\0\0") {
         return true;
     }
-    disk == start && data.get(offset..offset + 4) == Some(b"PK\x01\x02".as_slice())
+    let from = data.len().saturating_sub((1 << 16) + 22);
+    data[from..]
+        .windows(4)
+        .rposition(|window| window == END)
+        .is_some_and(|at| from + at + 22 <= data.len())
 }
 
 /// The files of an upload: an archive's members, or the one file.
@@ -1060,10 +1042,19 @@ fn bundle_files(filename: &str, data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, E
         {
             continue;
         }
-        let mut member = archive.by_index(index).map_err(broken)?;
+        let member = archive.by_index(index).map_err(broken)?;
         let mut content = Vec::new();
-        io::Read::read_to_end(&mut member, &mut content)
-            .map_err(|error| EditRefused::Broken(error.to_string()))?;
+        // One byte past the declared size, so the reader reaches its end and checks the CRC.
+        io::Read::read_to_end(
+            &mut io::Read::take(member, size.saturating_add(1)),
+            &mut content,
+        )
+        .map_err(|error| EditRefused::Broken(error.to_string()))?;
+        if content.len() as u64 > size {
+            return Err(EditRefused::Broken(format!(
+                "'{name}' holds more than it declares"
+            )));
+        }
         match files.iter_mut().find(|(known, _)| *known == name) {
             Some(entry) => entry.1 = content,
             None => files.push((name, content)),

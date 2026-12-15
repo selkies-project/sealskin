@@ -380,8 +380,8 @@ pub(super) async fn update_profile(
     Admin(_): Admin,
     Document(body): Document,
 ) -> Result<Response, Response> {
-    gateways_unported(&app)?;
     record_of(&app, &profile_id)?;
+    gateways_unported(&app)?;
     let taken = model(
         "VpnProfileUpdate",
         &[
@@ -416,8 +416,8 @@ pub(super) async fn add_endpoints(
     Admin(user): Admin,
     Document(body): Document,
 ) -> Result<Response, Response> {
-    gateways_unported(&app)?;
     record_of(&app, &profile_id)?;
+    gateways_unported(&app)?;
     let taken = model(
         "VpnEndpointsImport",
         &[

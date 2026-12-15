@@ -103,7 +103,7 @@ pub fn unverified_claims(token: &str) -> Result<Map<String, Value>, Refusal> {
 }
 
 /// A claim as Python's `int()` takes it: an integer, a float truncated, a flag, or integer text.
-fn integer(value: &Value) -> Option<f64> {
+pub(crate) fn integer(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64().map(f64::trunc),
         Value::Bool(flag) => Some(f64::from(u8::from(*flag))),
