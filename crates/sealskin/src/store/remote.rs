@@ -424,8 +424,8 @@ pub struct PeerStore {
     /// This node's key and id.
     key: Arc<crate::keys::ServerKey>,
     node_id: String,
-    /// The keeper's id and peer address.
-    keeper: (String, String),
+    /// The keeper's id, and its peer address as the registry last named it (`join.yml`'s before).
+    keeper: (String, std::sync::Mutex<String>),
     client: peer::Client,
 }
 
@@ -448,7 +448,7 @@ impl PeerStore {
             key,
             node_id: node_id.to_owned(),
             client: peer::Client::new(&text("peer_cert")),
-            keeper: (text("id"), text("address")),
+            keeper: (text("id"), std::sync::Mutex::new(text("address"))),
         }
     }
 
@@ -456,6 +456,19 @@ impl PeerStore {
     #[must_use]
     pub fn keeper(&self) -> &str {
         &self.keeper.0
+    }
+
+    /// Reach the keeper at the address its record in the registry names now.
+    pub fn follow(&self, address: &str) {
+        let mut known = self
+            .keeper
+            .1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !address.is_empty() && *known != address {
+            log::info!("The node that keeps the store moved to {address}.");
+            address.clone_into(&mut known);
+        }
     }
 
     /// Send a store request to the keeper and map its refusals.
@@ -467,10 +480,17 @@ impl PeerStore {
         body: Vec<u8>,
     ) -> Result<peer::Answer, Failed> {
         let path = format!("/peer/store/{}", quote(key, PATH));
-        let (key_arc, node_id, keeper, client) = (
+        let keeper = (
+            self.keeper.0.clone(),
+            self.keeper
+                .1
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
+        let (key_arc, node_id, client) = (
             Arc::clone(&self.key),
             self.node_id.clone(),
-            self.keeper.clone(),
             self.client.clone(),
         );
         let method = method.to_owned();

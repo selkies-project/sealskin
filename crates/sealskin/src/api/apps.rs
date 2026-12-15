@@ -171,7 +171,9 @@ pub(super) async fn add_store(
             &format!("App store with name '{name}' already exists."),
         ));
     }
-    catalog.add_store(store.clone());
+    catalog
+        .add_store(store.clone())
+        .map_err(|why| super::accounts::internal(&why))?;
     Ok(answer(StatusCode::CREATED, &Value::Object(store)))
 }
 
@@ -221,7 +223,11 @@ pub(super) async fn update_store(
                     &format!("Not an app store document: {why}"),
                 ),
             })?;
-        app.catalog.read().await.persist_stores();
+        app.catalog
+            .read()
+            .await
+            .persist_stores()
+            .map_err(|why| super::accounts::internal(&why))?;
     }
     let store = app.catalog.read().await.store(&name).unwrap_or(store);
     Ok(answer(StatusCode::OK, &Value::Object(store)))
@@ -248,7 +254,9 @@ pub(super) async fn delete_store(
             ),
         ));
     }
-    catalog.remove_store(&name);
+    catalog
+        .remove_store(&name)
+        .map_err(|why| super::accounts::internal(&why))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -533,7 +541,9 @@ pub(super) async fn install_app(
         .record_from_app(&installed)
         .map_err(|why| super::accounts::internal(&why))?;
     let resolved = catalog.set_record(record);
-    catalog.save_installed();
+    catalog
+        .save_installed()
+        .map_err(|why| super::accounts::internal(&why))?;
     let resolved = resolved.ok_or_else(unresolved)?;
     pull_in_background(
         &app,
@@ -581,7 +591,9 @@ pub(super) async fn replace_app(
         .record_from_app(&installed)
         .map_err(|why| super::accounts::internal(&why))?;
     let resolved = catalog.set_record(record);
-    catalog.save_installed();
+    catalog
+        .save_installed()
+        .map_err(|why| super::accounts::internal(&why))?;
     let resolved = resolved.ok_or_else(unresolved)?;
     crate::app_icons::forget(
         std::path::Path::new(&app.settings.app_icons_path),
@@ -640,7 +652,9 @@ pub(super) async fn patch_app(
         Err(why) => return Ok(unhandled(&why)),
     };
     let resolved = catalog.set_record(updated);
-    catalog.save_installed();
+    catalog
+        .save_installed()
+        .map_err(|why| super::accounts::internal(&why))?;
     let resolved = resolved.ok_or_else(unresolved)?;
     crate::app_icons::forget(
         std::path::Path::new(&app.settings.app_icons_path),
@@ -706,7 +720,9 @@ pub(super) async fn delete_app(
         }
     }
     catalog.remove_record(&app_id);
-    catalog.save_installed();
+    catalog
+        .save_installed()
+        .map_err(|why| super::accounts::internal(&why))?;
     if let Err(error) = app.bakery.forget(&app_id) {
         return Err(super::accounts::internal(&error.to_string()));
     }
@@ -908,7 +924,9 @@ pub(super) async fn create_meta_app(
         unreachable!("an object literal")
     };
     let resolved = catalog.set_record(record);
-    catalog.save_installed();
+    catalog
+        .save_installed()
+        .map_err(|why| super::accounts::internal(&why))?;
     let resolved = resolved.ok_or_else(|| {
         HttpError::new(
             StatusCode::UNPROCESSABLE_ENTITY,

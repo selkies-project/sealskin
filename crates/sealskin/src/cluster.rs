@@ -554,6 +554,15 @@ pub fn apply_registry(app: &App) {
     let mut trusted: Vec<String> = vec![cluster.certificates.own()];
     {
         let registry = cluster.registry();
+        if let Some(store) = crate::store::remote()
+            && let crate::store::Remote::Peer(keeper) = &store.remote
+            && let Some(Value::String(address)) = registry
+                .nodes
+                .get(keeper.keeper())
+                .and_then(|node| node.get("address"))
+        {
+            keeper.follow(address);
+        }
         for (id, node) in &registry.nodes {
             if *id != cluster.node_id
                 && users::truthy(node.get("approved"))

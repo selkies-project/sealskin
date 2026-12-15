@@ -260,3 +260,16 @@ fn a_uuid_is_of_version_four() {
     assert_eq!(&id[14..15], "4");
     assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));
 }
+
+#[test]
+fn a_write_another_node_got_in_ahead_of_is_told_and_a_file_failure_logged() {
+    let conflict = std::io::Error::other(crate::store::CONFLICT);
+    assert_eq!(
+        told(&conflict, "Failed"),
+        Err(crate::store::CONFLICT.to_owned())
+    );
+    let away = std::io::Error::other("The object store did not answer: refused.");
+    assert!(told(&away, "Failed").is_err());
+    let disk = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert_eq!(told(&disk, "Failed"), Ok(()));
+}

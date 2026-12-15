@@ -443,7 +443,9 @@ impl Catalog {
         match persistence::read_yaml(&self.paths.stores) {
             Ok(Value::Null) => {
                 self.stores = vec![store("SealSkin Apps", resource)];
-                self.save_stores();
+                if let Err(why) = self.save_stores() {
+                    log::error!("Failed to save app stores config: {why}");
+                }
             }
             Ok(data) => {
                 let raw = match data {
@@ -493,12 +495,17 @@ impl Catalog {
         self.resolve_all();
     }
 
-    fn save_stores(&self) {
+    /// Write the stores; a failure of the file is logged, while another node's write or a store
+    /// that is away is told, as the Python server raises those past its `OSError` handler.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::store::CONFLICT`], or the words of a store that did not answer.
+    fn save_stores(&self) -> Result<(), String> {
         self.ensure_dirs();
         let stores = Value::Array(self.stores.iter().cloned().map(Value::Object).collect());
-        if let Err(error) = persistence::write_yaml(&self.paths.stores, &stores) {
-            log::error!("Failed to save app stores config: {error}");
-        }
+        persistence::write_yaml(&self.paths.stores, &stores)
+            .or_else(|error| told(&error, "Failed to save app stores config"))
     }
 
     /// The stores, in the order they were added.
@@ -517,9 +524,13 @@ impl Catalog {
     }
 
     /// Add a store.
-    pub fn add_store(&mut self, added: Map<String, Value>) {
+    ///
+    /// # Errors
+    ///
+    /// As the stores' write.
+    pub fn add_store(&mut self, added: Map<String, Value>) -> Result<(), String> {
         self.stores.push(added);
-        self.save_stores();
+        self.save_stores()
     }
 
     /// Point a store at an address and keep it.
@@ -534,12 +545,20 @@ impl Catalog {
     }
 
     /// Write the stores.
-    pub fn persist_stores(&self) {
-        self.save_stores();
+    ///
+    /// # Errors
+    ///
+    /// As the stores' write.
+    pub fn persist_stores(&self) -> Result<(), String> {
+        self.save_stores()
     }
 
     /// Remove a store with its cached catalog.
-    pub fn remove_store(&mut self, name: &str) {
+    ///
+    /// # Errors
+    ///
+    /// As the stores' write.
+    pub fn remove_store(&mut self, name: &str) -> Result<(), String> {
         self.stores.retain(|store| text(store, "name") != name);
         if let Some(path) = self.cache_file(name) {
             for file in [
@@ -552,7 +571,7 @@ impl Catalog {
             }
         }
         self.load_entries();
-        self.save_stores();
+        self.save_stores()
     }
 
     /// The installed records that come from a store.
@@ -922,7 +941,9 @@ impl Catalog {
             log::info!(
                 "Migrated installed apps to the reference+overrides format; rewriting file."
             );
-            self.save_installed();
+            if let Err(why) = self.save_installed() {
+                log::error!("Failed to save installed apps config: {why}");
+            }
         }
     }
 
@@ -967,8 +988,13 @@ impl Catalog {
         record(fields)
     }
 
-    /// Write the installed records, empty overrides and unset references left out.
-    pub fn save_installed(&self) {
+    /// Write the installed records, empty overrides and unset references left out; a failure of
+    /// the file is logged, as the stores' write logs it.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::store::CONFLICT`], or the words of a store that did not answer.
+    pub fn save_installed(&self) -> Result<(), String> {
         self.ensure_dirs();
         let records: Vec<Value> = self
             .records
@@ -986,9 +1012,8 @@ impl Catalog {
                 Value::Object(data)
             })
             .collect();
-        if let Err(error) = persistence::write_yaml(&self.paths.installed, &Value::Array(records)) {
-            log::error!("Failed to save installed apps config: {error}");
-        }
+        persistence::write_yaml(&self.paths.installed, &Value::Array(records))
+            .or_else(|error| told(&error, "Failed to save installed apps config"))
     }
 
     /// The extensions the installed applications open.
@@ -1155,6 +1180,17 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+/// A write's failure as the Python server's `except OSError` sees it: another node's write and a
+/// store that is away are no `OSError` and go on to the caller; anything else is logged.
+fn told(error: &std::io::Error, what: &str) -> Result<(), String> {
+    let words = error.to_string();
+    if words == crate::store::CONFLICT || crate::store::is_unavailable(&words) {
+        return Err(words);
+    }
+    log::error!("{what}: {error}");
+    Ok(())
 }
 
 fn store(name: &str, url: &str) -> Map<String, Value> {

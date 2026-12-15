@@ -53,6 +53,10 @@ type Shared = Arc<App>;
 #[derive(Clone, Copy)]
 struct Raised;
 
+/// Marks the refusal of a write another node got in ahead of, which wakes the store's watcher.
+#[derive(Clone, Copy)]
+struct Conflicted;
+
 /// A refusal: `{"detail": ...}` with its status, as FastAPI's `HTTPException` answers.
 #[derive(Debug)]
 pub struct HttpError {
@@ -73,9 +77,14 @@ impl HttpError {
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
+        let conflicted =
+            self.status == StatusCode::CONFLICT && self.detail == crate::store::CONFLICT;
         let mut response =
             (self.status, json_body(&json!({ "detail": self.detail }))).into_response();
         response.extensions_mut().insert(Raised);
+        if conflicted {
+            response.extensions_mut().insert(Conflicted);
+        }
         response
     }
 }
@@ -668,6 +677,10 @@ async fn as_starlette(State(app): State<Shared>, mut request: Request, next: Nex
         request.extensions_mut().insert(Scheme(scheme));
     }
     let mut response = next.run(request).await;
+    if response.extensions().get::<Conflicted>().is_some() {
+        // What this node holds of the record is stale: read what the other node wrote now.
+        app.cluster.store_wake.notify_one();
+    }
     let mounted = response.extensions().get::<ui::Mounted>().is_some();
     if mounted && response.status() != StatusCode::METHOD_NOT_ALLOWED {
         // axum names a method router's methods on what its fallback answers; the mount's
@@ -738,6 +751,7 @@ struct Captured {
     body: Bytes,
     content_type: String,
     raised: bool,
+    conflicted: bool,
 }
 
 /// An idempotent answer, running or kept, and when it was first asked for.
@@ -755,6 +769,7 @@ static IDEMPOTENCY: std::sync::LazyLock<Idempotency> =
 async fn capture(next: Next, request: Request) -> Captured {
     let response = next.run(request).await;
     let raised = response.extensions().get::<Raised>().is_some();
+    let conflicted = response.extensions().get::<Conflicted>().is_some();
     let status = response.status();
     let content_type = header_text(response.headers(), "content-type")
         .unwrap_or_default()
@@ -767,6 +782,7 @@ async fn capture(next: Next, request: Request) -> Captured {
         body,
         content_type,
         raised,
+        conflicted,
     }
 }
 
@@ -889,6 +905,9 @@ fn rebuilt(captured: &Captured) -> Response {
         && !captured.content_type.is_empty()
     {
         response.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
+    if captured.conflicted {
+        response.extensions_mut().insert(Conflicted);
     }
     response
 }
