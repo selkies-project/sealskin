@@ -1,3 +1,16 @@
+/**
+ * The collaboration room's strings, bundled with its page since the room is
+ * served on a route of its own: a dictionary per language, each holding every
+ * string English does, and `getTranslator`, which reads one by a dotted key.
+ * @module
+ */
+
+import type { Translator } from '../../lib/i18n.ts';
+import { isRecord } from '../../lib/narrow.ts';
+
+/** A dictionary shaped as `T` is, with a string wherever `T` has one. */
+type Strings<T> = { readonly [K in keyof T]: T[K] extends string ? string : Strings<T[K]> };
+
 const en = {
     pageTitle: 'SealSkin Collaboration',
     localUsername: 'You',
@@ -103,7 +116,7 @@ const en = {
 };
 
 // Spanish
-const es = {
+const es: Strings<typeof en> = {
     pageTitle: 'Colaboración SealSkin',
     localUsername: 'Tú',
     settings: {
@@ -208,7 +221,7 @@ const es = {
 };
 
 // Chinese (Simplified)
-const zh = {
+const zh: Strings<typeof en> = {
     pageTitle: 'SealSkin 协作',
     localUsername: '您',
     settings: {
@@ -313,7 +326,7 @@ const zh = {
 };
 
 // Hindi
-const hi = {
+const hi: Strings<typeof en> = {
     pageTitle: 'SealSkin सहयोग',
     localUsername: 'आप',
     settings: {
@@ -418,7 +431,7 @@ const hi = {
 };
 
 // Portuguese
-const pt = {
+const pt: Strings<typeof en> = {
     pageTitle: 'Colaboração SealSkin',
     localUsername: 'Você',
     settings: {
@@ -523,7 +536,7 @@ const pt = {
 };
 
 // French
-const fr = {
+const fr: Strings<typeof en> = {
     pageTitle: 'Collaboration SealSkin',
     localUsername: 'Vous',
     settings: {
@@ -628,7 +641,7 @@ const fr = {
 };
 
 // Russian
-const ru = {
+const ru: Strings<typeof en> = {
     pageTitle: 'Совместная работа SealSkin',
     localUsername: 'Вы',
     settings: {
@@ -733,7 +746,7 @@ const ru = {
 };
 
 // German
-const de = {
+const de: Strings<typeof en> = {
     pageTitle: 'SealSkin Kollaboration',
     localUsername: 'Sie',
     settings: {
@@ -838,7 +851,7 @@ const de = {
 };
 
 // Turkish
-const tr = {
+const tr: Strings<typeof en> = {
     pageTitle: 'SealSkin İşbirliği',
     localUsername: 'Siz',
     settings: {
@@ -943,7 +956,7 @@ const tr = {
 };
 
 // Italian
-const it = {
+const it: Strings<typeof en> = {
     pageTitle: 'Collaborazione SealSkin',
     localUsername: 'Tu',
     settings: {
@@ -1048,7 +1061,7 @@ const it = {
 };
 
 // Dutch
-const nl = {
+const nl: Strings<typeof en> = {
     pageTitle: 'SealSkin Samenwerking',
     localUsername: 'Jij',
     settings: {
@@ -1153,7 +1166,7 @@ const nl = {
 };
 
 // Arabic
-const ar = {
+const ar: Strings<typeof en> = {
     pageTitle: 'تعاون SealSkin',
     localUsername: 'أنت',
     settings: {
@@ -1258,7 +1271,7 @@ const ar = {
 };
 
 // Korean
-const ko = {
+const ko: Strings<typeof en> = {
     pageTitle: 'SealSkin 협업',
     localUsername: '나',
     settings: {
@@ -1363,7 +1376,7 @@ const ko = {
 };
 
 // Japanese
-const ja = {
+const ja: Strings<typeof en> = {
     pageTitle: 'SealSkin コラボレーション',
     localUsername: 'あなた',
     settings: {
@@ -1468,7 +1481,7 @@ const ja = {
 };
 
 // Vietnamese
-const vi = {
+const vi: Strings<typeof en> = {
     pageTitle: 'Hợp tác SealSkin',
     localUsername: 'Bạn',
     settings: {
@@ -1573,7 +1586,7 @@ const vi = {
 };
 
 // Thai
-const th = {
+const th: Strings<typeof en> = {
     pageTitle: 'ความร่วมมือ SealSkin',
     localUsername: 'คุณ',
     settings: {
@@ -1678,7 +1691,7 @@ const th = {
 };
 
 // Filipino
-const fil = {
+const fil: Strings<typeof en> = {
     pageTitle: 'Pakikipagtulungan sa SealSkin',
     localUsername: 'Ikaw',
     settings: {
@@ -1783,7 +1796,7 @@ const fil = {
 };
 
 // Danish
-const da = {
+const da: Strings<typeof en> = {
     pageTitle: 'SealSkin Samarbejde',
     localUsername: 'Dig',
     settings: {
@@ -1888,7 +1901,7 @@ const da = {
 };
 
 
-const translations = {
+const translations: Record<string, Strings<typeof en>> = {
     en,
     es,
     zh,
@@ -1909,32 +1922,45 @@ const translations = {
     da,
 };
 
-export function getTranslator(langCode = 'en') {
+/**
+ * The value at a dotted key of a dictionary.
+ * @param dict The dictionary.
+ * @param keys The key's parts.
+ * @returns The string or block there, or undefined where there is none.
+ */
+function lookup(dict: unknown, keys: string[]): unknown {
+    return keys.reduce<unknown>((obj, k) => (isRecord(obj) && obj[k] !== undefined) ? obj[k] : undefined, dict);
+}
+
+/**
+ * The room's strings in a language.
+ * @param langCode A BCP 47 tag; its primary subtag picks the dictionary, English where there is none.
+ * @returns `t`, the string at a dotted key with its `{name}` placeholders and `{name, plural, ...}` choices
+ *     filled from `variables`, in English where the language lacks it, or the key itself where neither
+ *     has a string.
+ */
+export function getTranslator(langCode = 'en'): { t: Translator } {
     const baseLang = langCode.split('-')[0].toLowerCase();
     const langDict = translations[baseLang] || translations.en;
     const fallbackDict = translations.en;
 
-    const t = (key, variables = {}) => {
+    const t: Translator = (key, variables = {}) => {
         const keys = key.split('.');
-        let value = keys.reduce((obj, k) => (obj && obj[k] !== undefined) ? obj[k] : undefined, langDict);
+        let value = lookup(langDict, keys);
 
         if (value === undefined) {
-            value = keys.reduce((obj, k) => (obj && obj[k] !== undefined) ? obj[k] : undefined, fallbackDict);
+            value = lookup(fallbackDict, keys);
         }
 
-        if (value === undefined) {
+        if (typeof value !== 'string') {
             console.warn(`Translation key not found: ${key}`);
             return key;
         }
 
-        if (typeof value !== 'string') {
-            return value;
-        }
-        
-        let processedText = value.replace(/\{(\w+),\s*plural,\s*(.*)\}/g, (match, varName, rulesStr) => {
-            if (!variables.hasOwnProperty(varName)) return match;
+        let processedText = value.replace(/\{(\w+),\s*plural,\s*(.*)\}/g, (match: string, varName: string, rulesStr: string) => {
+            if (!Object.hasOwn(variables, varName)) return match;
             const count = variables[varName];
-            const rules = {};
+            const rules: Record<string, string> = {};
             const ruleRegex = /(\w+)\s*\{((?:[^{}]|{[^{}]*})*)\}/g;
             let ruleMatch;
             while ((ruleMatch = ruleRegex.exec(rulesStr)) !== null) {
@@ -1952,9 +1978,9 @@ export function getTranslator(langCode = 'en') {
             const substitution = String(variables[placeholder]);
             processedText = processedText.replace(regex, () => substitution);
         }
-        
+
         return processedText;
     };
 
     return { t };
-};
+}
