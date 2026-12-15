@@ -19,10 +19,9 @@ release-notes/       one Markdown file per stable release
 .github/workflows/   CI, Pre-release, Release, Mobile, Mobile Unsigned Validation and Docs
 ```
 
-The server is a FastAPI application; the client is plain JavaScript over
-shared TypeScript modules (`client/src/lib`), bundled by esbuild with no
-framework; the shells are the same sources packaged for
-Chrome, Firefox, and Capacitor.
+The server is a FastAPI application; the client is TypeScript (`client/src`),
+bundled by esbuild with no framework; the shells are the same sources
+packaged for Chrome, Firefox, and Capacitor.
 
 ## Prerequisites
 
@@ -208,20 +207,19 @@ npm run watch                         # rebuild on change under src/
 SEALSKIN_BUILD_STRICT=1 npm run build # fail if any page or entry is missing
 npm test                              # the tests under test/, over the build
 npm run test:ci                       # the same with lcov.info and junit.xml, which CI uploads
-npm run typecheck                     # tsc, without emitting: src/lib and the parity harness
+npm run typecheck                     # tsc, without emitting: src and the parity harness
 npm run lint                          # ESLint over the same TypeScript
 ```
 
-The modules under `src/lib` are TypeScript, checked strictly and held to the
+The modules under `src` are TypeScript, checked strictly and held to the
 typed ESLint rules [Selkies](https://github.com/selkies-project/selkies)' web
 core is: no `any`, no type assertion that narrows (a value of unknown shape
 is `unknown` and narrowed, `lib/narrow.ts`), no promise left unhandled, and
 no inline configuration. They keep to erasable syntax, so Node runs them for
-the tests with the types stripped and esbuild bundles them as it does the
-JavaScript that imports them; what the build defines and what a shell's
-runtime puts on the page are declared in `lib/build-defines.d.ts` and
-`lib/shell-globals.d.ts`. `build.mjs` hands esbuild no `tsconfig.json`: the
-type check's options are not the build's.
+the tests with the types stripped and esbuild bundles them as they are; what
+the build defines and what a shell's runtime puts on the page are declared in
+`lib/build-defines.d.ts` and `lib/shell-globals.d.ts`. `build.mjs` hands
+esbuild no `tsconfig.json`: the type check's options are not the build's.
 
 The E2EE tests (`test/e2ee.test.mjs`) also run in the real browsers BrowserStack provides, each against its
 own WebCrypto: nightly, and on a change to the handshake, its tests or the vector it shares with the server

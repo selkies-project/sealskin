@@ -9,7 +9,7 @@ implements it and in the [development page](docs/content/development.md), never 
 
 `VERSION` at the root is the one version of the server, the served UI, the browser extension, and
 the mobile shells. `server/` is the FastAPI application with its tests, Caddy template, and wheel
-packaging; `client/` the UI, plain JavaScript over shared TypeScript modules (`client/src/lib`), and the
+packaging; `client/` the UI, TypeScript throughout (`client/src`), and the
 esbuild pipeline that also packages the extension and mobile shells; `tests/parity/` the recorded
 scenarios a server is held to over its sockets, and their runner; `browser_extension/` the manifests and zip script; `mobile/` the
 Capacitor project; `kubernetes/` the manifest that installs the server in a namespace; `docs/` the Fumadocs site over the pages under `docs/content`; `release-notes/`
@@ -25,7 +25,7 @@ task number, narrates no past revision, and keeps anything shaped like `<name>` 
 Comments are terse and say why a line is the way it is, never what it does or what it replaced.
 Everything is written in American English. The prose under `docs/content` follows the same rule.
 
-TypeScript (`client/src/lib`, `tests/parity`) follows Selkies' conventions: a `/** ... @module */`
+TypeScript (`client/src`, `tests/parity`) follows Selkies' conventions: a `/** ... @module */`
 docblock on every module, JSDoc with `@param name description`, `@returns`, and `@throws` and no
 types in the tags, since the signature is the type; no `any`, where a value of unknown shape is
 `unknown` and narrowed where it arrives (`client/src/lib/narrow.ts`); no `as` that narrows, and

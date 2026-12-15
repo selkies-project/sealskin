@@ -9,7 +9,7 @@
 
 import { bridge, request, type FetchOptions, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch, fetchSchema, openPage } from '../lib/api.ts';
-import { byId as $, closestTo, control, findById, inputText, query, queryAll, textOf, type Control } from '../lib/elements.ts';
+import { byId as $, closestTo, findById, inputText, query, queryAll, textOf, type Control } from '../lib/elements.ts';
 import { postLaunch } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { browserTimezone } from '../lib/timezone.ts';
@@ -21,7 +21,7 @@ import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { gpuLabel } from '../lib/gpus.ts';
 import { clusterOf, gpuOf, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
-import { fields, isRecord, isTag, listOf, messageOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
+import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 import { openBakery, editBaked } from './bakery.ts';
 import { openBrowserPolicies } from './browser-policies.ts';
 import { openCollaborationProfiles } from './collaboration-profiles.ts';
@@ -5625,10 +5625,10 @@ function bindEvents(): void {
 
   refreshSessionsBtn.addEventListener('click', refreshSessions);
   sessionsContainer.addEventListener('click', async (e) => {
-    const button = e.target.closest('button.stop-session-btn');
+    const button = closestTo(e, 'button.stop-session-btn', 'button');
     if (!button) return;
 
-    const sessionId = button.dataset.sessionId;
+    const sessionId = String(button.dataset.sessionId);
     const endpoint = isAdmin ? `/api/admin/sessions/${sessionId}` : `/api/sessions/${sessionId}`;
 
     button.disabled = true;
@@ -5637,14 +5637,14 @@ function bindEvents(): void {
       await secureFetch(endpoint, { method: 'DELETE' });
       displayStatus(t('options.status.sessionStopped'));
     } catch (error) {
-      displayStatus(t('options.status.sessionStopError', { error: error.message }), true);
+      displayStatus(t('options.status.sessionStopError', { error: messageOf(error) }), true);
     }
     await refreshSessions();
   });
 
-  appStoreSelect.addEventListener('change', (e) => {
+  appStoreSelect.addEventListener('change', () => {
     syncAppStoreControls();
-    fetchAndRenderAvailableApps(e.target.value);
+    void fetchAndRenderAvailableApps(appStoreSelect.value);
   });
 
   saveAppStoreUrlBtn.addEventListener('click', async () => {
@@ -5657,7 +5657,7 @@ function bindEvents(): void {
       displayStatus(t('options.status.appStoreUpdated', { name }));
       await refreshAppData();
     } catch (error) {
-      displayStatus(t('options.status.appStoreUpdateFailed', { error: error.message }), true);
+      displayStatus(t('options.status.appStoreUpdateFailed', { error: messageOf(error) }), true);
     } finally {
       saveAppStoreUrlBtn.disabled = !appStoreSelect.value;
     }
@@ -5678,20 +5678,20 @@ function bindEvents(): void {
       displayStatus(t('options.status.appStoreRemoved', { name }));
       await refreshAppData();
     } catch (error) {
-      displayStatus(t('options.status.appStoreRemoveFailed', { error: error.message }), true);
+      displayStatus(t('options.status.appStoreRemoveFailed', { error: messageOf(error) }), true);
     }
   });
 
   refreshAppStoreBtn.addEventListener('click', () => {
     const selectedStoreUrl = appStoreSelect.value;
-    if (selectedStoreUrl) fetchAndRenderAvailableApps(selectedStoreUrl, true);
+    if (selectedStoreUrl) void fetchAndRenderAvailableApps(selectedStoreUrl, true);
     else displayStatus('Please select an app store to refresh.', true);
   });
 
   addAppStoreForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = document.getElementById('new-app-store-name').value.trim();
-    const url = document.getElementById('new-app-store-url').value.trim();
+    const name = $('new-app-store-name', 'input').value.trim();
+    const url = $('new-app-store-url', 'input').value.trim();
     if (!name || !url) return;
     await submitOnce(addAppStoreForm, async () => {
       try {
@@ -5700,7 +5700,7 @@ function bindEvents(): void {
         addAppStoreForm.reset();
         await refreshAppData();
       } catch (error) {
-        displayStatus(t('options.status.appStoreAddFailed', { error: error.message }), true);
+        displayStatus(t('options.status.appStoreAddFailed', { error: messageOf(error) }), true);
       }
     });
   });
@@ -5723,97 +5723,105 @@ function bindEvents(): void {
     }, null, true);
   });
 
-  document.getElementById('install-icon-upload').addEventListener('change', async (e) => {
-    const picked = await readIconFile(e.target.files[0]);
-    e.target.value = '';
-    if (picked) showInstallIcon(picked);
+  const iconUpload = $('install-icon-upload', 'input');
+  iconUpload.addEventListener('change', async () => {
+    const picked = await readIconFile(iconUpload.files?.[0]);
+    iconUpload.value = '';
+    if (picked) void showInstallIcon(picked);
   });
-  document.getElementById('install-icon-reset').addEventListener('click', () => showInstallIcon(''));
+  $('install-icon-reset').addEventListener('click', () => showInstallIcon(''));
 
   availableAppsContainer.addEventListener('click', (e) => {
-    const card = e.target.closest('.app-card[data-appid]');
+    const card = closestTo(e, '.app-card[data-appid]');
     if (!card) return;
     const appData = adminData.availableApps.find((app) => app.id === card.dataset.appid);
     if (appData) showInstallModal(appData);
   });
 
-  document.getElementById('proot-new-catalog-btn').addEventListener('click', () => openProotEditor(null));
-  document.getElementById('proot-cancel-btn').addEventListener('click', closeProotEditor);
-  document.getElementById('proot-save-btn').addEventListener('click', saveProotCatalog);
-  document.getElementById('proot-editor-form').addEventListener('submit', (e) => { e.preventDefault(); saveProotCatalog(); });
-  document.getElementById('proot-remote-form').addEventListener('submit', (e) => {
+  const prootRemote = $('proot-remote', 'input');
+  const prootSearch = $('proot-remote-search', 'input');
+  $('proot-new-catalog-btn').addEventListener('click', () => openProotEditor(null));
+  $('proot-cancel-btn').addEventListener('click', closeProotEditor);
+  $('proot-save-btn').addEventListener('click', saveProotCatalog);
+  $('proot-editor-form').addEventListener('submit', (e) => { e.preventDefault(); void saveProotCatalog(); });
+  $('proot-remote-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    loadProotRemote(document.getElementById('proot-remote').value.trim(), false);
+    void loadProotRemote(prootRemote.value.trim(), false);
   });
-  document.getElementById('proot-remote-refresh').addEventListener('click', () => {
-    loadProotRemote(document.getElementById('proot-remote').value.trim(), true);
+  $('proot-remote-refresh').addEventListener('click', () => {
+    void loadProotRemote(prootRemote.value.trim(), true);
   });
-  document.getElementById('proot-remote-search').addEventListener('input', (e) => {
-    prootEditor.search = e.target.value;
+  prootSearch.addEventListener('input', () => {
+    prootEditor.search = prootSearch.value;
     renderProotRemoteGrid();
   });
-  document.getElementById('proot-remote-grid').addEventListener('click', (e) => {
-    const card = e.target.closest('.app-card-popup[data-name]');
-    if (card) toggleProotApp(prootEditor.remote, card.dataset.name);
+  $('proot-remote-grid').addEventListener('click', (e) => {
+    const card = closestTo(e, '.app-card-popup[data-name]');
+    if (card) toggleProotApp(prootEditor.remote, card.dataset.name ?? '');
   });
-  document.getElementById('proot-selected').addEventListener('click', (e) => {
-    const button = e.target.closest('button[data-name]');
-    if (button) toggleProotApp(button.dataset.remote, button.dataset.name);
+  $('proot-selected').addEventListener('click', (e) => {
+    const button = closestTo(e, 'button[data-name]');
+    if (button) toggleProotApp(button.dataset.remote ?? '', button.dataset.name ?? '');
   });
-  document.getElementById('vpn-import-btn').addEventListener('click', openVpnImport);
-  document.getElementById('vpn-import-cancel-btn').addEventListener('click', closeVpnImport);
-  document.getElementById('vpn-import-save-btn').addEventListener('click', importVpnProfile);
-  document.getElementById('vpn-import-form').addEventListener('submit', (e) => { e.preventDefault(); importVpnProfile(); });
-  document.getElementById('vpn-import-kind').addEventListener('change', updateVpnImportForm);
-  document.getElementById('vpn-import-mesh-egress').addEventListener('change', updateVpnImportForm);
-  document.getElementById('vpn-egress').addEventListener('change', showVpnExitField);
-  document.querySelectorAll('input[name="vpn-source"]').forEach((radio) => radio.addEventListener('change', updateVpnImportForm));
-  document.getElementById('vpn-import-choose').addEventListener('click', () => document.getElementById('vpn-import-file').click());
-  document.getElementById('vpn-import-file').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    document.getElementById('vpn-import-filename').textContent = file ? `${file.name} (${formatBytes(file.size, t)})` : t('options.vpn.noFile');
+  const vpnFile = $('vpn-import-file', 'input');
+  const endpointFile = $('vpn-endpoint-file', 'input');
+  const endpointSearch = $('vpn-endpoint-search', 'input');
+  const endpoints = $('vpn-endpoints');
+  $('vpn-import-btn').addEventListener('click', openVpnImport);
+  $('vpn-import-cancel-btn').addEventListener('click', closeVpnImport);
+  $('vpn-import-save-btn').addEventListener('click', importVpnProfile);
+  $('vpn-import-form').addEventListener('submit', (e) => { e.preventDefault(); void importVpnProfile(); });
+  $('vpn-import-kind').addEventListener('change', updateVpnImportForm);
+  $('vpn-import-mesh-egress').addEventListener('change', updateVpnImportForm);
+  $('vpn-egress').addEventListener('change', showVpnExitField);
+  queryAll(document, 'input[name="vpn-source"]').forEach((radio) => radio.addEventListener('change', updateVpnImportForm));
+  $('vpn-import-choose').addEventListener('click', () => vpnFile.click());
+  vpnFile.addEventListener('change', () => {
+    const file = vpnFile.files?.[0];
+    $('vpn-import-filename').textContent = file ? `${file.name} (${formatBytes(file.size, t)})` : t('options.vpn.noFile');
   });
-  ['vpn-import-users', 'vpn-import-groups', 'vpn-users', 'vpn-groups'].forEach((id) => keepAccessExclusive(document.getElementById(id)));
-  document.getElementById('vpn-cancel-btn').addEventListener('click', closeVpnEditor);
-  document.getElementById('vpn-save-btn').addEventListener('click', () => saveVpnProfile());
-  document.getElementById('vpn-editor-form').addEventListener('submit', (e) => { e.preventDefault(); saveVpnProfile(); });
-  document.getElementById('vpn-endpoint-add').addEventListener('click', addVpnEndpoint);
-  document.getElementById('vpn-endpoint-add-file').addEventListener('click', () => document.getElementById('vpn-endpoint-file').click());
-  document.getElementById('vpn-endpoint-file').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    e.target.value = '';
+  ['vpn-import-users', 'vpn-import-groups', 'vpn-users', 'vpn-groups'].forEach((id) => keepAccessExclusive($(id, 'select')));
+  $('vpn-cancel-btn').addEventListener('click', closeVpnEditor);
+  $('vpn-save-btn').addEventListener('click', () => saveVpnProfile());
+  $('vpn-editor-form').addEventListener('submit', (e) => { e.preventDefault(); void saveVpnProfile(); });
+  $('vpn-endpoint-add').addEventListener('click', addVpnEndpoint);
+  $('vpn-endpoint-add-file').addEventListener('click', () => endpointFile.click());
+  endpointFile.addEventListener('change', async () => {
+    const file = endpointFile.files?.[0];
+    endpointFile.value = '';
     if (file) await addVpnEndpointsFromFile(file);
   });
-  document.getElementById('vpn-endpoint-search').addEventListener('input', (e) => {
-    vpnEditor.search = e.target.value;
+  endpointSearch.addEventListener('input', () => {
+    vpnEditor.search = endpointSearch.value;
     renderVpnEndpoints();
   });
-  document.getElementById('vpn-endpoints').addEventListener('change', (e) => {
-    const box = e.target.closest('input[type="checkbox"][data-endpoint]');
+  endpoints.addEventListener('change', (e) => {
+    const box = closestTo(e, 'input[type="checkbox"][data-endpoint]', 'input');
     if (box) {
-      vpnEditor.published = vpnEditor.published.filter((id) => id !== box.dataset.endpoint);
-      if (box.checked) vpnEditor.published.push(box.dataset.endpoint);
+      const id = box.dataset.endpoint ?? '';
+      vpnEditor.published = vpnEditor.published.filter((published) => published !== id);
+      if (box.checked) vpnEditor.published.push(id);
       renderVpnEndpoints();
     }
   });
-  document.getElementById('vpn-endpoints').addEventListener('input', (e) => {
-    const field = e.target.closest('[data-index][data-field]');
-    if (field) vpnEditor.endpoints[Number(field.dataset.index)][field.dataset.field] = field.value;
+  endpoints.addEventListener('input', (e) => {
+    const control = closestTo(e, '[data-index][data-field]');
+    if (isControl(control)) vpnEditor.endpoints[Number(control.dataset.index)][control.dataset.field ?? ''] = control.value;
   });
-  document.getElementById('vpn-endpoints').addEventListener('click', (e) => {
-    const button = e.target.closest('button[data-remove]');
+  endpoints.addEventListener('click', (e) => {
+    const button = closestTo(e, 'button[data-remove]');
     if (!button) return;
     const [gone] = vpnEditor.endpoints.splice(Number(button.dataset.remove), 1);
     vpnEditor.published = vpnEditor.published.filter((id) => id !== gone.id);
     renderVpnEndpoints();
   });
   tableRenderConfig.vpnProfiles.tbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button[data-vpnid]');
+    const button = closestTo(e, 'button[data-vpnid]');
     if (!button) return;
     const profile = adminData.vpnProfiles.find((p) => p.id === button.dataset.vpnid);
     if (!profile) return;
     if (button.dataset.action === 'edit') {
-      openVpnEditor(profile);
+      void openVpnEditor(profile);
     } else if (button.dataset.action === 'delete') {
       const remove = await confirmDialog(t, {
         title: t('options.vpn.deleteTitle'),
@@ -5823,17 +5831,17 @@ function bindEvents(): void {
       });
       if (!remove) return;
       try {
-        await secureFetch(`/api/admin/vpn/${profile.id}`, { method: 'DELETE' });
+        await secureFetch(`/api/admin/vpn/${String(profile.id)}`, { method: 'DELETE' });
         displayStatus(t('options.vpn.deleted', { name: profile.name }));
         if (vpnEditor.profile && vpnEditor.profile.id === profile.id) closeVpnEditor();
         await refreshVpnProfiles();
       } catch (error) {
-        await writeFailed(error, t('options.vpn.deleteFailed', { error: error.message }), refreshVpnProfiles);
+        await writeFailed(error, t('options.vpn.deleteFailed', { error: messageOf(error) }), refreshVpnProfiles);
       }
     }
   });
   tableRenderConfig.prootCatalogs.tbody.addEventListener('click', async (e) => {
-    const button = e.target.closest('button[data-catalogid]');
+    const button = closestTo(e, 'button[data-catalogid]', 'button');
     if (!button || button.disabled) return;
     const catalog = adminData.prootCatalogs.find((c) => c.id === button.dataset.catalogid);
     if (!catalog) return;
@@ -5841,11 +5849,11 @@ function bindEvents(): void {
       await openProotEditor(catalog);
     } else if (button.dataset.action === 'update') {
       try {
-        await secureFetch(`/api/admin/proot/catalogs/${catalog.id}/update`, { method: 'POST', body: JSON.stringify({}) });
+        await secureFetch(`/api/admin/proot/catalogs/${String(catalog.id)}/update`, { method: 'POST', body: JSON.stringify({}) });
         displayStatus(t('options.status.catalogUpdateStarted', { name: catalog.name }));
         await refreshProotCatalogs();
       } catch (error) {
-        await writeFailed(error, t('options.status.catalogUpdateFailed', { error: error.message }), refreshProotCatalogs);
+        await writeFailed(error, t('options.status.catalogUpdateFailed', { error: messageOf(error) }), refreshProotCatalogs);
       }
     } else if (button.dataset.action === 'delete') {
       const remove = await confirmDialog(t, {
@@ -5856,64 +5864,66 @@ function bindEvents(): void {
       });
       if (!remove) return;
       try {
-        await secureFetch(`/api/admin/proot/catalogs/${catalog.id}`, { method: 'DELETE' });
+        await secureFetch(`/api/admin/proot/catalogs/${String(catalog.id)}`, { method: 'DELETE' });
         displayStatus(t('options.status.catalogDeleted', { name: catalog.name }));
         if (prootEditor.id === catalog.id) closeProotEditor();
         await refreshProotCatalogs();
       } catch (error) {
-        await writeFailed(error, t('options.status.catalogDeleteFailed', { error: error.message }), refreshProotCatalogs);
+        await writeFailed(error, t('options.status.catalogDeleteFailed', { error: messageOf(error) }), refreshProotCatalogs);
       }
     }
   });
 
   appInstallForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const isEditing = !!document.getElementById('install-app-id').value;
-    const appId = isEditing ? document.getElementById('install-app-id').value : crypto.randomUUID();
+    const isEditing = !!$('install-app-id', 'input').value;
+    const appId = isEditing ? $('install-app-id', 'input').value : crypto.randomUUID();
 
-    const gpu = document.getElementById('install-gpu-support').checked;
-    const sourceAppId = document.getElementById('install-source-app-id').value;
+    const gpu = $('install-gpu-support', 'input').checked;
+    const sourceAppId = $('install-source-app-id', 'input').value;
     const sourceApp = adminData.availableApps.find((a) => a.id === sourceAppId);
-    const autostartValue = document.getElementById('install-autostart-script').value;
-    const autostartWaylandValue = document.getElementById('install-autostart-wayland-script').value;
+    const sourceConfig = fields(sourceApp?.provider_config);
+    const autostartValue = $('install-autostart-script', 'textarea').value;
+    const autostartWaylandValue = $('install-autostart-wayland-script', 'textarea').value;
 
+    const providerConfig: Fields = {
+      image: $('install-app-image', 'input').value,
+      port: sourceConfig.port || 3000,
+      type: sourceConfig.type || 'app',
+      extensions: sourceConfig.extensions || [],
+      nvidia_support: gpu,
+      dri3_support: gpu,
+      url_support: $('install-url-support', 'input').checked,
+      open_support: $('install-open-support', 'input').checked,
+      autostart: sourceConfig.autostart || false,
+      env: [],
+    };
     const payload = {
       id: appId,
-      name: document.getElementById('install-app-name').value,
-      source: document.getElementById('install-source-name').value,
+      name: $('install-app-name', 'input').value,
+      source: $('install-source-name', 'input').value,
       source_app_id: sourceAppId,
-      users: document.getElementById('install-app-users').value.split(',').map((s) => s.trim()).filter(Boolean),
-      groups: document.getElementById('install-app-groups').value.split(',').map((s) => s.trim()).filter(Boolean),
-      home_directories: document.getElementById('install-home-support').checked,
-      auto_update: document.getElementById('install-auto-update').checked,
-      app_template: document.getElementById('install-app-template').value,
-      browser_policy: document.getElementById('install-browser-policy').value || null,
+      users: $('install-app-users', 'input').value.split(',').map((s) => s.trim()).filter(Boolean),
+      groups: $('install-app-groups', 'input').value.split(',').map((s) => s.trim()).filter(Boolean),
+      home_directories: $('install-home-support', 'input').checked,
+      auto_update: $('install-auto-update', 'input').checked,
+      app_template: $('install-app-template', 'select').value,
+      browser_policy: $('install-browser-policy', 'select').value || null,
       logo: installIcon.value,
       url: sourceApp?.url || '',
       provider: sourceApp?.provider || 'docker',
-      provider_config: {
-        image: document.getElementById('install-app-image').value,
-        port: sourceApp?.provider_config.port || 3000,
-        type: sourceApp?.provider_config.type || 'app',
-        extensions: sourceApp?.provider_config.extensions || [],
-        nvidia_support: gpu,
-        dri3_support: gpu,
-        url_support: document.getElementById('install-url-support').checked,
-        open_support: document.getElementById('install-open-support').checked,
-        autostart: sourceApp?.provider_config.autostart || false,
-        env: [],
-      },
+      provider_config: providerConfig,
     };
 
     if (autostartValue) {
-      payload.provider_config.custom_autostart_script_b64 = btoa(autostartValue);
+      providerConfig.custom_autostart_script_b64 = btoa(autostartValue);
     } else if (isEditing) {
-      payload.provider_config.custom_autostart_script_b64 = '';
+      providerConfig.custom_autostart_script_b64 = '';
     }
     if (autostartWaylandValue) {
-      payload.provider_config.custom_autostart_wayland_script_b64 = btoa(autostartWaylandValue);
+      providerConfig.custom_autostart_wayland_script_b64 = btoa(autostartWaylandValue);
     } else if (isEditing) {
-      payload.provider_config.custom_autostart_wayland_script_b64 = '';
+      providerConfig.custom_autostart_wayland_script_b64 = '';
     }
 
     try {
@@ -5925,23 +5935,23 @@ function bindEvents(): void {
       appInstallModal.style.display = 'none';
       await refreshAppData();
       await openTab('InstalledApps');
-      const searchInput = document.getElementById('installedApps-search');
+      const searchInput = $('installedApps-search', 'input');
       searchInput.value = payload.name;
       searchInput.dataset.transient = 'true';
       searchInput.dispatchEvent(new Event('input'));
     } catch (error) {
-      displayStatus(t('options.status.appSaveFailed', { error: error.message }), true);
+      displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
     }
   });
 
   installedAppsTbody.addEventListener('click', async (e) => {
-    const branch = e.target.closest('button[data-tree]');
+    const branch = closestTo(e, 'button[data-tree]');
     if (branch) {
       if (!expandedApps.delete(branch.dataset.tree)) expandedApps.add(branch.dataset.tree);
       renderTable('installedApps');
       return;
     }
-    const button = e.target.closest('button[data-appid]');
+    const button = closestTo(e, 'button[data-appid]');
     if (!button) return;
     const appId = button.dataset.appid;
     const app = adminData.installedApps.find((a) => a.id === appId);
@@ -5956,11 +5966,11 @@ function bindEvents(): void {
       });
       if (remove) {
         try {
-          await secureFetch(`/api/admin/apps/installed/${appId}`, { method: 'DELETE' });
+          await secureFetch(`/api/admin/apps/installed/${String(appId)}`, { method: 'DELETE' });
           displayStatus(t('options.status.appDeleted', { name: app.name }));
           await refreshAppData();
         } catch (error) {
-          displayStatus(t('options.status.appDeleteFailed', { error: error.message }), true);
+          displayStatus(t('options.status.appDeleteFailed', { error: messageOf(error) }), true);
         }
       }
     } else if (button.classList.contains('warning')) {
@@ -5973,8 +5983,8 @@ function bindEvents(): void {
           if (!labSession) await loadLabApp(app);
         } else {
           await openTab('AppLaboratory');
-          const labAppSelect = document.getElementById('lab-app-select');
-          labAppSelect.value = app.id;
+          const labAppSelect = $('lab-app-select', 'select');
+          labAppSelect.value = String(app.id);
           labAppSelect.dispatchEvent(new Event('change'));
         }
       } else {
@@ -5995,13 +6005,13 @@ function bindEvents(): void {
   });
 
   imageUpdateModalFooter.addEventListener('click', (e) => {
-    if (e.target.id === 'pull-latest-image-btn') handlePullLatestImage();
+    if (e.target instanceof Element && e.target.id === 'pull-latest-image-btn') void handlePullLatestImage();
   });
 
-  document.querySelector('#pinned-behavior-table tbody').addEventListener('click', async (e) => {
-    const button = e.target.closest('button.danger');
+  query(document, '#pinned-behavior-table tbody').addEventListener('click', async (e) => {
+    const button = closestTo(e, 'button.danger');
     if (!button) return;
-    const key = button.dataset.storageKey;
+    const key = button.dataset.storageKey ?? '';
     const prettyKey = key.replace('workflow_profile_', '');
     const remove = await confirmDialog(t, {
       title: t('options.pinned.removeTitle'),
@@ -6025,25 +6035,25 @@ function bindEvents(): void {
   bindWebLabEvents();
 }
 
-async function init() {
+async function init(): Promise<void> {
   info = await announce();
   t = await loadTranslator(info.locale);
   config = info.config || {};
 
   applyTranslations(document, t, { html: true });
-  document.getElementById('change-connection-label').textContent = tOr(t, 'options.dashboard.changeConnection', 'Change connection');
+  $('change-connection-label').textContent = tOr(t, 'options.dashboard.changeConnection', 'Change connection');
 
-  const howToList = document.getElementById('how-to-list');
+  const howToList = findById('how-to-list');
   if (howToList) {
-    const items = t('options.dashboard.howToList');
-    howToList.innerHTML = Array.isArray(items) ? items.map((item) => `<li>${item}</li>`).join('') : '';
+    // The key names a list of lines, which the translator hands back as it is.
+    howToList.innerHTML = listOf(t('options.dashboard.howToList')).map((item) => `<li>${String(item)}</li>`).join('');
   }
 
   if (info.shell !== 'extension') {
     const header = document.querySelector('.sidebar-header');
     // The web app's rail is always there to leave by.
-    if (header && info.shell === 'mobile') addMobileBackButton(header, () => bridge.openPage('popup'));
-    document.getElementById('how-to-card').style.display = 'none';
+    if (header instanceof HTMLElement && info.shell === 'mobile') addMobileBackButton(header, () => bridge.openPage('popup'));
+    $('how-to-card').style.display = 'none';
   }
   if (info.shell === 'mobile') applyMobileLayout();
   if (info.shell === 'web') applyWebLayout();
@@ -6054,7 +6064,7 @@ async function init() {
 
   if (!config.serverIp || !config.username) {
     displayStatus(t('options.status.loginFailed', { error: 'not configured' }), true);
-    bridge.openPage('connect');
+    void bridge.openPage('connect');
     return;
   }
 
@@ -6065,4 +6075,4 @@ async function init() {
   if (loaded && isAdmin && section && document.querySelector(`.nav-link[data-tabname="${CSS.escape(section)}"]`)) await openTab(section);
 }
 
-init();
+void init();
