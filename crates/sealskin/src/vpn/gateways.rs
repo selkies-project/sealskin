@@ -1053,7 +1053,7 @@ fn reported(
 /// a profile with no cap is not counted. In a cluster the count is made from what the other nodes
 /// say now, so that it has the gateways they are starting.
 async fn claim(
-    app: &App,
+    app: &Arc<App>,
     record: &Map<String, Value>,
     endpoint: &Map<String, Value>,
 ) -> Result<(), LaunchError> {
@@ -1082,7 +1082,7 @@ async fn claim(
 /// 409 at the profile's cap, 502 when the tunnel does not come up, 503 when the profile's secrets
 /// cannot be read, 500 with no `/24` left; the engine's refusal.
 pub async fn acquire(
-    app: &App,
+    app: &Arc<App>,
     record: &Map<String, Value>,
     endpoint: &Map<String, Value>,
     step: &Step,
