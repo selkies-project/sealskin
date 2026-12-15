@@ -52,6 +52,9 @@ url = "2"
 # Time zones and wall-clock arithmetic of the dashboards' clocks and calendars
 jiff = "1"
 roxmltree = "0.21"
+# zlib itself: a PNG deflated as Pillow deflates it (memLevel 9, Z_FILTERED), byte for byte
+libc = "0.2"
+libz-sys = { version = "1.1", default-features = false, features = ["libc", "static"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]

@@ -28,6 +28,7 @@ pub mod keys;
 pub mod logos;
 pub mod mimetypes;
 pub mod persistence;
+pub mod pillow;
 pub mod pod_overlays;
 pub mod prootapps;
 pub mod quota;

@@ -20,7 +20,7 @@
     "dashboards-library.json": true,
     "dashboards-tools.json": true,
     "dashboards-widgets.json": true,
-    "dashboards.json": 17,
+    "dashboards.json": true,
     "entry.json": true,
     "handshake.json": true,
     "homedirs.json": true,

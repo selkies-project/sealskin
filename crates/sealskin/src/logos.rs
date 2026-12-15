@@ -262,17 +262,16 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
     let mut reader = reader();
     reader.limits(limits);
     let picture = reader.decode().map_err(|_| UNKNOWN.to_owned())?;
-    let picture = image::DynamicImage::ImageRgba8(picture.to_rgba8());
-    let picture = if width.max(height) > edge {
-        picture.thumbnail(edge, edge)
-    } else {
-        picture
+    let picture = picture.to_rgba8();
+    let (pixels, width, height) = match crate::pillow::thumbnail_size(width, height, edge) {
+        Some(size) => (
+            crate::pillow::resize(picture.as_raw(), (width, height), size),
+            size.0,
+            size.1,
+        ),
+        None => (picture.into_raw(), width, height),
     };
-    let mut out = std::io::Cursor::new(Vec::new());
-    picture
-        .write_to(&mut out, ImageFormat::Png)
-        .map_err(|_| UNKNOWN.to_owned())?;
-    Ok(out.into_inner())
+    crate::pillow::png(&pixels, width, height).map_err(|_| UNKNOWN.to_owned())
 }
 
 /// Answer a client's request for a picture by name: 404 for one never handed out, 304 for one
