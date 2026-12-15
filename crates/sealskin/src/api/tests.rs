@@ -7,6 +7,7 @@
 //! them.
 
 use super::*;
+use crate::application_keys;
 use crate::server::App;
 use crate::settings::Settings;
 use aws_lc_rs::rsa::{OAEP_SHA256_MGF1SHA256, OaepPublicEncryptingKey, PublicEncryptingKey};
@@ -19,6 +20,11 @@ use tower::ServiceExt as _;
 
 /// A server on a state directory of its own, laid out as the container lays it out.
 fn start(state: &Path) -> Shared {
+    start_with(state, &[])
+}
+
+/// A server as [`start`] makes one, with settings of the test's own.
+fn start_with(state: &Path, own: &[(&str, &str)]) -> Shared {
     let config = state.join("config/.config/sealskin");
     std::fs::create_dir_all(state.join("config/ssl")).expect("a directory");
     std::fs::copy(
@@ -30,6 +36,9 @@ fn start(state: &Path) -> Shared {
     )
     .expect("the server key");
     let settings = Settings::read(|name| {
+        if let Some((_, value)) = own.iter().find(|(setting, _)| *setting == name) {
+            return Some((*value).to_owned());
+        }
         let place = match name {
             "server_private_key_path" => state.join("config/ssl/server_key.pem"),
             "keys_base_path" => config.join("keys"),
@@ -241,5 +250,344 @@ async fn a_key_token_is_taken_only_with_the_session_it_names() {
         (code, body["username"].as_str()),
         (StatusCode::OK, Some("admin")),
         "over the proxy, so over TLS, plain"
+    );
+}
+
+/// What the proxy marks a request of the web app's own page with.
+fn web(app: &Shared) -> Vec<(&'static str, String)> {
+    vec![
+        ("x-sealskin-secret", app.proxy_secret.clone()),
+        ("sec-fetch-site", "same-origin".into()),
+        ("content-type", "application/json".into()),
+    ]
+}
+
+/// A companion app's request through the proxy, presenting a key.
+fn app_lane(app: &Shared, key: &str, client: &str, address: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("x-sealskin-secret", app.proxy_secret.clone()),
+        ("authorization", format!("Bearer {key}")),
+        ("x-sealskin-app", client.into()),
+        ("x-sealskin-client", address.into()),
+    ]
+}
+
+async fn call_full(
+    app: &Shared,
+    method: &str,
+    path: &str,
+    headers: &[(&str, String)],
+    body: &str,
+) -> (StatusCode, HeaderMap, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let response = router(app.clone())
+        .oneshot(
+            request
+                .body(Body::from(body.to_owned()))
+                .expect("a request"),
+        )
+        .await
+        .expect("an answer");
+    let (status, headers) = (response.status(), response.headers().clone());
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a body");
+    (
+        status,
+        headers,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
+    )
+}
+
+/// Sign in on the web with a key: the cookie header the browser sends after.
+async fn sign_in(app: &Shared, key: &str) -> (String, String) {
+    let body = json!({ "key": key }).to_string();
+    let (status, headers, answer) = call_full(app, "POST", "/api/auth/key", &web(app), &body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        (answer["via"].as_str(), &answer["expires"]),
+        (Some("root"), &Value::Null)
+    );
+    let cookie = header_text(&headers, "set-cookie")
+        .expect("a cookie")
+        .to_owned();
+    assert!(cookie.contains("; Max-Age=34560000; "), "{cookie}");
+    let pair = cookie.split(';').next().expect("a pair").to_owned();
+    let token = pair.split_once('=').expect("a value").1.to_owned();
+    (pair, crate::sso::session_id(&token))
+}
+
+fn root_key(state: &Path) -> String {
+    std::fs::read_to_string(state.join("config/root_key"))
+        .expect("the root key")
+        .trim()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_root_sign_in_lasts_until_its_key_goes_or_the_node_turns_root_sign_in_off() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let key = root_key(state.path());
+    let status = |cookie: String| {
+        let app = app.clone();
+        async move {
+            let mut headers = web(&app);
+            headers.push(("cookie", cookie));
+            call(&app, "POST", STATUS_PATH, &headers, "{}").await.0
+        }
+    };
+    let (cookie, kid) = sign_in(&app, &key).await;
+    if let Some(Value::Object(record)) = app
+        .sign_ins
+        .lock()
+        .expect("sign-ins")
+        .keys_mut()
+        .get_mut(&kid)
+    {
+        // Long unused, the sign-in still stands once the record says its key does.
+        record.insert("checked".into(), json!(now() - 30.0 * 86_400.0));
+    }
+    assert_eq!(status(cookie.clone()).await, StatusCode::OK);
+    let (other, _) = sign_in(&app, &key).await;
+    let (id, _) = application_keys::parse(&key).expect("a key");
+    let mut headers = web(&app);
+    headers.push(("cookie", other));
+    let (code, _) = call(&app, "DELETE", &format!("/api/keys/{id}"), &headers, "").await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    assert_eq!(
+        status(cookie).await,
+        StatusCode::UNAUTHORIZED,
+        "the key's sign-ins end with it"
+    );
+    let off = start_with(state.path(), &[("root_sign_in", "false")]);
+    let body = json!({ "key": key }).to_string();
+    let (code, refused) = call(&off, "POST", "/api/auth/key", &web(&off), &body).await;
+    assert_eq!(
+        (code, refused["detail"].as_str()),
+        (StatusCode::FORBIDDEN, Some("disabled"))
+    );
+}
+
+#[tokio::test]
+async fn wrong_keys_are_counted_per_address_and_the_environment_key_is_matched_whole() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[("root_key", "from-a-secret-manager")]);
+    let mut guesser = web(&app);
+    guesser.push(("x-sealskin-client", "10.0.0.9".into()));
+    for _ in 0..5 {
+        let (code, refused) = call(
+            &app,
+            "POST",
+            "/api/auth/key",
+            &guesser,
+            r#"{"key": "ssk_nope_nothing"}"#,
+        )
+        .await;
+        assert_eq!(
+            (code, refused["detail"].as_str()),
+            (StatusCode::FORBIDDEN, Some("refused"))
+        );
+    }
+    let (code, locked) = call(
+        &app,
+        "POST",
+        "/api/auth/key",
+        &guesser,
+        r#"{"key": "whatever"}"#,
+    )
+    .await;
+    assert_eq!(
+        (code, locked["detail"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("locked"))
+    );
+    let names: Vec<String> = {
+        let directory = app.users.read().expect("the users");
+        let keys = app.keys.lock().expect("the keys");
+        keys.list_for(&directory, "admin")
+            .iter()
+            .map(|key| key["name"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names,
+        ["environment"],
+        "no first-start key beside the setting's"
+    );
+    sign_in(&app, "from-a-secret-manager").await;
+    let mut lane = app_lane(&app, "from-a-secret-manager", "other", "203.0.113.5");
+    lane.push(("x-sealskin-lane", "companion".into()));
+    let (code, answer) = call(&app, "POST", STATUS_PATH, &lane, "{}").await;
+    assert_eq!(
+        (code, answer["username"].as_str(), answer["via"].as_str()),
+        (StatusCode::OK, Some("admin"), Some("app_key"))
+    );
+    for _ in 0..5 {
+        let (code, refused) = call(
+            &app,
+            "POST",
+            STATUS_PATH,
+            &app_lane(&app, "not-it", "other", "203.0.113.5"),
+            "{}",
+        )
+        .await;
+        assert_eq!(
+            (code, refused["detail"].as_str()),
+            (StatusCode::UNAUTHORIZED, Some("unknown"))
+        );
+    }
+    let (code, locked) = call(
+        &app,
+        "POST",
+        STATUS_PATH,
+        &app_lane(&app, "from-a-secret-manager", "other", "203.0.113.5"),
+        "{}",
+    )
+    .await;
+    assert_eq!(
+        (code, locked["detail"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("locked"))
+    );
+    let (code, _) = call(
+        &app,
+        "POST",
+        STATUS_PATH,
+        &app_lane(&app, "from-a-secret-manager", "other", "203.0.113.6"),
+        "{}",
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "another address is not locked out");
+    let (code, refused) = call(
+        &app,
+        "POST",
+        STATUS_PATH,
+        &app_lane(&app, "ssk_nobody_nothing", "other", "203.0.113.5"),
+        "{}",
+    )
+    .await;
+    assert_eq!(
+        (code, refused["detail"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("unknown")),
+        "a key by its id is not locked out"
+    );
+}
+
+#[tokio::test]
+async fn without_key_files_the_dashboard_makes_sign_in_only_users_and_no_administrators() {
+    let state = tempfile::tempdir().expect("a directory");
+    start(state.path());
+    let app = start_with(state.path(), &[("legacy_auth", "false")]);
+    let root = app_lane(&app, &root_key(state.path()), "other", "203.0.113.1");
+    let (_, status) = call(&app, "POST", STATUS_PATH, &root, "{}").await;
+    assert_eq!(status["key_files"], json!(false));
+    let mut typed = root.clone();
+    typed.push(("content-type", "application/json".into()));
+    let body = json!({"username": "carol", "public_key": null, "settings": {}}).to_string();
+    let (code, made) = call(&app, "POST", "/api/admin/users", &typed, &body).await;
+    assert_eq!(code, StatusCode::CREATED, "{made}");
+    assert_eq!(
+        (&made["private_key"], made["user"]["public_key"].as_str()),
+        (&Value::Null, Some(""))
+    );
+    let body = json!({"username": "boss", "public_key": null}).to_string();
+    let (code, refused) = call(&app, "POST", "/api/admin/admins", &typed, &body).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(
+        refused["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("Key-file clients are off"))
+    );
+}
+
+#[tokio::test]
+async fn the_settings_bind_keys_lifetime_clients_and_dormancy() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let group = json!({"application_key_days": 7, "application_key_clients": ["ios", "android"]});
+    {
+        let mut directory = app.users.write().expect("the users");
+        directory
+            .write_group("users", group.as_object().expect("an object"))
+            .expect("written");
+        let settings = json!({"groups": ["users"]});
+        directory
+            .create_user("alice", Some(""), settings.as_object().expect("an object"))
+            .expect("made");
+    }
+    let make = |name: &str, days: Option<f64>| {
+        let directory = app.users.read().expect("the users");
+        let made = app
+            .keys
+            .lock()
+            .expect("the keys")
+            .create(&directory, "alice", name, days, "");
+        made.expect("written")
+    };
+    assert_eq!(
+        make("Too long", Some(30.0))
+            .map(|_| ())
+            .map_err(|refused| refused.code),
+        Err("days")
+    );
+    let (key, record) = make("  Tablet  ", None).expect("made");
+    assert_eq!(record["name"], "Tablet");
+    let lifetime = record["expires"].as_f64().expect("an end") - now();
+    assert!(6.9 * 86_400.0 < lifetime && lifetime <= 7.0 * 86_400.0);
+    let status = |client: &'static str| {
+        let (app, key) = (app.clone(), key.clone());
+        async move {
+            let (code, body) = call(
+                &app,
+                "POST",
+                STATUS_PATH,
+                &app_lane(&app, &key, client, "203.0.113.1"),
+                "{}",
+            )
+            .await;
+            (code, body["detail"].as_str().map(str::to_owned))
+        }
+    };
+    assert_eq!(status("ios").await.0, StatusCode::OK);
+    assert_eq!(
+        status("chrome").await,
+        (StatusCode::UNAUTHORIZED, Some("client".into()))
+    );
+    assert_eq!(status("curl/8").await.1.as_deref(), Some("client"));
+    let dormant = json!({"application_key_dormant_hours": 24});
+    app.users
+        .write()
+        .expect("the users")
+        .write_group("users", dormant.as_object().expect("an object"))
+        .expect("written");
+    assert_eq!(
+        status("ios").await.1.as_deref(),
+        Some("dormant"),
+        "no web sign-in yet"
+    );
+    app.users
+        .write()
+        .expect("the users")
+        .note_web_sign_in("alice", now() + 3600.0, true)
+        .expect("noted");
+    assert_eq!(
+        status("ios").await.0,
+        StatusCode::OK,
+        "a web sign-in wakes the keys"
+    );
+    let denied = json!({"application_keys": false});
+    app.users
+        .write()
+        .expect("the users")
+        .write_group("users", denied.as_object().expect("an object"))
+        .expect("written");
+    assert_eq!(status("ios").await.1.as_deref(), Some("disabled"));
+    assert_eq!(
+        make("Another", None)
+            .map(|_| ())
+            .map_err(|refused| refused.code),
+        Err("disabled")
     );
 }

@@ -1,0 +1,306 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A request's credential, found as `security.verify_token` finds it, in order: another node
+//! acting for a user it signed in, then, on the companion apps' lane, an application key and
+//! nothing else; elsewhere the web sign-in a cookie names, an application key, the user a trusted
+//! proxy names, and a key-file client's token.
+//!
+//! Another node's call and a proxy's header sign-in are answered 501: the cluster's peers and the
+//! proxy check are not ported yet.
+
+use axum::http::{HeaderMap, Method, StatusCode};
+use serde_json::Value;
+
+use super::{HttpError, SignedIn, header_text, is_plain, key_user, signed_in};
+use crate::server::App;
+use crate::sso::{self, Current};
+use crate::{application_keys, users};
+
+/// The cookies of a request, as Starlette's `cookie_parser` reads them.
+#[must_use]
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let text = header_text(headers, "cookie")?;
+    let mut found = None;
+    for chunk in text.split(';') {
+        let (key, value) = chunk.split_once('=').unwrap_or(("", chunk));
+        if key.trim() == name {
+            let value = value.trim();
+            found = Some(
+                value
+                    .strip_prefix('"')
+                    .and_then(|inner| inner.strip_suffix('"'))
+                    .unwrap_or(value),
+            );
+        }
+    }
+    found
+}
+
+/// Whether the browser vouches that a request comes from the web app's own pages.
+#[must_use]
+pub fn same_origin(app: &App, method: &Method, headers: &HeaderMap) -> bool {
+    if let Some(site) = header_text(headers, "sec-fetch-site").filter(|site| !site.is_empty()) {
+        return site == "same-origin" || site == "none";
+    }
+    if let Some(origin) = header_text(headers, "origin").filter(|origin| !origin.is_empty()) {
+        let host = origin.split_once("://").map_or(origin, |(_, host)| host);
+        return host == header_text(headers, "host").unwrap_or_default()
+            || origin == app.settings.public_url.trim_end_matches('/');
+    }
+    method == Method::GET || method == Method::HEAD
+}
+
+fn via_proxy(app: &App, headers: &HeaderMap) -> bool {
+    app.via_proxy(header_text(headers, "x-sealskin-secret"))
+}
+
+/// Whether a request came in under `/companion/`, the companion apps' lane, as the proxy marks it.
+#[must_use]
+pub fn companion_lane(app: &App, headers: &HeaderMap) -> bool {
+    header_text(headers, "x-sealskin-lane") == Some("companion") && via_proxy(app, headers)
+}
+
+/// Whether `address` is that of a session this node runs, or of an application a room keeps.
+#[must_use]
+pub fn session_address(app: &App, address: &str) -> bool {
+    if address.is_empty() {
+        return false;
+    }
+    let sessions = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let at = |value: &Value| value.get("ip").and_then(Value::as_str) == Some(address);
+    sessions.values().any(|session| {
+        at(session)
+            || session
+                .get("container_registry")
+                .and_then(Value::as_object)
+                .is_some_and(|entries| entries.values().any(at))
+    })
+}
+
+/// The address a request came from, past this node's proxy and the reverse proxies it trusts.
+#[must_use]
+pub fn client_address(app: &App, headers: &HeaderMap) -> String {
+    if !via_proxy(app, headers) {
+        // The API port is loopback behind the proxy; its peer is not told apart here.
+        return String::new();
+    }
+    let remote = header_text(headers, "x-sealskin-remote").unwrap_or_default();
+    if session_address(app, remote) {
+        remote.to_owned()
+    } else {
+        header_text(headers, "x-sealskin-client")
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+/// The user of the web sign-in a request's cookie names, while it lasts.
+fn web_user(
+    app: &App,
+    method: &Method,
+    headers: &HeaderMap,
+) -> Result<Option<SignedIn>, HttpError> {
+    let Some(token) = cookie(headers, sso::SESSION_COOKIE).filter(|token| !token.is_empty()) else {
+        return Ok(None);
+    };
+    if !is_plain(app, headers) {
+        return Ok(None);
+    }
+    let kid = sso::session_id(token);
+    let current = app
+        .sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .current(&kid, app.settings.root_sign_in);
+    let record = match current {
+        Current::Signed(record) => record,
+        Current::Ended => {
+            return Err(HttpError::new(
+                StatusCode::UNAUTHORIZED,
+                "This sign-in ended.",
+            ));
+        }
+        Current::Unported => {
+            return Err(HttpError::new(
+                StatusCode::NOT_IMPLEMENTED,
+                "This server does not refresh an identity provider's sign-in yet.",
+            ));
+        }
+    };
+    if !same_origin(app, method, headers) {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "Requests from other origins are refused.",
+        ));
+    }
+    let username = record
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let expires = record
+        .get("expires")
+        .filter(|expires| users::truthy(Some(expires)))
+        .and_then(Value::as_f64);
+    if let Some(until) = expires
+        && let Err(error) = app
+            .users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note_web_sign_in(username, until, false)
+    {
+        log::warn!("Could not note the web sign-in of '{username}': {error}");
+    }
+    let groups = record
+        .get("groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut user = signed_in(
+        app,
+        username,
+        record
+            .get("via")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        &groups,
+        users::truthy(record.get("admin")),
+    )?;
+    user.sid = Some(kid);
+    user.expires = expires;
+    Ok(Some(user))
+}
+
+/// The user of the application key a companion app presents as a bearer, on the plain lane alone.
+fn app_key_user(
+    app: &App,
+    headers: &HeaderMap,
+    companion: bool,
+) -> Result<Option<SignedIn>, HttpError> {
+    let Some(key) =
+        header_text(headers, "authorization").and_then(|header| header.strip_prefix("Bearer "))
+    else {
+        return Ok(None);
+    };
+    let key = key.trim();
+    // A key-file client's token, three dot-separated parts, is the key-file check's.
+    if !application_keys::is_key(key)
+        && !companion
+        && app.settings.legacy_auth
+        && key.matches('.').count() == 2
+    {
+        return Ok(None);
+    }
+    if !is_plain(app, headers) {
+        return Err(HttpError::new(
+            StatusCode::UNAUTHORIZED,
+            "Application keys are taken over HTTPS through the proxy alone.",
+        ));
+    }
+    let client = header_text(headers, application_keys::CLIENT_HEADER).unwrap_or_default();
+    let address = client_address(app, headers);
+    let directory = app
+        .users
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = app
+        .keys
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (key_id, record) = keys
+        .authenticate(&directory, key, client, &address)
+        .map_err(|refused| {
+            keys.refuse(key, client, &address, refused.code);
+            let status = if refused.code == "locked" {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::UNAUTHORIZED
+            };
+            HttpError::new(status, refused.code)
+        })?;
+    drop(keys);
+    let username = record
+        .get("user")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let provider_groups = directory
+        .get(&username)
+        .and_then(|user| user.settings)
+        .and_then(|settings| {
+            settings
+                .get("provider_groups")
+                .and_then(Value::as_array)
+                .cloned()
+        })
+        .unwrap_or_default();
+    let admin = username == users::ADMIN || directory.in_admin_group(&provider_groups);
+    drop(directory);
+    let mut user = signed_in(app, &username, "app_key", &provider_groups, admin)?;
+    user.key_id = Some(key_id);
+    Ok(Some(user))
+}
+
+/// A user a trusted reverse proxy names in its header, which this server does not take yet.
+fn proxy_user(app: &App, headers: &HeaderMap) -> Result<(), HttpError> {
+    let header = app.settings.proxy_auth_user_header.trim();
+    if header.is_empty() || !is_plain(app, headers) {
+        return Ok(());
+    }
+    if header_text(headers, header).is_some_and(|name| !name.trim().is_empty()) {
+        return Err(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "This server does not take a proxy's sign-in yet.",
+        ));
+    }
+    Ok(())
+}
+
+/// Authenticate a request (see the module's account); a held user is refused by the caller.
+///
+/// # Errors
+///
+/// 401 for an invalid credential, 403 for an inactive account or a request another origin made,
+/// 429 for an address that sent too many wrong keys, 501 for a credential not taken yet.
+pub fn verify_token(
+    app: &App,
+    method: &Method,
+    headers: &HeaderMap,
+) -> Result<SignedIn, HttpError> {
+    let authorization = header_text(headers, "authorization").unwrap_or_default();
+    let on_peer =
+        header_text(headers, "x-sealskin-listener") == Some("peer") && via_proxy(app, headers);
+    if authorization.starts_with("SealSkin-Node ") {
+        return Err(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "This server does not take other nodes' requests yet.",
+        ));
+    }
+    if on_peer {
+        return Err(HttpError::new(
+            StatusCode::UNAUTHORIZED,
+            "The peer listener takes other nodes' requests alone.",
+        ));
+    }
+    if companion_lane(app, headers) {
+        // A reverse proxy lets the lane through unguarded: a cookie or a proxy's header counts for nothing.
+        return app_key_user(app, headers, true)?.ok_or_else(|| {
+            HttpError::new(
+                StatusCode::UNAUTHORIZED,
+                "The companion lane takes application keys alone.",
+            )
+        });
+    }
+    if let Some(user) = web_user(app, method, headers)? {
+        return Ok(user);
+    }
+    if let Some(user) = app_key_user(app, headers, false)? {
+        return Ok(user);
+    }
+    proxy_user(app, headers)?;
+    key_user(app, headers)
+}

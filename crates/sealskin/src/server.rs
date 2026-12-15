@@ -27,6 +27,7 @@ use crate::e2ee::{Handshakes, Sessions};
 use crate::keys::ServerKey;
 use crate::persistence;
 use crate::settings::Settings;
+use crate::sso::SignIns;
 use crate::storage_usage::StorageUsage;
 use crate::users::{self, Directory};
 
@@ -101,6 +102,8 @@ pub struct App {
     pub version: &'static str,
     /// What each user's storage holds.
     pub storage_usage: Arc<StorageUsage>,
+    /// The web sign-ins.
+    pub sign_ins: Mutex<SignIns>,
 }
 
 impl std::fmt::Debug for App {
@@ -433,7 +436,7 @@ impl App {
             &settings.sso_admin_group,
         )
         .map_err(failed("the users"))?;
-        let mut keys = Keys::new(Path::new(&settings.cluster_path));
+        let mut keys = Keys::new(Path::new(&settings.cluster_path), &settings.node_state_path);
         keys.ensure_root_key(&settings.root_key, Path::new(&settings.root_key_path))
             .map_err(failed("the root key"))?;
         let sessions = match persistence::read_yaml(Path::new(&settings.sessions_db_path)) {
@@ -465,6 +468,11 @@ impl App {
             gpus,
             cpu_model: cpu_model(),
             version: VERSION.trim(),
+            sign_ins: Mutex::new(SignIns::load(
+                Path::new(&settings.sso_keys_path),
+                Path::new(&settings.cluster_path),
+                &settings.node_state_path,
+            )),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

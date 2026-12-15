@@ -70,6 +70,8 @@ pub const LIMITS: [&str; 9] = [
     "application_key_days",
     "application_key_dormant_hours",
 ];
+/// Seconds before a web sign-in's end within which its record on the user is renewed.
+pub const WEB_SIGN_IN_RENEW_SECONDS: f64 = 600.0;
 /// Keys of a user record the server writes and an administrator's edit keeps.
 pub const RECORD_KEYS: [&str; 4] = ["auth", "provider_groups", "approved", "web_sign_in"];
 /// The settings of the application keys, which bind administrators too.
@@ -1053,6 +1055,48 @@ impl Directory {
             .ok_or_else(|| Refused::Invalid(format!("User '{username}' not found.")))
     }
 
+    /// Record that a user is signed in on the web until `until`, as the application keys'
+    /// dormancy rules read it: a fresh sign-in (`renew`), or one found where the last had ended,
+    /// sets `at` to now; one that goes on moves `until` once it is within
+    /// [`WEB_SIGN_IN_RENEW_SECONDS`] of ending. The built-in administrator and administrators of
+    /// `keys/admins` have no record and are passed over.
+    ///
+    /// # Errors
+    ///
+    /// The user file cannot be written.
+    pub fn note_web_sign_in(&mut self, username: &str, until: f64, renew: bool) -> io::Result<()> {
+        let Some(user) = self.users.get(username).filter(|user| !user.is_admin) else {
+            return Ok(());
+        };
+        if username == ADMIN {
+            return Ok(());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+        let stamp = user
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.get("web_sign_in"))
+            .and_then(Value::as_object);
+        let held_until = stamp.map_or(0.0, |stamp| stamp_number(stamp.get("until")));
+        let at = if renew || stamp.is_none() || held_until <= now {
+            now
+        } else if until > held_until && held_until - now < WEB_SIGN_IN_RENEW_SECONDS {
+            stamp.map_or(now, |stamp| stamp_number(stamp.get("at")))
+        } else {
+            return Ok(());
+        };
+        let mut settings = user.settings.clone().unwrap_or_default();
+        settings.insert("web_sign_in".into(), json!({ "at": at, "until": until }));
+        let public_key = user.public_key.clone();
+        self.write_user_file(username, &public_key, &settings)?;
+        if let Some(user) = self.users.get_mut(username) {
+            user.settings = Some(settings);
+        }
+        Ok(())
+    }
+
     /// Make or replace a group's file with the settings it sets, those left `None` out.
     ///
     /// # Errors
@@ -1124,6 +1168,11 @@ pub fn python_repr(text: &str) -> String {
     }
     written.push(quote);
     written
+}
+
+/// A stamp's time, as Python's `float(value or 0)` reads it.
+fn stamp_number(value: Option<&Value>) -> f64 {
+    value.and_then(Value::as_f64).unwrap_or(0.0)
 }
 
 /// A number as Python's `isinstance(value, int | float)` takes one, a flag included.

@@ -25,7 +25,7 @@ use crate::users::{self, Directory, Refused, User};
 use crate::{audit, homes, persistence};
 
 /// A failure no refusal words: the Python server's unhandled exception.
-fn internal(what: &str) -> HttpError {
+pub(super) fn internal(what: &str) -> HttpError {
     log::error!("{what}");
     HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
 }
@@ -399,6 +399,10 @@ pub(super) async fn delete_user(
         .map_err(refusal(StatusCode::NOT_FOUND))?;
     app.storage_usage.changed(&storage(&app).join(&username));
     forget_user(&app, &username);
+    app.sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .end_sign_ins_of(&username);
     if users::is_plain_name(&username) {
         let uploads = PathBuf::from(&app.settings.upload_dir).join(&username);
         if let Err(error) = std::fs::remove_dir_all(&uploads)
@@ -413,6 +417,11 @@ pub(super) async fn delete_user(
 /// What goes with a user or administrator: where their homes are, and their application keys.
 fn forget_user(app: &Shared, username: &str) {
     homes::forget_user(cluster(app), username);
+    revoke_all(app, username);
+}
+
+/// Take back every key of a user, as when the account goes.
+pub(super) fn revoke_all(app: &Shared, username: &str) {
     let revoked = app
         .keys
         .lock()

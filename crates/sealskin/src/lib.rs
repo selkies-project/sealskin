@@ -18,6 +18,7 @@ pub mod persistence;
 pub mod quota;
 pub mod server;
 pub mod settings;
+pub mod sso;
 pub mod storage_usage;
 pub mod users;
 pub mod yaml;

@@ -38,6 +38,10 @@ pub struct Field {
     pub default: Option<Value>,
     /// The regular expression text must match.
     pub pattern: Option<&'static str>,
+    /// The fewest and most characters text may have.
+    pub length: Option<(usize, usize)>,
+    /// What a number must be above, and at most.
+    pub range: Option<(f64, f64)>,
 }
 
 impl Field {
@@ -50,6 +54,8 @@ impl Field {
             optional: false,
             default: None,
             pattern: None,
+            length: None,
+            range: None,
         }
     }
 
@@ -62,6 +68,8 @@ impl Field {
             optional: false,
             default: Some(default),
             pattern: None,
+            length: None,
+            range: None,
         }
     }
 
@@ -74,7 +82,23 @@ impl Field {
             optional: true,
             default: Some(Value::Null),
             pattern: None,
+            length: None,
+            range: None,
         }
+    }
+
+    /// The field, its text held to between `fewest` and `most` characters.
+    #[must_use]
+    pub const fn length(mut self, fewest: usize, most: usize) -> Self {
+        self.length = Some((fewest, most));
+        self
+    }
+
+    /// The field, its number held above `floor` and to `most` at most.
+    #[must_use]
+    pub const fn above(mut self, floor: f64, most: f64) -> Self {
+        self.range = Some((floor, most));
+        self
     }
 
     /// The field, its text held to a pattern.
@@ -159,6 +183,33 @@ fn coerce(kind: Kind, value: &Value) -> Result<Value, &'static str> {
     }
 }
 
+/// A value held to the field's pattern, length, and range.
+fn constrain(field: &Field, value: Value) -> Result<Value, &'static str> {
+    if let (Some(pattern), Value::String(text)) = (field.pattern, &value)
+        && !regex::Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text))
+    {
+        return Err("String should match pattern");
+    }
+    if let (Some((fewest, most)), Value::String(text)) = (field.length, &value) {
+        let count = text.chars().count();
+        if count < fewest {
+            return Err("String should have more characters");
+        }
+        if count > most {
+            return Err("String should have fewer characters");
+        }
+    }
+    if let (Some((floor, most)), Some(number)) = (field.range, value.as_f64()) {
+        if number <= floor {
+            return Err("Input should be greater than the floor");
+        }
+        if number > most {
+            return Err("Input should be less than or equal to the most");
+        }
+    }
+    Ok(value)
+}
+
 /// A body as a model takes it: its fields in order, defaults filling what it leaves out.
 ///
 /// # Errors
@@ -177,19 +228,7 @@ pub fn validate(
             (None, Some(default)) => Ok(default.clone()),
             (None, None) => Err("Field required"),
             (Some(Value::Null), _) if field.optional => Ok(Value::Null),
-            (Some(value), _) => coerce(field.kind, value).and_then(|value| {
-                let fits = match (field.pattern, &value) {
-                    (Some(pattern), Value::String(text)) => {
-                        regex::Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text))
-                    }
-                    _ => true,
-                };
-                if fits {
-                    Ok(value)
-                } else {
-                    Err("String should match pattern")
-                }
-            }),
+            (Some(value), _) => coerce(field.kind, value).and_then(|value| constrain(field, value)),
         };
         match result {
             Ok(value) => {

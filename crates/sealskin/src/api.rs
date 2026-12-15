@@ -19,10 +19,7 @@
 //! request that is not a `GET` and carries `X-Idempotency-Key` runs once per session or
 //! credential: a retry gets the first answer, waiting for it while the first still runs.
 //!
-//! [`SignedIn`] authenticates a request as `security.verify_token` does. Of its credentials this
-//! server takes a key-file client's token; another node's call, a web sign-in's cookie, an
-//! application key, and a trusted proxy's header are answered 501 ([`unported`]), the parts of the
-//! Python server they need not being ported yet.
+//! [`SignedIn`] authenticates a request as `security.verify_token` does ([`credentials`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -44,10 +41,10 @@ use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 
 use crate::e2ee::{self, Envelope};
+use crate::jwt;
 use crate::quota;
 use crate::server::App;
 use crate::users::{self, truthy};
-use crate::{application_keys, jwt};
 
 /// The application's state, as the handlers take it.
 type Shared = Arc<App>;
@@ -149,6 +146,14 @@ pub fn router(app: Shared) -> Router {
             "/api/admin/groups/{group_name}",
             put(accounts::update_group).delete(accounts::delete_group),
         )
+        .route(
+            "/api/admin/users/{username}/keys",
+            get(auth::list_user_keys).delete(auth::revoke_user_keys),
+        )
+        .route(
+            "/api/admin/users/{username}/keys/{key_id}",
+            delete(auth::revoke_user_key),
+        )
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -164,12 +169,24 @@ pub fn router(app: Shared) -> Router {
             "/api/homedirs/{home_name}",
             delete(accounts::delete_my_home),
         )
+        .route("/api/cluster", get(auth::my_cluster))
         .merge(admin_routes)
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
         .route("/api/handshake/exchange", post(exchange))
         .route("/api/ui/version", get(ui_version))
+        .route("/api/auth/config", get(auth::sign_in_config))
+        .route("/api/auth/proxy", get(auth::proxy_check))
+        .route("/api/auth/key", post(auth::key_sign_in))
+        .route("/api/auth/signout", post(auth::sign_out))
+        .route("/api/keys", get(auth::list_keys).post(auth::make_key))
+        .route("/api/keys/{key_id}", delete(auth::revoke_key))
+        // Static before a parameter in axum, where Starlette takes the routes in order.
+        .route(
+            "/api/keys/wake",
+            post(auth::wake_keys).delete(auth::revoke_wake),
+        )
         .merge(sealed_routes)
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {
@@ -204,6 +221,16 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/admins/{}/homedirs/{}", "DELETE"),
     ("/api/admin/groups", "POST"),
     ("/api/admin/groups/{}", "PUT"),
+    ("/api/auth/config", "GET"),
+    ("/api/auth/proxy", "GET"),
+    ("/api/auth/key", "POST"),
+    ("/api/auth/signout", "POST"),
+    ("/api/keys", "GET"),
+    ("/api/keys/{}", "DELETE"),
+    ("/api/keys/wake", "POST"),
+    ("/api/admin/users/{}/keys", "GET"),
+    ("/api/admin/users/{}/keys/{}", "DELETE"),
+    ("/api/cluster", "GET"),
 ];
 
 /// The first route whose path a request's is, a parameter taking any one segment that is not
@@ -248,6 +275,8 @@ async fn not_found(request: Request) -> Response {
 }
 
 mod accounts;
+mod auth;
+mod credentials;
 
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
 /// as a method no route takes, and `allow` names the methods of the first route on the path alone.
@@ -505,10 +534,14 @@ pub struct SignedIn {
     pub groups: Vec<String>,
     /// The groups the identity provider or proxy named, sorted.
     pub provider_groups: Vec<String>,
-    /// How it signed in: `key` for a key-file client.
-    pub via: &'static str,
+    /// How it signed in: `key`, `app_key`, `root`, `oidc`, `saml`, or `proxy`.
+    pub via: String,
     /// When a web sign-in ends.
     pub expires: Option<f64>,
+    /// The id of the web sign-in.
+    pub sid: Option<String>,
+    /// The id of the application key.
+    pub key_id: Option<String>,
 }
 
 /// What a held user's requests would run under: nothing, until an administrator lets them in.
@@ -533,7 +566,7 @@ fn held_settings() -> Map<String, Value> {
 fn signed_in(
     app: &App,
     username: &str,
-    via: &'static str,
+    via: &str,
     provider_groups: &[Value],
     admin: bool,
 ) -> Result<SignedIn, HttpError> {
@@ -609,8 +642,10 @@ fn signed_in(
         groups: text_list(effective.get("groups")),
         effective,
         provider_groups: provider,
-        via,
+        via: via.to_owned(),
         expires: None,
+        sid: None,
+        key_id: None,
     })
 }
 
@@ -685,79 +720,16 @@ fn key_user(app: &App, headers: &HeaderMap) -> Result<SignedIn, HttpError> {
     signed_in(app, username, "key", &[], false)
 }
 
-/// What a request takes to be signed in by a credential this server does not take yet (another
-/// node's call, a web sign-in's cookie, an application key on the plain lane, a trusted proxy's
-/// header): 501, where the Python server would sign it in or refuse it by modules not ported. An
-/// application key off the plain lane is refused as the Python server refuses it.
-fn unported(app: &App, headers: &HeaderMap) -> Option<HttpError> {
-    let not_yet = |what: &str| {
-        Some(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            &format!("This server does not take {what} yet."),
-        ))
-    };
-    let authorization = header_text(headers, "authorization").unwrap_or_default();
-    let plain = is_plain(app, headers);
-    let on_peer = header_text(headers, "x-sealskin-listener") == Some("peer")
-        && app.via_proxy(header_text(headers, "x-sealskin-secret"));
-    if authorization.starts_with("SealSkin-Node ") || on_peer {
-        return not_yet("other nodes' requests");
-    }
-    if header_text(headers, "x-sealskin-lane") == Some("companion")
-        && app.via_proxy(header_text(headers, "x-sealskin-secret"))
-    {
-        return not_yet("the companion lane");
-    }
-    if plain
-        && header_text(headers, "cookie").is_some_and(|cookie| {
-            cookie
-                .split(';')
-                .any(|pair| pair.trim().starts_with("__Host-sealskin="))
-        })
-    {
-        return not_yet("web sign-ins");
-    }
-    if let Some(key) = authorization.strip_prefix("Bearer ").map(str::trim)
-        && (application_keys::is_key(key)
-            || !app.settings.legacy_auth
-            || key.matches('.').count() != 2)
-    {
-        if !plain {
-            return Some(HttpError::new(
-                StatusCode::UNAUTHORIZED,
-                "Application keys are taken over HTTPS through the proxy alone.",
-            ));
-        }
-        return not_yet("application keys");
-    }
-    let proxy_header = app.settings.proxy_auth_user_header.trim();
-    if plain
-        && !proxy_header.is_empty()
-        && header_text(headers, proxy_header).is_some_and(|name| !name.trim().is_empty())
-    {
-        return not_yet("a proxy's sign-in");
-    }
-    None
-}
-
 /// Where the extractor that signs a request in leaves the caller's name for a middleware around
 /// the handler, so a request is authenticated once.
 #[derive(Clone, Default)]
 struct Caller(Arc<Mutex<Option<String>>>);
 
-/// The caller a request's headers sign in, as `security.verify_token` finds it.
-fn signed_in_by(app: &App, headers: &HeaderMap) -> Result<SignedIn, HttpError> {
-    if let Some(refusal) = unported(app, headers) {
-        return Err(refusal);
-    }
-    key_user(app, headers)
-}
-
 impl FromRequestParts<Shared> for SignedIn {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
-        let user = signed_in_by(app, &parts.headers)?;
+        let user = credentials::verify_token(app, &parts.method, &parts.headers)?;
         if let Some(Caller(slot)) = parts.extensions.get::<Caller>() {
             *slot
                 .lock()
