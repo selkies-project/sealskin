@@ -52,6 +52,23 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn bzip2_and_xz_exports_are_read_as_tarfile_reads_them() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/webclient");
+    let files: Value =
+        serde_json::from_slice(&std::fs::read(fixtures.join("files.json")).expect("the files"))
+            .expect("JSON");
+    for kind in ["bz2", "xz"] {
+        let bundle = tempfile::tempdir().expect("a directory");
+        let data = std::fs::read(fixtures.join(format!("client.tar.{kind}"))).expect("an archive");
+        unpack(&data, bundle.path(), "selkies").expect("unpacked");
+        for (name, text) in files.as_object().expect("a map") {
+            let read = std::fs::read_to_string(bundle.path().join(name)).expect("a file");
+            assert_eq!(read, text.as_str().expect("text"), "{kind} {name}");
+        }
+    }
+}
+
+#[test]
 fn the_client_is_unpacked_and_served_by_dashboard() {
     let bundle = tempfile::tempdir().expect("a directory");
     let data = archive(

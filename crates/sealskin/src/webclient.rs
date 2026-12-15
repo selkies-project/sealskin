@@ -107,9 +107,15 @@ struct Kept {
     mtime: u64,
 }
 
+/// An export as a tar, read through the compression its first bytes name, as `tarfile`'s `r:*`
+/// reads gzip, bzip2 and xz.
 fn archive(data: &[u8]) -> Result<tar::Archive<Box<dyn std::io::Read + '_>>, String> {
     let reader: Box<dyn std::io::Read> = if data.starts_with(&[0x1f, 0x8b]) {
         Box::new(flate2::read::GzDecoder::new(data))
+    } else if data.starts_with(b"BZh") {
+        Box::new(bzip2_rs::DecoderReader::new(data))
+    } else if data.starts_with(b"\xfd7zXZ\x00") {
+        Box::new(lzma_rust2::XzReader::new(data, true))
     } else {
         Box::new(data)
     };
