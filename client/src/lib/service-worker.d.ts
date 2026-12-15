@@ -6,15 +6,29 @@
  * @module
  */
 
+/** A service worker's global scope: what it has that a page's does not. */
+interface ServiceWorkerScope {
+  readonly clients: { claim(): Promise<void> };
+  readonly registration: { readonly scope: string };
+  skipWaiting(): Promise<void>;
+}
+
 /** The class of a service worker's global scope, which no page defines. */
-declare const ServiceWorkerGlobalScope: (abstract new () => object) | undefined;
+declare const ServiceWorkerGlobalScope: (abstract new () => ServiceWorkerScope) | undefined;
+
+/** An event a service worker stays running for until the work it is handed ends. */
+interface ExtendableEvent extends Event {
+  waitUntil(work: Promise<unknown>): void;
+}
 
 /** A request a service worker may answer in the network's place. */
-interface FetchEvent extends Event {
+interface FetchEvent extends ExtendableEvent {
   readonly request: Request;
   respondWith(response: Response | Promise<Response>): void;
 }
 
 interface WindowEventMap {
+  install: ExtendableEvent;
+  activate: ExtendableEvent;
   fetch: FetchEvent;
 }
