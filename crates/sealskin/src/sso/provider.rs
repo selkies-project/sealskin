@@ -10,9 +10,9 @@
 //! A flow lasts [`FLOW_SECONDS`], each table keeping its newest [`MAX_PENDING`] entries. A logout
 //! token is checked against the provider's keys by aws-lc (RSA PKCS#1 and PSS, ECDSA, Ed25519),
 //! its claims as PyJWT checks them; a SAML logout by redirect is checked over the query as the
-//! provider encoded it. Not ported: the code exchange that finishes an OpenID Connect flow, and
-//! XML signatures (a SAML assertion, a logout by form): no XML-DSig implementation meets the
-//! port's rule yet, so those answer 501 once what Python refuses before them is refused.
+//! provider encoded it. Not ported: XML signatures (a SAML assertion, a logout by form): no
+//! XML-DSig implementation meets the port's rule yet, so those answer 501 once what Python refuses
+//! before them is refused.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};

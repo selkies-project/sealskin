@@ -681,9 +681,9 @@ async fn node_for(
 
 /// A request about a session another node runs, a home directory another node holds, or a home
 /// directory placement makes on another node, sent on to that node as the Python server's
-/// `routing` sends it, its body written again as `json.dumps` writes it; one that carries an
-/// upload, whose chunks would go first, is not ported (501). A key-file client's request, one
-/// another node sent on, and any on a lone node are answered here.
+/// `routing` sends it, its body written again as `json.dumps` writes it, an upload it carries
+/// sent first ([`super::peers::send`]). A key-file client's request, one another node sent on,
+/// and any on a lone node are answered here.
 pub(in crate::api) async fn send_on(
     axum::extract::State(app): axum::extract::State<Shared>,
     request: Request,

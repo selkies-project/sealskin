@@ -32,12 +32,6 @@ pub fn is_docker_provider(default_provider: &str) -> bool {
     !crate::kubernetes::selected(default_provider)
 }
 
-/// Why the engine is not one this server drives: none but on Kubernetes.
-#[must_use]
-pub fn unported(default_provider: &str) -> Option<&'static str> {
-    (!is_docker_provider(default_provider)).then_some("a Kubernetes provider")
-}
-
 /// Where the engine listens.
 #[derive(Clone, Debug)]
 pub enum Place {

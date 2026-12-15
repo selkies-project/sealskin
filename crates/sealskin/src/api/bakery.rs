@@ -3,9 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The Bakery's recipes, files, and builds on this node, as the Python server's
-//! `routers/bakery.py` answers ([`crate::bakery::builds`]). On an engine this server does not
-//! drive (Kubernetes, TLS) what would reach it answers 501; with none it fails as the Python
-//! server's Docker client does.
+//! `routers/bakery.py` answers ([`crate::bakery::builds`]). On Kubernetes, which builds no
+//! images, the routes that would build answer 409; with no engine they fail as the Python server's
+//! Docker client does.
 
 use std::collections::HashMap;
 
@@ -71,13 +71,6 @@ fn no_build() -> HttpError {
     HttpError::new(StatusCode::NOT_FOUND, "This node remembers no such build.")
 }
 
-fn not_ported(what: &str) -> HttpError {
-    HttpError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        &format!("This server does not {what} yet."),
-    )
-}
-
 /// The Bakery builds on this node's backend: Docker's.
 fn available(app: &App) -> Result<(), HttpError> {
     if crate::docker::is_docker_provider(&app.settings.default_provider) {
@@ -124,13 +117,6 @@ async fn recipe_of(
     Ok(recipe)
 }
 
-/// An engine this server does not drive yet, as a refusal.
-fn engine_unported(app: &App) -> Result<(), HttpError> {
-    crate::docker::unported(&app.settings.default_provider).map_or(Ok(()), |backend| {
-        Err(not_ported(&format!("ask {backend} for images")))
-    })
-}
-
 /// A refusal of the Bakery's as the route answers it: `status` for what the recipe or its image
 /// lacks, Python's unhandled 500 for the engine.
 fn refused(refusal: Refusal, status: StatusCode) -> Response {
@@ -142,7 +128,6 @@ fn refused(refusal: Refusal, status: StatusCode) -> Response {
 
 /// What a recipe of an application builds on, the image pulled where this node has none.
 async fn base_of(app: &App, installed: &Map<String, Value>) -> Result<Value, Response> {
-    engine_unported(app)?;
     builds::base_of(app, installed, true)
         .await
         .map_err(|refusal| refused(refusal, StatusCode::BAD_GATEWAY))
@@ -156,7 +141,6 @@ async fn start(
     fresh: bool,
     username: &str,
 ) -> Result<std::sync::Arc<builds::Build>, Response> {
-    engine_unported(app)?;
     builds::start(app, recipe, published, fresh, username, true)
         .await
         .map_err(|refusal| refused(refusal, StatusCode::BAD_REQUEST))
@@ -337,7 +321,6 @@ pub(super) async fn search_packages(
     let refresh = query_bool(&query, "refresh")?;
     available(&app)?;
     let installed = app_of(&app, &app_id).await?;
-    engine_unported(&app)?;
     let asked: String = query
         .get("q")
         .map(String::as_str)
@@ -398,7 +381,6 @@ pub(super) async fn bake_app(
     }
     // Checked against the base first, so a recipe that cannot be kept leaves no application behind.
     let draft = recipe_of(&app, base["id"].as_str().unwrap_or_default(), &body).await?;
-    engine_unported(&app)?;
     let plan = builds::plan_for(&app, &draft, true)
         .await
         .map_err(|refusal| refused(refusal, StatusCode::BAD_REQUEST))?;
