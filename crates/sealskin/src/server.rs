@@ -378,14 +378,111 @@ pub fn render_nodes() -> Vec<Gpu> {
         .filter_map(|(_, name)| {
             let driver = std::fs::canonicalize(root.join(&name).join("device/driver")).ok()?;
             let driver = driver.file_name()?.to_string_lossy().into_owned();
+            let model = gpu_model(
+                &root.join(&name).join("device"),
+                &driver,
+                Path::new(NVIDIA_GPUS_DIR),
+                &PCI_IDS_PATHS.map(Path::new),
+            );
             Some(Gpu {
                 device: format!("/dev/dri/{name}"),
                 driver,
-                model: None,
+                model,
                 offered: None,
             })
         })
         .collect()
+}
+
+/// Where distributions keep the PCI ID database that names a GPU by its vendor and device numbers.
+const PCI_IDS_PATHS: [&str; 3] = [
+    "/usr/share/hwdata/pci.ids",
+    "/usr/share/misc/pci.ids",
+    "/usr/share/pci.ids",
+];
+/// The NVIDIA driver's directory of its GPUs, one per PCI address, each naming its model.
+const NVIDIA_GPUS_DIR: &str = "/proc/driver/nvidia/gpus";
+
+/// The model of the GPU behind a DRM device's sysfs directory, as `gpu_model` names it: the
+/// NVIDIA driver's own name, else the vendor and model the PCI ID database gives its numbers;
+/// none where nothing on the node names it.
+fn gpu_model(device_dir: &Path, driver: &str, nvidia: &Path, pci_ids: &[&Path]) -> Option<String> {
+    if driver == "nvidia" {
+        let model = std::fs::canonicalize(device_dir)
+            .ok()
+            .and_then(|real| {
+                std::fs::read_to_string(nvidia.join(real.file_name()?).join("information")).ok()
+            })
+            .and_then(|information| {
+                information.lines().find_map(|line| {
+                    line.strip_prefix("Model:")
+                        .map(|model| model.trim().to_owned())
+                })
+            })
+            .unwrap_or_default();
+        if !model.is_empty() {
+            return Some(if model.to_uppercase().starts_with("NVIDIA") {
+                model
+            } else {
+                format!("NVIDIA {model}")
+            });
+        }
+    }
+    let number = |name: &str| {
+        std::fs::read_to_string(device_dir.join(name)).map(|number| {
+            let number = number.trim().to_lowercase();
+            number
+                .strip_prefix("0x")
+                .map_or_else(|| number.clone(), str::to_owned)
+        })
+    };
+    let (vendor, device) = (number("vendor").ok()?, number("device").ok()?);
+    let path = pci_ids.iter().find(|path| path.is_file())?;
+    pci_name(
+        &String::from_utf8_lossy(&std::fs::read(path).ok()?),
+        &vendor,
+        &device,
+    )
+}
+
+/// The vendor and model the PCI ID database gives a device, such as `Intel HD Graphics 630`: the
+/// product name a bracket holds beside a chip's codename, the short name of a common vendor.
+fn pci_name(ids: &str, vendor: &str, device: &str) -> Option<String> {
+    let mut vendor_name: Option<String> = None;
+    for line in ids.split_inclusive('\n') {
+        // Comments sit inside a vendor's block as well as between blocks.
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        let Some(name) = &vendor_name else {
+            if line.get(..4).is_some_and(|id| id.to_lowercase() == vendor)
+                && line.get(4..6) == Some("  ")
+            {
+                vendor_name = Some(match vendor {
+                    "8086" => "Intel".to_owned(),
+                    "1002" => "AMD".to_owned(),
+                    "10de" => "NVIDIA".to_owned(),
+                    _ => line.get(6..).unwrap_or_default().trim().to_owned(),
+                });
+            }
+            continue;
+        };
+        if !line.starts_with('\t') {
+            break;
+        }
+        if line.get(1..5).is_some_and(|id| id.to_lowercase() == device)
+            && line.get(5..7) == Some("  ")
+        {
+            let model = line.get(7..).unwrap_or_default().trim();
+            let product = model
+                .split_once('[')
+                .and_then(|(_, rest)| rest.split_once(']'))
+                .map(|(product, _)| product)
+                .filter(|product| !product.is_empty());
+            return Some(format!("{name} {}", product.unwrap_or(model)));
+        }
+    }
+    None
 }
 
 fn cpu_model() -> Option<String> {
@@ -798,6 +895,70 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gpu_is_named_by_its_driver_or_the_pci_id_database() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let ids = dir.path().join("pci.ids");
+        std::fs::write(
+            &ids,
+            "# pci.ids\n10de  NVIDIA Corporation\n\t13f9  GM206GLM [Quadro M2200]\n\t\t10de 1234  Sub\n1234  Some Vendor Inc.\n# inside\n\tabcd  Plain Model\n8086  Intel Corporation\n\t5912  HD Graphics 630\n",
+        )
+        .expect("written");
+        let device = |name: &str, vendor: &str, number: &str| {
+            let device = dir.path().join(name);
+            std::fs::create_dir_all(&device).expect("a device");
+            std::fs::write(device.join("vendor"), format!("{vendor}\n")).expect("written");
+            std::fs::write(device.join("device"), format!("{number}\n")).expect("written");
+            device
+        };
+        let nvidia = dir.path().join("nvidia");
+        let named =
+            |device: &Path, driver: &str, ids: &[&Path]| gpu_model(device, driver, &nvidia, ids);
+        assert_eq!(
+            named(&device("i915", "0x8086", "0x5912"), "i915", &[&ids]).as_deref(),
+            Some("Intel HD Graphics 630")
+        );
+        assert_eq!(
+            named(
+                &device("quadro", "0x10DE", "0x13f9"),
+                "nouveau",
+                &[Path::new("/nonexistent"), &ids]
+            )
+            .as_deref(),
+            Some("NVIDIA Quadro M2200")
+        );
+        assert_eq!(
+            named(&device("other", "0x1234", "0xabcd"), "x", &[&ids]).as_deref(),
+            Some("Some Vendor Inc. Plain Model")
+        );
+        assert_eq!(
+            named(&device("unknown", "0x1234", "0x0001"), "x", &[&ids]),
+            None
+        );
+        assert_eq!(
+            named(&device("none", "0x8086", "0x5912"), "i915", &[]),
+            None
+        );
+        // The NVIDIA driver names its own GPUs, by the device's PCI address.
+        let card = device("0000:01:00.0", "0x10de", "0x13f9");
+        std::fs::create_dir_all(nvidia.join("0000:01:00.0")).expect("a GPU");
+        std::fs::write(
+            nvidia.join("0000:01:00.0/information"),
+            "Model: \t\t Tesla K80\nIRQ:   33\n",
+        )
+        .expect("written");
+        assert_eq!(
+            named(&card, "nvidia", &[]).as_deref(),
+            Some("NVIDIA Tesla K80")
+        );
+        std::fs::write(
+            nvidia.join("0000:01:00.0/information"),
+            "Model: NVIDIA L40S\n",
+        )
+        .expect("written");
+        assert_eq!(named(&card, "nvidia", &[]).as_deref(), Some("NVIDIA L40S"));
+    }
 
     #[test]
     fn the_external_address_splits_a_port_off_host_url() {
