@@ -610,7 +610,7 @@ pub fn parse_feed(content: &[u8]) -> Result<Vec<Map<String, Value>>, Failure> {
 }
 
 /// Python's `str.splitlines()`.
-fn split_lines(text: &str) -> Vec<&str> {
+pub fn split_lines(text: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();

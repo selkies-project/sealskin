@@ -201,6 +201,7 @@ pub fn router(app: Shared) -> Router {
             post(branding::upload_picture).delete(branding::delete_picture),
         )
         .merge(manage::admin_routes())
+        .merge(vpn::admin_routes())
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -383,6 +384,7 @@ fn route_of(path: &str) -> Option<&'static str> {
     let mut all = ROUTES
         .iter()
         .chain(manage::routes())
+        .chain(vpn::ROUTES)
         .chain(sessions::ROUTES);
     all.find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
@@ -480,6 +482,7 @@ mod proot;
 mod providers;
 mod sessions;
 mod ui;
+mod vpn;
 
 /// What a decoded path escapes again: what a URI's path cannot hold, and `%`.
 const PATH_ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS

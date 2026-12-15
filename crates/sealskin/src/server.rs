@@ -123,6 +123,8 @@ pub struct App {
     pub dashboards: crate::dashboards::Dashboards,
     /// Launches, uploads, deletions, and public shares.
     pub running: crate::running::Running,
+    /// The VPN profiles.
+    pub vpn: crate::vpn::Profiles,
 }
 
 impl std::fmt::Debug for App {
@@ -517,6 +519,7 @@ impl App {
                 &settings.dashboard_link_schemes,
             ),
             running,
+            vpn: crate::vpn::Profiles::load(Path::new(&settings.vpn_profiles_path)),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

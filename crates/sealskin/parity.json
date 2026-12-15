@@ -34,6 +34,9 @@
     "shares-password.json": true,
     "shares.json": true,
     "ui.json": true,
-    "uploads-files.json": true
+    "uploads-files.json": true,
+    "vpn-mesh.json": true,
+    "vpn-openvpn.json": true,
+    "vpn.json": true
   }
 }

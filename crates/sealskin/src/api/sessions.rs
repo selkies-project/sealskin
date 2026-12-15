@@ -34,6 +34,7 @@ mod uploads;
 mod tests;
 
 pub(super) use shares::forget_owner;
+pub(super) use uploads::reassemble;
 
 /// The paths of the routes, `{}` for a segment a parameter takes and `{uuid}` for one a UUID
 /// does, each with the methods of the first route the Python server registers on it.

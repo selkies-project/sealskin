@@ -57,6 +57,8 @@ libc = "0.2"
 libz-sys = { version = "1.1", default-features = false, features = ["libc", "static"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 scrypt = { version = "0.12", default-features = false }
+# Provider archives of VPN configs, inflated through the zlib above
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
