@@ -1,0 +1,797 @@
+{
+  "title": "The file manager: deleting in the background",
+  "steps": [
+    {
+      "name": "a deletion without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/work"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a deletion's status without a session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/0e000000-0000-4000-8000-0000000000dd"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a second user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user makes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "work"
+        }
+      }
+    },
+    {
+      "name": "a user makes a folder",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/create_folder/work",
+        "body": {
+          "path": "/",
+          "folder_name": "docs"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Folder 'docs' created successfully."
+        }
+      }
+    },
+    {
+      "name": "a user makes a folder in it",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/create_folder/work",
+        "body": {
+          "path": "/docs",
+          "folder_name": "old"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Folder 'old' created successfully."
+        }
+      }
+    },
+    {
+      "name": "a user starts upload 1",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "x",
+          "total_size": 3
+        }
+      },
+      "capture": {
+        "u1": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the user sends the chunk of upload 1",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${u1}",
+          "chunk_index": 0,
+          "chunk_data_b64": "b25l"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a user moves the upload into the inner folder",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/upload_to_dir/work",
+        "body": {
+          "path": "/docs/old",
+          "filename": "one.txt",
+          "upload_id": "${u1}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "File uploaded successfully."
+        }
+      }
+    },
+    {
+      "name": "a user starts upload 2",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "x",
+          "total_size": 3
+        }
+      },
+      "capture": {
+        "u2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the user sends the chunk of upload 2",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${u2}",
+          "chunk_index": 0,
+          "chunk_data_b64": "dHdv"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a user moves the upload into the home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/upload_to_dir/work",
+        "body": {
+          "path": "/",
+          "filename": "two.txt",
+          "upload_id": "${u2}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "File uploaded successfully."
+        }
+      }
+    },
+    {
+      "name": "a deletion without paths is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/work",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a deletion nobody started is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/0e000000-0000-4000-8000-0000000000dd"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Task not found."
+        }
+      }
+    },
+    {
+      "name": "a user starts deleting a file",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/work",
+        "body": {
+          "paths": [
+            "/two.txt"
+          ]
+        }
+      },
+      "capture": {
+        "t1": "/task_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Deletion task started.",
+          "task_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "another user is told nothing of the deletion",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t1}"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Task not found."
+        }
+      }
+    },
+    {
+      "name": "the file is gone from the listing",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/work"
+      },
+      "mask": {
+        "/items/0/size": "number",
+        "/items/1/size": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [
+            {
+              "name": "Desktop",
+              "path": "/Desktop",
+              "is_dir": true,
+              "size": "<<number>>",
+              "mtime": "<<time>>"
+            },
+            {
+              "name": "docs",
+              "path": "/docs",
+              "is_dir": true,
+              "size": "<<number>>",
+              "mtime": "<<time>>"
+            }
+          ],
+          "path": "/",
+          "page": 1,
+          "per_page": 50,
+          "total": 2
+        }
+      }
+    },
+    {
+      "name": "the deletion ended, having deleted one item",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t1}"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "completed",
+          "message": "Successfully deleted 1 items."
+        }
+      }
+    },
+    {
+      "name": "a deletion's end is told once",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t1}"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Task not found."
+        }
+      }
+    },
+    {
+      "name": "a user starts deleting a folder and a path that does not exist",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/work",
+        "body": {
+          "paths": [
+            "/docs/old",
+            "/missing.txt"
+          ]
+        }
+      },
+      "capture": {
+        "t2": "/task_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Deletion task started.",
+          "task_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the folder is gone with what it held",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/work?path=/docs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [],
+          "path": "/docs",
+          "page": 1,
+          "per_page": 50,
+          "total": 0
+        }
+      }
+    },
+    {
+      "name": "the deletion ended at the path that does not exist",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t2}"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "error",
+          "message": "Path not found."
+        }
+      }
+    },
+    {
+      "name": "a user starts deleting a path that climbs out",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/work",
+        "body": {
+          "paths": [
+            "../bob"
+          ]
+        }
+      },
+      "capture": {
+        "t3": "/task_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Deletion task started.",
+          "task_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the home directories are as they were",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "work"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the deletion ended refused",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t3}"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "error",
+          "message": "Directory traversal attempt detected."
+        }
+      }
+    },
+    {
+      "name": "a user starts deleting in a home directory that is not theirs",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/nowhere",
+        "body": {
+          "paths": [
+            "/x"
+          ]
+        }
+      },
+      "capture": {
+        "t4": "/task_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Deletion task started.",
+          "task_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the home directory is still listed",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/work"
+      },
+      "mask": {
+        "/items/0/size": "number",
+        "/items/1/size": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [
+            {
+              "name": "Desktop",
+              "path": "/Desktop",
+              "is_dir": true,
+              "size": "<<number>>",
+              "mtime": "<<time>>"
+            },
+            {
+              "name": "docs",
+              "path": "/docs",
+              "is_dir": true,
+              "size": "<<number>>",
+              "mtime": "<<time>>"
+            }
+          ],
+          "path": "/",
+          "page": 1,
+          "per_page": 50,
+          "total": 2
+        }
+      }
+    },
+    {
+      "name": "the deletion ended refused for the home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t4}"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "error",
+          "message": "Access to home directory 'nowhere' denied."
+        }
+      }
+    },
+    {
+      "name": "a user starts deleting nothing",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/delete/work",
+        "body": {
+          "paths": []
+        }
+      },
+      "capture": {
+        "t5": "/task_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "Deletion task started.",
+          "task_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the listing is unchanged",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/work"
+      },
+      "mask": {
+        "/items/0/size": "number",
+        "/items/1/size": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [
+            {
+              "name": "Desktop",
+              "path": "/Desktop",
+              "is_dir": true,
+              "size": "<<number>>",
+              "mtime": "<<time>>"
+            },
+            {
+              "name": "docs",
+              "path": "/docs",
+              "is_dir": true,
+              "size": "<<number>>",
+              "mtime": "<<time>>"
+            }
+          ],
+          "path": "/",
+          "page": 1,
+          "per_page": 50,
+          "total": 2
+        }
+      }
+    },
+    {
+      "name": "the deletion of nothing ended",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/delete_status/${t5}"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "completed",
+          "message": "Successfully deleted 0 items."
+        }
+      }
+    }
+  ]
+}

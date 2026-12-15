@@ -1,0 +1,682 @@
+{
+  "title": "Launches with an uploaded or a stored file, refused before and at the container engine",
+  "steps": [
+    {
+      "name": "a launch with a file without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a launch with a stored file without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user without storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "persistent_storage": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": false,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app for everyone",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a user makes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "work"
+        }
+      }
+    },
+    {
+      "name": "a launch with a file and no upload is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file",
+        "body": {
+          "application_id": "firefox"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a launch with an upload id that is none is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file",
+        "body": {
+          "application_id": "firefox",
+          "filename": "a.txt",
+          "upload_id": "../x",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid upload id."
+        }
+      }
+    },
+    {
+      "name": "a launch with an upload that does not exist is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file",
+        "body": {
+          "application_id": "firefox",
+          "filename": "a.txt",
+          "upload_id": "0d000000-0000-4000-8000-0000000000ee",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "a user starts an upload",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "a.txt",
+          "total_size": 5
+        }
+      },
+      "capture": {
+        "up": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a launch with an upload that misses a chunk is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file",
+        "body": {
+          "application_id": "firefox",
+          "filename": "a.txt",
+          "upload_id": "${up}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Missing chunk 0 for upload."
+        }
+      }
+    },
+    {
+      "name": "the user sends the chunk",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a launch with the uploaded file with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file",
+        "body": {
+          "application_id": "firefox",
+          "filename": "../a.txt",
+          "upload_id": "${up}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "the upload was used up by the launch",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file",
+        "body": {
+          "application_id": "firefox",
+          "filename": "a.txt",
+          "upload_id": "${up}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "a launch with a stored file by a user without storage is refused",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path",
+        "body": {
+          "application_id": "firefox",
+          "filename": "a.txt"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a launch with a stored file and no name is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path",
+        "body": {
+          "application_id": "firefox"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a launch with a stored file in a cleanroom is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path",
+        "body": {
+          "application_id": "firefox",
+          "filename": "a.txt",
+          "home_name": "Cleanroom"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Cannot open a server-side file in 'Cleanroom' mode."
+        }
+      }
+    },
+    {
+      "name": "a launch with a stored file that is not there is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path",
+        "body": {
+          "application_id": "firefox",
+          "filename": "dir/../missing.txt"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "File 'missing.txt' not found."
+        }
+      }
+    },
+    {
+      "name": "a user starts a second upload",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "notes.txt",
+          "total_size": 5
+        }
+      },
+      "capture": {
+        "up2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the user sends its chunk",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up2}",
+          "chunk_index": 0,
+          "chunk_data_b64": "bm90ZXM="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "the user keeps the upload in their shared files",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "notes.txt",
+          "upload_id": "${up2}",
+          "total_chunks": 1,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "message": "File 'notes.txt' uploaded successfully."
+        }
+      }
+    },
+    {
+      "name": "a launch with a stored file of an app that is not installed is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path",
+        "body": {
+          "application_id": "nope",
+          "filename": "notes.txt"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application with ID 'nope' not found."
+        }
+      }
+    },
+    {
+      "name": "a launch with the stored file with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/file_path",
+        "body": {
+          "application_id": "firefox",
+          "filename": "sub/../notes.txt",
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    }
+  ]
+}

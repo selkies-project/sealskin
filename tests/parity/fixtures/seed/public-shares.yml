@@ -1,0 +1,12 @@
+# Shares as a server keeps them: one that ended long ago, and one whose file is gone.
+0f000000-0000-4000-8000-0000000000e1:
+  owner_username: alice
+  original_filename: old.txt
+  created_at: 1700000000.0
+  size_bytes: 20
+  expiry_timestamp: 1700003600.0
+0f000000-0000-4000-8000-0000000000e2:
+  owner_username: alice
+  original_filename: lost.txt
+  created_at: 1700000500.0
+  size_bytes: 5

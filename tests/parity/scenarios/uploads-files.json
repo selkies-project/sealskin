@@ -1,0 +1,1065 @@
+{
+  "title": "Chunked uploads, and keeping them in the shared files",
+  "steps": [
+    {
+      "name": "an upload without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user without storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "persistent_storage": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": false,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with a storage limit",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "carol",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "storage_limit": 1
+          }
+        }
+      },
+      "capture": {
+        "carol": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "carol",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": 1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user makes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "work"
+        }
+      }
+    },
+    {
+      "name": "an upload without a size is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "hello.txt"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an upload of a negative size is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "hello.txt",
+          "total_size": -1
+        }
+      },
+      "expect": {
+        "status": 413,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The file is larger than this account may store."
+        }
+      }
+    },
+    {
+      "name": "an upload past the user's storage limit is refused",
+      "as": "key:carol",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "big.bin",
+          "total_size": 1073741825
+        }
+      },
+      "expect": {
+        "status": 413,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The file is larger than this account may store."
+        }
+      }
+    },
+    {
+      "name": "an upload at the user's storage limit is taken",
+      "as": "key:carol",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "big.bin",
+          "total_size": 1073741824
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a user starts an upload",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "hello.txt",
+          "total_size": 11
+        }
+      },
+      "capture": {
+        "up": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a user without storage starts an upload too",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "b.txt",
+          "total_size": 1
+        }
+      },
+      "capture": {
+        "bobup": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "a chunk without data is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a chunk with a negative index is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": -1,
+          "chunk_data_b64": "aGVsbG8g"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid chunk index."
+        }
+      }
+    },
+    {
+      "name": "a chunk of an upload id that is none is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "NOT-AN-ID",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8g"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid upload id."
+        }
+      }
+    },
+    {
+      "name": "a chunk of an upload that does not exist is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "0e000000-0000-4000-8000-0000000000ee",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8g"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "a chunk of another user's upload is not found",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8g"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "a chunk that is not Base64 is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "a"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an empty chunk of a file that is not empty is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": ""
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid chunk index."
+        }
+      }
+    },
+    {
+      "name": "a chunk whose index reaches the declared size is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 11,
+          "chunk_data_b64": "eA=="
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid chunk index."
+        }
+      }
+    },
+    {
+      "name": "a chunk larger than the declared size is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8gd29ybGQh"
+        }
+      },
+      "expect": {
+        "status": 413,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The upload's chunks pass its declared size."
+        }
+      }
+    },
+    {
+      "name": "a user sends the second chunk first",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 1,
+          "chunk_data_b64": "d29ybGQ="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 1
+        }
+      }
+    },
+    {
+      "name": "an upload that misses a chunk is not kept",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "hello.txt",
+          "upload_id": "${up}",
+          "total_chunks": 2,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Missing chunk 0 for upload."
+        }
+      }
+    },
+    {
+      "name": "a user sends the first chunk",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8g"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a chunk sent again replaces itself within the declared size",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "SEVMTE8g"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "chunks that together pass the declared size are refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 2,
+          "chunk_data_b64": "IQ=="
+        }
+      },
+      "expect": {
+        "status": 413,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The upload's chunks pass its declared size."
+        }
+      }
+    },
+    {
+      "name": "an upload is not kept without a session",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a user without storage keeps no upload",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "b.txt",
+          "upload_id": "${bobup}",
+          "total_chunks": 1,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "an upload kept without a home directory named is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "hello.txt",
+          "upload_id": "${up}",
+          "total_chunks": 2
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an upload kept for a home directory that does not exist is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "hello.txt",
+          "upload_id": "${up}",
+          "total_chunks": 2,
+          "home_name": "nowhere"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'nowhere' not found for user."
+        }
+      }
+    },
+    {
+      "name": "a user keeps the upload in their shared files",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "/etc/../hello.txt",
+          "upload_id": "${up}",
+          "total_chunks": 2,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "message": "File 'hello.txt' uploaded successfully."
+        }
+      }
+    },
+    {
+      "name": "a kept upload is used up",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "hello.txt",
+          "upload_id": "${up}",
+          "total_chunks": 2,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "the shared files hold the file under its own name",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/_sealskin_shared_files"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [
+            {
+              "name": "hello.txt",
+              "path": "/hello.txt",
+              "is_dir": false,
+              "size": 11,
+              "mtime": "<<time>>"
+            }
+          ],
+          "path": "/",
+          "page": 1,
+          "per_page": 50,
+          "total": 1
+        }
+      }
+    },
+    {
+      "name": "the file holds the chunks in order",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/download/chunk/_sealskin_shared_files?path=hello.txt&chunk_index=0"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "chunk_data_b64": "SEVMTE8gd29ybGQ=",
+          "is_last_chunk": true
+        }
+      }
+    },
+    {
+      "name": "a user starts an upload of an empty file",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "hello.txt",
+          "total_size": 0
+        }
+      },
+      "capture": {
+        "up2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "an empty file takes one empty chunk",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up2}",
+          "chunk_index": 0,
+          "chunk_data_b64": ""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a file kept under a name in use takes the next free one",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "hello.txt",
+          "upload_id": "${up2}",
+          "total_chunks": 1,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "message": "File 'hello.txt' uploaded successfully."
+        }
+      }
+    },
+    {
+      "name": "a user starts a third upload",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "..",
+          "total_size": 1
+        }
+      },
+      "capture": {
+        "up3": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the user sends its chunk",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up3}",
+          "chunk_index": 0,
+          "chunk_data_b64": "eA=="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "an upload kept under a name that is none is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/to_storage",
+        "body": {
+          "filename": "..",
+          "upload_id": "${up3}",
+          "total_chunks": 1,
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid file name."
+        }
+      }
+    },
+    {
+      "name": "the shared files hold both files",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/_sealskin_shared_files"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [
+            {
+              "name": "hello-1.txt",
+              "path": "/hello-1.txt",
+              "is_dir": false,
+              "size": 0,
+              "mtime": "<<time>>"
+            },
+            {
+              "name": "hello.txt",
+              "path": "/hello.txt",
+              "is_dir": false,
+              "size": 11,
+              "mtime": "<<time>>"
+            }
+          ],
+          "path": "/",
+          "page": 1,
+          "per_page": 50,
+          "total": 2
+        }
+      }
+    }
+  ]
+}

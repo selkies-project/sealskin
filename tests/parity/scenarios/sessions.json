@@ -1,0 +1,1164 @@
+{
+  "title": "A user's own sessions: listing, screenshots, addresses, files, and stopping",
+  "seed": {
+    "config/.config/sealskin/sessions.yml": "seed/sessions.yml"
+  },
+  "steps": [
+    {
+      "name": "the sessions without a session of the client's own are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes the user one of the kept sessions belongs to",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator installs the app that takes addresses",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app that takes none",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "webtop",
+          "name": "Webtop",
+          "logo": "",
+          "url": "https://example.invalid/webtop",
+          "source": "SealSkin Apps",
+          "source_app_id": "webtop",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/webtop:latest",
+            "port": 3000,
+            "nvidia_support": false,
+            "dri3_support": true,
+            "type": "desktop",
+            "url_support": false,
+            "open_support": false,
+            "extensions": [],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "webtop",
+          "name": "Webtop",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/webtop",
+          "source": "SealSkin Apps",
+          "source_app_id": "webtop",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/webtop:latest",
+            "port": 3000,
+            "nvidia_support": false,
+            "dri3_support": true,
+            "type": "desktop",
+            "url_support": false,
+            "open_support": false,
+            "extensions": [],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a user's sessions are listed, the newest first",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000006",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000006,
+            "session_url": "/0b000000-0000-4000-8000-000000000006/?access_token=access-token-6",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000005",
+            "app_id": "ghost",
+            "app_name": "Ghost",
+            "app_logo": "",
+            "created_at": 1700000005,
+            "session_url": "/0b000000-0000-4000-8000-000000000005/?access_token=access-token-5",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000004",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000004,
+            "session_url": "/0b000000-0000-4000-8000-000000000004/?access_token=access-token-4",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000002",
+            "app_id": "webtop",
+            "app_name": "Webtop",
+            "app_logo": "",
+            "created_at": 1700000002,
+            "session_url": "/0b000000-0000-4000-8000-000000000002/?access_token=access-token-2",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": false
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000001",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000001,
+            "session_url": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-1",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "work",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "en_US.UTF-8",
+            "wayland_mode": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "another user's sessions are their own",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000003",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000003,
+            "session_url": "/0b000000-0000-4000-8000-000000000003/?access_token=access-token-3",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a session whose desktop does not answer has no screenshot",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/screenshot"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The session has no screenshot to show yet."
+        }
+      }
+    },
+    {
+      "name": "a fresh screenshot is none either",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/screenshot?fresh=true"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The session has no screenshot to show yet."
+        }
+      }
+    },
+    {
+      "name": "another user's session has no screenshot for the caller",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000003/screenshot"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a session that does not exist has no screenshot",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions/0b000000-0000-4000-8000-0000000000ff/screenshot"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "an address that is no web address is not handed to a session",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/open_url",
+        "body": {
+          "url": "file:///etc/passwd"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The address is not one a session opens."
+        }
+      }
+    },
+    {
+      "name": "an address without one is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/open_url",
+        "body": {}
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The address is not one a session opens."
+        }
+      }
+    },
+    {
+      "name": "an address is not handed to another user's session",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000003/open_url",
+        "body": {
+          "url": "https://example.invalid/"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "an address is not handed to a session that does not exist",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-0000000000ff/open_url",
+        "body": {
+          "url": "https://example.invalid/"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a session whose app takes no addresses is handed none",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000002/open_url",
+        "body": {
+          "url": "https://example.invalid/"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The session's application opens no addresses."
+        }
+      }
+    },
+    {
+      "name": "a session whose app is not installed is handed none",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000005/open_url",
+        "body": {
+          "url": "https://example.invalid/"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The session's application opens no addresses."
+        }
+      }
+    },
+    {
+      "name": "a file without an upload is not sent to a session",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/send_file",
+        "body": {
+          "filename": "a.txt"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a file is not sent to another user's session",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000003/send_file",
+        "body": {
+          "filename": "a.txt",
+          "upload_id": "0b000000-0000-4000-8000-0000000000ff",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a file is not sent to a session that does not exist",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-0000000000ff/send_file",
+        "body": {
+          "filename": "a.txt",
+          "upload_id": "0b000000-0000-4000-8000-0000000000ff",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a file is not sent to a session without storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000002/send_file",
+        "body": {
+          "filename": "a.txt",
+          "upload_id": "0b000000-0000-4000-8000-0000000000ff",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Cannot send files to this session as it has no mounted storage."
+        }
+      }
+    },
+    {
+      "name": "a file of an upload that does not exist is not sent",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/send_file",
+        "body": {
+          "filename": "a.txt",
+          "upload_id": "0b000000-0000-4000-8000-0000000000ff",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "the administrator starts an upload",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "a.txt",
+          "total_size": 5
+        }
+      },
+      "capture": {
+        "up": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator sends its chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "aGVsbG8="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a file is sent to a session that mounts a home directory, into the user's shared files",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/send_file",
+        "body": {
+          "filename": "dir/a.txt",
+          "upload_id": "${up}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "message": "File 'a.txt' sent to session."
+        }
+      }
+    },
+    {
+      "name": "the shared files hold the file sent",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/list/_sealskin_shared_files"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "items": [
+            {
+              "name": "a.txt",
+              "path": "/a.txt",
+              "is_dir": false,
+              "size": 5,
+              "mtime": "<<time>>"
+            }
+          ],
+          "path": "/",
+          "page": 1,
+          "per_page": 50,
+          "total": 1
+        }
+      }
+    },
+    {
+      "name": "the administrator starts a second upload",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "..",
+          "total_size": 1
+        }
+      },
+      "capture": {
+        "up2": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator sends the second upload's chunk",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up2}",
+          "chunk_index": 0,
+          "chunk_data_b64": "eA=="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "a file sent under a name that is none is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/send_file",
+        "body": {
+          "filename": "..",
+          "upload_id": "${up2}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid file name."
+        }
+      }
+    },
+    {
+      "name": "another user's session is not stopped",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000003"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a session that does not exist is not stopped",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/sessions/0b000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a user stops a session of theirs",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000002"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a stopped session is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000002"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "the other user stops theirs",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000003"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the sessions left are listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000006",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000006,
+            "session_url": "/0b000000-0000-4000-8000-000000000006/?access_token=access-token-6",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000005",
+            "app_id": "ghost",
+            "app_name": "Ghost",
+            "app_logo": "",
+            "created_at": 1700000005,
+            "session_url": "/0b000000-0000-4000-8000-000000000005/?access_token=access-token-5",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000004",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000004,
+            "session_url": "/0b000000-0000-4000-8000-000000000004/?access_token=access-token-4",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000001",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000001,
+            "session_url": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-1",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "work",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "en_US.UTF-8",
+            "wayland_mode": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator removes the first app",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the administrator removes the second app",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/webtop"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the sessions are kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000006",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000006,
+            "session_url": "/0b000000-0000-4000-8000-000000000006/?access_token=access-token-6",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000005",
+            "app_id": "ghost",
+            "app_name": "Ghost",
+            "app_logo": "",
+            "created_at": 1700000005,
+            "session_url": "/0b000000-0000-4000-8000-000000000005/?access_token=access-token-5",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000004",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000004,
+            "session_url": "/0b000000-0000-4000-8000-000000000004/?access_token=access-token-4",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000001",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000001,
+            "session_url": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-1",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "work",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "en_US.UTF-8",
+            "wayland_mode": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "the other user has none left",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    }
+  ]
+}

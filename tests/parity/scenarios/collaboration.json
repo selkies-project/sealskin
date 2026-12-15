@@ -1,0 +1,374 @@
+{
+  "title": "The room page: who a token lets in, and as what",
+  "seed": {
+    "config/.config/sealskin/sessions.yml": "seed/sessions-rooms.yml"
+  },
+  "steps": [
+    {
+      "name": "a room without a token is refused",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid or missing authentication token."
+        }
+      }
+    },
+    {
+      "name": "a room with a token nobody holds is refused",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000001?token=nothing"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid or missing authentication token."
+        }
+      }
+    },
+    {
+      "name": "a room does not take the session's access token as a room token",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000001?token=access-token-1"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid or missing authentication token."
+        }
+      }
+    },
+    {
+      "name": "a room that does not exist is not found",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-0000000000ff?token=controller-token-r1"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Collaboration room not found."
+        }
+      }
+    },
+    {
+      "name": "a session that is no room has no room page",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000009?access_token=access-token-9"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Collaboration room not found."
+        }
+      }
+    },
+    {
+      "name": "the controller's token opens the room and is kept as the frame's cookie",
+      "as": "proxy:controller",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000001?token=controller-token-r1"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": [
+            "collab_token_0c000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000001; SameSite=none; Secure"
+          ]
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/companion/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/companion/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/companion/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/companion/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/companion/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the session's access token opens the room as its controller, and is kept as the session's cookie",
+      "as": "proxy:owner",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000001?access_token=access-token-1"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": [
+            "sealskin_session_token_0c000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000001; SameSite=lax; Secure",
+            "collab_token_0c000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000001; SameSite=none; Secure"
+          ]
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/companion/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/companion/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/companion/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/companion/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/companion/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "a viewer's own token opens the room",
+      "as": "proxy:pat",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000001?token=viewer-token-r1-pat"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": [
+            "collab_token_0c000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000001; SameSite=none; Secure"
+          ]
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/companion/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/companion/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/companion/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/companion/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/companion/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the room's frame exchanges the session's token and keeps the viewer's",
+      "as": "proxy:pat",
+      "request": {
+        "method": "GET",
+        "path": "/0c000000-0000-4000-8000-000000000001/?access_token=access-token-1&token=viewer-token-r1-pat"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "/0c000000-0000-4000-8000-000000000001/",
+            "query": {
+              "token": "viewer-token-r1-pat"
+            }
+          },
+          "set-cookie": [
+            "sealskin_session_token_0c000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000001; SameSite=lax; Secure",
+            "collab_token_0c000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000001; SameSite=none; Secure"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a room is not exchanged on an origin of the session's own",
+      "as": "proxy:elsewhere",
+      "request": {
+        "method": "GET",
+        "path": "/0c000000-0000-4000-8000-000000000002/?access_token=access-token-2",
+        "headers": {
+          "Host": "0c000000-0000-4000-8000-000000000002.sessions.test"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: the session is served from another origin."
+        }
+      }
+    },
+    {
+      "name": "the proxy passes a viewer's request on by the room token",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0c000000-0000-4000-8000-000000000001?token=viewer-token-r1-pat"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-upstream-host": "127.0.0.1:1",
+          "x-upstream-auth": "Basic dXNlci0xOnBhc3MtMQ=="
+        }
+      }
+    },
+    {
+      "name": "the proxy passes no request on by a room token nobody holds",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0c000000-0000-4000-8000-000000000001?token=participant-invite-r1"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: Invalid session or token."
+        }
+      }
+    },
+    {
+      "name": "a web sign-in's room is refused on the shared origin",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000004?token=controller-token-r4"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION)."
+        }
+      }
+    },
+    {
+      "name": "a web sign-in's room opens on the session's own origin",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000004?token=controller-token-r4",
+        "headers": {
+          "Host": "0c000000-0000-4000-8000-000000000004.sessions.test"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": [
+            "collab_token_0c000000-0000-4000-8000-000000000004=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000004; SameSite=none; Secure"
+          ]
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/companion/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/companion/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/companion/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/companion/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/companion/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "a participant's invite makes a viewer and sends the browser on with a token of its own",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000007?token=participant-invite-r7"
+      },
+      "capture": {
+        "joined": "header:location"
+      },
+      "expect": {
+        "status": 307,
+        "headers": {
+          "location": {
+            "to": "/room/0c000000-0000-4000-8000-000000000007",
+            "query": {
+              "token": "<<token>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the new viewer's token opens the room",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "${joined}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": [
+            "collab_token_0c000000-0000-4000-8000-000000000007=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000007; SameSite=none; Secure"
+          ]
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/companion/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/companion/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/companion/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/companion/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/companion/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "a read-only invite makes a viewer too",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000007?token=readonly-invite-r7"
+      },
+      "capture": {
+        "watching": "header:location"
+      },
+      "expect": {
+        "status": 307,
+        "headers": {
+          "location": {
+            "to": "/room/0c000000-0000-4000-8000-000000000007",
+            "query": {
+              "token": "<<token>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the invite of a room an older server kept is taken as a participant's",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000008?token=legacy-invite-r8"
+      },
+      "expect": {
+        "status": 307,
+        "headers": {
+          "location": {
+            "to": "/room/0c000000-0000-4000-8000-000000000008",
+            "query": {
+              "token": "<<token>>"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a room whose rules turn participant invites off takes none",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000003?token=participant-invite-r3"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid or missing authentication token."
+        }
+      }
+    },
+    {
+      "name": "a room at its limit of viewers takes no new one",
+      "as": "proxy:guest",
+      "request": {
+        "method": "GET",
+        "path": "/room/0c000000-0000-4000-8000-000000000003?token=readonly-invite-r3"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<h1>This collaboration room is full.</h1>"
+      }
+    }
+  ]
+}

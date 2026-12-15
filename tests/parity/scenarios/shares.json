@@ -1,0 +1,1028 @@
+{
+  "title": "Public shares: making them, the public pages, and the one-time download",
+  "seed": {
+    "config/.config/sealskin/public_shares.yml": "seed/public-shares.yml",
+    "storage/sealskin_public/0f000000-0000-4000-8000-0000000000e1": "seed/shared-old.txt"
+  },
+  "steps": [
+    {
+      "name": "a share without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user who may share",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "public_sharing": true
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": true,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user who may not share",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a second user who may share",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "carol",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "public_sharing": true
+          }
+        }
+      },
+      "capture": {
+        "carol": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "carol",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": true,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who may not share makes no share",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "work",
+          "path": "/report.txt"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Public file sharing is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a user who may not share lists no shares",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/shares"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Public file sharing is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a user who may not share deletes no share",
+      "as": "key:bob",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/files/share/0f000000-0000-4000-8000-0000000000e1"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Public file sharing is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a user makes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "work"
+        }
+      }
+    },
+    {
+      "name": "a user starts an upload",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/initiate",
+        "body": {
+          "filename": "x",
+          "total_size": 16
+        }
+      },
+      "capture": {
+        "up": "/upload_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "upload_id": "<<uuid>>"
+        }
+      }
+    },
+    {
+      "name": "the user sends its chunk",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${up}",
+          "chunk_index": 0,
+          "chunk_data_b64": "cXVhcnRlcmx5IHJlcG9ydA=="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "status": "ok",
+          "chunk_index": 0
+        }
+      }
+    },
+    {
+      "name": "the user moves the upload into the home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/upload_to_dir/work",
+        "body": {
+          "path": "/",
+          "filename": "report \"Q3\".txt",
+          "upload_id": "${up}",
+          "total_chunks": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "message": "File uploaded successfully."
+        }
+      }
+    },
+    {
+      "name": "a share of no file is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "work"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a share from a home directory that is not the user's is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "nowhere",
+          "path": "/report.txt"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Access to home directory 'nowhere' denied."
+        }
+      }
+    },
+    {
+      "name": "a share of a file that does not exist is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "work",
+          "path": "/missing.txt"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Path not found."
+        }
+      }
+    },
+    {
+      "name": "a share of a folder is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "work",
+          "path": "/Desktop"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Path does not point to a file."
+        }
+      }
+    },
+    {
+      "name": "a user shares a file",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "work",
+          "path": "/report \"Q3\".txt"
+        }
+      },
+      "capture": {
+        "open": "/share_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "share_id": "<<uuid>>",
+          "original_filename": "report \"Q3\".txt",
+          "size_bytes": 16,
+          "created_at": "<<time>>",
+          "expiry_timestamp": null,
+          "has_password": false,
+          "url": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user shares a file under a password, for an hour",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/files/share",
+        "body": {
+          "home_dir": "work",
+          "path": "report \"Q3\".txt",
+          "password": "s3cret",
+          "expiry_hours": 1
+        }
+      },
+      "capture": {
+        "locked": "/share_id"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "share_id": "<<uuid>>",
+          "original_filename": "report \"Q3\".txt",
+          "size_bytes": 16,
+          "created_at": "<<time>>",
+          "expiry_timestamp": "<<time>>",
+          "has_password": true,
+          "url": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user's shares are listed, the newest first",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/shares"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "share_id": "${locked}",
+            "original_filename": "report \"Q3\".txt",
+            "size_bytes": 16,
+            "created_at": "<<time>>",
+            "expiry_timestamp": "<<time>>",
+            "has_password": true,
+            "url": "/public/${locked}"
+          },
+          {
+            "share_id": "${open}",
+            "original_filename": "report \"Q3\".txt",
+            "size_bytes": 16,
+            "created_at": "<<time>>",
+            "expiry_timestamp": null,
+            "has_password": false,
+            "url": "/public/${open}"
+          },
+          {
+            "share_id": "0f000000-0000-4000-8000-0000000000e2",
+            "original_filename": "lost.txt",
+            "size_bytes": 5,
+            "created_at": 1700000500,
+            "expiry_timestamp": null,
+            "has_password": false,
+            "url": "/public/0f000000-0000-4000-8000-0000000000e2"
+          },
+          {
+            "share_id": "0f000000-0000-4000-8000-0000000000e1",
+            "original_filename": "old.txt",
+            "size_bytes": 20,
+            "created_at": 1700000000,
+            "expiry_timestamp": 1700003600,
+            "has_password": false,
+            "url": "/public/0f000000-0000-4000-8000-0000000000e1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "another user's shares are not theirs",
+      "as": "key:carol",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/shares"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "an administrator shares without the setting, and has none yet",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/shares"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "anyone downloads a share, as a file no browser runs",
+      "request": {
+        "method": "GET",
+        "path": "/public/${open}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/octet-stream",
+          "cache-control": "no-store",
+          "content-security-policy": "sandbox; default-src 'none'",
+          "content-disposition": "attachment; filename*=utf-8''report%20%22Q3%22.txt",
+          "accept-ranges": "bytes",
+          "x-content-type-options": "nosniff"
+        },
+        "bytes": {
+          "type": "application/octet-stream",
+          "length": 16,
+          "sha256": "07da4984cc545b940a1ed292475591bc0dea3044a438bb021db0a0f575c74418"
+        }
+      }
+    },
+    {
+      "name": "a share that does not exist is not found",
+      "request": {
+        "method": "GET",
+        "path": "/public/0f000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Share not found."
+        }
+      }
+    },
+    {
+      "name": "a share past its end is gone",
+      "request": {
+        "method": "GET",
+        "path": "/public/0f000000-0000-4000-8000-0000000000e1"
+      },
+      "expect": {
+        "status": 410,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<h1>This link has expired.</h1>"
+      }
+    },
+    {
+      "name": "a share whose file is gone from the disk is not found",
+      "request": {
+        "method": "GET",
+        "path": "/public/0f000000-0000-4000-8000-0000000000e2"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Shared file not found on disk."
+        }
+      }
+    },
+    {
+      "name": "a share under a password shows the prompt",
+      "request": {
+        "method": "GET",
+        "path": "/public/${locked}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"theme-color\" content=\"#0d1117\">\n    <title>SealSkin</title>\n    <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n    <style>\n        /* Palette shared with the web app (client/src/ui/css/options.css); the page is self-contained. */\n        :root {\n            --font-family: \"Inter\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\";\n            --bg-0: #0d1117;\n            --bg-1: #131822;\n            --bg-2: #1a2130;\n            --text-primary: #eaf0f8;\n            --text-secondary: #b8c2d2;\n            --text-muted: #7d8a9f;\n            --border-color: rgba(148, 163, 184, 0.14);\n            --border-strong: rgba(148, 163, 184, 0.32);\n            --accent-primary: #8b7cf6;\n            --accent-soft: rgba(139, 124, 246, 0.14);\n            --accent-border: rgba(139, 124, 246, 0.5);\n            --accent-glow: rgba(139, 124, 246, 0.35);\n            --accent-gradient: linear-gradient(135deg, #8b7cf6 0%, #6d5cf5 100%);\n            --color-danger-text: #fca5a5;\n            --color-danger-border: rgba(239, 68, 68, 0.35);\n            --color-success-text: #6ee7b7;\n            --color-success-soft: rgba(16, 185, 129, 0.14);\n            --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.3);\n            --shadow-accent: 0 6px 20px -4px var(--accent-glow);\n            --focus-ring: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent-primary);\n            --radius-sm: 8px;\n            --radius-lg: 16px;\n            --dur: 0.18s;\n            color-scheme: dark;\n        }\n\n        *, *::before, *::after { box-sizing: border-box; }\n\n        body {\n            font-family: var(--font-family);\n            display: flex;\n            justify-content: center;\n            align-items: center;\n            min-height: 100vh;\n            margin: 0;\n            padding: 1rem;\n            background-color: var(--bg-0);\n            background-image: radial-gradient(60% 50% at 50% 0%, rgba(139, 124, 246, 0.12), transparent 70%);\n            color: var(--text-primary);\n            -webkit-font-smoothing: antialiased;\n        }\n\n        .container {\n            width: 100%;\n            max-width: 340px;\n            padding: 1.25rem;\n            background-color: var(--bg-1);\n            border: 1px solid var(--border-color);\n            border-radius: var(--radius-lg);\n            box-shadow: var(--shadow-md);\n            transition: border-color var(--dur);\n        }\n        .container.error { border-color: var(--color-danger-border); }\n\n        #password-form { display: flex; gap: 0.6rem; }\n\n        input[type=\"password\"] {\n            flex-grow: 1;\n            min-width: 0;\n            padding: 0.65rem 0.8rem;\n            font-size: 0.95rem;\n            font-family: inherit;\n            background-color: var(--bg-0);\n            border: 1px solid var(--border-color);\n            border-radius: var(--radius-sm);\n            color: var(--text-primary);\n            transition: border-color var(--dur), box-shadow var(--dur);\n        }\n        input[type=\"password\"]:hover { border-color: var(--border-strong); }\n        input[type=\"password\"]:focus { outline: none; border-color: var(--accent-primary); box-shadow: var(--focus-ring); }\n        .error input[type=\"password\"] { border-color: var(--color-danger-border); }\n\n        button {\n            flex-shrink: 0;\n            width: 44px;\n            display: inline-flex;\n            align-items: center;\n            justify-content: center;\n            padding: 0;\n            border: 1px solid transparent;\n            border-radius: var(--radius-sm);\n            background: var(--accent-gradient);\n            color: #fff;\n            box-shadow: var(--shadow-accent), inset 0 1px 0 rgba(255, 255, 255, 0.18);\n            cursor: pointer;\n            transition: filter var(--dur), transform var(--dur), opacity var(--dur);\n        }\n        button:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }\n        button:focus-visible { outline: none; box-shadow: var(--focus-ring); }\n        button:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }\n\n        .icon { width: 20px; height: 20px; }\n\n        #success-container {\n            display: none;\n            justify-content: center;\n            align-items: center;\n            height: 44px;\n            border: 1px solid rgba(16, 185, 129, 0.35);\n            border-radius: var(--radius-sm);\n            background-color: var(--color-success-soft);\n            color: var(--color-success-text);\n        }\n        #success-container .icon { width: 24px; height: 24px; }\n        .success #success-container { display: flex; }\n        .success #password-form { display: none; }\n\n        @keyframes shake {\n            10%, 90% { transform: translate3d(-1px, 0, 0); }\n            20%, 80% { transform: translate3d(2px, 0, 0); }\n            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }\n            40%, 60% { transform: translate3d(4px, 0, 0); }\n        }\n        .shake { animation: shake 0.82s cubic-bezier(.36, .07, .19, .97) both; }\n    </style>\n</head>\n<body>\n    <div class=\"container\" id=\"container\">\n        <div id=\"success-container\">\n            <svg class=\"icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"20 6 9 17 4 12\"></polyline></svg>\n        </div>\n\n        <form id=\"password-form\" action=\"/public/${locked}\" method=\"post\">\n            <input type=\"password\" name=\"password\" aria-label=\"Password\" required autofocus autocomplete=\"off\">\n            <button type=\"submit\" aria-label=\"Download\">\n                <svg class=\"icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"></path><polyline points=\"7 10 12 15 17 10\"></polyline><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"></line></svg>\n            </button>\n        </form>\n        <a id=\"download\" hidden></a>\n    </div>\n\n    <script>\n        const form = document.getElementById('password-form');\n        const container = document.getElementById('container');\n        const passwordInput = form.querySelector('input[type=\"password\"]');\n\n        form.addEventListener('submit', async (e) => {\n            e.preventDefault();\n\n            container.classList.remove('error', 'shake');\n\n            const button = form.querySelector('button');\n            button.disabled = true;\n\n            try {\n                const response = await fetch(form.action, {\n                    method: 'POST',\n                    body: new FormData(form)\n                });\n\n                if (response.ok) {\n                    container.classList.add('success');\n\n                    const blob = await response.blob();\n\n                    const disposition = response.headers.get('content-disposition');\n                    let filename = 'download';\n                    if (disposition && disposition.includes('attachment')) {\n                        const matches = /filename[^;=\\n]*=((['\"]).*?\\2|[^;\\n]*)/.exec(disposition);\n                        if (matches && matches[1]) {\n                            filename = matches[1].replace(/['\"]/g, '');\n                        }\n                    }\n\n                    // The name is a suggestion for the saved file, so it keeps no path or control characters.\n                    filename = filename.replace(/[\\\\/\\x00-\\x1f\\x7f]/g, '_') || 'download';\n\n                    const url = window.URL.createObjectURL(blob);\n                    const a = document.getElementById('download');\n                    // The anchor only ever points at the blob this page just made.\n                    if (url.startsWith('blob:')) a.href = url;\n                    a.download = filename;\n                    a.click();\n                    window.URL.revokeObjectURL(url);\n                } else {\n                    container.classList.add('error');\n                    container.classList.add('shake');\n                    passwordInput.value = '';\n                    passwordInput.focus();\n\n                    setTimeout(() => {\n                        container.classList.remove('shake');\n                    }, 820);\n                }\n            } catch (error) {\n                console.error('Form submission failed:', error);\n                container.classList.add('error');\n            } finally {\n                if (!container.classList.contains('success')) {\n                    button.disabled = false;\n                }\n            }\n        });\n    </script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "a password for a share that has none is refused",
+      "request": {
+        "method": "POST",
+        "path": "/public/${open}",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "password=s3cret"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This share is not password protected."
+        }
+      }
+    },
+    {
+      "name": "a password for a share that does not exist is not found",
+      "request": {
+        "method": "POST",
+        "path": "/public/0f000000-0000-4000-8000-0000000000ff",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "password=s3cret"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Share not found."
+        }
+      }
+    },
+    {
+      "name": "a password for a share past its end is gone",
+      "request": {
+        "method": "POST",
+        "path": "/public/0f000000-0000-4000-8000-0000000000e1",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "password=s3cret"
+      },
+      "expect": {
+        "status": 410,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<h1>This link has expired.</h1>"
+      }
+    },
+    {
+      "name": "a form without a password is refused",
+      "request": {
+        "method": "POST",
+        "path": "/public/${locked}",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "other=1"
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a wrong password shows the prompt again",
+      "request": {
+        "method": "POST",
+        "path": "/public/${locked}",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "password=wrong"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"theme-color\" content=\"#0d1117\">\n    <title>SealSkin</title>\n    <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n    <style>\n        /* Palette shared with the web app (client/src/ui/css/options.css); the page is self-contained. */\n        :root {\n            --font-family: \"Inter\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\";\n            --bg-0: #0d1117;\n            --bg-1: #131822;\n            --bg-2: #1a2130;\n            --text-primary: #eaf0f8;\n            --text-secondary: #b8c2d2;\n            --text-muted: #7d8a9f;\n            --border-color: rgba(148, 163, 184, 0.14);\n            --border-strong: rgba(148, 163, 184, 0.32);\n            --accent-primary: #8b7cf6;\n            --accent-soft: rgba(139, 124, 246, 0.14);\n            --accent-border: rgba(139, 124, 246, 0.5);\n            --accent-glow: rgba(139, 124, 246, 0.35);\n            --accent-gradient: linear-gradient(135deg, #8b7cf6 0%, #6d5cf5 100%);\n            --color-danger-text: #fca5a5;\n            --color-danger-border: rgba(239, 68, 68, 0.35);\n            --color-success-text: #6ee7b7;\n            --color-success-soft: rgba(16, 185, 129, 0.14);\n            --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.3);\n            --shadow-accent: 0 6px 20px -4px var(--accent-glow);\n            --focus-ring: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent-primary);\n            --radius-sm: 8px;\n            --radius-lg: 16px;\n            --dur: 0.18s;\n            color-scheme: dark;\n        }\n\n        *, *::before, *::after { box-sizing: border-box; }\n\n        body {\n            font-family: var(--font-family);\n            display: flex;\n            justify-content: center;\n            align-items: center;\n            min-height: 100vh;\n            margin: 0;\n            padding: 1rem;\n            background-color: var(--bg-0);\n            background-image: radial-gradient(60% 50% at 50% 0%, rgba(139, 124, 246, 0.12), transparent 70%);\n            color: var(--text-primary);\n            -webkit-font-smoothing: antialiased;\n        }\n\n        .container {\n            width: 100%;\n            max-width: 340px;\n            padding: 1.25rem;\n            background-color: var(--bg-1);\n            border: 1px solid var(--border-color);\n            border-radius: var(--radius-lg);\n            box-shadow: var(--shadow-md);\n            transition: border-color var(--dur);\n        }\n        .container.error { border-color: var(--color-danger-border); }\n\n        #password-form { display: flex; gap: 0.6rem; }\n\n        input[type=\"password\"] {\n            flex-grow: 1;\n            min-width: 0;\n            padding: 0.65rem 0.8rem;\n            font-size: 0.95rem;\n            font-family: inherit;\n            background-color: var(--bg-0);\n            border: 1px solid var(--border-color);\n            border-radius: var(--radius-sm);\n            color: var(--text-primary);\n            transition: border-color var(--dur), box-shadow var(--dur);\n        }\n        input[type=\"password\"]:hover { border-color: var(--border-strong); }\n        input[type=\"password\"]:focus { outline: none; border-color: var(--accent-primary); box-shadow: var(--focus-ring); }\n        .error input[type=\"password\"] { border-color: var(--color-danger-border); }\n\n        button {\n            flex-shrink: 0;\n            width: 44px;\n            display: inline-flex;\n            align-items: center;\n            justify-content: center;\n            padding: 0;\n            border: 1px solid transparent;\n            border-radius: var(--radius-sm);\n            background: var(--accent-gradient);\n            color: #fff;\n            box-shadow: var(--shadow-accent), inset 0 1px 0 rgba(255, 255, 255, 0.18);\n            cursor: pointer;\n            transition: filter var(--dur), transform var(--dur), opacity var(--dur);\n        }\n        button:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }\n        button:focus-visible { outline: none; box-shadow: var(--focus-ring); }\n        button:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }\n\n        .icon { width: 20px; height: 20px; }\n\n        #success-container {\n            display: none;\n            justify-content: center;\n            align-items: center;\n            height: 44px;\n            border: 1px solid rgba(16, 185, 129, 0.35);\n            border-radius: var(--radius-sm);\n            background-color: var(--color-success-soft);\n            color: var(--color-success-text);\n        }\n        #success-container .icon { width: 24px; height: 24px; }\n        .success #success-container { display: flex; }\n        .success #password-form { display: none; }\n\n        @keyframes shake {\n            10%, 90% { transform: translate3d(-1px, 0, 0); }\n            20%, 80% { transform: translate3d(2px, 0, 0); }\n            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }\n            40%, 60% { transform: translate3d(4px, 0, 0); }\n        }\n        .shake { animation: shake 0.82s cubic-bezier(.36, .07, .19, .97) both; }\n    </style>\n</head>\n<body>\n    <div class=\"container\" id=\"container\">\n        <div id=\"success-container\">\n            <svg class=\"icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"20 6 9 17 4 12\"></polyline></svg>\n        </div>\n\n        <form id=\"password-form\" action=\"/public/${locked}\" method=\"post\">\n            <input type=\"password\" name=\"password\" aria-label=\"Password\" required autofocus autocomplete=\"off\">\n            <button type=\"submit\" aria-label=\"Download\">\n                <svg class=\"icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"></path><polyline points=\"7 10 12 15 17 10\"></polyline><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"></line></svg>\n            </button>\n        </form>\n        <a id=\"download\" hidden></a>\n    </div>\n\n    <script>\n        const form = document.getElementById('password-form');\n        const container = document.getElementById('container');\n        const passwordInput = form.querySelector('input[type=\"password\"]');\n\n        form.addEventListener('submit', async (e) => {\n            e.preventDefault();\n\n            container.classList.remove('error', 'shake');\n\n            const button = form.querySelector('button');\n            button.disabled = true;\n\n            try {\n                const response = await fetch(form.action, {\n                    method: 'POST',\n                    body: new FormData(form)\n                });\n\n                if (response.ok) {\n                    container.classList.add('success');\n\n                    const blob = await response.blob();\n\n                    const disposition = response.headers.get('content-disposition');\n                    let filename = 'download';\n                    if (disposition && disposition.includes('attachment')) {\n                        const matches = /filename[^;=\\n]*=((['\"]).*?\\2|[^;\\n]*)/.exec(disposition);\n                        if (matches && matches[1]) {\n                            filename = matches[1].replace(/['\"]/g, '');\n                        }\n                    }\n\n                    // The name is a suggestion for the saved file, so it keeps no path or control characters.\n                    filename = filename.replace(/[\\\\/\\x00-\\x1f\\x7f]/g, '_') || 'download';\n\n                    const url = window.URL.createObjectURL(blob);\n                    const a = document.getElementById('download');\n                    // The anchor only ever points at the blob this page just made.\n                    if (url.startsWith('blob:')) a.href = url;\n                    a.download = filename;\n                    a.click();\n                    window.URL.revokeObjectURL(url);\n                } else {\n                    container.classList.add('error');\n                    container.classList.add('shake');\n                    passwordInput.value = '';\n                    passwordInput.focus();\n\n                    setTimeout(() => {\n                        container.classList.remove('shake');\n                    }, 820);\n                }\n            } catch (error) {\n                console.error('Form submission failed:', error);\n                container.classList.add('error');\n            } finally {\n                if (!container.classList.contains('success')) {\n                    button.disabled = false;\n                }\n            }\n        });\n    </script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the right password sends the browser to a download of its own",
+      "request": {
+        "method": "POST",
+        "path": "/public/${locked}",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "password=s3cret"
+      },
+      "capture": {
+        "download": "header:location"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "the download answers the file",
+      "request": {
+        "method": "GET",
+        "path": "${download}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/octet-stream",
+          "cache-control": "no-store",
+          "content-security-policy": "sandbox; default-src 'none'",
+          "content-disposition": "attachment; filename*=utf-8''report%20%22Q3%22.txt",
+          "accept-ranges": "bytes",
+          "x-content-type-options": "nosniff"
+        },
+        "bytes": {
+          "type": "application/octet-stream",
+          "length": 16,
+          "sha256": "07da4984cc545b940a1ed292475591bc0dea3044a438bb021db0a0f575c74418"
+        }
+      }
+    },
+    {
+      "name": "the download answers once",
+      "request": {
+        "method": "GET",
+        "path": "${download}"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid or expired download token."
+        }
+      }
+    },
+    {
+      "name": "a download nobody was sent to is refused",
+      "request": {
+        "method": "GET",
+        "path": "/public/download/nothing"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid or expired download token."
+        }
+      }
+    },
+    {
+      "name": "another user deletes no share of the user's",
+      "as": "key:carol",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/files/share/${open}"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Share not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a share that does not exist is not deleted",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/files/share/0f000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Share not found or permission denied."
+        }
+      }
+    },
+    {
+      "name": "a user deletes a share",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/files/share/${open}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a deleted share is not found",
+      "request": {
+        "method": "GET",
+        "path": "/public/${open}"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Share not found."
+        }
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the shares are kept over a restart",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/files/shares"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "share_id": "${locked}",
+            "original_filename": "report \"Q3\".txt",
+            "size_bytes": 16,
+            "created_at": "<<time>>",
+            "expiry_timestamp": "<<time>>",
+            "has_password": true,
+            "url": "/public/${locked}"
+          },
+          {
+            "share_id": "0f000000-0000-4000-8000-0000000000e2",
+            "original_filename": "lost.txt",
+            "size_bytes": 5,
+            "created_at": 1700000500,
+            "expiry_timestamp": null,
+            "has_password": false,
+            "url": "/public/0f000000-0000-4000-8000-0000000000e2"
+          },
+          {
+            "share_id": "0f000000-0000-4000-8000-0000000000e1",
+            "original_filename": "old.txt",
+            "size_bytes": 20,
+            "created_at": 1700000000,
+            "expiry_timestamp": 1700003600,
+            "has_password": false,
+            "url": "/public/0f000000-0000-4000-8000-0000000000e1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the kept share takes its password",
+      "request": {
+        "method": "POST",
+        "path": "/public/${locked}",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "password=s3cret"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator deletes the user",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a deleted user's shares are gone",
+      "request": {
+        "method": "GET",
+        "path": "/public/${locked}"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Share not found."
+        }
+      }
+    }
+  ]
+}

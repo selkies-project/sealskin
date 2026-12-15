@@ -1,0 +1,921 @@
+{
+  "title": "Launches refused before and at the container engine, and their progress",
+  "steps": [
+    {
+      "name": "a launch without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a launch's progress without a session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/launch/progress/0d000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user without storage or VPNs",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "persistent_storage": false,
+            "vpn": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": false,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": false,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app for everyone",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app for one user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "flycast",
+          "name": "Flycast",
+          "logo": "",
+          "url": "https://example.invalid/flycast",
+          "source": "SealSkin Apps",
+          "source_app_id": "flycast",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "bob"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/flycast:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": true,
+            "extensions": [
+              "cdi",
+              "iso",
+              "chd"
+            ],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "flycast",
+          "name": "Flycast",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/flycast",
+          "source": "SealSkin Apps",
+          "source_app_id": "flycast",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "bob"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/flycast:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": true,
+            "extensions": [
+              "cdi",
+              "iso",
+              "chd"
+            ],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a meta-app",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/meta",
+        "body": {
+          "name": "Kiosk",
+          "base_app_id": "firefox",
+          "logo": "",
+          "users": [
+            "all"
+          ],
+          "groups": []
+        }
+      },
+      "capture": {
+        "meta": "/id"
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<uuid>>",
+          "name": "Kiosk",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": false,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": true,
+          "base_app_id": "firefox",
+          "home_template_name": "<<token>>"
+        }
+      }
+    },
+    {
+      "name": "a user makes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "work"
+        }
+      }
+    },
+    {
+      "name": "a launch without an app is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a launch of an app that is not installed is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "nope"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application with ID 'nope' not found."
+        }
+      }
+    },
+    {
+      "name": "a launch of an app not open to the user is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "flycast"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This application is not open to this account."
+        }
+      }
+    },
+    {
+      "name": "a launch into a home directory that does not exist is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "home_name": "nowhere",
+          "launch_id": "0d000000-0000-4000-8000-000000000001"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'nowhere' not found."
+        }
+      }
+    },
+    {
+      "name": "the refused launch's progress ends failed with the reason",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/launch/progress/0d000000-0000-4000-8000-000000000001"
+      },
+      "mask": {
+        "/elapsed": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "stage": "failed",
+          "detail": {},
+          "elapsed": "<<number>>",
+          "error": "Home directory 'nowhere' not found."
+        }
+      }
+    },
+    {
+      "name": "another user is told nothing of the launch",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/launch/progress/0d000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such launch."
+        }
+      }
+    },
+    {
+      "name": "a launch nobody named is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/launch/progress/0d000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such launch."
+        }
+      }
+    },
+    {
+      "name": "a launch with a GPU of a kind that is none is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "selected_gpu": "auto:quantum"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Unknown kind of GPU 'quantum'."
+        }
+      }
+    },
+    {
+      "name": "a launch with a GPU this node does not have is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "selected_gpu": "/dev/dri/renderD999"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Selected GPU '/dev/dri/renderD999' is not available."
+        }
+      }
+    },
+    {
+      "name": "a launch through a VPN profile that does not exist is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "vpn": "nope"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "That VPN profile is gone."
+        }
+      }
+    },
+    {
+      "name": "a launch through a VPN by a user without VPNs is refused",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "vpn": "nope"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "VPNs are not open to this account."
+        }
+      }
+    },
+    {
+      "name": "a launch with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "launch_id": "0d000000-0000-4000-8000-000000000002",
+          "language": "de_DE.UTF-8",
+          "timezone": "Europe/Berlin"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "the failed launch's progress ends failed",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/launch/progress/0d000000-0000-4000-8000-000000000002"
+      },
+      "mask": {
+        "/elapsed": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "stage": "failed",
+          "detail": {},
+          "elapsed": "<<number>>",
+          "error": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "a launch into a home directory with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "home_name": "work",
+          "selected_gpu": ""
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "a room launch with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "firefox",
+          "launch_in_room_mode": true,
+          "home_name": "cleanroom",
+          "wayland_mode": false
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "a launch by a user without storage with no container engine is refused",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "flycast"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "a meta-app launch with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/simple",
+        "body": {
+          "application_id": "${meta}"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    },
+    {
+      "name": "no session is left of the refused launches",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "a launch with an address that is no web address is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/url",
+        "body": {
+          "application_id": "firefox",
+          "url": "javascript:alert(1)"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a launch with an address with a space is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/url",
+        "body": {
+          "application_id": "firefox",
+          "url": "https://example.invalid/a b"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a launch with an address of an app that is not installed is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/url",
+        "body": {
+          "application_id": "nope",
+          "url": "https://example.invalid/"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application with ID 'nope' not found."
+        }
+      }
+    },
+    {
+      "name": "a launch with an address with no container engine is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/launch/url",
+        "body": {
+          "application_id": "firefox",
+          "url": "magnet:?xt=urn:btih:0123456789abcdef"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An internal error occurred during application launch."
+        }
+      }
+    }
+  ]
+}

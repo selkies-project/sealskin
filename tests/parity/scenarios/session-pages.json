@@ -1,0 +1,900 @@
+{
+  "title": "A session's own pages, and what the proxy asks before passing its requests on",
+  "seed": {
+    "config/.config/sealskin/sessions.yml": "seed/sessions.yml"
+  },
+  "steps": [
+    {
+      "name": "the administrator installs the app the kept sessions show",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "capture": {
+        "fxlogo": "/logo"
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a session's page without its token is refused",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: Invalid session or token."
+        }
+      }
+    },
+    {
+      "name": "a session's page with another token is refused",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-2"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: Invalid session or token."
+        }
+      }
+    },
+    {
+      "name": "the page of a session that does not exist is refused",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-0000000000ff/?access_token=access-token-1"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: Invalid session or token."
+        }
+      }
+    },
+    {
+      "name": "a session's manifest without its cookie is refused",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/manifest.json"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: Invalid session or token."
+        }
+      }
+    },
+    {
+      "name": "the manifest of a session that does not exist is not found",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-0000000000ff/manifest.json"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found."
+        }
+      }
+    },
+    {
+      "name": "the token is exchanged for the session's cookie, and the page's own query kept",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-1&embedded=true&lang=de"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "/0b000000-0000-4000-8000-000000000001/",
+            "query": {
+              "embedded": "true",
+              "lang": "de"
+            }
+          },
+          "set-cookie": [
+            "sealskin_session_token_0b000000-0000-4000-8000-000000000001=<<value>>; HttpOnly; Path=/0b000000-0000-4000-8000-000000000001; SameSite=none; Secure"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a session settled on the shared origin is refused on its own",
+      "as": "proxy:other",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-1",
+        "headers": {
+          "Host": "0b000000-0000-4000-8000-000000000001.sessions.test"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: the session is served from another origin."
+        }
+      }
+    },
+    {
+      "name": "a session's manifest names its app's address with the session's options",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/manifest.json"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Firefox",
+          "short_name": "Firefox",
+          "id": "/app/firefox/?home=work&lang=en_US.UTF-8",
+          "start_url": "/app/firefox/?home=work&lang=en_US.UTF-8",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/0b000000-0000-4000-8000-000000000001/icon.png",
+              "sizes": "512x512",
+              "type": "image/png",
+              "purpose": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a session's icon is its app's, sent on to the store's logo",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/icon.png"
+      },
+      "expect": {
+        "status": 302,
+        "headers": {
+          "location": "${fxlogo}"
+        }
+      }
+    },
+    {
+      "name": "a session's large icon is its app's",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/icon-512.png"
+      },
+      "expect": {
+        "status": 302,
+        "headers": {
+          "location": "${fxlogo}"
+        }
+      }
+    },
+    {
+      "name": "a session's favicon is its app's",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/favicon.ico"
+      },
+      "expect": {
+        "status": 302,
+        "headers": {
+          "location": "${fxlogo}"
+        }
+      }
+    },
+    {
+      "name": "the administrator clears the app's logo",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "logo": ""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a session's icon is the server's own where its app has none",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/icon.png"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "image/png",
+          "cache-control": "public, max-age=86400",
+          "accept-ranges": "bytes"
+        },
+        "bytes": {
+          "type": "image/png",
+          "length": 631,
+          "sha256": "2f9b5d6aa816a568015ce34f83f7f6d21ba350dbfb28f36ba53aea72b24f6e4f"
+        }
+      }
+    },
+    {
+      "name": "a session of an app that is not installed is exchanged all the same",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000005/?access_token=access-token-5"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/0b000000-0000-4000-8000-000000000005/",
+          "set-cookie": [
+            "sealskin_session_token_0b000000-0000-4000-8000-000000000005=<<value>>; HttpOnly; Path=/0b000000-0000-4000-8000-000000000005; SameSite=lax; Secure"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a session of an app that is not installed has no manifest",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000005/manifest.json"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "a session of an app that is not installed has no icon",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000005/icon.png"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "a session first exchanged on its own origin settles there",
+      "as": "proxy:own",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000002/?access_token=access-token-2",
+        "headers": {
+          "Host": "0b000000-0000-4000-8000-000000000002.sessions.test"
+        }
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/0b000000-0000-4000-8000-000000000002/",
+          "set-cookie": [
+            "sealskin_session_token_0b000000-0000-4000-8000-000000000002=<<value>>; HttpOnly; Path=/0b000000-0000-4000-8000-000000000002; SameSite=lax; Secure"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a session settled on its own origin is refused on the shared one",
+      "as": "proxy:other",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000002/?access_token=access-token-2"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: the session is served from another origin."
+        }
+      }
+    },
+    {
+      "name": "a web sign-in's session is refused on the shared origin",
+      "as": "proxy:other",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000004/?access_token=access-token-4"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION)."
+        }
+      }
+    },
+    {
+      "name": "a web sign-in's session is exchanged on its own origin",
+      "as": "proxy:own",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000004/?access_token=access-token-4",
+        "headers": {
+          "Host": "0b000000-0000-4000-8000-000000000004.sessions.test"
+        }
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/0b000000-0000-4000-8000-000000000004/",
+          "set-cookie": [
+            "sealskin_session_token_0b000000-0000-4000-8000-000000000004=<<value>>; HttpOnly; Path=/0b000000-0000-4000-8000-000000000004; SameSite=lax; Secure"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the sessions list tells which settled on an origin of their own",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000006",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000006,
+            "session_url": "/0b000000-0000-4000-8000-000000000006/?access_token=access-token-6",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000005",
+            "app_id": "ghost",
+            "app_name": "Ghost",
+            "app_logo": "",
+            "created_at": 1700000005,
+            "session_url": "/0b000000-0000-4000-8000-000000000005/?access_token=access-token-5",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000004",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000004,
+            "session_url": "/0b000000-0000-4000-8000-000000000004/?access_token=access-token-4",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": true,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000002",
+            "app_id": "webtop",
+            "app_name": "Webtop",
+            "app_logo": "",
+            "created_at": 1700000002,
+            "session_url": "/0b000000-0000-4000-8000-000000000002/?access_token=access-token-2",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": true,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": false
+          },
+          {
+            "session_id": "0b000000-0000-4000-8000-000000000001",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000001,
+            "session_url": "/0b000000-0000-4000-8000-000000000001/?access_token=access-token-1",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "work",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "en_US.UTF-8",
+            "wayland_mode": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "the proxy's questions are refused from anyone else",
+      "request": {
+        "method": "GET",
+        "path": "/internal/route/0b000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden."
+        }
+      }
+    },
+    {
+      "name": "the proxy's question where to send a request is refused from anyone else",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000001?access_token=access-token-1"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden."
+        }
+      }
+    },
+    {
+      "name": "a session this node runs has no other node to go to",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/route/0b000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "a session nobody runs has no other node to go to either",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/route/0b000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "a request without the session's token or cookie is not passed on",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: Invalid session or token."
+        }
+      }
+    },
+    {
+      "name": "a request with the session's token is passed on to its container with its login",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000001?access_token=access-token-1"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-upstream-host": "127.0.0.1:1",
+          "x-upstream-auth": "Basic dXNlci0xOnBhc3MtMQ=="
+        }
+      }
+    },
+    {
+      "name": "a request with the session's cookie is passed on",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-upstream-host": "127.0.0.1:1",
+          "x-upstream-auth": "Basic dXNlci0xOnBhc3MtMQ=="
+        }
+      }
+    },
+    {
+      "name": "a request for a session on the other origin is not passed on",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000002?access_token=access-token-2"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Forbidden: the session is served from another origin."
+        }
+      }
+    },
+    {
+      "name": "a request for a session on its own origin is passed on",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000002?access_token=access-token-2",
+        "headers": {
+          "Host": "0b000000-0000-4000-8000-000000000002.sessions.test"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-upstream-host": "127.0.0.1:1",
+          "x-upstream-auth": "Basic dXNlci0yOnBhc3MtMg=="
+        }
+      }
+    },
+    {
+      "name": "a web sign-in's session without the server's copy of its web client is not passed on, on the shared origin",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000006?access_token=access-token-6"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A session of a web sign-in on the web app's origin is served by the server's copy of the application's web client, which this server could not export from the image (see SEALSKIN_WEB_CLIENT_PATH)."
+        }
+      }
+    },
+    {
+      "name": "a request for a session that does not exist is not found",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found."
+        }
+      }
+    },
+    {
+      "name": "a page load of a session that does not exist gets the page that closes its tab",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-0000000000ff",
+        "headers": {
+          "Sec-Fetch-Dest": "document"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<!doctype html><meta charset=\"utf-8\"><title>SealSkin</title><p>This session has stopped.</p><script>close()</script>"
+      }
+    },
+    {
+      "name": "the closing page speaks the browser's language where the UI has it",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-0000000000ff",
+        "headers": {
+          "Sec-Fetch-Dest": "document",
+          "Accept-Language": "fr-FR, de-DE;q=0.8, en;q=0.5"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "text": "<!doctype html><meta charset=\"utf-8\"><title>SealSkin</title><p>Diese Sitzung wurde beendet.</p><script>close()</script>"
+      }
+    },
+    {
+      "name": "the administrator signs in on the web",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "a browser signed in on the web is not passed on to a container's own pages on the shared origin",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000001?access_token=access-token-1"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This session's page is served by its own container, so it does not open in a browser signed in to this server on the web: open it in a private window or another browser profile."
+        }
+      }
+    },
+    {
+      "name": "the administrator stops a session",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a stopped session's cookie opens nothing",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/0b000000-0000-4000-8000-000000000001/manifest.json"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found."
+        }
+      }
+    },
+    {
+      "name": "a stopped session's request is not passed on",
+      "as": "proxy:tab",
+      "request": {
+        "method": "GET",
+        "path": "/internal/resolve_session/0b000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found."
+        }
+      }
+    }
+  ]
+}

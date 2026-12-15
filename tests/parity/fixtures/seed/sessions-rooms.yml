@@ -1,0 +1,301 @@
+# Rooms as a server keeps them: each socket step has a room of its own, so that what one leaves behind is no part of the next.
+0c000000-0000-4000-8000-000000000001:
+  instance_id: parity-instance-1
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000001.0
+  access_token: access-token-1
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-1
+  password: pass-1
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r1
+  controller_token: controller-token-r1
+  participant_invite_token: participant-invite-r1
+  readonly_invite_token: readonly-invite-r1
+  viewers:
+  - token: viewer-token-r1-pat
+    slot: null
+    mk_control: false
+    username: Pat
+    permission: participant
+    admitted: true
+  - token: viewer-token-r1-ray
+    slot: null
+    mk_control: false
+    username: Ray
+    permission: readonly
+    admitted: true
+0c000000-0000-4000-8000-000000000002:
+  instance_id: parity-instance-2
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000002.0
+  access_token: access-token-2
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-2
+  password: pass-2
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r2
+  controller_token: controller-token-r2
+  participant_invite_token: participant-invite-r2
+  readonly_invite_token: readonly-invite-r2
+  viewers:
+  - token: viewer-token-r2-pat
+    slot: null
+    mk_control: false
+    username: Pat
+    permission: participant
+    admitted: true
+  - token: viewer-token-r2-ray
+    slot: null
+    mk_control: false
+    username: Ray
+    permission: readonly
+    admitted: true
+0c000000-0000-4000-8000-000000000003:
+  instance_id: parity-instance-3
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000003.0
+  access_token: access-token-3
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-3
+  password: pass-3
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r3
+  controller_token: controller-token-r3
+  participant_invite_token: participant-invite-r3
+  readonly_invite_token: readonly-invite-r3
+  viewers:
+  - token: viewer-token-r3-pat
+    slot: null
+    mk_control: false
+    username: Pat
+    permission: participant
+    admitted: true
+  - token: viewer-token-r3-ray
+    slot: null
+    mk_control: false
+    username: Ray
+    permission: readonly
+    admitted: true
+  collaboration_rules:
+    chat: false
+    app_switcher: false
+    gamepads: false
+    input_handoff: false
+    participant_invites: false
+    readonly_invites: true
+    resolution: controller
+    max_viewers: 0
+0c000000-0000-4000-8000-000000000004:
+  instance_id: parity-instance-4
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000004.0
+  access_token: access-token-4
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-4
+  password: pass-4
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: true
+  own_origin: true
+  is_collaboration: true
+  master_token: master-token-r4
+  controller_token: controller-token-r4
+  participant_invite_token: participant-invite-r4
+  readonly_invite_token: readonly-invite-r4
+  viewers:
+  - token: viewer-token-r4-pat
+    slot: null
+    mk_control: false
+    username: Pat
+    permission: participant
+    admitted: true
+  - token: viewer-token-r4-ray
+    slot: null
+    mk_control: false
+    username: Ray
+    permission: readonly
+    admitted: true
+0c000000-0000-4000-8000-000000000005:
+  instance_id: parity-instance-5
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000005.0
+  access_token: access-token-5
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-5
+  password: pass-5
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r5
+  controller_token: controller-token-r5
+  participant_invite_token: participant-invite-r5
+  readonly_invite_token: readonly-invite-r5
+  viewers:
+  - token: viewer-token-r5-pat
+    slot: null
+    mk_control: false
+    username: Pat
+    permission: participant
+    admitted: true
+  - token: viewer-token-r5-ray
+    slot: null
+    mk_control: false
+    username: Ray
+    permission: readonly
+    admitted: true
+0c000000-0000-4000-8000-000000000006:
+  instance_id: parity-instance-6
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000006.0
+  access_token: access-token-6
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-6
+  password: pass-6
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r6
+  controller_token: controller-token-r6
+  participant_invite_token: participant-invite-r6
+  readonly_invite_token: readonly-invite-r6
+  viewers:
+  - token: viewer-token-r6-pat
+    slot: null
+    mk_control: false
+    username: Pat
+    permission: participant
+    admitted: true
+  - token: viewer-token-r6-ray
+    slot: null
+    mk_control: false
+    username: Ray
+    permission: readonly
+    admitted: true
+0c000000-0000-4000-8000-000000000007:
+  instance_id: parity-instance-7
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000007.0
+  access_token: access-token-7
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-7
+  password: pass-7
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r7
+  controller_token: controller-token-r7
+  participant_invite_token: participant-invite-r7
+  readonly_invite_token: readonly-invite-r7
+  viewers: []
+0c000000-0000-4000-8000-000000000008:
+  instance_id: parity-instance-8
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000008.0
+  access_token: access-token-8
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-8
+  password: pass-8
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
+  is_collaboration: true
+  master_token: master-token-r8
+  controller_token: controller-token-r8
+  viewer_token: legacy-invite-r8
+  viewers: []
+0c000000-0000-4000-8000-000000000009:
+  instance_id: parity-instance-9
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000009.0
+  access_token: access-token-9
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  launch_context: null
+  custom_user: user-9
+  password: pass-9
+  gpu_config: null
+  lab: false
+  wayland_mode: true
+  vpn: null
+  host_mount_path: null
+  native: false
