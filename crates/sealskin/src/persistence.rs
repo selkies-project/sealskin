@@ -56,7 +56,9 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
 /// did not answer.
 pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some((store, key)) = crate::store::shared(path) {
-        return Ok(store.write(&key, data)?);
+        store.write(&key, data)?;
+        note_written(path, data);
+        return Ok(());
     }
     let directory = path
         .parent()
@@ -78,7 +80,43 @@ pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
             ));
     }
     temporary.persist(path).map_err(|error| error.error)?;
+    note_written(path, data);
     Ok(())
+}
+
+/// The SHA-256 of what this server last wrote to each file, by its absolute path.
+static WRITTEN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<u8>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn sha256(data: &[u8]) -> Vec<u8> {
+    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
+}
+
+fn note_written(path: &Path, data: &[u8]) {
+    if let Ok(absolute) = std::path::absolute(path) {
+        WRITTEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(absolute, sha256(data));
+    }
+}
+
+/// Whether a file holds what this server last wrote to it, so a watcher's event is its own write
+/// rather than an edit, as `was_written_by_us` tells.
+#[must_use]
+pub fn written_by_us(path: &Path) -> bool {
+    let Ok(absolute) = std::path::absolute(path) else {
+        return false;
+    };
+    let last = WRITTEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&absolute)
+        .cloned();
+    last.is_some_and(|last| fs::read(path).is_ok_and(|data| sha256(&data) == last))
 }
 
 /// Delete a file; a missing one is not an error.

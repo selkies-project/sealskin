@@ -327,6 +327,8 @@ pub fn start_jobs(app: &Shared) {
     });
     if crate::store::remote().is_some() {
         watch_store(app);
+    } else if app.settings.watch_config_files {
+        watch_paths(app);
     }
     let polled = app.clone();
     tokio::spawn(async move {
@@ -335,6 +337,135 @@ pub fn start_jobs(app: &Shared) {
                 .await;
             let seconds = u64::try_from(polled.settings.peer_poll_seconds).unwrap_or(10);
             tokio::time::sleep(std::time::Duration::from_secs(seconds.max(1))).await;
+        }
+    });
+}
+
+/// The records' paths an administrator may edit on this node, each with its key in the store.
+fn watch_targets(settings: &crate::settings::Settings) -> Vec<(std::path::PathBuf, &'static str)> {
+    use std::path::PathBuf;
+    let keys = std::path::Path::new(&settings.keys_base_path);
+    vec![
+        (
+            PathBuf::from(&settings.installed_apps_path),
+            "installed_apps.yml",
+        ),
+        (PathBuf::from(&settings.app_stores_path), "app_stores.yml"),
+        (
+            PathBuf::from(&settings.app_templates_path),
+            "app_templates/",
+        ),
+        (
+            PathBuf::from(&settings.proot_catalogs_path),
+            "proot_catalogs.yml",
+        ),
+        (
+            PathBuf::from(&settings.browser_policies_path),
+            "browser_policies.yml",
+        ),
+        (
+            PathBuf::from(&settings.collaboration_profiles_path),
+            "collaboration_profiles.yml",
+        ),
+        (
+            PathBuf::from(&settings.vpn_profiles_path),
+            "vpn_profiles.yml",
+        ),
+        (PathBuf::from(&settings.bakery_path), "bakery/"),
+        (keys.join("users"), "keys/users"),
+        (keys.join("admins"), "keys/admins"),
+        (PathBuf::from(&settings.groups_base_path), "groups/"),
+        (PathBuf::from(&settings.cluster_path), "cluster/"),
+        (PathBuf::from(&settings.branding_path), "branding/"),
+        (PathBuf::from(&settings.dashboards_path), "dashboards/"),
+    ]
+}
+
+/// The records whose files changed among `changed`, by their keys: a file target by its own
+/// path unless it holds this server's last write, a directory by anything under it.
+fn changed_keys(
+    targets: &[(std::path::PathBuf, &'static str)],
+    changed: &std::collections::HashSet<std::path::PathBuf>,
+) -> std::collections::HashSet<String> {
+    targets
+        .iter()
+        .filter(|(target, _)| {
+            changed
+                .iter()
+                .any(|path| path == target || path.starts_with(target))
+                && !(target.is_file() && crate::persistence::written_by_us(target))
+        })
+        .map(|(_, key)| (*key).to_owned())
+        .collect()
+}
+
+/// Watch the records' files on this node and read again what an edit changed, as the Python
+/// server's `persistence.watch_paths` does with `watch_config_files`: a batch of changes is taken
+/// once they have been quiet for 500 ms.
+fn watch_paths(app: &Shared) {
+    let targets: Vec<_> = watch_targets(&app.settings)
+        .into_iter()
+        .filter_map(|(target, key)| Some((std::path::absolute(&target).ok()?, key)))
+        .collect();
+    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if let Ok(event) = event {
+            let _ = sender.send(event.paths);
+        }
+    });
+    let mut watcher = match watcher {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            log::error!("Configuration watcher stopped unexpectedly: {error}");
+            return;
+        }
+    };
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    for (target, _) in &targets {
+        let root = if target.is_dir() {
+            target.clone()
+        } else {
+            target
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default()
+        };
+        let _ = std::fs::create_dir_all(&root);
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    for root in &roots {
+        if let Err(error) =
+            notify::Watcher::watch(&mut watcher, root, notify::RecursiveMode::Recursive)
+        {
+            log::error!("Could not watch {}: {error}", root.display());
+        }
+    }
+    let mut named: Vec<String> = targets
+        .iter()
+        .map(|(target, _)| target.display().to_string())
+        .collect();
+    named.sort();
+    log::info!(
+        "Watching configuration paths for changes: {}",
+        named.join(", ")
+    );
+    let watched = app.clone();
+    tokio::spawn(async move {
+        let _watcher = watcher;
+        while let Some(first) = events.recv().await {
+            let mut changed: std::collections::HashSet<std::path::PathBuf> =
+                first.into_iter().collect();
+            while let Ok(Some(more)) =
+                tokio::time::timeout(std::time::Duration::from_millis(500), events.recv()).await
+            {
+                changed.extend(more);
+            }
+            let keys = changed_keys(&targets, &changed);
+            if !keys.is_empty() {
+                cluster::reload(&watched, &keys).await;
+            }
         }
     });
 }

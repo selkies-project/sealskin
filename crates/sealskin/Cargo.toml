@@ -70,6 +70,8 @@ tokio-websockets = { version = "0.13", default-features = false, features = ["se
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 # The web client an application image keeps, as the engine's archive of it gives it
 tar = { version = "0.4", default-features = false }
+# The records' files watched for an administrator's edits, as watchfiles watches them
+notify = { version = "8", default-features = false }
 # Web client archives compressed as Python's tarfile also reads them: bzip2 and xz
 bzip2-rs = "0.1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }

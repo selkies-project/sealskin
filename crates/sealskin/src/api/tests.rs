@@ -696,3 +696,30 @@ async fn a_body_that_is_no_json_is_refused_before_the_caller_is_signed_in() {
         "a model's refusal waits for the sign-in"
     );
 }
+
+#[test]
+fn an_edit_of_a_record_is_told_from_this_server_s_own_write() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("installed_apps.yml");
+    let groups = dir.path().join("groups");
+    std::fs::create_dir_all(&groups).expect("a folder");
+    let targets = vec![
+        (file.clone(), "installed_apps.yml"),
+        (groups.clone(), "groups/"),
+    ];
+    let keys = |changed: &[&Path]| {
+        let changed = changed.iter().map(|path| path.to_path_buf()).collect();
+        let mut keys: Vec<String> = super::changed_keys(&targets, &changed)
+            .into_iter()
+            .collect();
+        keys.sort();
+        keys
+    };
+    crate::persistence::write_bytes(&file, b"[]\n").expect("written");
+    assert!(keys(&[&file]).is_empty(), "the server's own write");
+    std::fs::write(&file, b"- id: x\n").expect("edited");
+    assert_eq!(keys(&[&file]), ["installed_apps.yml"]);
+    let member = groups.join("staff.yml");
+    assert_eq!(keys(&[&member, &file]), ["groups/", "installed_apps.yml"]);
+    assert!(keys(&[&dir.path().join("other.yml")]).is_empty());
+}
