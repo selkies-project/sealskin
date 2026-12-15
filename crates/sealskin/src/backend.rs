@@ -37,6 +37,31 @@ pub async fn registry_auths(app: &App) -> crate::registries::Auths {
     }
 }
 
+/// Remove the dangling images pulls left behind, as `prune_images` does: the engine's, logged;
+/// on Kubernetes the kubelet's garbage collection does it.
+pub async fn prune_images(app: &App) {
+    if kube(app).is_some() {
+        return;
+    }
+    let filters = crate::audit::python_dumps(&serde_json::json!({ "dangling": ["true"] }), false);
+    let path = format!(
+        "/images/prune?{}",
+        crate::docker::query(&[("filters", &filters)])
+    );
+    let pruned = match crate::docker::client().await {
+        Ok(client) => client
+            .call(hyper::Method::POST, &path, None)
+            .await
+            .map(|_| ())
+            .map_err(|failure| failure.to_string()),
+        Err(error) => Err(error),
+    };
+    match pruned {
+        Ok(()) => log::info!("Successfully cleaned up dangling images."),
+        Err(error) => log::error!("Failed to prune dangling images: {error}"),
+    }
+}
+
 /// Stop and remove an instance; a missing one is not an error.
 ///
 /// # Errors

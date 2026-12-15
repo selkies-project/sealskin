@@ -383,9 +383,15 @@ fn unresolved() -> HttpError {
     )
 }
 
-/// The pull an installed application's image gets in the background, its image status
-/// refreshed after (`docker_utils.pull_and_cache_image`).
+/// The pull an installed application's image gets in the background.
 fn pull_in_background(app: &Shared, image: &str) {
+    let (app, image) = (app.clone(), image.to_owned());
+    tokio::spawn(async move { pull_and_cache(&app, &image).await });
+}
+
+/// Pull an image, its record refreshed after, its web client exported, and the recipes built on it
+/// baked (`docker_utils.pull_and_cache_image`); none while a pull of it runs.
+async fn pull_and_cache(app: &Shared, image: &str) {
     let newly = app
         .running
         .pulling
@@ -396,31 +402,73 @@ fn pull_in_background(app: &Shared, image: &str) {
         log::info!("Pull for image '{image}' is already in progress.");
         return;
     }
-    let (app, image) = (app.clone(), image.to_owned());
-    tokio::spawn(async move {
-        log::info!("Starting background pull for image '{image}'...");
-        match pull_and_record(&app, &image).await {
-            Ok(_) => {
-                if let Some(entry) = app
-                    .running
-                    .images
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .get_mut(&image)
-                {
-                    entry.insert("last_checked_at".into(), json!(crate::running::now()));
-                }
-                log::info!("Background pull for '{image}' completed successfully.");
-                crate::webclient::export_quietly(&app, &image).await;
-                crate::bakery::builds::base_pulled(&app, &image).await;
+    log::info!("Starting background pull for image '{image}'...");
+    match pull_and_record(app, image).await {
+        Ok(_) => {
+            if let Some(entry) = app
+                .running
+                .images
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(image)
+            {
+                entry.insert("last_checked_at".into(), json!(crate::running::now()));
             }
-            Err(error) => log::error!("Background pull for image '{image}' failed: {error}"),
+            log::info!("Background pull for '{image}' completed successfully.");
+            crate::webclient::export_quietly(app, image).await;
+            crate::bakery::builds::base_pulled(app, image).await;
         }
-        app.running
-            .pulling
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&image);
+        Err(error) => log::error!("Background pull for image '{image}' failed: {error}"),
+    }
+    app.running
+        .pulling
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(image);
+}
+
+/// Every `auto_update_interval_seconds` where `auto_update_apps` is on, as the Python server's
+/// `background_update_job`: idle crypto sessions dropped, the stores and autostart scripts fetched
+/// again, the images of applications that ask for it pulled, dangling images and unused web
+/// clients removed, and the PRoot Apps catalogs that ask for it synced.
+pub(super) fn start_update_job(app: &Shared) {
+    if !app.settings.auto_update_apps {
+        return;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        let seconds = u64::try_from(app.settings.auto_update_interval_seconds).unwrap_or(3600);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(seconds.max(1))).await;
+            let ttl = u64::try_from(app.settings.crypto_session_ttl_seconds).unwrap_or(0);
+            app.crypto.prune(std::time::Duration::from_secs(ttl));
+            catalog::refresh_store_caches(&app.catalog).await;
+            catalog::refresh_autostart_caches(&app.catalog).await;
+            app.catalog.write().await.resolve_all();
+            log::info!("Starting scheduled app image update check...");
+            let mut images: Vec<String> = app
+                .catalog
+                .read()
+                .await
+                .apps()
+                .filter(|installed| truthy(installed.get("auto_update")))
+                .filter_map(|installed| {
+                    installed["provider_config"]["image"]
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .collect();
+            images.sort();
+            images.dedup();
+            for image in images {
+                pull_and_cache(&app, &image).await;
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            log::info!("Cleaning up dangling images...");
+            crate::backend::prune_images(&app).await;
+            crate::webclient::prune_unused(&app).await;
+            crate::prootapps::sync::auto_update(&app).await;
+        }
     });
 }
 

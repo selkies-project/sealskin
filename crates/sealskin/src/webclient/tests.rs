@@ -235,3 +235,102 @@ fn files_are_unpacked_as_the_data_filter_unpacks_them() {
         std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
     );
 }
+
+#[test]
+fn prune_keeps_the_digests_in_use() {
+    let dir = tempfile::tempdir().expect("a directory");
+    for name in ["aaa", "bbb", ".export-tmp"] {
+        std::fs::create_dir_all(dir.path().join(name)).expect("a bundle");
+    }
+    prune(dir.path(), &["sha256:aaa".to_owned()].into());
+    assert_eq!(names(dir.path()), [".export-tmp", "aaa"]);
+}
+
+/// A server with `app-1` installed on `image`, whose record holds `entry`.
+async fn installed(dir: &Path, entry: Value) -> std::sync::Arc<App> {
+    let app = crate::api::tests::start_with(dir, &[("default_provider", "docker")]);
+    let Value::Object(record) = json!({
+        "id": "app-1", "source": "Nowhere", "source_app_id": "x", "app_template": "Default", "users": [],
+        "groups": [], "auto_update": false, "home_directories": true, "is_meta_app": false,
+        "overrides": { "name": "App", "logo": "", "url": "", "provider": "docker", "provider_config": {
+            "image": "img:latest", "port": 3000, "nvidia_support": false, "dri3_support": true,
+            "type": "app", "url_support": false, "open_support": false, "extensions": [],
+        } },
+    }) else {
+        unreachable!("an object literal")
+    };
+    assert!(app.catalog.write().await.set_record(record).is_some());
+    let Value::Object(entry) = entry else {
+        unreachable!("an object literal")
+    };
+    let mut images = app.running.images.lock().expect("not poisoned");
+    images.insert("img:latest".into(), entry);
+    images.insert(
+        "removed:latest".into(),
+        json!({ "id": "sha256:stale" })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+    );
+    drop(images);
+    app
+}
+
+#[tokio::test]
+async fn the_digests_in_use_are_the_images_and_the_running_sessions_bundles() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = installed(
+        dir.path(),
+        json!({ "id": "sha256:old", "pinned": "sha256:pinned-new" }),
+    )
+    .await;
+    let root = bundles_root(&app.settings.node_state_path);
+    app.sessions.write().expect("not poisoned").insert(
+        "live".into(),
+        json!({ "web_root": root.join("def/selkies-dashboard").to_string_lossy() }),
+    );
+    let mut used: Vec<String> = digests_in_use(&app).into_iter().collect();
+    used.sort();
+    // A newly pinned digest takes precedence over a stale id.
+    assert_eq!(used, ["def", "sha256:pinned-new", "sha256:stale"]);
+}
+
+#[tokio::test]
+async fn prune_unused_drops_removed_images_and_spares_bundles_while_unsure() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = installed(dir.path(), json!({ "id": "sha256:kept" })).await;
+    let root = bundles_root(&app.settings.node_state_path);
+    for name in ["kept", "stale", "orphan"] {
+        std::fs::create_dir_all(root.join(name)).expect("a bundle");
+    }
+    // An in-flight pull skips pruning.
+    app.running
+        .pulling
+        .lock()
+        .expect("not poisoned")
+        .insert("img:latest".into());
+    prune_unused(&app).await;
+    assert_eq!(names(&root), ["kept", "orphan", "stale"]);
+    app.running.pulling.lock().expect("not poisoned").clear();
+    // The removed application's record goes, and with it its bundle.
+    prune_unused(&app).await;
+    assert_eq!(names(&root), ["kept"]);
+    assert!(
+        !app.running
+            .images
+            .lock()
+            .expect("not poisoned")
+            .contains_key("removed:latest")
+    );
+    // A record that lacks its id is asked of the engine first; one that does not answer skips pruning.
+    app.running.images.lock().expect("not poisoned").insert(
+        "img:latest".into(),
+        json!({ "id": null })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+    );
+    std::fs::create_dir_all(root.join("orphan")).expect("a bundle");
+    prune_unused(&app).await;
+    assert_eq!(names(&root), ["kept", "orphan"]);
+}

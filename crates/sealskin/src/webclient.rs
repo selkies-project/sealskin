@@ -437,6 +437,135 @@ pub async fn export_quietly(app: &App, image: &str) {
     }
 }
 
+/// Remove the bundles of every digest not in `keep`: the digests of the images installed
+/// applications run and of the running sessions' bundles.
+pub fn prune(root: &Path, keep: &std::collections::HashSet<String>) {
+    let wanted: std::collections::HashSet<&str> = keep
+        .iter()
+        .filter_map(|digest| digest.rsplit(':').next())
+        .collect();
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if wanted.contains(name.as_str()) || name.starts_with('.') {
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(entry.path());
+        log::info!("Removed the exported web client {name}, which no image uses.");
+    }
+}
+
+/// The digests of the installed applications' images, the baked ones, and the running sessions'
+/// bundles.
+#[must_use]
+pub fn digests_in_use(app: &App) -> std::collections::HashSet<String> {
+    let mut digests: std::collections::HashSet<String> = app
+        .running
+        .images
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .map(|entry| {
+            let first = |key: &str| {
+                entry
+                    .get(key)
+                    .filter(|value| crate::users::truthy(Some(value)))
+            };
+            first("pinned")
+                .or_else(|| first("id"))
+                .map(crate::yaml::python_str)
+                .unwrap_or_default()
+        })
+        .collect();
+    for app_id in app.bakery.ids() {
+        if let Some(id) = app.bakery.status_of(&app_id).get("image_id") {
+            digests.insert(crate::yaml::python_str(id));
+        }
+    }
+    let root = bundles_root(&app.settings.node_state_path);
+    for session in app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+    {
+        let served = Path::new(session["web_root"].as_str().unwrap_or_default());
+        if let Ok(inside) = served.strip_prefix(&root)
+            && let Some(first) = inside.components().next()
+        {
+            digests.insert(first.as_os_str().to_string_lossy().into_owned());
+        }
+    }
+    digests.retain(|digest| !digest.is_empty() && digest != "None");
+    digests
+}
+
+/// Drop the image records of images no application runs, fill in the ids the installed
+/// applications' records lack, and prune the bundles nothing uses; nothing while a pull runs, and
+/// nothing past an engine that does not answer.
+pub async fn prune_unused(app: &App) {
+    let pulling = || {
+        !app.running
+            .pulling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    };
+    if pulling() {
+        return;
+    }
+    let installed: std::collections::HashSet<String> = app
+        .catalog
+        .read()
+        .await
+        .apps()
+        .filter_map(|installed| {
+            installed["provider_config"]["image"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    let lacking: Vec<String> = {
+        let mut images = app
+            .running
+            .images
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        images.retain(|image, _| installed.contains(image));
+        installed
+            .iter()
+            .filter(|image| {
+                let entry = images.get(*image);
+                let id = entry
+                    .and_then(|entry| entry.get("id"))
+                    .filter(|id| crate::users::truthy(Some(id)));
+                let pinned = entry
+                    .and_then(|entry| entry.get("pinned"))
+                    .filter(|pinned| crate::users::truthy(Some(pinned)));
+                id.is_none() || pinned.is_some_and(|pinned| Some(pinned) != id)
+            })
+            .cloned()
+            .collect()
+    };
+    for image in lacking {
+        match crate::backend::local_image_info(app, &image).await {
+            Ok(Some(info)) => app.running.record_image(&image, Some(&info)),
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("Could not inspect image '{image}' before pruning web clients: {error}");
+                return;
+            }
+        }
+    }
+    if pulling() {
+        return;
+    }
+    let (root, keep) = (
+        bundles_root(&app.settings.node_state_path),
+        digests_in_use(app),
+    );
+    let _ = tokio::task::spawn_blocking(move || prune(&root, &keep)).await;
+}
+
 /// The directory a new session's client is served from: none where it could not be exported and
 /// the session may be served by its container.
 ///

@@ -1841,6 +1841,7 @@ pub async fn local_image_info(image: &str, image_mirrors: &str) -> Result<Option
             })))
         }
         Err(failure) if failure.not_found() => Ok(None),
+        Err(failure) if failure.status.is_none() => Err(failure.into()),
         Err(failure) => {
             log::error!("Docker API error getting local image info for '{image}': {failure}");
             Ok(None)

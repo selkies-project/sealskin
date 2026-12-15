@@ -315,6 +315,7 @@ pub fn router(app: Shared) -> Router {
 /// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
 pub fn start_jobs(app: &Shared) {
     sessions::start_jobs(app);
+    apps::start_update_job(app);
     crate::prootapps::sync::reconcile(app);
     let baked = app.clone();
     tokio::spawn(async move {
