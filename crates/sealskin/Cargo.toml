@@ -51,5 +51,5 @@ tower-service = "0.3"
 url = "2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "io-util"] }
 tower = { version = "0.5", features = ["util"] }

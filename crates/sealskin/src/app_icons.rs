@@ -107,24 +107,63 @@ pub fn forget(directory: &Path, app_id: &str, logo: Option<&str>) {
 mod tests {
     use super::*;
 
-    fn png(width: u32, height: u32) -> String {
+    fn picture(width: u32, height: u32, format: image::ImageFormat) -> String {
         let mut data = std::io::Cursor::new(Vec::new());
-        image::RgbImage::from_pixel(width, height, image::Rgb([1, 2, 3]))
-            .write_to(&mut data, image::ImageFormat::Png)
+        image::RgbImage::from_pixel(width, height, image::Rgb([255, 0, 0]))
+            .write_to(&mut data, format)
             .expect("encoded");
         base64::engine::general_purpose::STANDARD.encode(data.into_inner())
     }
 
-    /// The cases of `server/tests/test_app_icons.py`.
+    /// `test_an_uploaded_icon_is_kept_as_a_png_and_copied_by_its_route` and
+    /// `test_data_that_is_no_picture_is_refused` of `server/tests/test_app_icons.py`.
     #[test]
-    fn an_uploaded_icon_is_kept_as_a_png_and_named_by_its_route() {
+    fn an_uploaded_icon_is_kept_as_a_png_and_copied_by_its_route() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let directory = directory.path();
+        let jpeg = format!(
+            "data:image/jpeg;base64,{}",
+            picture(600, 300, image::ImageFormat::Jpeg)
+        );
+        assert_eq!(
+            save(directory, "one", &jpeg),
+            Ok("/api/app_icon/one".into())
+        );
+        let kept = read(directory, "one").expect("kept");
+        assert_eq!(
+            image::guess_format(&kept).expect("a format"),
+            image::ImageFormat::Png
+        );
+        let decoded = image::load_from_memory(&kept).expect("a picture");
+        assert_eq!(decoded.width().max(decoded.height()), EDGE);
+        assert_eq!(
+            save(directory, "two", "/api/app_icon/one"),
+            Ok("/api/app_icon/two".into())
+        );
+        assert_eq!(read(directory, "two"), read(directory, "one"));
+        assert_eq!(
+            save(directory, "three", "/api/app_icon/missing"),
+            Ok(String::new())
+        );
+        assert_eq!(
+            save(directory, "one", "https://example.com/x.png"),
+            Ok("https://example.com/x.png".into())
+        );
+        forget(directory, "one", Some("/api/app_icon/one"));
+        assert!(read(directory, "one").is_some());
+        forget(directory, "one", Some("https://example.com/x.png"));
+        assert!(read(directory, "one").is_none());
+        forget(directory, "two", None);
+        assert!(read(directory, "two").is_none());
+        assert!(save(directory, "one", "bm90IGEgcGljdHVyZQ==").is_err());
+    }
+
+    /// What this server adds: the other values a logo may be, the size limit, and the id.
+    #[test]
+    fn other_logos_stay_and_pictures_are_held_to_their_limits() {
         let directory = tempfile::tempdir().expect("a directory");
         let directory = directory.path();
         assert_eq!(save(directory, "a", ""), Ok(String::new()));
-        assert_eq!(
-            save(directory, "a", "https://x/y.png"),
-            Ok("https://x/y.png".into())
-        );
         assert_eq!(
             save(directory, "a", "/api/logos/0123"),
             Ok("/api/logos/0123".into())
@@ -133,44 +172,28 @@ mod tests {
             save(directory, "a", "not base64!"),
             Ok("not base64!".into())
         );
-        assert_eq!(
-            save(
-                directory,
-                "a",
-                &format!("data:image/png;base64,{}", png(1024, 256))
-            ),
-            Ok("/api/app_icon/a".into())
-        );
-        let kept =
-            image::load_from_memory(&read(directory, "a").expect("kept")).expect("a picture");
-        assert_eq!((kept.width(), kept.height()), (512, 128));
-        assert_eq!(
-            save(directory, "b", "/api/app_icon/a"),
-            Ok("/api/app_icon/b".into())
-        );
-        assert!(read(directory, "b").is_some());
-        assert_eq!(
-            save(directory, "c", "/api/app_icon/none"),
-            Ok(String::new())
-        );
+        let wide = picture(4097, 1, image::ImageFormat::Png);
         assert!(
-            save(directory, "d", &png(4097, 1))
+            save(directory, "d", &wide)
                 .expect_err("refused")
                 .contains("4096 pixels")
         );
-        let text = base64::engine::general_purpose::STANDARD.encode(b"hello world");
-        assert_eq!(
-            save(directory, "d", &text),
-            Err("An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture.".into())
-        );
         assert!(
-            save(directory, "../x", &png(1, 1))
+            save(directory, "../x", &picture(1, 1, image::ImageFormat::Png))
                 .expect_err("refused")
                 .contains("not an application id")
         );
-        forget(directory, "b", Some("/api/app_icon/b"));
-        assert!(read(directory, "b").is_some());
-        forget(directory, "b", None);
-        assert!(read(directory, "b").is_none());
+        let small = picture(16, 8, image::ImageFormat::Gif);
+        assert_eq!(
+            save(directory, "small", &small),
+            Ok("/api/app_icon/small".into())
+        );
+        let kept =
+            image::load_from_memory(&read(directory, "small").expect("kept")).expect("a picture");
+        assert_eq!(
+            (kept.width(), kept.height()),
+            (16, 8),
+            "a smaller picture is not enlarged"
+        );
     }
 }

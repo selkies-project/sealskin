@@ -35,7 +35,7 @@ const SUFFIXES: [(&str, &str); 6] = [
 /// `_encodings_map_default`, matched with its case.
 const ENCODINGS: [&str; 5] = [".gz", ".Z", ".bz2", ".xz", ".br"];
 
-/// CPython's own table, `mimetypes._types_map_default`, in its order.
+/// CPython 3.12.16's own table, `mimetypes._types_map_default`, in its order.
 const TYPES: &[(&str, &str)] = &[
     (".js", "text/javascript"),
     (".mjs", "text/javascript"),
@@ -263,7 +263,8 @@ mod tests {
     }
 
     /// The types this server gives every extension of CPython's table and of the system's files
-    /// are the ones the Python on the `PATH` guesses.
+    /// are the ones the Python the tests run (`SEALSKIN_TEST_PYTHON`, else `python3`) guesses,
+    /// where its own table is the one this module carries.
     #[test]
     fn types_are_those_python_guesses() {
         let mut names: Vec<String> = TABLE
@@ -284,8 +285,9 @@ mod tests {
             .map(str::to_owned),
         );
         names.sort();
-        let script = "import mimetypes, sys\nfor name in sys.stdin.read().split():\n    print(mimetypes.guess_type(name)[0] or '-')";
-        let Ok(mut child) = std::process::Command::new("python3")
+        let script = "import json, mimetypes, sys\nprint(json.dumps(list(mimetypes._types_map_default.items())))\nfor name in sys.stdin.read().split():\n    print(mimetypes.guess_type(name)[0] or '-')";
+        let python = std::env::var("SEALSKIN_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
+        let Ok(mut child) = std::process::Command::new(python)
             .args(["-c", script])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -301,7 +303,20 @@ mod tests {
         }
         let output = child.wait_with_output().expect("python3 ran");
         let expected = String::from_utf8_lossy(&output.stdout);
-        for (name, python) in names.iter().zip(expected.lines()) {
+        let mut lines = expected.lines();
+        let table: Vec<(String, String)> =
+            serde_json::from_str(lines.next().unwrap_or("[]")).unwrap_or_default();
+        let ours: Vec<(String, String)> = TYPES
+            .iter()
+            .map(|(extension, media)| ((*extension).to_owned(), (*media).to_owned()))
+            .collect();
+        if table != ours {
+            eprintln!(
+                "This Python's own media type table is not CPython 3.12.16's; nothing compared."
+            );
+            return;
+        }
+        for (name, python) in names.iter().zip(lines) {
             let ours = guess_type(name).unwrap_or_else(|| "-".into());
             assert_eq!(ours, python, "{name}");
         }

@@ -326,3 +326,161 @@ pub async fn serve(
     }
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetch::tests::listener;
+    use axum::body::to_bytes;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n picture";
+
+    /// The tests that fetch take turns: a prefetch fetches every name handed out in the process.
+    static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn picture_listener() -> (u16, std::sync::Arc<Mutex<Vec<(String, Option<String>)>>>) {
+        listener(vec![
+            ("/firefox.png", 200, "image/png", PNG.to_vec()),
+            ("/page.html", 200, "text/html", b"<html>".to_vec()),
+        ])
+        .await
+    }
+
+    /// The cases of `server/tests/test_logos.py`: names, one fetch, what is served, and a store's
+    /// picture on the node's own network left alone; the trusted path stands in for the public
+    /// one, which a test's listener on the loopback address cannot be.
+    #[test]
+    fn a_web_address_becomes_a_name_and_other_values_stay() {
+        let served = local("https://example.invalid/firefox.png", false);
+        assert!(
+            served.starts_with(ROUTE)
+                && served == local("https://example.invalid/firefox.png", false)
+        );
+        assert_eq!(local("/api/app_icon/meta", false), "/api/app_icon/meta");
+        assert_eq!(local("", false), "");
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_fetched_once_and_served_with_its_type() {
+        let _turn = TURNS.lock().await;
+        let (port, seen) = picture_listener().await;
+        let directory = tempfile::tempdir().expect("a directory");
+        let address = format!("http://127.0.0.1:{port}/firefox.png");
+        let name = local(&address, true)
+            .rsplit('/')
+            .next()
+            .expect("a name")
+            .to_owned();
+        let first = serve(directory.path(), "/nonexistent", &name, None).await;
+        assert_eq!(first.status(), 200);
+        let headers = first.headers().clone();
+        assert_eq!(headers["content-type"], "image/png");
+        assert!(
+            headers["content-security-policy"]
+                .to_str()
+                .expect("text")
+                .contains("default-src 'none'")
+        );
+        assert_eq!(
+            to_bytes(first.into_body(), usize::MAX)
+                .await
+                .expect("a body")
+                .as_ref(),
+            PNG
+        );
+        let etag = headers["etag"].to_str().expect("text").to_owned();
+        let again = serve(directory.path(), "/nonexistent", &name, Some(&etag)).await;
+        assert_eq!(again.status(), 304);
+        assert_eq!(seen.lock().expect("the notes").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_pictures_the_server_handed_out_are_served() {
+        let _turn = TURNS.lock().await;
+        let (port, seen) = picture_listener().await;
+        let directory = tempfile::tempdir().expect("a directory");
+        let never = name_of(&format!("http://127.0.0.1:{port}/never.png"));
+        assert_eq!(
+            serve(directory.path(), "/nonexistent", &never, None)
+                .await
+                .status(),
+            404
+        );
+        assert_eq!(
+            serve(directory.path(), "/nonexistent", "../etc/passwd", None)
+                .await
+                .status(),
+            404
+        );
+        let page = local(&format!("http://127.0.0.1:{port}/page.html"), true);
+        let page = page.rsplit('/').next().expect("a name");
+        let answer = serve(directory.path(), "/nonexistent", page, None).await;
+        assert_eq!(
+            (answer.status(), &answer.headers()["cache-control"]),
+            (
+                axum::http::StatusCode::NOT_FOUND,
+                &axum::http::HeaderValue::from_static("no-store")
+            )
+        );
+        assert_eq!(
+            seen.lock()
+                .expect("the notes")
+                .iter()
+                .map(|(path, _)| path.clone())
+                .collect::<Vec<_>>(),
+            ["/page.html"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stores_picture_on_the_nodes_own_network_is_not_fetched() {
+        let _turn = TURNS.lock().await;
+        let (port, seen) = picture_listener().await;
+        let directory = tempfile::tempdir().expect("a directory");
+        let address = format!("http://127.0.0.1:{port}/firefox.png?store");
+        let store = local(&address, false);
+        let store = store.rsplit('/').next().expect("a name");
+        assert_eq!(
+            serve(directory.path(), "/nonexistent", store, None)
+                .await
+                .status(),
+            404
+        );
+        assert!(
+            seen.lock().expect("the notes").is_empty(),
+            "nothing is fetched from a private address a store named"
+        );
+        let admin = local(&format!("http://127.0.0.1:{port}/firefox.png?admin"), true);
+        let admin = admin.rsplit('/').next().expect("a name");
+        assert_eq!(
+            serve(directory.path(), "/nonexistent", admin, None)
+                .await
+                .status(),
+            200,
+            "an administrator's picture may live there"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_prefetch_keeps_the_known_pictures_and_prunes_the_rest() {
+        let _turn = TURNS.lock().await;
+        // As `logos.reset()`: the names other tests handed out are not this prefetch's.
+        KNOWN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .addresses
+            .clear();
+        let (port, _) = picture_listener().await;
+        let directory = tempfile::tempdir().expect("a directory");
+        let stale = directory.path().join(format!("{}.png", "f".repeat(32)));
+        std::fs::write(&stale, b"").expect("written");
+        let name = local(
+            &format!("http://127.0.0.1:{port}/firefox.png?prefetch"),
+            true,
+        );
+        let name = name.rsplit('/').next().expect("a name").to_owned();
+        prefetch(directory.path(), "/nonexistent").await;
+        assert!(find(directory.path(), &name).is_some());
+        assert!(!stale.exists());
+    }
+}
