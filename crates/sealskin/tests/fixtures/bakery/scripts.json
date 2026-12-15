@@ -1,0 +1,604 @@
+{
+ "join_script": [
+  {
+   "script": "echo a\necho b",
+   "commands": [
+    "echo a",
+    "echo b"
+   ]
+  },
+  {
+   "script": "if true\nthen\n  echo a\nelse\n  echo b\nfi",
+   "commands": [
+    "if true",
+    "then \\\n    echo a; \\\n  else \\\n    echo b; \\\n  fi"
+   ]
+  },
+  {
+   "script": "x=1 ;\necho $x |\n  cat",
+   "commands": [
+    "x=1 ; \\\n  echo $x | \\\n    cat"
+   ]
+  },
+  {
+   "script": "while read l; do\necho $l\ndone < f",
+   "commands": [
+    "while read l; do \\\n  echo $l; \\\n  done < f"
+   ]
+  },
+  {
+   "script": "f() {\n  echo a\n}",
+   "commands": [
+    "f() { \\\n    echo a; \\\n  }"
+   ]
+  },
+  {
+   "script": "(\n cd /x\n)",
+   "commands": [
+    "( \\\n   cd /x; \\\n  )"
+   ]
+  },
+  {
+   "script": "a \\",
+   "commands": [
+    "a"
+   ]
+  },
+  {
+   "script": "trailing &&",
+   "commands": [
+    "trailing &&"
+   ]
+  },
+  {
+   "script": "  # only\n\n",
+   "commands": []
+  },
+  {
+   "script": "case a in\n  a) x;;\nesac;\necho done",
+   "commands": [
+    "case a in",
+    "a) x;; \\\n  esac; \\\n  echo done"
+   ]
+  }
+ ],
+ "os_release": [
+  {
+   "text": "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n",
+   "fields": {
+    "NAME": "Ubuntu",
+    "ID": "ubuntu",
+    "ID_LIKE": "debian",
+    "VERSION_ID": "24.04"
+   },
+   "family": "debian"
+  },
+  {
+   "text": "ID=alpine\nVERSION_ID=3.22.0\nPRETTY_NAME=\"Alpine Linux v3.22\"\n",
+   "fields": {
+    "ID": "alpine",
+    "VERSION_ID": "3.22.0",
+    "PRETTY_NAME": "Alpine Linux v3.22"
+   },
+   "family": "alpine"
+  },
+  {
+   "text": "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n",
+   "fields": {
+    "ID": "rocky",
+    "ID_LIKE": "rhel centos fedora"
+   },
+   "family": "fedora"
+  },
+  {
+   "text": "ID=arch\n",
+   "fields": {
+    "ID": "arch"
+   },
+   "family": "arch"
+  },
+  {
+   "text": "ID=cachyos\nID_LIKE=arch\n",
+   "fields": {
+    "ID": "cachyos",
+    "ID_LIKE": "arch"
+   },
+   "family": "arch"
+  },
+  {
+   "text": "ID=nixos\n",
+   "fields": {
+    "ID": "nixos"
+   },
+   "family": ""
+  },
+  {
+   "text": "# comment\nID='weird \\\"x\nNAME=a b c\nBROKEN\n",
+   "fields": {
+    "ID": "weird \\\"x",
+    "NAME": "a"
+   },
+   "family": ""
+  },
+  {
+   "text": "ID=Debian\n",
+   "fields": {
+    "ID": "Debian"
+   },
+   "family": "debian"
+  }
+ ],
+ "offers": [
+  {
+   "family": "debian",
+   "distro": "ubuntu",
+   "offers": {
+    "bundles": {
+     "companions": [
+      "galculator",
+      "mousepad",
+      "ristretto",
+      "xarchiver"
+     ],
+     "shell": [
+      "git",
+      "htop",
+      "less",
+      "neovim",
+      "tmux",
+      "zsh"
+     ],
+     "build": [
+      "build-essential",
+      "cmake",
+      "git",
+      "pkg-config"
+     ],
+     "archives": [
+      "7zip",
+      "unrar-free",
+      "unzip",
+      "xz-utils",
+      "zip"
+     ]
+    },
+    "fonts": {
+     "office": false,
+     "cjk": false,
+     "noto": false,
+     "microsoft": true
+    },
+    "devkits": {
+     "python": true,
+     "node": true,
+     "rust": true,
+     "go": true,
+     "java": false
+    },
+    "apps": {
+     "chromium": {
+      "name": "Chromium",
+      "browser": true
+     },
+     "firefox": {
+      "name": "Firefox",
+      "browser": true
+     },
+     "chrome": {
+      "name": "Google Chrome",
+      "browser": true
+     },
+     "brave": {
+      "name": "Brave",
+      "browser": true
+     },
+     "vscode": {
+      "name": "Visual Studio Code",
+      "browser": false
+     }
+    },
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": []
+   }
+  },
+  {
+   "family": "debian",
+   "distro": "debian",
+   "offers": {
+    "bundles": {
+     "companions": [
+      "galculator",
+      "mousepad",
+      "ristretto",
+      "xarchiver"
+     ],
+     "shell": [
+      "git",
+      "htop",
+      "less",
+      "neovim",
+      "tmux",
+      "zsh"
+     ],
+     "build": [
+      "build-essential",
+      "cmake",
+      "git",
+      "pkg-config"
+     ],
+     "archives": [
+      "7zip",
+      "unrar-free",
+      "unzip",
+      "xz-utils",
+      "zip"
+     ]
+    },
+    "fonts": {
+     "office": false,
+     "cjk": false,
+     "noto": false,
+     "microsoft": true
+    },
+    "devkits": {
+     "python": true,
+     "node": true,
+     "rust": true,
+     "go": true,
+     "java": false
+    },
+    "apps": {
+     "chromium": {
+      "name": "Chromium",
+      "browser": true
+     },
+     "firefox": {
+      "name": "Firefox",
+      "browser": true
+     },
+     "chrome": {
+      "name": "Google Chrome",
+      "browser": true
+     },
+     "brave": {
+      "name": "Brave",
+      "browser": true
+     },
+     "vscode": {
+      "name": "Visual Studio Code",
+      "browser": false
+     }
+    },
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": [
+     "ppa"
+    ]
+   }
+  },
+  {
+   "family": "debian",
+   "distro": "mint",
+   "offers": {
+    "bundles": {
+     "companions": [
+      "galculator",
+      "mousepad",
+      "ristretto",
+      "xarchiver"
+     ],
+     "shell": [
+      "git",
+      "htop",
+      "less",
+      "neovim",
+      "tmux",
+      "zsh"
+     ],
+     "build": [
+      "build-essential",
+      "cmake",
+      "git",
+      "pkg-config"
+     ],
+     "archives": [
+      "7zip",
+      "unrar-free",
+      "unzip",
+      "xz-utils",
+      "zip"
+     ]
+    },
+    "fonts": {
+     "office": false,
+     "cjk": false,
+     "noto": false,
+     "microsoft": true
+    },
+    "devkits": {
+     "python": true,
+     "node": true,
+     "rust": true,
+     "go": true,
+     "java": false
+    },
+    "apps": {
+     "chromium": {
+      "name": "Chromium",
+      "browser": true
+     }
+    },
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": [
+     "ppa"
+    ]
+   }
+  },
+  {
+   "family": "alpine",
+   "distro": "",
+   "offers": {
+    "bundles": {
+     "companions": [
+      "galculator",
+      "mousepad",
+      "ristretto",
+      "xarchiver"
+     ],
+     "shell": [
+      "git",
+      "htop",
+      "less",
+      "neovim",
+      "tmux",
+      "zsh"
+     ],
+     "build": [
+      "build-base",
+      "cmake",
+      "git",
+      "pkgconf"
+     ],
+     "archives": [
+      "7zip",
+      "unzip",
+      "xz",
+      "zip"
+     ]
+    },
+    "fonts": {
+     "office": false,
+     "cjk": false,
+     "noto": false,
+     "microsoft": true
+    },
+    "devkits": {
+     "python": true,
+     "node": true,
+     "rust": true,
+     "go": true,
+     "java": false
+    },
+    "apps": {
+     "chromium": {
+      "name": "Chromium",
+      "browser": true
+     },
+     "firefox": {
+      "name": "Firefox",
+      "browser": true
+     }
+    },
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": [
+     "ppa"
+    ]
+   }
+  },
+  {
+   "family": "arch",
+   "distro": "",
+   "offers": {
+    "bundles": {
+     "companions": [
+      "galculator",
+      "mousepad",
+      "ristretto",
+      "xarchiver"
+     ],
+     "shell": [
+      "git",
+      "htop",
+      "less",
+      "neovim",
+      "tmux",
+      "zsh"
+     ],
+     "build": [
+      "base-devel",
+      "cmake",
+      "git"
+     ],
+     "archives": [
+      "7zip",
+      "unrar",
+      "unzip",
+      "xz",
+      "zip"
+     ]
+    },
+    "fonts": {
+     "office": false,
+     "cjk": false,
+     "noto": false
+    },
+    "devkits": {
+     "python": true,
+     "node": true,
+     "rust": true,
+     "go": true,
+     "java": false
+    },
+    "apps": {
+     "chromium": {
+      "name": "Chromium",
+      "browser": true
+     },
+     "firefox": {
+      "name": "Firefox",
+      "browser": true
+     }
+    },
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": [
+     "ppa"
+    ]
+   }
+  },
+  {
+   "family": "fedora",
+   "distro": "",
+   "offers": {
+    "bundles": {
+     "companions": [
+      "galculator",
+      "mousepad",
+      "ristretto",
+      "xarchiver"
+     ],
+     "shell": [
+      "git",
+      "htop",
+      "less",
+      "neovim",
+      "tmux",
+      "zsh"
+     ],
+     "build": [
+      "cmake",
+      "gcc",
+      "gcc-c++",
+      "git",
+      "make",
+      "pkgconf-pkg-config"
+     ],
+     "archives": [
+      "7zip",
+      "unzip",
+      "xz",
+      "zip"
+     ]
+    },
+    "fonts": {
+     "office": false,
+     "cjk": false,
+     "noto": false
+    },
+    "devkits": {
+     "python": true,
+     "node": true,
+     "rust": true,
+     "go": true,
+     "java": false
+    },
+    "apps": {
+     "chromium": {
+      "name": "Chromium",
+      "browser": true
+     },
+     "firefox": {
+      "name": "Firefox",
+      "browser": true
+     }
+    },
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": [
+     "ppa"
+    ]
+   }
+  },
+  {
+   "family": "",
+   "distro": "",
+   "offers": {
+    "bundles": {},
+    "fonts": {},
+    "devkits": {},
+    "apps": {},
+    "categories": [
+     "Utility",
+     "Development",
+     "Graphics",
+     "Network",
+     "Office",
+     "AudioVideo",
+     "Game",
+     "Education",
+     "System"
+    ],
+    "hidden": [
+     "ppa"
+    ]
+   }
+  }
+ ]
+}

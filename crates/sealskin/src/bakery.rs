@@ -535,5 +535,8 @@ pub fn families() -> Value {
     )
 }
 
+pub mod kits;
+pub mod render;
+
 #[cfg(test)]
 mod tests;

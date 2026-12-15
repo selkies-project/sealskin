@@ -62,7 +62,7 @@ pub fn mesh_hostname(
 }
 
 /// Python's `shlex.quote`.
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     if value.is_empty() {
         return "''".into();
     }
