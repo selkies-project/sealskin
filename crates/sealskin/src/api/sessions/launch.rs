@@ -1142,6 +1142,18 @@ pub(super) async fn launch_application(
                     instance.instance_id
                 );
             }
+            for path in [Some(home.as_path()), shared.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if under_ephemeral(path) {
+                    let _ = std::fs::remove_dir_all(path);
+                }
+            }
+            log::error!(
+                "[{session_id}] Unhandled exception during launch for app '{application_id}': {detail}"
+            );
+            app.running.finish(followed, Map::new(), &detail);
             return Err(HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, &detail));
         }
     };
