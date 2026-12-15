@@ -522,6 +522,11 @@ pub struct SpecRequest<'a> {
     pub container_config_path: &'a str,
     /// The store's cached autostart script for the session's flavour.
     pub autostart_cache: Option<&'a Path>,
+    /// This node's folder of the user's PRoot Apps catalog, and the registry its short names
+    /// are tags of.
+    pub proot_catalog: Option<(&'a Path, Option<String>)>,
+    /// The browser policy's read-only volumes (`browser_policies::Policies::mounts_for`).
+    pub policy_volumes: Map<String, Value>,
 }
 
 /// The environment, volumes, and Docker options of a launch.
@@ -541,6 +546,8 @@ pub fn build_launch_spec(request: SpecRequest<'_>) -> LaunchSpec {
         forced_env,
         container_config_path,
         autostart_cache,
+        proot_catalog,
+        policy_volumes,
     } = request;
     let mut env = base_env;
     if wayland {
@@ -664,6 +671,20 @@ pub fn build_launch_spec(request: SpecRequest<'_>) -> LaunchSpec {
             json!({ "bind": format!("{}/Desktop/files", container_config_path.trim_end_matches('/')), "mode": "rw" }),
         );
     }
+    if let Some((catalog, repo)) = proot_catalog {
+        // proot-apps installs from the folder PA_REPO_FOLDER names and reaches no registry.
+        let mount = crate::prootapps::MOUNT_PATH;
+        volumes.insert(
+            catalog.to_string_lossy().into_owned(),
+            json!({ "bind": mount, "mode": "ro" }),
+        );
+        env.insert("PA_REPO_FOLDER".into(), json!(mount));
+        // proot-apps expands a short name to an image of its built-in remote unless told the catalog's.
+        if let Some(repo) = repo {
+            env.insert("PA_DEFAULT_REPO".into(), json!(repo));
+        }
+    }
+    volumes.extend(policy_volumes);
     LaunchSpec {
         env,
         volumes,
@@ -837,6 +858,8 @@ mod tests {
             forced_env: Env::new(),
             container_config_path: "/config",
             autostart_cache: None,
+            proot_catalog: None,
+            policy_volumes: Map::new(),
         });
         assert_eq!(spec.env["SUBFOLDER"], "/sess/");
         assert_eq!(spec.env["PIXELFLUX_WAYLAND"], "true");
@@ -880,6 +903,8 @@ mod tests {
             forced_env: Env::new(),
             container_config_path: "/config",
             autostart_cache: None,
+            proot_catalog: None,
+            policy_volumes: Map::new(),
         });
         assert_eq!(
             (spec.env["EXTRA"].as_str(), spec.env["PASSWORD"].as_str()),
@@ -926,6 +951,8 @@ mod tests {
             forced_env: hardening_env(&effective),
             container_config_path: "/config",
             autostart_cache: None,
+            proot_catalog: None,
+            policy_volumes: Map::new(),
         });
         for (name, value) in [
             ("HARDEN_DESKTOP", "true"),
@@ -966,5 +993,46 @@ mod tests {
                 .is_symlink()
         );
         assert!(!outside.exists());
+    }
+
+    #[test]
+    fn a_catalog_and_a_policy_are_mounted_read_only() {
+        let tree = tempfile::tempdir().expect("a directory");
+        let catalog = tree.path().join("catalog");
+        let app = app();
+        let mut policy_volumes = Map::new();
+        policy_volumes.insert(
+            "/srv/policies/p/chromium.json".into(),
+            json!({ "bind": "/etc/chromium/policies/managed/sealskin.json", "mode": "ro" }),
+        );
+        let spec = build_launch_spec(SpecRequest {
+            app: &app,
+            template: None,
+            session_id: "sess",
+            base_env: base(),
+            extra_env: Env::new(),
+            language: None,
+            wayland: false,
+            gpu_config: None,
+            home: None,
+            shared: None,
+            forced_env: Env::new(),
+            container_config_path: "/config",
+            autostart_cache: None,
+            proot_catalog: Some((&catalog, Some("ghcr.io/linuxserver/proot-apps".into()))),
+            policy_volumes,
+        });
+        assert_eq!(spec.env["PA_REPO_FOLDER"], "/mnt/proot-apps");
+        assert_eq!(
+            spec.env["PA_DEFAULT_REPO"],
+            "ghcr.io/linuxserver/proot-apps"
+        );
+        assert_eq!(
+            Value::Object(spec.volumes),
+            json!({
+                catalog.to_string_lossy(): { "bind": "/mnt/proot-apps", "mode": "ro" },
+                "/srv/policies/p/chromium.json": { "bind": "/etc/chromium/policies/managed/sealskin.json", "mode": "ro" },
+            })
+        );
     }
 }

@@ -33,6 +33,9 @@ use crate::persistence;
 use crate::users::truthy;
 
 /// What [`Remote::parse`] refuses with.
+/// Where a session mounts its user's catalog.
+pub const MOUNT_PATH: &str = "/mnt/proot-apps";
+/// The refusal of a remote setting that is none.
 pub const NOT_A_REMOTE: &str = "A remote is a GitHub owner/repo, or the base URL of a proot-apps repository and the registry of its images, separated by a space.";
 /// How long a remote's metadata is served from memory before it is fetched again.
 const REMOTE_CACHE: Duration = Duration::from_secs(900);

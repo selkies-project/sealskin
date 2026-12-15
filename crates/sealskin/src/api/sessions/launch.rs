@@ -12,9 +12,9 @@
 //! cleanroom storage the launch made goes with it.
 //!
 //! Answered 501, after the refusals the Python server makes first: a VPN profile that exists, a
-//! collaboration profile that does, a Bakery recipe, a PRoot Apps catalog, a browser policy that
-//! exists, files synced through the cluster's store (`files_sync` on), and a web sign-in's launch
-//! that needs this node's copy of the application's web client (no `session_isolation`).
+//! collaboration profile that does, a Bakery recipe, files synced through the cluster's store
+//! (`files_sync` on), and a web sign-in's launch that needs this node's copy of the
+//! application's web client (no `session_isolation`).
 
 use std::path::{Path, PathBuf};
 
@@ -907,37 +907,23 @@ pub(super) async fn launch_application(
     if baked {
         return Err(not_ported("Baked images"));
     }
-    let proot = effective
-        .get("proot_catalog")
-        .and_then(Value::as_str)
-        .filter(|catalog| {
-            !catalog.is_empty()
-                && record_ids(&app.settings.proot_catalogs_path)
-                    .iter()
-                    .any(|id| id == catalog)
-        });
-    if proot.is_some() {
-        return Err(not_ported("PRoot Apps catalogs"));
-    }
-    if let Some(policy) = installed
-        .get("browser_policy")
-        .and_then(Value::as_str)
-        .filter(|policy| !policy.is_empty())
-    {
-        if !record_ids(&app.settings.browser_policies_path)
-            .iter()
-            .any(|id| id == policy)
-        {
-            return Err(HttpError::new(
+    let proot_catalog = app.proot.mount_path_for(effective);
+    let policy = installed.get("browser_policy").and_then(Value::as_str);
+    let policy_volumes = app.browser_policies.mounts_for(policy).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            // Launching without the policy would open the browser unrestricted.
+            HttpError::new(
                 StatusCode::CONFLICT,
                 &format!(
                     "The browser policy of '{}' is not on this node; assign the application one that exists.",
                     installed["name"].as_str().unwrap_or_default()
                 ),
-            ));
+            )
+        } else {
+            log::error!("[{session_id}] Could not write the browser policy's files: {error}");
+            HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
         }
-        return Err(not_ported("Browser policies"));
-    }
+    })?;
     let template_name = installed["app_template"]
         .as_str()
         .unwrap_or_default()
@@ -974,6 +960,13 @@ pub(super) async fn launch_application(
         forced_env: spec::hardening_env(effective),
         container_config_path: &app.settings.container_config_path,
         autostart_cache: cache.as_deref(),
+        proot_catalog: proot_catalog.as_deref().map(|catalog| {
+            (
+                catalog,
+                crate::prootapps::default_repo(&app.settings.proot_apps_remote),
+            )
+        }),
+        policy_volumes,
     });
     if let Some(Value::Object(config)) = built.app_config.get_mut("provider_config")
         && let Some(Value::Object(overrides)) = config.get_mut("docker_overrides")
