@@ -14,8 +14,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 import { remote } from 'webdriverio';
 
-import { bundleTests } from './bundle.mjs';
-import { ORIGIN, POLL, SECURE, inject } from './page.mjs';
+import { bundleTests } from './bundle.ts';
+import { ORIGIN, POLL, SECURE, inject } from './page.ts';
 
 const PLATFORMS = {
   'edge-windows': { browserName: 'MicrosoftEdge', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
