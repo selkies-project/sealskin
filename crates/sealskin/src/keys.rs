@@ -17,7 +17,7 @@ use aws_lc_rs::encoding::AsDer as _;
 use aws_lc_rs::rsa::{
     KeyPair, KeySize, OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey, PrivateDecryptingKey,
 };
-use aws_lc_rs::signature::{RSA_PSS_SHA256, RsaKeyPair};
+use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RSA_PSS_SHA256, RsaKeyPair};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rustls_pki_types::pem::PemObject as _;
@@ -153,6 +153,24 @@ impl ServerKey {
         self.signing
             .sign(
                 &RSA_PSS_SHA256,
+                &aws_lc_rs::rand::SystemRandom::new(),
+                data,
+                &mut signature,
+            )
+            .map_err(KeyError::new)?;
+        Ok(signature)
+    }
+
+    /// An RSA PKCS#1 v1.5 signature over `data` with SHA-256, as RS256 tokens carry.
+    ///
+    /// # Errors
+    ///
+    /// aws-lc failing to sign.
+    pub fn sign_pkcs1(&self, data: &[u8]) -> Result<Vec<u8>, KeyError> {
+        let mut signature = vec![0; self.signing.public_modulus_len()];
+        self.signing
+            .sign(
+                &RSA_PKCS1_SHA256,
                 &aws_lc_rs::rand::SystemRandom::new(),
                 data,
                 &mut signature,

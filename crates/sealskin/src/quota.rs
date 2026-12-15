@@ -82,6 +82,27 @@ fn used_hours_on(cluster: &Path, username: &str, period: &str, today: i64) -> f6
     seconds / 3600.0
 }
 
+/// The weighted hours every user spent in the running day, week, or month, by name.
+#[must_use]
+pub fn hours_by_user(cluster: &Path, period: &str) -> Map<String, Value> {
+    let mut names = std::collections::BTreeSet::new();
+    for day in period_days(period, today()) {
+        let directory = cluster.join("usage").join(&day);
+        for name in persistence::list_names(&directory) {
+            if let Ok(Value::Object(record)) = persistence::read_yaml(&directory.join(&name)) {
+                names.extend(record.keys().cloned());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .map(|username| {
+            let used = (used_hours(cluster, &username, period) * 100.0).round() / 100.0;
+            (username, json!(used))
+        })
+        .collect()
+}
+
 /// A user's allowance and what is spent of it; none for an administrator or a user with none.
 #[must_use]
 pub fn allowance(

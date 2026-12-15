@@ -203,6 +203,7 @@ pub fn router(app: Shared) -> Router {
         .merge(manage::admin_routes())
         .merge(vpn::admin_routes())
         .merge(bakery::admin_routes())
+        .merge(cluster::admin_routes())
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -218,11 +219,11 @@ pub fn router(app: Shared) -> Router {
             "/api/homedirs/{home_name}",
             delete(accounts::delete_my_home),
         )
-        .route("/api/cluster", get(auth::my_cluster))
         .route("/api/branding", get(branding::get_branding))
         .route("/api/applications", post(applications::list_applications))
         .route("/api/app_icon/{app_id}", get(applications::app_icon))
         .merge(manage::user_routes())
+        .merge(cluster::user_routes())
         .merge(admin_routes)
         .merge(sessions::sealed(&app))
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
@@ -285,6 +286,7 @@ pub fn router(app: Shared) -> Router {
         )
         .merge(sealed_routes)
         .merge(manage::public_routes())
+        .merge(cluster::open_routes())
         .merge(sessions::open())
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {
@@ -300,6 +302,15 @@ pub fn router(app: Shared) -> Router {
 /// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
 pub fn start_jobs(app: &Shared) {
     sessions::start_jobs(app);
+    let polled = app.clone();
+    tokio::spawn(async move {
+        loop {
+            crate::cluster::peer::refresh_peers(&polled, std::time::Duration::from_secs(5), false)
+                .await;
+            let seconds = u64::try_from(polled.settings.peer_poll_seconds).unwrap_or(10);
+            tokio::time::sleep(std::time::Duration::from_secs(seconds.max(1))).await;
+        }
+    });
 }
 
 /// The sessions reconciled with the backend, as the start does it before it listens.
@@ -348,7 +359,6 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/keys/wake", "POST"),
     ("/api/admin/users/{}/keys", "GET"),
     ("/api/admin/users/{}/keys/{}", "DELETE"),
-    ("/api/cluster", "GET"),
     ("/api/applications", "POST"),
     ("/api/app_icon/{}", "GET"),
     ("/api/logos/{}", "GET"),
@@ -387,6 +397,7 @@ fn route_of(path: &str) -> Option<&'static str> {
         .chain(manage::routes())
         .chain(vpn::ROUTES)
         .chain(bakery::ROUTES)
+        .chain(cluster::ROUTES)
         .chain(sessions::ROUTES);
     all.find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
@@ -395,6 +406,7 @@ fn route_of(path: &str) -> Option<&'static str> {
                 (None, None) => return Some(*methods),
                 (Some(segment), Some("{}")) if !segment.is_empty() => {}
                 (Some(segment), Some("{uuid}")) if crate::running::is_uuid(segment) => {}
+                (Some(_), Some("{*}")) => return Some(*methods),
                 (Some(segment), Some(expected)) if segment == expected => {}
                 _ => return None,
             }
@@ -475,6 +487,7 @@ mod apps;
 mod auth;
 mod bakery;
 mod branding;
+mod cluster;
 mod credentials;
 mod dashboards;
 mod entry;
@@ -512,6 +525,16 @@ const PATH_ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
 async fn as_starlette(mut request: Request, next: Next) -> Response {
     let original = ui::Original(request.method().clone());
     request.extensions_mut().insert(original);
+    let raw = request
+        .uri()
+        .path_and_query()
+        .map_or_else(|| request.uri().path().to_owned(), ToString::to_string);
+    request.extensions_mut().insert(RawTarget(raw));
+    let request = match peer_body(request).await {
+        Ok(request) => request,
+        Err(refused) => return refused.into_response(),
+    };
+    let mut request = request;
     if request.method() == Method::HEAD {
         // A method no route serves; hyper still answers the client's `HEAD` with no body.
         *request.method_mut() = Method::OPTIONS;
@@ -551,6 +574,36 @@ async fn as_starlette(mut request: Request, next: Next) -> Response {
             .insert(header::ALLOW, HeaderValue::from_static(methods));
     }
     response
+}
+
+/// The path and query of a request as they came in, before the routing decoded them, which a
+/// peer token's signature binds.
+#[derive(Clone)]
+struct RawTarget(String);
+
+/// The body of another node's request whose token binds it, read before the routes take it.
+#[derive(Clone)]
+struct PeerBody(Bytes);
+
+/// A request signed by another node with its body bound, the body kept for the signature check.
+async fn peer_body(request: Request) -> Result<Request, HttpError> {
+    let bound = header_text(request.headers(), "authorization")
+        .and_then(|value| value.strip_prefix(crate::cluster::SCHEME))
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|token| jwt::unverified_claims(token).ok())
+        .is_some_and(|claims| claims.get("b").and_then(Value::as_str) != Some("-"));
+    if !bound {
+        return Ok(request);
+    }
+    let (mut parts, body) = request.into_parts();
+    let body = to_bytes(body, usize::MAX).await.map_err(|_| {
+        HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "The request body could not be read.",
+        )
+    })?;
+    parts.extensions.insert(PeerBody(body.clone()));
+    Ok(Request::from_parts(parts, Body::from(body)))
 }
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -798,6 +851,8 @@ pub struct SignedIn {
     pub sid: Option<String>,
     /// The id of the application key.
     pub key_id: Option<String>,
+    /// Sent on by another node, which this node answers itself.
+    pub forwarded: bool,
 }
 
 /// What a held user's requests would run under: nothing, until an administrator lets them in.
@@ -902,6 +957,7 @@ fn signed_in(
         expires: None,
         sid: None,
         key_id: None,
+        forwarded: false,
     })
 }
 
@@ -985,7 +1041,7 @@ impl FromRequestParts<Shared> for SignedIn {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
-        let user = credentials::verify_token(app, &parts.method, &parts.headers)?;
+        let user = credentials::verify_token(app, parts)?;
         if let Some(Caller(slot)) = parts.extensions.get::<Caller>() {
             *slot
                 .lock()

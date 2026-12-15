@@ -933,6 +933,81 @@ fn float_text(value: f64) -> String {
     }
 }
 
+/// Python's `str()` of a document's value: text as it is, and anything else as its `repr`.
+#[must_use]
+pub fn python_str(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => python_value_repr(other),
+    }
+}
+
+fn python_value_repr(value: &Value) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(flag) => if *flag { "True" } else { "False" }.into(),
+        Value::Number(number) if number.is_f64() => {
+            let float = number.as_f64().unwrap_or_default();
+            if float.is_finite() {
+                python_repr(float)
+            } else if float.is_nan() {
+                "nan".into()
+            } else if float > 0.0 {
+                "inf".into()
+            } else {
+                "-inf".into()
+            }
+        }
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => {
+            // `repr` quotes with `'` unless the text holds one and no `"`.
+            let quote = if text.contains('\'') && !text.contains('"') {
+                '"'
+            } else {
+                '\''
+            };
+            let mut out = String::from(quote);
+            for ch in text.chars() {
+                match ch {
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    _ if ch == quote => {
+                        out.push('\\');
+                        out.push(ch);
+                    }
+                    _ if (ch as u32) < 0x20 || ch as u32 == 0x7f => {
+                        out.push_str(&format!("\\x{:02x}", ch as u32));
+                    }
+                    _ => out.push(ch),
+                }
+            }
+            out.push(quote);
+            out
+        }
+        Value::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(python_value_repr)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Value::Object(map) => format!(
+            "{{{}}}",
+            map.iter()
+                .map(|(key, item)| format!(
+                    "{}: {}",
+                    python_value_repr(&Value::String(key.clone())),
+                    python_value_repr(item)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 /// Python's `repr` of a finite float: the shortest digits that read back as it, in positional
 /// notation for decimal exponents from -4 to 15 and in scientific notation otherwise.
 #[must_use]

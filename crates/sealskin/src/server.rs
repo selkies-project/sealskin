@@ -77,8 +77,8 @@ pub struct Gpu {
 
 /// Everything the server holds while it runs.
 pub struct App {
-    /// The settings.
-    pub settings: Settings,
+    /// The settings, the cluster's written ones laid over the environment's.
+    pub settings: crate::settings::Live,
     /// The server's RSA key.
     pub key: ServerKey,
     /// The version 2 handshakes waiting for their exchange.
@@ -129,6 +129,10 @@ pub struct App {
     pub bakery: crate::bakery::Recipes,
     /// The identity providers' flows and what they published.
     pub sso_flows: crate::sso::provider::Flows,
+    /// The cluster as this node knows it.
+    pub cluster: crate::cluster::Cluster,
+    /// This node's files as the cluster's shared store.
+    pub files: crate::store::FileStore,
 }
 
 impl std::fmt::Debug for App {
@@ -239,7 +243,7 @@ fn trusted_networks(settings: &Settings) -> Vec<&str> {
 
 /// The Caddyfile, from the template and this node's settings.
 #[must_use]
-pub fn caddyfile(settings: &Settings, proxy_secret: &str) -> String {
+pub fn caddyfile(settings: &Settings, proxy_secret: &str, pq_tls: &str) -> String {
     let networks = trusted_networks(settings).join(" ");
     let mut options = Vec::new();
     if !networks.is_empty() {
@@ -285,7 +289,7 @@ pub fn caddyfile(settings: &Settings, proxy_secret: &str) -> String {
         ("{{PEER_PORT}}", settings.peer_port.to_string()),
         ("{{PROXY_CERT_PATH}}", settings.proxy_cert_path.clone()),
         ("{{PROXY_KEY_PATH}}", settings.proxy_key_path.clone()),
-        ("{{PEER_PQ_TLS}}", String::new()),
+        ("{{PEER_PQ_TLS}}", pq_tls.to_owned()),
         ("{{PEER_CERT_PATH}}", path("peer_cert.pem")),
         ("{{PEER_KEY_PATH}}", path("peer_key.pem")),
         ("{{PEER_TRUST_PATH}}", path("peer_trust.pem")),
@@ -424,6 +428,19 @@ impl App {
     ///
     /// The server's key is missing or unreadable, or a record cannot be read or written.
     pub fn start(settings: Settings) -> Result<Arc<Self>, StartError> {
+        if settings.store_url != "file" {
+            return Err(StartError(
+                "SEALSKIN_STORE_URL names a bucket, which this server does not keep its records in yet."
+                    .into(),
+            ));
+        }
+        let joined = Path::new(&settings.node_state_path).join("join.yml");
+        if joined.exists() || (!settings.join_url.is_empty() && !settings.join_code.is_empty()) {
+            return Err(StartError(
+                "This node joins a cluster with a code, keeping its records on another node, which this server does not do yet."
+                    .into(),
+            ));
+        }
         let key =
             ServerKey::load(Path::new(&settings.server_private_key_path)).map_err(|error| {
                 StartError(format!(
@@ -486,8 +503,11 @@ impl App {
             settings.node_name.clone()
         };
         let gpus = scan_gpus(&settings.node_gpus);
-        Ok(Arc::new(Self {
-            node_id: node_id_for(&node_name),
+        let node_id = node_id_for(&node_name);
+        let cluster = crate::cluster::Cluster::new(node_id.clone(), &settings);
+        let written = crate::cluster::settings_overrides(Path::new(&settings.cluster_path));
+        let app = Arc::new(Self {
+            node_id,
             node_name,
             key,
             handshakes: Handshakes::default(),
@@ -533,8 +553,20 @@ impl App {
                 storage,
                 Path::new(&settings.node_state_path),
             )),
-            settings,
-        }))
+            cluster,
+            files: crate::store::FileStore::default(),
+            settings: crate::settings::Live::new(settings, &written),
+        });
+        crate::cluster::register_self(&app);
+        crate::cluster::apply_registry(&app);
+        crate::cluster::adopt_local_homes(&app);
+        if !app.cluster.is_approved(None) {
+            log::warn!(
+                "This node is not an approved member of the cluster yet: an administrator approves node {} in the dashboard.",
+                app.node_id
+            );
+        }
+        Ok(app)
     }
 
     /// Write the Caddyfile and start Caddy on it, in a process group of its own; none where
@@ -542,7 +574,11 @@ impl App {
     #[must_use]
     pub fn run_caddy(&self) -> Option<tokio::process::Child> {
         let path = Path::new(&self.settings.caddyfile_path);
-        let text = caddyfile(&self.settings, &self.proxy_secret);
+        let text = caddyfile(
+            &self.settings,
+            &self.proxy_secret,
+            &self.cluster.certificates.pq_tls_line(),
+        );
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -690,7 +726,7 @@ mod tests {
     fn the_caddyfile_carries_the_secret_and_the_ports() {
         let mut settings = Settings::read(|_| None);
         settings.api_port = 9100;
-        let text = caddyfile(&settings, "s3cret");
+        let text = caddyfile(&settings, "s3cret", "");
         assert!(text.contains("request_header X-SealSkin-Secret \"s3cret\""));
         assert!(text.contains("reverse_proxy 127.0.0.1:9100"));
         assert!(!text.contains("{{"), "every placeholder is filled");
@@ -700,7 +736,7 @@ mod tests {
         );
         settings.public_url = "https://sealskin.example/".into();
         assert!(
-            caddyfile(&settings, "s3cret").contains("protocols h1 h2"),
+            caddyfile(&settings, "s3cret", "").contains("protocols h1 h2"),
             "behind another port, no HTTP/3"
         );
     }

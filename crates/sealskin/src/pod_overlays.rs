@@ -204,6 +204,83 @@ pub fn parse_overlay(text: &str, place: &str) -> Result<Value, String> {
     check_overlay(&data, place)
 }
 
+/// The GPU options typed into `kubernetes_gpu_options`: a list of a `name`, a kernel `driver`,
+/// and a `template` overlay each, none for empty text.
+///
+/// # Errors
+///
+/// Text that is not such a list, a name used twice or kept by the launcher (`auto`), or a template
+/// [`check_overlay`] refuses.
+pub fn parse_gpu_options(text: &str) -> Result<Vec<Value>, String> {
+    static NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?$").expect("a pattern")
+    });
+    static DRIVER: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^[a-z0-9_-]{1,32}$").expect("a pattern"));
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let data =
+        yaml::parse(text).map_err(|error| format!("the GPU options are not YAML: {error}"))?;
+    let entries = match data {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(entries) => entries,
+        _ => {
+            return Err(
+                "the GPU options are a list, each a `name`, a `driver`, and a `template`".into(),
+            );
+        }
+    };
+    let mut options: Vec<Value> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let place = format!("GPU option {}", index + 1);
+        let Value::Object(entry) = entry else {
+            return Err(format!(
+                "{place} is a map with `name`, `driver`, and `template`"
+            ));
+        };
+        let mut unknown: Vec<&String> = entry
+            .keys()
+            .filter(|key| !["name", "driver", "template"].contains(&key.as_str()))
+            .collect();
+        unknown.sort();
+        if let Some(first) = unknown.first() {
+            return Err(format!("{place}.{first} is not a field a GPU option takes"));
+        }
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| NAME.is_match(name) && *name != "auto")
+            .ok_or_else(|| {
+                format!(
+                    "{place} needs a `name` of lowercase letters, digits, '-' and '.', other than 'auto'"
+                )
+            })?;
+        if options.iter().any(|option| option["name"] == name) {
+            return Err(format!("the GPU option '{name}' is named twice"));
+        }
+        let driver = entry
+            .get("driver")
+            .and_then(Value::as_str)
+            .filter(|driver| DRIVER.is_match(driver))
+            .ok_or_else(|| {
+                format!(
+                    "GPU option '{name}' needs the GPU's kernel `driver`, as `nvidia` or `amdgpu`"
+                )
+            })?;
+        let template = check_overlay(
+            entry.get("template").unwrap_or(&Value::Null),
+            &format!("GPU option '{name}'.template"),
+        )?;
+        let mut option = Map::new();
+        option.insert("name".into(), Value::from(name));
+        option.insert("driver".into(), Value::from(driver));
+        option.insert("template".into(), template);
+        options.push(Value::Object(option));
+    }
+    Ok(options)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

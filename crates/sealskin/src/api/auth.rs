@@ -23,7 +23,7 @@ use crate::form::{self, Field, Kind};
 use crate::quota::civil;
 use crate::server::{App, public_url};
 use crate::sso::{self, SESSION_COOKIE};
-use crate::{application_keys, homes, persistence, quota, users};
+use crate::{application_keys, users};
 
 /// The sign-ins a user may manage application keys from.
 const WEB_SIGN_INS: [&str; 4] = ["root", "oidc", "saml", "proxy"];
@@ -159,7 +159,7 @@ pub(super) async fn sign_in_config(State(app): State<Shared>) -> Response {
 }
 
 /// Whether an address is one of the reverse proxies `trusted_proxies` names.
-fn trusted_proxy(app: &App, address: &str) -> bool {
+pub(super) fn trusted_proxy(app: &App, address: &str) -> bool {
     let Ok(candidate) = address
         .trim_matches(|ch| ch == '[' || ch == ']')
         .parse::<std::net::IpAddr>()
@@ -556,80 +556,6 @@ pub(super) async fn revoke_user_keys(
             .end_sign_ins_of(&username);
     }
     Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-/// The cluster's records of nodes and pools, which this server does not keep yet beyond its own
-/// node in the default pool: 501 where they hold anything else.
-fn single_node(app: &App) -> Result<(), HttpError> {
-    let cluster = std::path::Path::new(&app.settings.cluster_path);
-    let others = persistence::list_names(&cluster.join("nodes"))
-        .into_iter()
-        .any(|name| name != format!("{}.yml", app.node_id));
-    let own = persistence::read_yaml(&cluster.join("nodes").join(format!("{}.yml", app.node_id)))
-        .unwrap_or(Value::Null);
-    let pooled = own
-        .get("pool")
-        .and_then(Value::as_str)
-        .is_some_and(|pool| !pool.is_empty() && pool != "default");
-    if others || pooled || !persistence::list_names(&cluster.join("pools")).is_empty() {
-        return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not serve a cluster of nodes yet.",
-        ));
-    }
-    Ok(())
-}
-
-/// `GET /api/cluster`: what a user may know of the cluster, here this node alone, and their own
-/// limits.
-pub(super) async fn my_cluster(
-    State(app): State<Shared>,
-    user: SignedIn,
-) -> Result<Response, HttpError> {
-    single_node(&app)?;
-    let denied = user
-        .effective
-        .get("pools_denied")
-        .and_then(Value::as_array)
-        .is_some_and(|denied| denied.iter().any(|pool| pool.as_str() == Some("default")));
-    let gpus: Vec<Value> = app
-        .gpus
-        .iter()
-        .map(|gpu| json!({ "device": gpu.device, "name": gpu.model, "driver": gpu.driver, "type": null }))
-        .collect();
-    let nodes = if denied {
-        Vec::new()
-    } else {
-        vec![
-            json!({ "id": app.node_id, "name": app.node_name, "pool": "default", "alive": true, "gpus": gpus }),
-        ]
-    };
-    let pools: Vec<&str> = if denied { Vec::new() } else { vec!["default"] };
-    let sessions = app
-        .sessions
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .values()
-        .filter(|session| {
-            session.get("username").and_then(Value::as_str) == Some(user.username.as_str())
-                && !users::truthy(session.get("lab"))
-        })
-        .count();
-    let cluster = std::path::Path::new(&app.settings.cluster_path);
-    Ok(answer(
-        StatusCode::OK,
-        &json!({
-            "clustered": false,
-            "node_id": app.node_id,
-            "nodes": nodes,
-            "pools": pools,
-            "homes": homes::record(cluster, &user.username),
-            "can_move_homes": user.is_admin || users::truthy(user.effective.get("home_migration")),
-            "allowance": quota::allowance(cluster, &user.username, user.is_admin, &user.effective),
-            "session_limit": user.effective.get("session_limit").cloned().unwrap_or(json!(-1)),
-            "sessions": sessions,
-        }),
-    ))
 }
 
 #[cfg(test)]

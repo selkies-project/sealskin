@@ -172,6 +172,23 @@ macro_rules! settings_table {
                 let lookup = |name: &str| lookup(name);
                 Self { $($name: setting_value!(lookup, $name, $kind, $default),)* }
             }
+
+            /// A setting's value by name, as JSON.
+            #[must_use]
+            pub fn value(&self, name: &str) -> Option<serde_json::Value> {
+                match name {
+                    $(stringify!($name) => Some(serde_json::Value::from(self.$name.clone())),)*
+                    _ => None,
+                }
+            }
+
+            /// Set a setting by name to a value of its type; false for one of another type.
+            fn assign(&mut self, name: &str, value: serde_json::Value) -> bool {
+                match name {
+                    $(stringify!($name) => serde_json::from_value(value).map(|held| self.$name = held).is_ok(),)*
+                    _ => false,
+                }
+            }
         }
     };
 }
@@ -297,6 +314,131 @@ impl Settings {
     #[must_use]
     pub fn from_env() -> Self {
         Self::read(|name| std::env::var(format!("SEALSKIN_{}", name.to_uppercase())).ok())
+    }
+
+    /// These settings with the cluster's written ones laid over them, as `apply_overrides` lays
+    /// them: only [`CLUSTER_SETTINGS`], each coerced to its type, one written empty or not at all
+    /// left as it is here.
+    #[must_use]
+    pub fn overlaid(&self, written: &serde_json::Map<String, serde_json::Value>) -> Self {
+        use serde_json::Value;
+        let mut overlaid = self.clone();
+        for name in CLUSTER_SETTINGS {
+            let Some(value) = written.get(*name) else {
+                continue;
+            };
+            if value.is_null() || value.as_str() == Some("") {
+                continue;
+            }
+            let kind = DEFINITIONS
+                .iter()
+                .find(|definition| definition.name == *name)
+                .map(|definition| definition.kind);
+            let coerced = match kind {
+                Some(Kind::Bool) => Value::Bool(match value {
+                    Value::Bool(flag) => *flag,
+                    other => matches!(
+                        crate::yaml::python_str(other).to_lowercase().as_str(),
+                        "true" | "1" | "yes"
+                    ),
+                }),
+                Some(Kind::Int) => match value {
+                    Value::Bool(flag) => Value::from(i64::from(*flag)),
+                    Value::Number(number) => number
+                        .as_i64()
+                        .or_else(|| number.as_f64().map(|float| float.trunc() as i64))
+                        .map_or(Value::Null, Value::from),
+                    Value::String(text) => parse_int(text).map_or(Value::Null, Value::from),
+                    _ => Value::Null,
+                },
+                _ => Value::String(crate::yaml::python_str(value)),
+            };
+            // A number that does not read keeps the value held here, as `int()` failing does.
+            if !coerced.is_null() {
+                overlaid.assign(name, coerced);
+            }
+        }
+        overlaid
+    }
+}
+
+/// The settings that are secrets: never shown back.
+pub const SECRET_SETTINGS: &[&str] = &["oidc_client_secret"];
+
+/// The settings an administrator may also write for the whole cluster, in `cluster/settings.yml`,
+/// where they take precedence over each node's environment.
+pub const CLUSTER_SETTINGS: &[&str] = &[
+    "oidc_issuer",
+    "oidc_client_id",
+    "oidc_client_secret",
+    "oidc_scopes",
+    "saml_metadata_url",
+    "saml_username_attribute",
+    "saml_groups_attribute",
+    "sso_username_claim",
+    "sso_groups_claim",
+    "sso_admin_group",
+    "sso_max_age_seconds",
+    "sso_force_login",
+    "sso_create_users",
+    "sso_hold_new_users",
+    "proxy_auth_user_header",
+    "proxy_auth_groups_header",
+    "proxy_auth_logout_url",
+    "web_session_seconds",
+    "auto_sign_in",
+    "files_sync",
+    "legacy_auth",
+    "kubernetes_session_overlay",
+    "kubernetes_gpu_options",
+];
+
+/// The settings a running server reads: the environment's with the cluster's written ones laid
+/// over them, swapped whole when the cluster's change. A swap keeps the settings it replaces,
+/// which readers may hold; there is one per change an administrator writes.
+pub struct Live {
+    environment: Settings,
+    current: std::sync::RwLock<&'static Settings>,
+}
+
+impl Live {
+    /// The environment's settings with the cluster's written ones over them.
+    #[must_use]
+    pub fn new(
+        environment: Settings,
+        written: &serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        let current = Box::leak(Box::new(environment.overlaid(written)));
+        Self {
+            environment,
+            current: std::sync::RwLock::new(current),
+        }
+    }
+
+    /// Lay the cluster's written settings over the environment's anew.
+    pub fn apply_overrides(&self, written: &serde_json::Map<String, serde_json::Value>) {
+        let overlaid = self.environment.overlaid(written);
+        let mut current = self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if CLUSTER_SETTINGS
+            .iter()
+            .any(|name| overlaid.value(name) != current.value(name))
+        {
+            *current = Box::leak(Box::new(overlaid));
+        }
+    }
+}
+
+impl std::ops::Deref for Live {
+    type Target = Settings;
+
+    fn deref(&self) -> &Settings {
+        *self
+            .current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

@@ -7,13 +7,14 @@
 //! nothing else; elsewhere the web sign-in a cookie names, an application key, the user a trusted
 //! proxy names, and a key-file client's token.
 //!
-//! Another node's call and a proxy's header sign-in are answered 501: the cluster's peers and the
-//! proxy check are not ported yet.
+//! Another node's call is taken on the peer listener alone, from a frontend acting for a user;
+//! a proxy's header sign-in is answered 501: the proxy check is not ported yet.
 
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use serde_json::Value;
 
-use super::{HttpError, SignedIn, header_text, is_plain, key_user, signed_in};
+use super::{HttpError, PeerBody, RawTarget, SignedIn, header_text, is_plain, key_user, signed_in};
 use crate::server::App;
 use crate::sso::{self, Current};
 use crate::{application_keys, users};
@@ -260,27 +261,67 @@ fn proxy_user(app: &App, headers: &HeaderMap) -> Result<(), HttpError> {
     Ok(())
 }
 
+/// The user another node's request acts as, where a frontend signed it.
+fn peer_user(app: &App, parts: &Parts) -> Result<SignedIn, HttpError> {
+    let target = parts
+        .extensions
+        .get::<RawTarget>()
+        .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
+    let body = parts
+        .extensions
+        .get::<PeerBody>()
+        .map(|body| body.0.as_ref());
+    let verified = crate::cluster::peer::verify_request(
+        app,
+        parts.method.as_str(),
+        &parts.headers,
+        &target,
+        Some(body.unwrap_or_default()),
+        true,
+    )?;
+    let frontend = verified
+        .node
+        .get("roles")
+        .and_then(Value::as_array)
+        .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some("frontend")));
+    let act = verified
+        .claims
+        .get("act")
+        .filter(|act| users::truthy(Some(act)) && frontend)
+        .ok_or_else(|| HttpError::new(StatusCode::FORBIDDEN, "This node may not act for users."))?;
+    let text = |value: Option<&Value>| value.map(crate::yaml::python_str).unwrap_or_default();
+    let via = Some(text(act.get("via"))).filter(|via| {
+        !via.is_empty() && act.get("via").is_some_and(|via| users::truthy(Some(via)))
+    });
+    let groups: Vec<Value> = act
+        .get("provider_groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut user = signed_in(
+        app,
+        &text(act.get("username")),
+        via.as_deref().unwrap_or("peer"),
+        &groups,
+        users::truthy(act.get("is_admin")),
+    )?;
+    user.forwarded = true;
+    Ok(user)
+}
+
 /// Authenticate a request (see the module's account); a held user is refused by the caller.
 ///
 /// # Errors
 ///
 /// 401 for an invalid credential, 403 for an inactive account or a request another origin made,
 /// 429 for an address that sent too many wrong keys, 501 for a credential not taken yet.
-pub fn verify_token(
-    app: &App,
-    method: &Method,
-    headers: &HeaderMap,
-) -> Result<SignedIn, HttpError> {
+pub fn verify_token(app: &App, parts: &Parts) -> Result<SignedIn, HttpError> {
+    let (method, headers) = (&parts.method, &parts.headers);
     let authorization = header_text(headers, "authorization").unwrap_or_default();
-    let on_peer =
-        header_text(headers, "x-sealskin-listener") == Some("peer") && via_proxy(app, headers);
     if authorization.starts_with("SealSkin-Node ") {
-        return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not take other nodes' requests yet.",
-        ));
+        return peer_user(app, parts);
     }
-    if on_peer {
+    if crate::cluster::peer::on_peer_listener(app, headers) {
         return Err(HttpError::new(
             StatusCode::UNAUTHORIZED,
             "The peer listener takes other nodes' requests alone.",

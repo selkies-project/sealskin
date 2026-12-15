@@ -1,0 +1,489 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Moving a home directory from the node that holds it to another, as the Python server's `homes`
+//! moves one. The move runs on the node that holds the directory: it refuses while a session has
+//! it mounted, streams it to the other node as a tar archive over the peer channel, and only when
+//! that node has unpacked all of it records the new location and deletes its own copy. A request
+//! about a home another node holds is sent on to that node.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{FromRequest, FromRequestParts, Path as Param, Request, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::response::Response;
+use futures_util::{Stream, StreamExt as _};
+use http_body_util::BodyExt;
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+use super::super::{Admin, Document, HttpError, RawTarget, Shared, SignedIn, answer, header_text};
+use crate::cluster::{self, peer};
+use crate::form::{Field, Kind};
+use crate::{fsutil, users};
+
+/// Bytes read from tar at a time.
+const CHUNK: usize = 1024 * 1024;
+
+/// The homes being moved, by user and name.
+static MOVING: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Mutex::default);
+
+/// The directory of a user's home on this node.
+fn home_path(app: &Shared, username: &str, home: &str) -> Result<PathBuf, HttpError> {
+    fsutil::safe_join(
+        std::path::Path::new(&app.settings.storage_path),
+        &[fsutil::basename(username), fsutil::basename(home)],
+    )
+    .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "Invalid home directory name."))
+}
+
+/// Whether a running session on this node has the home directory mounted.
+fn is_mounted(app: &Shared, path: &std::path::Path) -> bool {
+    let path = fsutil::realpath(path);
+    app.sessions
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .filter_map(|session| session.get("host_mount_path").and_then(Value::as_str))
+        .any(|mount| !mount.is_empty() && fsutil::realpath(std::path::Path::new(mount)) == path)
+}
+
+/// A tar archive of a directory, its chunks as tar writes them; `failed` holds what tar said
+/// where it did not finish cleanly.
+fn archive(
+    directory: PathBuf,
+    name: String,
+    failed: Arc<Mutex<Option<String>>>,
+) -> std::io::Result<impl Stream<Item = Result<Bytes, std::io::Error>>> {
+    let mut child = tokio::process::Command::new("tar")
+        .arg("-C")
+        .arg(directory)
+        .args(["-cf", "-", "--"])
+        .arg(name)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = child.stdout.take();
+    let (sender, receiver) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+    tokio::spawn(async move {
+        let Some(mut stdout) = stdout else {
+            return;
+        };
+        loop {
+            let mut buffer = vec![0; CHUNK];
+            match stdout.read(&mut buffer).await {
+                Ok(0) => break,
+                Ok(read) => {
+                    buffer.truncate(read);
+                    if sender.send(Ok(Bytes::from(buffer))).await.is_err() {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = sender.send(Err(error)).await;
+                    return;
+                }
+            }
+        }
+        let mut said = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut said).await;
+        }
+        if !child.wait().await.is_ok_and(|status| status.success()) {
+            let tail: String = said
+                .chars()
+                .rev()
+                .take(300)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(tail);
+        }
+    });
+    Ok(tokio_stream(receiver))
+}
+
+fn tokio_stream<T: Send + 'static>(
+    mut receiver: tokio::sync::mpsc::Receiver<T>,
+) -> impl Stream<Item = T> {
+    futures_util::stream::poll_fn(move |context| receiver.poll_recv(context))
+}
+
+/// Move a home directory on this node to the node `target`.
+///
+/// # Errors
+///
+/// 404 where the directory is not here, 409 while it is in use or already moving, 400 for a
+/// target that cannot take it, 502 where the transfer fails, in which case nothing changed.
+async fn migrate(
+    app: &Shared,
+    username: &str,
+    home: &str,
+    target: &str,
+) -> Result<Response, HttpError> {
+    if !users::is_plain_name(home) || home == users::SHARED_FILES_DIR {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "Invalid home directory name.",
+        ));
+    }
+    let path = home_path(app, username, home)?;
+    if !path.is_dir() {
+        return Err(HttpError::new(
+            StatusCode::NOT_FOUND,
+            &format!("Home directory '{home}' is not on this node."),
+        ));
+    }
+    if target == app.cluster.node_id {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "The home directory is on that node already.",
+        ));
+    }
+    if !cluster::members(app, Some("runtime"), true)
+        .iter()
+        .any(|id| id == target)
+    {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "That node runs no sessions or is not answering.",
+        ));
+    }
+    if is_mounted(app, &path) {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "Stop the sessions using this home directory first.",
+        ));
+    }
+    let key = (username.to_owned(), home.to_owned());
+    if !MOVING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key.clone())
+    {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "This home directory is being moved already.",
+        ));
+    }
+    let moved = transfer(app, username, home, target, &path).await;
+    MOVING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&key);
+    moved?;
+    Ok(answer(
+        StatusCode::OK,
+        &json!({ "status": "success", "node": target }),
+    ))
+}
+
+async fn transfer(
+    app: &Shared,
+    username: &str,
+    home: &str,
+    target: &str,
+    path: &std::path::Path,
+) -> Result<(), HttpError> {
+    let transfer_failed = |why: &str| {
+        HttpError::new(
+            StatusCode::BAD_GATEWAY,
+            &format!("The transfer failed: {why}"),
+        )
+    };
+    let failed = Arc::new(Mutex::new(None));
+    let parent = path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let chunks = archive(parent, home.to_owned(), Arc::clone(&failed))
+        .map_err(|error| transfer_failed(&error.to_string()))?;
+    let stream =
+        http_body_util::StreamBody::new(chunks.map(|chunk| chunk.map(hyper::body::Frame::data)));
+    let call = peer::Call {
+        stream: Some(BodyExt::boxed(stream)),
+        ..peer::Call::default()
+    };
+    let target_path = format!("/peer/homes/{username}/{home}");
+    let answered = peer::call(
+        app,
+        target,
+        "PUT",
+        &target_path,
+        call,
+        Duration::from_secs(6 * 3600),
+    )
+    .await
+    .map_err(|why| transfer_failed(&why))?;
+    let said = failed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if said.is_some() || answered.status != StatusCode::OK {
+        let reason = said.unwrap_or_else(|| {
+            String::from_utf8_lossy(&answered.body)
+                .chars()
+                .take(300)
+                .collect()
+        });
+        if answered.status == StatusCode::OK {
+            let _ = peer::call(
+                app,
+                target,
+                "DELETE",
+                &target_path,
+                peer::Call::default(),
+                Duration::from_secs(30),
+            )
+            .await;
+        }
+        return Err(transfer_failed(&reason));
+    }
+    let cluster_path = std::path::Path::new(&app.settings.cluster_path);
+    crate::homes::record_home(cluster_path, username, home, Some(target))
+        .map_err(|error| super::failed(&error))?;
+    let _ = std::fs::remove_dir_all(path);
+    app.storage_usage.changed(path);
+    peer::announce(app).await;
+    log::info!("Moved home directory '{home}' of '{username}' to node {target}.");
+    Ok(())
+}
+
+/// Unpack the archive of a home directory another node sends, put in place only when all of it
+/// arrived.
+///
+/// # Errors
+///
+/// 409 where this node has a directory of that name, 500 where the archive does not unpack.
+pub(super) async fn receive(
+    app: &Shared,
+    username: &str,
+    home: &str,
+    mut chunks: impl Stream<Item = std::io::Result<Bytes>> + Unpin,
+) -> Result<(), HttpError> {
+    let path = home_path(app, username, home)?;
+    if path.exists() {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "This node already has a home directory of that name.",
+        ));
+    }
+    let staging = home_path(app, username, &format!(".incoming-{home}"))?;
+    let _ = std::fs::remove_dir_all(&staging);
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+    builder
+        .create(&staging)
+        .map_err(|error| super::failed(&error))?;
+    let unpacked = async {
+        let not_unpacked = |why: &str| {
+            HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("The archive did not unpack: {why}"),
+            )
+        };
+        let mut child = tokio::process::Command::new("tar")
+            .arg("-C")
+            .arg(&staging)
+            .args(["-xpf", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| not_unpacked(&error.to_string()))?;
+        let mut stdin = child.stdin.take();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| {
+                HttpError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The archive did not unpack.",
+                )
+            })?;
+            if let Some(input) = stdin.as_mut()
+                && input.write_all(&chunk).await.is_err()
+            {
+                return Err(HttpError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The archive did not unpack.",
+                ));
+            }
+        }
+        drop(stdin);
+        let mut said = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut said).await;
+        }
+        let tail: String = said
+            .chars()
+            .rev()
+            .take(300)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let done = staging.join(fsutil::basename(home));
+        if !child.wait().await.is_ok_and(|status| status.success()) || !done.is_dir() {
+            return Err(not_unpacked(&tail));
+        }
+        std::fs::rename(&done, &path).map_err(|error| super::failed(&error))?;
+        app.storage_usage.changed(&path);
+        Ok(())
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&staging);
+    unpacked
+}
+
+/// Remove a home directory this node received in a move that then failed.
+pub(super) fn discard(app: &Shared, username: &str, home: &str) {
+    if let Ok(path) = home_path(app, username, home) {
+        let _ = std::fs::remove_dir_all(&path);
+        app.storage_usage.changed(&path);
+    }
+}
+
+/// Send a request about a home directory another node holds to that node, as
+/// `routing.home_node` does; none where this node answers it.
+async fn home_node(
+    app: &Shared,
+    parts: &Parts,
+    body: &Bytes,
+    owner: &str,
+    home: &str,
+    user: &SignedIn,
+) -> Result<Option<Response>, HttpError> {
+    if user.forwarded || user.via == "key" || !app.cluster.is_clustered() {
+        return Ok(None);
+    }
+    let Some(node_id) = app
+        .cluster
+        .node_of_home(owner, home)
+        .filter(|node| *node != app.cluster.node_id)
+    else {
+        return Ok(None);
+    };
+    // The body as JSON, written again as Python's `json.dumps` writes it.
+    let document: Value =
+        serde_json::from_slice(if body.is_empty() { b"{}" } else { body }).unwrap_or(Value::Null);
+    let sent = if document.is_object() {
+        crate::audit::python_dumps(&document, false).into_bytes()
+    } else {
+        Vec::new()
+    };
+    let target = parts
+        .extensions
+        .get::<RawTarget>()
+        .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
+    let kind = header_text(&parts.headers, "content-type");
+    peers_forward(app, parts, &target, kind, sent, &node_id, user)
+        .await
+        .map(Some)
+}
+
+async fn peers_forward(
+    app: &Shared,
+    parts: &Parts,
+    target: &str,
+    kind: Option<&str>,
+    body: Vec<u8>,
+    node_id: &str,
+    user: &SignedIn,
+) -> Result<Response, HttpError> {
+    super::peers::forward(app, &parts.method, target, kind, body, node_id, user).await
+}
+
+/// The move's body, `{"node": ...}`.
+fn target_of(body: &Map<String, Value>) -> Result<String, HttpError> {
+    let request = super::parse(
+        "MoveHomeRequest",
+        &[Field::required("node", Kind::Text)],
+        body,
+    )?;
+    Ok(request["node"].as_str().unwrap_or_default().to_owned())
+}
+
+/// The parts of a request and its body, read once.
+async fn split(request: Request) -> Result<(Parts, Bytes), HttpError> {
+    let (parts, body) = request.into_parts();
+    let body = axum::body::to_bytes(body, usize::MAX).await.map_err(|_| {
+        HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "The request body could not be read.",
+        )
+    })?;
+    Ok((parts, body))
+}
+
+async fn document(
+    app: &Shared,
+    parts: Parts,
+    body: Bytes,
+) -> Result<Map<String, Value>, HttpError> {
+    let Document(body) = Document::from_request(
+        Request::from_parts(parts, axum::body::Body::from(body)),
+        app,
+    )
+    .await?;
+    Ok(body)
+}
+
+/// `POST /api/admin/cluster/users/{username}/homedirs/{home_name}/move`: move a user's home
+/// directory to another node.
+pub(super) async fn move_user_home(
+    State(app): State<Shared>,
+    Param((username, home)): Param<(String, String)>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let (mut parts, body) = split(request).await?;
+    let Admin(user) = Admin::from_request_parts(&mut parts, &app).await?;
+    if let Some(forwarded) = home_node(&app, &parts, &body, &username, &home, &user).await? {
+        return Ok(forwarded);
+    }
+    let body = document(&app, parts, body).await?;
+    let target = target_of(&body)?;
+    migrate(&app, &username, &home, &target).await
+}
+
+/// `POST /api/cluster/homedirs/{home_name}/move`: move one of the caller's home directories to
+/// another node open to them.
+pub(super) async fn move_my_home(
+    State(app): State<Shared>,
+    Param(home): Param<String>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let (mut parts, body) = split(request).await?;
+    let user = SignedIn::from_request_parts(&mut parts, &app).await?;
+    if let Some(forwarded) = home_node(&app, &parts, &body, &user.username, &home, &user).await? {
+        return Ok(forwarded);
+    }
+    let body = document(&app, parts, body).await?;
+    if !(user.is_admin || users::truthy(user.effective.get("home_migration"))) {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "Moving home directories is not allowed for this account.",
+        ));
+    }
+    let target = target_of(&body)?;
+    let pool = app.cluster.pool_of(&target);
+    if !cluster::may_use_pool(
+        &app.cluster,
+        &user.username,
+        user.is_admin,
+        &user.effective,
+        &pool,
+    ) {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "That node is not open to this account.",
+        ));
+    }
+    migrate(&app, &user.username, &home, &target).await
+}

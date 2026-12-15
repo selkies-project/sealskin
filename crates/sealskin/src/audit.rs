@@ -125,6 +125,91 @@ pub fn record(node_state_path: &str, event: &str, user: &str, fields: &[(&str, V
     }
 }
 
+/// The days this node has a log for, newest first.
+#[must_use]
+pub fn days(node_state_path: &str) -> Vec<String> {
+    let mut days: Vec<String> = std::fs::read_dir(Path::new(node_state_path).join("audit"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter_map(|name| name.strip_suffix(".log").map(str::to_owned))
+        .collect();
+    days.sort_unstable_by(|a, b| b.cmp(a));
+    days
+}
+
+/// A date as `datetime.date.fromisoformat` reads one, `YYYY-MM-DD` or `YYYYMMDD`: days since the
+/// epoch.
+fn iso_date(text: &str) -> Option<i64> {
+    fn digits(part: &str) -> Option<&str> {
+        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())).then_some(part)
+    }
+    let (year, month, day) = match text.len() {
+        10 if text.as_bytes()[4] == b'-' && text.as_bytes()[7] == b'-' => (
+            digits(&text[..4])?,
+            digits(&text[5..7])?,
+            digits(&text[8..])?,
+        ),
+        8 => (
+            digits(&text[..4])?,
+            digits(&text[4..6])?,
+            digits(&text[6..])?,
+        ),
+        _ => return None,
+    };
+    let date =
+        jiff::civil::Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?).ok()?;
+    Some(i64::from(
+        date.since(jiff::civil::date(1970, 1, 1)).ok()?.get_days(),
+    ))
+}
+
+/// The events of a day, oldest first: `day` in UTC, today when empty, and with `last` the days
+/// before today back to that one; those whose line holds every word of `query`, in any case.
+#[must_use]
+pub fn read(node_state_path: &str, day: &str, query: &str, last: &str) -> Vec<Value> {
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let today = i64::try_from(elapsed.as_secs())
+        .unwrap_or(i64::MAX)
+        .div_euclid(86_400);
+    let first = if day.is_empty() {
+        Some(today)
+    } else {
+        iso_date(day)
+    };
+    let since = if day.is_empty() && !last.is_empty() {
+        iso_date(last)
+    } else {
+        first
+    };
+    let (Some(first), Some(since)) = (first, since) else {
+        return Vec::new();
+    };
+    let lowered = query.to_lowercase();
+    let words: Vec<&str> = lowered.split_whitespace().collect();
+    let directory = Path::new(node_state_path).join("audit");
+    let mut events = Vec::new();
+    for current in since.min(first)..=since.max(first) {
+        let (year, month, day) = civil(current);
+        let text =
+            std::fs::read_to_string(directory.join(format!("{year:04}-{month:02}-{day:02}.log")))
+                .unwrap_or_default();
+        for line in text.split_inclusive('\n') {
+            let lowered = line.to_lowercase();
+            if words.iter().any(|word| !lowered.contains(word)) {
+                continue;
+            }
+            if let Ok(event) = serde_json::from_str::<Value>(line) {
+                events.push(event);
+            }
+        }
+    }
+    events
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

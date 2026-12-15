@@ -102,6 +102,60 @@ pub fn unverified_claims(token: &str) -> Result<Map<String, Value>, Refusal> {
     parts(token).map(|parts| parts.claims)
 }
 
+/// Why an RS256 token's signature is refused, in PyJWT's words.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unsigned {
+    /// It is no token.
+    Format,
+    /// Its header names another algorithm.
+    Algorithm,
+    /// Its signature does not check.
+    Signature,
+}
+
+impl std::fmt::Display for Unsigned {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Format => "Not enough segments",
+            Self::Algorithm => "The specified alg value is not allowed",
+            Self::Signature => "Signature verification failed",
+        })
+    }
+}
+
+/// A token's claims once its RS256 signature checks with `public_key_der`, its claims unchecked.
+///
+/// # Errors
+///
+/// What is no token, names another algorithm, or does not check.
+pub fn signed_claims(token: &str, public_key_der: &[u8]) -> Result<Map<String, Value>, Unsigned> {
+    let parts = parts(token).map_err(|_| Unsigned::Format)?;
+    if parts.header.get("alg").and_then(Value::as_str) != Some("RS256") {
+        return Err(Unsigned::Algorithm);
+    }
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, public_key_der)
+        .verify(parts.signed.as_bytes(), &parts.signature)
+        .map_err(|_| Unsigned::Signature)?;
+    Ok(parts.claims)
+}
+
+/// An RS256 token of `claims`, its header PyJWT's, signed by `sign`.
+///
+/// # Errors
+///
+/// What `sign` fails with.
+pub fn encode<E>(
+    claims: &Map<String, Value>,
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
+) -> Result<String, E> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
+    let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap_or_default());
+    let signed = format!("{header}.{body}");
+    let signature = sign(signed.as_bytes())?;
+    Ok(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature)))
+}
+
 /// A claim as Python's `int()` takes it: an integer, a float truncated, a flag, or integer text.
 pub(crate) fn integer(value: &Value) -> Option<f64> {
     match value {
