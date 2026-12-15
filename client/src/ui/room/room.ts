@@ -1,4 +1,4 @@
-import { getTranslator } from './translation.js';
+import { getTranslator } from './translation.ts';
 import { browserTimezone } from '../../lib/timezone.ts';
 
 // ---------------------------------------------------------------------------

@@ -288,7 +288,7 @@ one pretty-printed `i18n/<code>.js` per language holding only those keys.
 Nothing is mirrored by hand: a string added to the connection page or the
 host panel is picked up on the next build, and strings the shells never show
 stay out of the store packages. The collaboration room keeps its own bundled
-translations in `src/ui/room/translation.js` since it is served on its own
+translations in `src/ui/room/translation.ts` since it is served on its own
 route.
 
 Update the translations whenever user-facing strings change.
