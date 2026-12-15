@@ -1,0 +1,1987 @@
+{
+  "title": "Installed apps and meta-apps",
+  "steps": [
+    {
+      "name": "the installed apps without a session are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a plain user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator lists no installed apps",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator installs no app",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a new server has no app installed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "the administrator installs an app as its store publishes it",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "capture": {
+        "fxlogo": "/logo"
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "an app whose id is taken is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "App with this ID already exists."
+        }
+      }
+    },
+    {
+      "name": "an app without a provider configuration is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "bare",
+          "name": "Bare"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "an app with a browser policy that does not exist is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "flycast",
+          "name": "Flycast",
+          "logo": "",
+          "url": "https://example.invalid/flycast",
+          "source": "SealSkin Apps",
+          "source_app_id": "flycast",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/flycast:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": true,
+            "extensions": [
+              "cdi",
+              "iso",
+              "chd"
+            ],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null
+          },
+          "app_template": "Default",
+          "browser_policy": "nope"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The browser policy named for this application does not exist."
+        }
+      }
+    },
+    {
+      "name": "an app with a logo that is no picture is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "flycast",
+          "name": "Flycast",
+          "logo": "aGVsbG8gd29ybGQ=",
+          "url": "https://example.invalid/flycast",
+          "source": "SealSkin Apps",
+          "source_app_id": "flycast",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/flycast:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": true,
+            "extensions": [
+              "cdi",
+              "iso",
+              "chd"
+            ],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture."
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app with an uploaded icon, for one user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "webtop",
+          "name": "Webtop",
+          "logo": "data:image/png;base64,${fixture64:logo.png}",
+          "url": "https://example.invalid/webtop",
+          "source": "SealSkin Apps",
+          "source_app_id": "webtop",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "alice"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/webtop:latest",
+            "port": 3000,
+            "nvidia_support": false,
+            "dri3_support": true,
+            "type": "desktop",
+            "url_support": false,
+            "open_support": false,
+            "extensions": [],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": {
+              "shm_size": "2g"
+            },
+            "env": [
+              {
+                "name": "TITLE",
+                "value": "Desk"
+              }
+            ]
+          },
+          "app_template": "Default",
+          "auto_update": false
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "webtop",
+          "name": "Webtop",
+          "logo": "/api/app_icon/webtop",
+          "url": "https://example.invalid/webtop",
+          "source": "SealSkin Apps",
+          "source_app_id": "webtop",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "alice"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/webtop:latest",
+            "port": 3000,
+            "nvidia_support": false,
+            "dri3_support": true,
+            "type": "desktop",
+            "url_support": false,
+            "open_support": false,
+            "extensions": [],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": {
+              "shm_size": "2g"
+            },
+            "env": [
+              {
+                "name": "TITLE",
+                "value": "Desk"
+              }
+            ]
+          },
+          "auto_update": false,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app of no store, under a generated id",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "name": "Own",
+          "logo": "",
+          "url": "",
+          "source": "Nowhere",
+          "source_app_id": "own",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [],
+          "groups": [
+            "default"
+          ],
+          "app_template": "Default",
+          "provider_config": {
+            "image": "registry.invalid/parity/own:1",
+            "port": 8080,
+            "nvidia_support": false,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": false,
+            "extensions": []
+          }
+        }
+      },
+      "capture": {
+        "own": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<uuid>>",
+          "name": "Own",
+          "logo": "",
+          "url": "",
+          "source": "Nowhere",
+          "source_app_id": "own",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [],
+          "groups": [
+            "default"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/own:1",
+            "port": 8080,
+            "nvidia_support": false,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": false,
+            "extensions": [],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the installed apps are listed by name with their image status",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "${fxlogo}",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "all"
+            ],
+            "groups": [],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+              "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "${own}",
+            "name": "Own",
+            "logo": "",
+            "url": "",
+            "source": "Nowhere",
+            "source_app_id": "own",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [],
+            "groups": [
+              "default"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/own:1",
+              "port": 8080,
+              "nvidia_support": false,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "webtop",
+            "name": "Webtop",
+            "logo": "/api/app_icon/webtop",
+            "url": "https://example.invalid/webtop",
+            "source": "SealSkin Apps",
+            "source_app_id": "webtop",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [],
+            "provider_config": {
+              "image": "registry.invalid/parity/webtop:latest",
+              "port": 3000,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "desktop",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": {
+                "shm_size": "2g"
+              },
+              "env": [
+                {
+                  "name": "TITLE",
+                  "value": "Desk"
+                }
+              ]
+            },
+            "auto_update": false,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "the installed apps file keeps a reference and what was changed",
+      "file": "config/.config/sealskin/installed_apps.yml",
+      "expect": {
+        "text": "- id: firefox\n  source: SealSkin Apps\n  source_app_id: firefox\n  app_template: Default\n  users:\n  - all\n  groups: []\n  auto_update: true\n  home_directories: true\n  is_meta_app: false\n- id: webtop\n  source: SealSkin Apps\n  source_app_id: webtop\n  app_template: Default\n  users:\n  - alice\n  groups: []\n  auto_update: false\n  home_directories: true\n  is_meta_app: false\n  overrides:\n    logo: /api/app_icon/webtop\n    provider_config:\n      docker_overrides:\n        shm_size: 2g\n      env:\n      - name: TITLE\n        value: Desk\n- id: ${own}\n  source: Nowhere\n  source_app_id: own\n  app_template: Default\n  users: []\n  groups:\n  - default\n  auto_update: true\n  home_directories: false\n  is_meta_app: false\n  overrides:\n    name: Own\n    logo: ''\n    url: ''\n    provider: docker\n    provider_config:\n      image: registry.invalid/parity/own:1\n      port: 8080\n      nvidia_support: false\n      dri3_support: false\n      type: app\n      url_support: false\n      open_support: false\n      extensions: []\n      autostart: false\n      custom_autostart_script_b64: null\n      custom_autostart_wayland_script_b64: null\n      docker_overrides: null\n      env: []\n"
+      }
+    },
+    {
+      "name": "the administrator replaces an app's definition",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox ESR",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "default"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": [
+              {
+                "name": "TZ",
+                "value": "UTC"
+              }
+            ]
+          },
+          "app_template": "Default"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox ESR",
+          "logo": "${fxlogo}",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "default"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": [
+              {
+                "name": "TZ",
+                "value": "UTC"
+              }
+            ]
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a definition under another app's address is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "id": "flycast",
+          "name": "Flycast",
+          "logo": "",
+          "url": "https://example.invalid/flycast",
+          "source": "SealSkin Apps",
+          "source_app_id": "flycast",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/flycast:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": true,
+            "extensions": [
+              "cdi",
+              "iso",
+              "chd"
+            ],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "App ID in path does not match body."
+        }
+      }
+    },
+    {
+      "name": "a definition of an app that is not installed is not found",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/installed/flycast",
+        "body": {
+          "id": "flycast",
+          "name": "Flycast",
+          "logo": "",
+          "url": "https://example.invalid/flycast",
+          "source": "SealSkin Apps",
+          "source_app_id": "flycast",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/flycast:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": true,
+            "extensions": [
+              "cdi",
+              "iso",
+              "chd"
+            ],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a definition without a provider configuration is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a definition with a browser policy that does not exist is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default",
+          "browser_policy": "nope"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The browser policy named for this application does not exist."
+        }
+      }
+    },
+    {
+      "name": "the administrator changes parts of an app",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "id": "ignored",
+          "users": [
+            "all"
+          ],
+          "name": "Firefox",
+          "provider_config": {
+            "port": 3001,
+            "custom_autostart_wayland_script_b64": ""
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "${fxlogo}",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "default"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3001,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": [
+              {
+                "name": "TZ",
+                "value": "UTC"
+              }
+            ]
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a change of an app that is not installed is not found",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/flycast",
+        "body": {
+          "users": [
+            "all"
+          ]
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a change of nothing is refused",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {}
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Request body must be a non-empty object."
+        }
+      }
+    },
+    {
+      "name": "a change to a browser policy that does not exist is refused",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "browser_policy": "nope"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The browser policy named for this application does not exist."
+        }
+      }
+    },
+    {
+      "name": "a change to a logo that is no picture is refused",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "logo": "aGVsbG8gd29ybGQ="
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture."
+        }
+      }
+    },
+    {
+      "name": "a change that leaves the app unresolvable is refused, and kept for mending",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "provider_config": {
+            "port": "none"
+          }
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application could not be resolved against its store."
+        }
+      }
+    },
+    {
+      "name": "an app that does not resolve is not listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${own}",
+            "name": "Own",
+            "logo": "",
+            "url": "",
+            "source": "Nowhere",
+            "source_app_id": "own",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [],
+            "groups": [
+              "default"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/own:1",
+              "port": 8080,
+              "nvidia_support": false,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "webtop",
+            "name": "Webtop",
+            "logo": "/api/app_icon/webtop",
+            "url": "https://example.invalid/webtop",
+            "source": "SealSkin Apps",
+            "source_app_id": "webtop",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [],
+            "provider_config": {
+              "image": "registry.invalid/parity/webtop:latest",
+              "port": 3000,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "desktop",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": {
+                "shm_size": "2g"
+              },
+              "env": [
+                {
+                  "name": "TITLE",
+                  "value": "Desk"
+                }
+              ]
+            },
+            "auto_update": false,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator mends the app",
+      "as": "admin",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/admin/apps/installed/firefox",
+        "body": {
+          "provider_config": {
+            "port": 3000
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "${fxlogo}",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "default"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": [
+              {
+                "name": "TZ",
+                "value": "UTC"
+              }
+            ]
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "an update check of an app that is not installed is not found",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed/flycast/check_update"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a pull for an app that is not installed is not found",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed/flycast/pull_latest"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a pull with no container engine is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed/firefox/pull_latest"
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Failed to pull image: Failed to connect to Docker daemon."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator pulls no image",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed/firefox/pull_latest"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a meta-app of an installed app",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/meta",
+        "body": {
+          "name": "Firefox Kiosk",
+          "base_app_id": "firefox",
+          "logo": "",
+          "users": [
+            "alice"
+          ],
+          "groups": [],
+          "custom_autostart_script_b64": "ZWNobyBraW9zawo="
+        }
+      },
+      "capture": {
+        "meta": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<uuid>>",
+          "name": "Firefox Kiosk",
+          "logo": "${fxlogo}",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": false,
+          "users": [
+            "alice"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "ZWNobyBraW9zawo=",
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": [
+              {
+                "name": "TZ",
+                "value": "UTC"
+              }
+            ]
+          },
+          "auto_update": false,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": true,
+          "base_app_id": "firefox",
+          "home_template_name": "<<token>>"
+        }
+      }
+    },
+    {
+      "name": "a meta-app of an app that is not installed is not found",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/meta",
+        "body": {
+          "name": "Nope",
+          "base_app_id": "nope",
+          "logo": "",
+          "users": [],
+          "groups": []
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Base application with ID 'nope' not found."
+        }
+      }
+    },
+    {
+      "name": "a meta-app of a meta-app is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/meta",
+        "body": {
+          "name": "Twice",
+          "base_app_id": "${meta}",
+          "logo": "",
+          "users": [],
+          "groups": []
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A meta-app is made from an installed application or a baked one, not from another meta-app."
+        }
+      }
+    },
+    {
+      "name": "a meta-app without a name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/meta",
+        "body": {
+          "base_app_id": "firefox"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator makes no meta-app",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/meta",
+        "body": {
+          "name": "Mine",
+          "base_app_id": "firefox",
+          "logo": "",
+          "users": [],
+          "groups": []
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the installed apps list the meta-app with its base",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "${fxlogo}",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "default"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "TZ",
+                  "value": "UTC"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "${meta}",
+            "name": "Firefox Kiosk",
+            "logo": "${fxlogo}",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [
+              "alice"
+            ],
+            "groups": [],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": "ZWNobyBraW9zawo=",
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "TZ",
+                  "value": "UTC"
+                }
+              ]
+            },
+            "auto_update": false,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": true,
+            "base_app_id": "firefox",
+            "home_template_name": "meta_${meta}",
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "${own}",
+            "name": "Own",
+            "logo": "",
+            "url": "",
+            "source": "Nowhere",
+            "source_app_id": "own",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [],
+            "groups": [
+              "default"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/own:1",
+              "port": 8080,
+              "nvidia_support": false,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "webtop",
+            "name": "Webtop",
+            "logo": "/api/app_icon/webtop",
+            "url": "https://example.invalid/webtop",
+            "source": "SealSkin Apps",
+            "source_app_id": "webtop",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [],
+            "provider_config": {
+              "image": "registry.invalid/parity/webtop:latest",
+              "port": 3000,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "desktop",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": {
+                "shm_size": "2g"
+              },
+              "env": [
+                {
+                  "name": "TITLE",
+                  "value": "Desk"
+                }
+              ]
+            },
+            "auto_update": false,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator deletes the meta-app",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/${meta}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the administrator deletes an app",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/webtop"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "an app that is gone is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/webtop"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator deletes no app",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/firefox"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the apps left are listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "${fxlogo}",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "default"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "TZ",
+                  "value": "UTC"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          },
+          {
+            "id": "${own}",
+            "name": "Own",
+            "logo": "",
+            "url": "",
+            "source": "Nowhere",
+            "source_app_id": "own",
+            "provider": "docker",
+            "home_directories": false,
+            "users": [],
+            "groups": [
+              "default"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/own:1",
+              "port": 8080,
+              "nvidia_support": false,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "the installed apps file holds the apps left",
+      "file": "config/.config/sealskin/installed_apps.yml",
+      "expect": {
+        "text": "- id: firefox\n  source: SealSkin Apps\n  source_app_id: firefox\n  app_template: Default\n  users:\n  - all\n  groups:\n  - default\n  auto_update: true\n  home_directories: false\n  is_meta_app: false\n  overrides:\n    provider_config:\n      custom_autostart_script_b64: null\n      custom_autostart_wayland_script_b64: null\n      env:\n      - name: TZ\n        value: UTC\n- id: ${own}\n  source: Nowhere\n  source_app_id: own\n  app_template: Default\n  users: []\n  groups:\n  - default\n  auto_update: true\n  home_directories: false\n  is_meta_app: false\n  overrides:\n    name: Own\n    logo: ''\n    url: ''\n    provider: docker\n    provider_config:\n      image: registry.invalid/parity/own:1\n      port: 8080\n      nvidia_support: false\n      dri3_support: false\n      type: app\n      url_support: false\n      open_support: false\n      extensions: []\n      autostart: false\n      custom_autostart_script_b64: null\n      custom_autostart_wayland_script_b64: null\n      docker_overrides: null\n      env: []\n"
+      }
+    }
+  ]
+}

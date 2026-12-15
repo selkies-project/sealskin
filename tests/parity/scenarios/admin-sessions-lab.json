@@ -1,0 +1,751 @@
+{
+  "title": "Every user's sessions and the App Laboratory, as an administrator has them",
+  "seed": {
+    "config/.config/sealskin/sessions.yml": "seed/sessions-admin.yml"
+  },
+  "steps": [
+    {
+      "name": "all sessions without a session of the client's own are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/sessions"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes the user two of the kept sessions belong to",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator lists no sessions of others",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/sessions"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator stops no session of others",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/sessions/0a000000-0000-4000-8000-000000000001"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator has no App Laboratory",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/lab"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the administrator lists every user's sessions, the newest first, the App Laboratory's left out",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "username": "admin",
+            "sessions": [
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000001",
+                "app_id": "firefox",
+                "app_name": "Firefox",
+                "app_logo": "",
+                "created_at": 1700000100,
+                "session_url": "/0a000000-0000-4000-8000-000000000001/?access_token=access-token-admin-one",
+                "launch_context": {
+                  "type": "url",
+                  "value": "https://example.invalid/start"
+                },
+                "is_collaboration": false,
+                "own_origin": false,
+                "node": "parity",
+                "home": "work",
+                "gpu": true,
+                "gpu_device": "/dev/dri/renderD128",
+                "vpn": "",
+                "language": "de_DE.UTF-8",
+                "wayland_mode": false
+              }
+            ]
+          },
+          {
+            "username": "alice",
+            "sessions": [
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000004",
+                "app_id": "firefox",
+                "app_name": "Firefox",
+                "app_logo": "",
+                "created_at": 1700000400,
+                "session_url": "/0a000000-0000-4000-8000-000000000004/?access_token=access-token-alice-room",
+                "launch_context": null,
+                "is_collaboration": true,
+                "own_origin": false,
+                "node": "parity",
+                "home": "auto-firefox",
+                "gpu": false,
+                "gpu_device": "",
+                "vpn": "",
+                "language": "",
+                "wayland_mode": true
+              },
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000003",
+                "app_id": "webtop",
+                "app_name": "Webtop",
+                "app_logo": "",
+                "created_at": 1700000300,
+                "session_url": "/0a000000-0000-4000-8000-000000000003/?access_token=access-token-alice-one",
+                "launch_context": null,
+                "is_collaboration": false,
+                "own_origin": false,
+                "node": "parity",
+                "home": "",
+                "gpu": false,
+                "gpu_device": "",
+                "vpn": "",
+                "language": "",
+                "wayland_mode": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator's own sessions leave the App Laboratory's out",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0a000000-0000-4000-8000-000000000001",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000100,
+            "session_url": "/0a000000-0000-4000-8000-000000000001/?access_token=access-token-admin-one",
+            "launch_context": {
+              "type": "url",
+              "value": "https://example.invalid/start"
+            },
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "work",
+            "gpu": true,
+            "gpu_device": "/dev/dri/renderD128",
+            "vpn": "",
+            "language": "de_DE.UTF-8",
+            "wayland_mode": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "a user's own sessions name a room by its controller's address",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "session_id": "0a000000-0000-4000-8000-000000000004",
+            "app_id": "firefox",
+            "app_name": "Firefox",
+            "app_logo": "",
+            "created_at": 1700000400,
+            "session_url": "/room/0a000000-0000-4000-8000-000000000004?token=controller-token-alice-room",
+            "launch_context": null,
+            "is_collaboration": true,
+            "own_origin": false,
+            "node": "parity",
+            "home": "auto-firefox",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          },
+          {
+            "session_id": "0a000000-0000-4000-8000-000000000003",
+            "app_id": "webtop",
+            "app_name": "Webtop",
+            "app_logo": "",
+            "created_at": 1700000300,
+            "session_url": "/0a000000-0000-4000-8000-000000000003/?access_token=access-token-alice-one",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": false,
+            "node": "parity",
+            "home": "",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator's open App Laboratory session",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/lab"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "session": {
+            "session_id": "0a000000-0000-4000-8000-000000000002",
+            "app_id": "kiosk",
+            "app_name": "Firefox Kiosk",
+            "app_logo": "/api/app_icon/kiosk",
+            "created_at": 1700000200,
+            "session_url": "/0a000000-0000-4000-8000-000000000002/?access_token=access-token-admin-lab",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": true,
+            "node": "parity",
+            "home": "meta_kiosk",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          }
+        }
+      }
+    },
+    {
+      "name": "the administrator signs in on the web",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "a web sign-in reads the open App Laboratory session unsealed",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/lab"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "session": {
+            "session_id": "0a000000-0000-4000-8000-000000000002",
+            "app_id": "kiosk",
+            "app_name": "Firefox Kiosk",
+            "app_logo": "/api/app_icon/kiosk",
+            "created_at": 1700000200,
+            "session_url": "/0a000000-0000-4000-8000-000000000002/?access_token=access-token-admin-lab",
+            "launch_context": null,
+            "is_collaboration": false,
+            "own_origin": true,
+            "node": "parity",
+            "home": "meta_kiosk",
+            "gpu": false,
+            "gpu_device": "",
+            "vpn": "",
+            "language": "",
+            "wayland_mode": true
+          }
+        }
+      }
+    },
+    {
+      "name": "a web sign-in starts no second App Laboratory session",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/launch/meta_customize",
+        "body": {
+          "application_id": "kiosk"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An App Laboratory session for 'Firefox Kiosk' is open. Close it before starting another."
+        }
+      }
+    },
+    {
+      "name": "customizing an app that is no meta-app is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/launch/meta_customize",
+        "body": {
+          "application_id": "kiosk"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This endpoint is only for customizing meta applications."
+        }
+      }
+    },
+    {
+      "name": "customizing without an app is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/launch/meta_customize",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator customizes no meta-app",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/launch/meta_customize",
+        "body": {
+          "application_id": "kiosk"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the administrator closes the App Laboratory session, whose template holds nothing here",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/lab?progress_id=0c000000-0000-4000-8000-00000000000a"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "files": 0,
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "name": "the closing's progress ends ready",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/launch/progress/0c000000-0000-4000-8000-00000000000a"
+      },
+      "mask": {
+        "/elapsed": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "stage": "ready",
+          "detail": {
+            "app": "Firefox Kiosk"
+          },
+          "elapsed": "<<number>>"
+        }
+      }
+    },
+    {
+      "name": "no App Laboratory session is open any more",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/lab"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "session": null
+        }
+      }
+    },
+    {
+      "name": "closing with none open answers zeros",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/lab"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "files": 0,
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "name": "a session that does not exist is not stopped",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/sessions/0a000000-0000-4000-8000-0000000000ff"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found."
+        }
+      }
+    },
+    {
+      "name": "the administrator stops a user's session",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/sessions/0a000000-0000-4000-8000-000000000004"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a stopped session is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/sessions/0a000000-0000-4000-8000-000000000004"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found."
+        }
+      }
+    },
+    {
+      "name": "the sessions left are listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "username": "admin",
+            "sessions": [
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000001",
+                "app_id": "firefox",
+                "app_name": "Firefox",
+                "app_logo": "",
+                "created_at": 1700000100,
+                "session_url": "/0a000000-0000-4000-8000-000000000001/?access_token=access-token-admin-one",
+                "launch_context": {
+                  "type": "url",
+                  "value": "https://example.invalid/start"
+                },
+                "is_collaboration": false,
+                "own_origin": false,
+                "node": "parity",
+                "home": "work",
+                "gpu": true,
+                "gpu_device": "/dev/dri/renderD128",
+                "vpn": "",
+                "language": "de_DE.UTF-8",
+                "wayland_mode": false
+              }
+            ]
+          },
+          {
+            "username": "alice",
+            "sessions": [
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000003",
+                "app_id": "webtop",
+                "app_name": "Webtop",
+                "app_logo": "",
+                "created_at": 1700000300,
+                "session_url": "/0a000000-0000-4000-8000-000000000003/?access_token=access-token-alice-one",
+                "launch_context": null,
+                "is_collaboration": false,
+                "own_origin": false,
+                "node": "parity",
+                "home": "",
+                "gpu": false,
+                "gpu_device": "",
+                "vpn": "",
+                "language": "",
+                "wayland_mode": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the sessions file holds the sessions left",
+      "file": "config/.config/sealskin/sessions.yml",
+      "expect": {
+        "text": "0a000000-0000-4000-8000-000000000001:\n  instance_id: parity-instance-a1\n  ip: 127.0.0.1\n  port: 1\n  created_at: 1700000100.0\n  access_token: access-token-admin-one\n  provider_app_id: firefox\n  username: admin\n  app_name: Firefox\n  app_logo: ''\n  host_mount_path: /srv/parity/storage/admin/work\n  shared_files_path: /srv/parity/storage/admin/_sealskin_shared_files\n  launch_context:\n    type: url\n    value: https://example.invalid/start\n  custom_user: user-a1\n  password: pass-a1\n  gpu_config:\n    device: /dev/dri/renderD128\n    driver: nvidia\n    type: nvidia\n    index: 0\n  gpu_exclusive: false\n  native: false\n  lab: false\n  web_root: null\n  home_name: work\n  language: de_DE.UTF-8\n  selected_gpu: auto\n  provider_groups: []\n  wayland_mode: false\n  timezone: Europe/Berlin\n  vpn: null\n  container_registry:\n    firefox:\n      instance_id: parity-instance-a1\n      ip: 127.0.0.1\n      port: 1\n      app_id: firefox\n      created_at: 1700000100.0\n      template_limits: {}\n0a000000-0000-4000-8000-000000000003:\n  instance_id: parity-instance-b1\n  ip: 127.0.0.1\n  port: 1\n  created_at: 1700000300.0\n  access_token: access-token-alice-one\n  provider_app_id: webtop\n  username: alice\n  app_name: Webtop\n  app_logo: ''\n  host_mount_path: null\n  shared_files_path: null\n  launch_context: null\n  custom_user: user-b1\n  password: pass-b1\n  gpu_config: null\n  native: false\n  lab: false\n  wayland_mode: true\n  vpn: null\n"
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the sessions are kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "username": "admin",
+            "sessions": [
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000001",
+                "app_id": "firefox",
+                "app_name": "Firefox",
+                "app_logo": "",
+                "created_at": 1700000100,
+                "session_url": "/0a000000-0000-4000-8000-000000000001/?access_token=access-token-admin-one",
+                "launch_context": {
+                  "type": "url",
+                  "value": "https://example.invalid/start"
+                },
+                "is_collaboration": false,
+                "own_origin": false,
+                "node": "parity",
+                "home": "work",
+                "gpu": true,
+                "gpu_device": "/dev/dri/renderD128",
+                "vpn": "",
+                "language": "de_DE.UTF-8",
+                "wayland_mode": false
+              }
+            ]
+          },
+          {
+            "username": "alice",
+            "sessions": [
+              {
+                "session_id": "0a000000-0000-4000-8000-000000000003",
+                "app_id": "webtop",
+                "app_name": "Webtop",
+                "app_logo": "",
+                "created_at": 1700000300,
+                "session_url": "/0a000000-0000-4000-8000-000000000003/?access_token=access-token-alice-one",
+                "launch_context": null,
+                "is_collaboration": false,
+                "own_origin": false,
+                "node": "parity",
+                "home": "",
+                "gpu": false,
+                "gpu_device": "",
+                "vpn": "",
+                "language": "",
+                "wayland_mode": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

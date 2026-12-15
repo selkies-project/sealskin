@@ -1,0 +1,986 @@
+{
+  "title": "PRoot Apps catalogs and remotes",
+  "steps": [
+    {
+      "name": "the catalogs without a session are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/catalogs"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a plain user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator lists no catalogs",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/catalogs"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator asks no remote",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/remote?remote=x/y"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a new server has no catalog",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/catalogs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "a remote that is none is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/remote?remote=not%20a%20remote"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A remote is a GitHub owner/repo, or the base URL of a proot-apps repository and the registry of its images, separated by a space."
+        }
+      }
+    },
+    {
+      "name": "a remote without a name is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/remote"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a remote whose metadata is not there is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/remote?remote=${origin}/nothing%20127.0.0.1:1/apps"
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a remote's apps are listed with icons this server serves",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/remote?remote=${origin}/proot%20127.0.0.1:1/apps&refresh=true"
+      },
+      "mask": {
+        "/0/icon": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "remote": "${origin}/proot 127.0.0.1:1/apps",
+            "name": "notepad",
+            "full_name": "Notepad",
+            "description": "A text editor.",
+            "arch": "linux/none",
+            "icon": "<<string>>",
+            "disabled": false
+          },
+          {
+            "remote": "${origin}/proot 127.0.0.1:1/apps",
+            "name": "paint",
+            "full_name": "paint",
+            "description": "",
+            "arch": "linux/none",
+            "icon": "",
+            "disabled": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator makes an empty catalog, which waits for its first sync",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "name": "Empty",
+          "auto_update": false
+        }
+      },
+      "capture": {
+        "empty": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<uuid>>",
+          "name": "Empty",
+          "apps": [],
+          "auto_update": false,
+          "revision": 1,
+          "state": "pending",
+          "message": "",
+          "synced_revision": 0,
+          "synced_at": null,
+          "done": 0,
+          "total": 0,
+          "current": "",
+          "size": 0,
+          "present": {}
+        }
+      }
+    },
+    {
+      "name": "a catalog whose name is taken, whatever its case, is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "name": "EMPTY"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A catalog named 'EMPTY' already exists."
+        }
+      }
+    },
+    {
+      "name": "a catalog without a name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "apps": []
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a catalog with an app that names no remote is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "name": "Bad",
+          "apps": [
+            {
+              "remote": "nothing",
+              "name": "x"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a catalog with a remote whose registry is none is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "name": "Bad",
+          "apps": [
+            {
+              "remote": "https://example.invalid/base registry",
+              "name": "x"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A remote is a GitHub owner/repo, or the base URL of a proot-apps repository and the registry of its images, separated by a space."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a catalog of a remote's apps, repeats dropped",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "id": "ignored",
+          "revision": 9,
+          "name": "Office",
+          "apps": [
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "notepad"
+            },
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "notepad"
+            },
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "unlisted"
+            }
+          ]
+        }
+      },
+      "capture": {
+        "office": "/id"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<uuid>>",
+          "name": "Office",
+          "apps": [
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "notepad"
+            },
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "unlisted"
+            }
+          ],
+          "auto_update": true,
+          "revision": 1,
+          "state": "pending",
+          "message": "",
+          "synced_revision": 0,
+          "synced_at": null,
+          "done": 0,
+          "total": 0,
+          "current": "",
+          "size": 0,
+          "present": {}
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator makes no catalog",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs",
+        "body": {
+          "name": "Mine"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the catalogs are listed by name",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/catalogs"
+      },
+      "mask": {
+        "/*/state": "any",
+        "/*/message": "any",
+        "/*/synced_revision": "any",
+        "/*/synced_at": "any",
+        "/*/done": "any",
+        "/*/total": "any",
+        "/*/current": "any",
+        "/*/size": "any",
+        "/*/present": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${empty}",
+            "name": "Empty",
+            "apps": [],
+            "auto_update": false,
+            "revision": 1,
+            "state": "<<any>>",
+            "message": "<<any>>",
+            "synced_revision": "<<any>>",
+            "synced_at": "<<any>>",
+            "done": "<<any>>",
+            "total": "<<any>>",
+            "current": "<<any>>",
+            "size": "<<any>>",
+            "present": "<<any>>"
+          },
+          {
+            "id": "${office}",
+            "name": "Office",
+            "apps": [
+              {
+                "remote": "${origin}/proot 127.0.0.1:1/apps",
+                "name": "notepad"
+              },
+              {
+                "remote": "${origin}/proot 127.0.0.1:1/apps",
+                "name": "unlisted"
+              }
+            ],
+            "auto_update": true,
+            "revision": 1,
+            "state": "<<any>>",
+            "message": "<<any>>",
+            "synced_revision": "<<any>>",
+            "synced_at": "<<any>>",
+            "done": "<<any>>",
+            "total": "<<any>>",
+            "current": "<<any>>",
+            "size": "<<any>>",
+            "present": "<<any>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the management data names the catalogs and the remote the editor opens with",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [
+            {
+              "id": "${empty}",
+              "name": "Empty"
+            },
+            {
+              "id": "${office}",
+              "name": "Office"
+            }
+          ],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [],
+          "collaboration_profiles": []
+        }
+      }
+    },
+    {
+      "name": "the administrator replaces a catalog's name and apps, which bumps its revision",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/proot/catalogs/${empty}",
+        "body": {
+          "name": "Tools",
+          "apps": [
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "notepad"
+            }
+          ],
+          "auto_update": true
+        }
+      },
+      "mask": {
+        "/state": "any",
+        "/message": "any",
+        "/synced_revision": "any",
+        "/synced_at": "any",
+        "/done": "any",
+        "/total": "any",
+        "/current": "any",
+        "/size": "any",
+        "/present": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${empty}",
+          "name": "Tools",
+          "apps": [
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "notepad"
+            }
+          ],
+          "auto_update": true,
+          "revision": 2,
+          "state": "<<any>>",
+          "message": "<<any>>",
+          "synced_revision": "<<any>>",
+          "synced_at": "<<any>>",
+          "done": "<<any>>",
+          "total": "<<any>>",
+          "current": "<<any>>",
+          "size": "<<any>>",
+          "present": "<<any>>"
+        }
+      }
+    },
+    {
+      "name": "a catalog renamed to another's name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/proot/catalogs/${empty}",
+        "body": {
+          "name": "office"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A catalog named 'office' already exists."
+        }
+      }
+    },
+    {
+      "name": "a catalog that does not exist is not replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/proot/catalogs/nowhere",
+        "body": {
+          "name": "Nowhere"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Catalog not found."
+        }
+      }
+    },
+    {
+      "name": "a catalog replaced without a name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/proot/catalogs/${empty}",
+        "body": {
+          "apps": []
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator asks for a catalog's apps to be fetched again, which bumps its revision",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs/${empty}/update"
+      },
+      "mask": {
+        "/state": "any",
+        "/message": "any",
+        "/synced_revision": "any",
+        "/synced_at": "any",
+        "/done": "any",
+        "/total": "any",
+        "/current": "any",
+        "/size": "any",
+        "/present": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${empty}",
+          "name": "Tools",
+          "apps": [
+            {
+              "remote": "${origin}/proot 127.0.0.1:1/apps",
+              "name": "notepad"
+            }
+          ],
+          "auto_update": true,
+          "revision": 3,
+          "state": "<<any>>",
+          "message": "<<any>>",
+          "synced_revision": "<<any>>",
+          "synced_at": "<<any>>",
+          "done": "<<any>>",
+          "total": "<<any>>",
+          "current": "<<any>>",
+          "size": "<<any>>",
+          "present": "<<any>>"
+        }
+      }
+    },
+    {
+      "name": "a catalog that does not exist is not fetched again",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/proot/catalogs/nowhere/update"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Catalog not found."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator deletes no catalog",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/proot/catalogs/${empty}"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the catalogs file holds the records",
+      "file": "config/.config/sealskin/proot_catalogs.yml",
+      "expect": {
+        "text": "- id: ${empty}\n  name: Tools\n  apps:\n  - remote: ${origin}/proot 127.0.0.1:1/apps\n    name: notepad\n  auto_update: true\n  revision: 3\n- id: ${office}\n  name: Office\n  apps:\n  - remote: ${origin}/proot 127.0.0.1:1/apps\n    name: notepad\n  - remote: ${origin}/proot 127.0.0.1:1/apps\n    name: unlisted\n  auto_update: true\n  revision: 1\n"
+      }
+    },
+    {
+      "name": "the administrator deletes a catalog",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/proot/catalogs/${office}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a catalog that is gone is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/proot/catalogs/${office}"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Catalog not found."
+        }
+      }
+    },
+    {
+      "name": "the catalog left is listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/catalogs"
+      },
+      "mask": {
+        "/*/state": "any",
+        "/*/message": "any",
+        "/*/synced_revision": "any",
+        "/*/synced_at": "any",
+        "/*/done": "any",
+        "/*/total": "any",
+        "/*/current": "any",
+        "/*/size": "any",
+        "/*/present": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${empty}",
+            "name": "Tools",
+            "apps": [
+              {
+                "remote": "${origin}/proot 127.0.0.1:1/apps",
+                "name": "notepad"
+              }
+            ],
+            "auto_update": true,
+            "revision": 3,
+            "state": "<<any>>",
+            "message": "<<any>>",
+            "synced_revision": "<<any>>",
+            "synced_at": "<<any>>",
+            "done": "<<any>>",
+            "total": "<<any>>",
+            "current": "<<any>>",
+            "size": "<<any>>",
+            "present": "<<any>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the catalog is kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/proot/catalogs"
+      },
+      "mask": {
+        "/*/state": "any",
+        "/*/message": "any",
+        "/*/synced_revision": "any",
+        "/*/synced_at": "any",
+        "/*/done": "any",
+        "/*/total": "any",
+        "/*/current": "any",
+        "/*/size": "any",
+        "/*/present": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "${empty}",
+            "name": "Tools",
+            "apps": [
+              {
+                "remote": "${origin}/proot 127.0.0.1:1/apps",
+                "name": "notepad"
+              }
+            ],
+            "auto_update": true,
+            "revision": 3,
+            "state": "<<any>>",
+            "message": "<<any>>",
+            "synced_revision": "<<any>>",
+            "synced_at": "<<any>>",
+            "done": "<<any>>",
+            "total": "<<any>>",
+            "current": "<<any>>",
+            "size": "<<any>>",
+            "present": "<<any>>"
+          }
+        ]
+      }
+    }
+  ]
+}

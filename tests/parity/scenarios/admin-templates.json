@@ -1,0 +1,916 @@
+{
+  "title": "App templates and who may edit them",
+  "steps": [
+    {
+      "name": "the templates without a session are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a plain user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a template editor",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "erin",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "edit_templates": true
+          }
+        }
+      },
+      "capture": {
+        "erin": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "erin",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": true,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a new server has one blank template",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "the blank template's file",
+      "file": "config/.config/sealskin/app_templates/default.yml",
+      "expect": {
+        "text": "name: Default\nsettings: {}\n"
+      }
+    },
+    {
+      "name": "a user who edits no templates lists none",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Editing app templates is not allowed for this account."
+        }
+      }
+    },
+    {
+      "name": "a user who edits no templates saves none",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Mine",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Editing app templates is not allowed for this account."
+        }
+      }
+    },
+    {
+      "name": "a user who edits no templates deletes none",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/Default"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Editing app templates is not allowed for this account."
+        }
+      }
+    },
+    {
+      "name": "a template editor lists the templates",
+      "as": "key:erin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator saves a template with run options and a limit",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "SELKIES_ENCODER": "x264enc",
+            "DOCKER_PRIVILEGED": true,
+            "CUSTOM_USER": "worker",
+            "LD_PRELOAD": "/opt/x.so",
+            "TITLE": "Work"
+          },
+          "session_hours": 2
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "SELKIES_ENCODER": "x264enc",
+            "DOCKER_PRIVILEGED": true,
+            "CUSTOM_USER": "worker",
+            "LD_PRELOAD": "/opt/x.so",
+            "TITLE": "Work"
+          },
+          "session_hours": 2,
+          "session_idle_minutes": null
+        }
+      }
+    },
+    {
+      "name": "the template's file is named after it and leaves out the limit it does not set",
+      "file": "config/.config/sealskin/app_templates/work_desk.yml",
+      "expect": {
+        "text": "name: Work Desk\nsettings:\n  SELKIES_ENCODER: x264enc\n  DOCKER_PRIVILEGED: true\n  CUSTOM_USER: worker\n  LD_PRELOAD: /opt/x.so\n  TITLE: Work\nsession_hours: 2.0\n"
+      }
+    },
+    {
+      "name": "the templates are listed by name, legacy encoder names made current",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          },
+          {
+            "name": "Work Desk",
+            "settings": {
+              "SELKIES_ENCODER": "h264enc",
+              "DOCKER_PRIVILEGED": true,
+              "CUSTOM_USER": "worker",
+              "LD_PRELOAD": "/opt/x.so",
+              "TITLE": "Work"
+            },
+            "session_hours": 2,
+            "session_idle_minutes": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a template without settings is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Bare"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a template with an unsafe name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "bad/name",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid template name."
+        }
+      }
+    },
+    {
+      "name": "a template whose file another template holds is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "work_desk",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The template 'Work Desk' is stored under that name; choose another."
+        }
+      }
+    },
+    {
+      "name": "a template with a PodTemplate that is no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Pods",
+          "settings": {
+            "KUBERNETES_POD_TEMPLATE": "Not_A_Name"
+          }
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'Not_A_Name' is not a PodTemplate name: lowercase letters, digits, '-' and '.'."
+        }
+      }
+    },
+    {
+      "name": "a template with a pod overlay that is not YAML is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Pods",
+          "settings": {
+            "KUBERNETES_POD_OVERLAY": "{"
+          }
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "an editor saves a template that leaves the run options and the limit out",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "TITLE": "Desk"
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "TITLE": "Desk",
+            "DOCKER_PRIVILEGED": "true",
+            "CUSTOM_USER": "worker",
+            "LD_PRELOAD": "/opt/x.so"
+          },
+          "session_hours": 2,
+          "session_idle_minutes": null
+        }
+      }
+    },
+    {
+      "name": "the template keeps what only an administrator sets",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          },
+          {
+            "name": "Work Desk",
+            "settings": {
+              "TITLE": "Desk",
+              "DOCKER_PRIVILEGED": "true",
+              "CUSTOM_USER": "worker",
+              "LD_PRELOAD": "/opt/x.so"
+            },
+            "session_hours": 2,
+            "session_idle_minutes": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "an editor who changes a run option is refused",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "DOCKER_PRIVILEGED": "false"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Only an administrator can change a template's Docker or Kubernetes settings."
+        }
+      }
+    },
+    {
+      "name": "an editor who repeats a run option as it is stored is taken",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "DOCKER_PRIVILEGED": "true",
+            "TITLE": "Desk"
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "DOCKER_PRIVILEGED": "true",
+            "TITLE": "Desk",
+            "CUSTOM_USER": "worker",
+            "LD_PRELOAD": "/opt/x.so"
+          },
+          "session_hours": 2,
+          "session_idle_minutes": null
+        }
+      }
+    },
+    {
+      "name": "an editor who sets the session's user is refused",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "CUSTOM_USER": "root"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Only an administrator can set a session's user, password, or Selkies tokens in a template."
+        }
+      }
+    },
+    {
+      "name": "an editor who sets what the container runs as it starts is refused",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "LD_PRELOAD": "/tmp/evil.so",
+            "BASH_ENV": "/tmp/rc"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Only an administrator can set BASH_ENV, LD_PRELOAD in a template: the container runs it as it starts."
+        }
+      }
+    },
+    {
+      "name": "an editor who changes a session limit is refused",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {},
+          "session_hours": 8
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Only an administrator can change a template's session limits."
+        }
+      }
+    },
+    {
+      "name": "an editor who sets a limit on a new template is refused",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Editor Own",
+          "settings": {},
+          "session_idle_minutes": 5
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Only an administrator can change a template's session limits."
+        }
+      }
+    },
+    {
+      "name": "an editor saves a template of their own",
+      "as": "key:erin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Editor Own",
+          "settings": {
+            "SELKIES_H264_CRF": "25",
+            "SELKIES_CLIPBOARD_ENABLED": "true",
+            "SELKIES_CLIPBOARD_OUT_ENABLED": "false"
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Editor Own",
+          "settings": {
+            "SELKIES_H264_CRF": "25",
+            "SELKIES_CLIPBOARD_ENABLED": "true",
+            "SELKIES_CLIPBOARD_OUT_ENABLED": "false"
+          },
+          "session_hours": null,
+          "session_idle_minutes": null
+        }
+      }
+    },
+    {
+      "name": "an editor deletes no template with settings only an administrator sets",
+      "as": "key:erin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/Work%20Desk"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Only an administrator can delete a template with settings only an administrator sets."
+        }
+      }
+    },
+    {
+      "name": "the administrator clears a template's limit and sets another",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/templates",
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "TITLE": "Desk"
+          },
+          "session_hours": null,
+          "session_idle_minutes": 30
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Work Desk",
+          "settings": {
+            "TITLE": "Desk"
+          },
+          "session_hours": null,
+          "session_idle_minutes": 30
+        }
+      }
+    },
+    {
+      "name": "the templates are listed with legacy keys made current",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          },
+          {
+            "name": "Editor Own",
+            "settings": {
+              "SELKIES_VIDEO_CRF": "25",
+              "SELKIES_ENABLE_CLIPBOARD": "in"
+            },
+            "session_hours": null,
+            "session_idle_minutes": null
+          },
+          {
+            "name": "Work Desk",
+            "settings": {
+              "TITLE": "Desk"
+            },
+            "session_hours": null,
+            "session_idle_minutes": 30
+          }
+        ]
+      }
+    },
+    {
+      "name": "an editor deletes a template of their own",
+      "as": "key:erin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/Editor%20Own"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a template that is gone is not found",
+      "as": "key:erin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/Editor%20Own"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Template 'Editor Own' not found."
+        }
+      }
+    },
+    {
+      "name": "a template with an unsafe name is not deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/bad%5Cname"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid template name."
+        }
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the templates are kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          },
+          {
+            "name": "Work Desk",
+            "settings": {
+              "TITLE": "Desk"
+            },
+            "session_hours": null,
+            "session_idle_minutes": 30
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator deletes a template",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/Work%20Desk"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the administrator deletes the blank template",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/templates/Default"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a server left with no template makes the blank one again",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+# Sessions as a server keeps them, for the administrator's routes: two of the administrator, one a lab; two of alice, one a room.
+0a000000-0000-4000-8000-000000000001:
+  instance_id: parity-instance-a1
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000100.0
+  access_token: access-token-admin-one
+  provider_app_id: firefox
+  username: admin
+  app_name: Firefox
+  app_logo: ''
+  host_mount_path: /srv/parity/storage/admin/work
+  shared_files_path: /srv/parity/storage/admin/_sealskin_shared_files
+  launch_context:
+    type: url
+    value: https://example.invalid/start
+  custom_user: user-a1
+  password: pass-a1
+  gpu_config:
+    device: /dev/dri/renderD128
+    driver: nvidia
+    type: nvidia
+    index: 0
+  gpu_exclusive: false
+  native: false
+  lab: false
+  web_root: null
+  home_name: work
+  language: de_DE.UTF-8
+  selected_gpu: auto
+  provider_groups: []
+  wayland_mode: false
+  timezone: Europe/Berlin
+  vpn: null
+  container_registry:
+    firefox:
+      instance_id: parity-instance-a1
+      ip: 127.0.0.1
+      port: 1
+      app_id: firefox
+      created_at: 1700000100.0
+      template_limits: {}
+0a000000-0000-4000-8000-000000000002:
+  instance_id: parity-instance-a2
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000200.0
+  access_token: access-token-admin-lab
+  provider_app_id: kiosk
+  username: admin
+  app_name: Firefox Kiosk
+  app_logo: /api/app_icon/kiosk
+  host_mount_path: /srv/parity/storage/sealskin_home_templates/meta_kiosk
+  shared_files_path: null
+  launch_context: null
+  custom_user: user-a2
+  password: pass-a2
+  gpu_config: null
+  native: true
+  lab: true
+  own_origin: true
+  home_name: ''
+  language: ''
+  selected_gpu: ''
+  wayland_mode: true
+  vpn: null
+0a000000-0000-4000-8000-000000000003:
+  instance_id: parity-instance-b1
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000300.0
+  access_token: access-token-alice-one
+  provider_app_id: webtop
+  username: alice
+  app_name: Webtop
+  app_logo: ''
+  host_mount_path: null
+  shared_files_path: null
+  launch_context: null
+  custom_user: user-b1
+  password: pass-b1
+  gpu_config: null
+  native: false
+  lab: false
+  wayland_mode: true
+  vpn: null
+0a000000-0000-4000-8000-000000000004:
+  instance_id: parity-instance-b2
+  ip: 127.0.0.1
+  port: 1
+  created_at: 1700000400.0
+  access_token: access-token-alice-room
+  provider_app_id: firefox
+  username: alice
+  app_name: Firefox
+  app_logo: ''
+  host_mount_path: /srv/parity/storage/alice/auto-firefox
+  shared_files_path: null
+  launch_context: null
+  custom_user: user-b2
+  password: pass-b2
+  gpu_config: null
+  native: false
+  lab: false
+  wayland_mode: true
+  vpn: null
+  is_collaboration: true
+  master_token: master-token-alice-room
+  controller_token: controller-token-alice-room
+  viewer_token: invite-token-alice-room
+  viewers: []

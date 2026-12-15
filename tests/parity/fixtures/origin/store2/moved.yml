@@ -1,0 +1,15 @@
+- id: "gimp"
+  name: "GIMP (moved)"
+  logo: ""
+  url: "https://example.invalid/gimp"
+  provider: "docker"
+  provider_config:
+    image: "registry.invalid/parity/gimp:2"
+    port: 3001
+    nvidia_support: false
+    dri3_support: true
+    type: "app"
+    autostart: false
+    url_support: false
+    open_support: true
+    extensions: []

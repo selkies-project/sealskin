@@ -1,0 +1,671 @@
+{
+  "title": "The address of an application: its page, manifest, and icon",
+  "steps": [
+    {
+      "name": "the administrator makes a plain user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app for everyone",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null
+          },
+          "app_template": "Default"
+        }
+      },
+      "capture": {
+        "fxlogo": "/logo"
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+            "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "the administrator installs an app for nobody, with no logo",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "own_app-1",
+          "name": "An application with a name longer than thirty characters",
+          "logo": "",
+          "url": "",
+          "source": "Nowhere",
+          "source_app_id": "own",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [],
+          "groups": [],
+          "app_template": "Default",
+          "provider_config": {
+            "image": "registry.invalid/parity/own:1",
+            "port": 8080,
+            "nvidia_support": false,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": false,
+            "extensions": []
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "own_app-1",
+          "name": "An application with a name longer than thirty characters",
+          "logo": "",
+          "url": "",
+          "source": "Nowhere",
+          "source_app_id": "own",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/own:1",
+            "port": 8080,
+            "nvidia_support": false,
+            "dri3_support": false,
+            "type": "app",
+            "url_support": false,
+            "open_support": false,
+            "extensions": [],
+            "autostart": false,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "an app's address without its slash is sent on to the one with it",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "location": "/app/firefox/"
+        }
+      }
+    },
+    {
+      "name": "the address keeps its options when sent on",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox?home=work&room=1&x=%20y"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "location": {
+            "to": "/app/firefox/",
+            "query": {
+              "home": "work",
+              "room": "1",
+              "x": " y"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the address of an app that is not installed is not found",
+      "request": {
+        "method": "GET",
+        "path": "/app/nope"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "an app's address serves the page that opens it, to anyone",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/?home=work"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'"
+        },
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin open</title>\n  <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"./manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n<meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/ui/open.ABCD2345.js\"></script>\n</body>\n</html>\n"
+      }
+    },
+    {
+      "name": "the page of an app that is not installed is not found",
+      "request": {
+        "method": "GET",
+        "path": "/app/nope/"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "the page of an app id that is none is not found",
+      "request": {
+        "method": "GET",
+        "path": "/app/no.app/"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "an app's manifest without a sign-in is refused",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/manifest.json"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "an app's manifest through the proxy without a sign-in is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/manifest.json"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "the administrator signs in on the web",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "a signed-in browser reads an app's manifest",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/manifest.json"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Firefox",
+          "short_name": "Firefox",
+          "id": "/app/firefox/",
+          "start_url": "/app/firefox/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/app/firefox/icon.png",
+              "sizes": "512x512",
+              "type": "image/png",
+              "purpose": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the manifest's address keeps the options an address may carry, in their order",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/manifest.json?wayland=false&lang=de_DE.UTF-8&room=TRUE&home=%20work%20&gpu=&where=east&junk=x"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Firefox",
+          "short_name": "Firefox",
+          "id": "/app/firefox/?home=work&room=1&lang=de_DE.UTF-8&wayland=0&where=east",
+          "start_url": "/app/firefox/?home=work&room=1&lang=de_DE.UTF-8&wayland=0&where=east",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/app/firefox/icon.png",
+              "sizes": "512x512",
+              "type": "image/png",
+              "purpose": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an option that is no flag is left out",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/manifest.json?room=yes&wayland=2"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Firefox",
+          "short_name": "Firefox",
+          "id": "/app/firefox/",
+          "start_url": "/app/firefox/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/app/firefox/icon.png",
+              "sizes": "512x512",
+              "type": "image/png",
+              "purpose": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an administrator reads the manifest of an app open to nobody, its short name cut",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/app/own_app-1/manifest.json"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "An application with a name longer than thirty characters",
+          "short_name": "An application with a name lon",
+          "id": "/app/own_app-1/",
+          "start_url": "/app/own_app-1/",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/app/own_app-1/icon.png",
+              "sizes": "512x512",
+              "type": "image/png",
+              "purpose": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the manifest of an app that is not installed is not found",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/app/nope/manifest.json"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "a key-file client reads an app's manifest unsealed",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/manifest.json?home=work"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/manifest+json",
+          "cache-control": "no-cache"
+        },
+        "body": {
+          "name": "Firefox",
+          "short_name": "Firefox",
+          "id": "/app/firefox/?home=work",
+          "start_url": "/app/firefox/?home=work",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#0d1117",
+          "theme_color": "#0d1117",
+          "icons": [
+            {
+              "src": "/app/firefox/icon.png",
+              "sizes": "512x512",
+              "type": "image/png",
+              "purpose": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the manifest of an app not open to the user is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/app/own_app-1/manifest.json"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "an app's icon is sent on to its store's logo, to anyone",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/icon.png"
+      },
+      "expect": {
+        "status": 302,
+        "headers": {
+          "location": "${fxlogo}"
+        }
+      }
+    },
+    {
+      "name": "an app with no logo wears the server's own icon",
+      "request": {
+        "method": "GET",
+        "path": "/app/own_app-1/icon.png"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "image/png",
+          "cache-control": "public, max-age=86400",
+          "accept-ranges": "bytes"
+        },
+        "bytes": {
+          "type": "image/png",
+          "length": 631,
+          "sha256": "2f9b5d6aa816a568015ce34f83f7f6d21ba350dbfb28f36ba53aea72b24f6e4f"
+        }
+      }
+    },
+    {
+      "name": "the icon of an app that is not installed is not found",
+      "request": {
+        "method": "GET",
+        "path": "/app/nope/icon.png"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    },
+    {
+      "name": "the administrator removes an app",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a removed app's address is not found",
+      "request": {
+        "method": "GET",
+        "path": "/app/firefox/"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application not found."
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,410 @@
+{
+  "title": "Home directories of the calling user",
+  "steps": [
+    {
+      "name": "home directories without a session are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user without storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "persistent_storage": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": false,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a new user has no home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": []
+        }
+      }
+    },
+    {
+      "name": "a user makes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "work"
+        }
+      }
+    },
+    {
+      "name": "a home directory that exists is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'work' already exists for user 'alice'."
+        }
+      }
+    },
+    {
+      "name": "a user makes a second home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "Play_2"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success",
+          "home_name": "Play_2"
+        }
+      }
+    },
+    {
+      "name": "the home directories are listed in order",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "Play_2",
+            "work"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a user without storage lists no home directories",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a user without storage makes no home directory",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a user without storage deletes no home directory",
+      "as": "key:bob",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/homedirs/work"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this account."
+        }
+      }
+    },
+    {
+      "name": "a user deletes a home directory",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/homedirs/work"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a home directory that is gone is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/homedirs/work"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'work' not found for user 'alice'."
+        }
+      }
+    },
+    {
+      "name": "a home directory name with a dot is not found",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/homedirs/my.home"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid home directory name."
+        }
+      }
+    },
+    {
+      "name": "the home directory left is listed",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "Play_2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the home directory is kept over a restart",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "Play_2"
+          ]
+        }
+      }
+    }
+  ]
+}

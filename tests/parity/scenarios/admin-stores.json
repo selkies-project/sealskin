@@ -1,0 +1,1234 @@
+{
+  "title": "App stores and the apps they publish",
+  "steps": [
+    {
+      "name": "the stores without a session are refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/stores"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a plain user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a template editor",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "erin",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "edit_templates": true
+          }
+        }
+      },
+      "capture": {
+        "erin": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "erin",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": true,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator lists no stores",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/stores"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator adds no store",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "Mine",
+          "url": "${origin}/store2/apps.yml"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the built-in store is listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/stores"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "SealSkin Apps",
+            "url": "${origin}/store/apps.yml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the built-in store's apps are listed with autostart scripts and flat extensions",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=SealSkin%20Apps"
+      },
+      "mask": {
+        "/*/logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/firefox",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+              "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+              "docker_overrides": null
+            }
+          },
+          {
+            "id": "flycast",
+            "name": "Flycast",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/flycast",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/flycast:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": true,
+              "extensions": [
+                "cdi",
+                "iso",
+                "chd"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          },
+          {
+            "id": "webtop",
+            "name": "Webtop",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/webtop",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/webtop:latest",
+              "port": 3000,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "desktop",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the apps of an unknown store are not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=Nowhere"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "App store not found."
+        }
+      }
+    },
+    {
+      "name": "the apps of a store with an unsafe name are refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=bad%2Fname"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid app store name."
+        }
+      }
+    },
+    {
+      "name": "the apps without a store name are refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "an address that is not the store's own is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=SealSkin%20Apps&url=http://other.invalid/apps.yml"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "URL does not match the configured app store."
+        }
+      }
+    },
+    {
+      "name": "the store's own address is taken",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=SealSkin%20Apps&url=${origin}/store/apps.yml"
+      },
+      "mask": {
+        "/*/logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/firefox",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+              "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+              "docker_overrides": null
+            }
+          },
+          {
+            "id": "flycast",
+            "name": "Flycast",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/flycast",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/flycast:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": true,
+              "extensions": [
+                "cdi",
+                "iso",
+                "chd"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          },
+          {
+            "id": "webtop",
+            "name": "Webtop",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/webtop",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/webtop:latest",
+              "port": 3000,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "desktop",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the store's apps are fetched again on refresh",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=SealSkin%20Apps&refresh=true"
+      },
+      "mask": {
+        "/*/logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/firefox",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAiJEAiCg==",
+              "custom_autostart_wayland_script_b64": "IyEvYmluL3NoCmV4ZWMgZmlyZWZveCAtLXdheWxhbmQgIiRAIgo=",
+              "docker_overrides": null
+            }
+          },
+          {
+            "id": "flycast",
+            "name": "Flycast",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/flycast",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/flycast:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": false,
+              "type": "app",
+              "url_support": false,
+              "open_support": true,
+              "extensions": [
+                "cdi",
+                "iso",
+                "chd"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          },
+          {
+            "id": "webtop",
+            "name": "Webtop",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/webtop",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/webtop:latest",
+              "port": 3000,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "desktop",
+              "url_support": false,
+              "open_support": false,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the administrator adds a store",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "Second Store",
+          "url": "${origin}/store2/apps.yml"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Second Store",
+          "url": "${origin}/store2/apps.yml"
+        }
+      }
+    },
+    {
+      "name": "a store with a name in use is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "Second Store",
+          "url": "${origin}/store2/moved.yml"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "App store with name 'Second Store' already exists."
+        }
+      }
+    },
+    {
+      "name": "a store with an unsafe name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "bad/name",
+          "url": "${origin}/store2/apps.yml"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid app store name."
+        }
+      }
+    },
+    {
+      "name": "a store without an address is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "Third"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "the added store's apps are listed, less what a store may not set",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=Second%20Store"
+      },
+      "mask": {
+        "/*/logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "gimp",
+            "name": "GIMP",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/gimp",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/gimp:latest",
+              "port": 3001,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": false,
+              "open_support": true,
+              "extensions": [
+                "xcf"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": {
+                "shm_size": "1g"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a store nothing answers for is added unchecked",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "Dead",
+          "url": "http://127.0.0.1:1/apps.yml"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Dead",
+          "url": "http://127.0.0.1:1/apps.yml"
+        }
+      }
+    },
+    {
+      "name": "the apps of a store nothing answers for are refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=Dead"
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a store whose document is no store is added",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/stores",
+        "body": {
+          "name": "Broken",
+          "url": "${origin}/store2/notastore.yml"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "Broken",
+          "url": "${origin}/store2/notastore.yml"
+        }
+      }
+    },
+    {
+      "name": "the apps of a document that is no store are refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=Broken"
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Failed to parse app store YAML: App store YAML has an invalid format."
+        }
+      }
+    },
+    {
+      "name": "the administrator points a store at another address",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Second%20Store",
+        "body": {
+          "url": "${origin}/store2/moved.yml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "name": "Second Store",
+          "url": "${origin}/store2/moved.yml"
+        }
+      }
+    },
+    {
+      "name": "the store's apps are those of the new address",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=Second%20Store"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "gimp",
+            "name": "GIMP (moved)",
+            "logo": "",
+            "url": "https://example.invalid/gimp",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/gimp:2",
+              "port": 3001,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": false,
+              "open_support": true,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a store pointed at its own address stays",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Second%20Store",
+        "body": {
+          "url": " ${origin}/store2/moved.yml "
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "name": "Second Store",
+          "url": "${origin}/store2/moved.yml"
+        }
+      }
+    },
+    {
+      "name": "a store pointed at an address that answers 404 keeps its own",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Second%20Store",
+        "body": {
+          "url": "${origin}/store2/missing.yml"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a store pointed at a document that is no store keeps its own",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Second%20Store",
+        "body": {
+          "url": "${origin}/store2/notastore.yml"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not an app store document: App store YAML has an invalid format."
+        }
+      }
+    },
+    {
+      "name": "a store pointed at an empty address is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Second%20Store",
+        "body": {
+          "url": "  "
+        }
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The store needs an address."
+        }
+      }
+    },
+    {
+      "name": "a store pointed at no address is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Second%20Store",
+        "body": {}
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "an unknown store is not pointed anywhere",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/apps/stores/Nowhere",
+        "body": {
+          "url": "${origin}/store2/apps.yml"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "App store not found."
+        }
+      }
+    },
+    {
+      "name": "the stores are listed in the order they were added",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/stores"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "SealSkin Apps",
+            "url": "${origin}/store/apps.yml"
+          },
+          {
+            "name": "Second Store",
+            "url": "${origin}/store2/moved.yml"
+          },
+          {
+            "name": "Dead",
+            "url": "http://127.0.0.1:1/apps.yml"
+          },
+          {
+            "name": "Broken",
+            "url": "${origin}/store2/notastore.yml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the stores file holds them",
+      "file": "config/.config/sealskin/app_stores.yml",
+      "expect": {
+        "text": "- name: SealSkin Apps\n  url: ${origin}/store/apps.yml\n- name: Second Store\n  url: ${origin}/store2/moved.yml\n- name: Dead\n  url: http://127.0.0.1:1/apps.yml\n- name: Broken\n  url: ${origin}/store2/notastore.yml\n"
+      }
+    },
+    {
+      "name": "the administrator installs an app of the built-in store",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "app_template": "Default",
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true
+          }
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "a store an installed app comes from is not removed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/stores/SealSkin%20Apps"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "1 installed app(s) come from this store; remove them, or point the store elsewhere, first."
+        }
+      }
+    },
+    {
+      "name": "the administrator removes a store",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/stores/Dead"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a store that is gone is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/stores/Dead"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "App store not found."
+        }
+      }
+    },
+    {
+      "name": "a store with an unsafe name is not removed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/stores/..."
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid app store name."
+        }
+      }
+    },
+    {
+      "name": "the administrator removes the broken store",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/stores/Broken"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the administrator removes the installed app",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the built-in store is removed once nothing comes from it",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/stores/SealSkin%20Apps"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the stores are kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/stores"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Second Store",
+            "url": "${origin}/store2/moved.yml"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a kept store's apps come from its cache",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/available?store_name=Second%20Store"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "gimp",
+            "name": "GIMP (moved)",
+            "logo": "",
+            "url": "https://example.invalid/gimp",
+            "provider": "docker",
+            "provider_config": {
+              "image": "registry.invalid/parity/gimp:2",
+              "port": 3001,
+              "nvidia_support": false,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": false,
+              "open_support": true,
+              "extensions": [],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

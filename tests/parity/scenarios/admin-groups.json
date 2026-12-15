@@ -1,0 +1,1637 @@
+{
+  "title": "Groups and the settings their members run under",
+  "steps": [
+    {
+      "name": "making a group without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a group",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "alpha",
+          "settings": {
+            "public_sharing": true,
+            "session_limit": 3,
+            "harden_container": false,
+            "pools": [
+              "east"
+            ],
+            "application_key_clients": [
+              "chrome",
+              "ios"
+            ],
+            "sso_groups": [
+              "/idp-alpha"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "alpha",
+          "settings": {
+            "active": null,
+            "admin": null,
+            "persistent_storage": null,
+            "public_sharing": true,
+            "harden_container": false,
+            "harden_openbox": null,
+            "edit_templates": null,
+            "gpu": null,
+            "gpu_share": null,
+            "home_migration": null,
+            "storage_limit": null,
+            "session_limit": 3,
+            "session_cpus": null,
+            "session_memory_mb": null,
+            "session_hours": null,
+            "session_idle_minutes": null,
+            "allowance_hours": null,
+            "allowance_period": null,
+            "pools": [
+              "east"
+            ],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": null,
+            "application_keys": null,
+            "application_key_clients": [
+              "chrome",
+              "ios"
+            ],
+            "application_key_days": null,
+            "application_key_dormant_hours": null,
+            "application_key_follow_sign_in": null,
+            "dashboard_customize": null,
+            "dashboard_links": null,
+            "dashboard_feeds": null,
+            "sso_groups": [
+              "/idp-alpha"
+            ]
+          },
+          "builtin": false
+        }
+      }
+    },
+    {
+      "name": "the group's file holds the settings it sets",
+      "file": "config/.config/sealskin/groups/alpha",
+      "expect": {
+        "text": "public_sharing: true\nharden_container: false\nsession_limit: 3\npools:\n- east\npools_denied: []\napplication_key_clients:\n- chrome\n- ios\nsso_groups:\n- /idp-alpha\n"
+      }
+    },
+    {
+      "name": "a group whose name is taken is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "alpha",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Group 'alpha' already exists."
+        }
+      }
+    },
+    {
+      "name": "a group whose name is no file name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "al pha",
+          "settings": {}
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a group without settings is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "gamma"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a group with an allowance period that is none is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "gamma",
+          "settings": {
+            "allowance_period": "year"
+          }
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a group named as the built-in one is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "default",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'default' is not a group a file can hold."
+        }
+      }
+    },
+    {
+      "name": "a group named as every user is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "all",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'all' is not a group a file can hold."
+        }
+      }
+    },
+    {
+      "name": "a group with a collaboration profile that does not exist is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "gamma",
+          "settings": {
+            "collaboration_profile": "nope"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The collaboration profile named does not exist."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a second group",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "beta",
+          "settings": {
+            "public_sharing": false,
+            "session_limit": 1,
+            "harden_container": true,
+            "allowance_hours": 4,
+            "allowance_period": "day",
+            "pools_denied": [
+              "east"
+            ],
+            "storage_limit": 2
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "name": "beta",
+          "settings": {
+            "active": null,
+            "admin": null,
+            "persistent_storage": null,
+            "public_sharing": false,
+            "harden_container": true,
+            "harden_openbox": null,
+            "edit_templates": null,
+            "gpu": null,
+            "gpu_share": null,
+            "home_migration": null,
+            "storage_limit": 2,
+            "session_limit": 1,
+            "session_cpus": null,
+            "session_memory_mb": null,
+            "session_hours": null,
+            "session_idle_minutes": null,
+            "allowance_hours": 4,
+            "allowance_period": "day",
+            "pools": [],
+            "pools_denied": [
+              "east"
+            ],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": null,
+            "application_keys": null,
+            "application_key_clients": null,
+            "application_key_days": null,
+            "application_key_dormant_hours": null,
+            "application_key_follow_sign_in": null,
+            "dashboard_customize": null,
+            "dashboard_links": null,
+            "dashboard_feeds": null,
+            "sso_groups": []
+          },
+          "builtin": false
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user in the first group",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "groups": [
+              "alpha"
+            ]
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "alpha",
+              "groups": [
+                "alpha"
+              ],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the user runs under the group's settings",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "is_admin": false,
+          "held": false,
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "alpha",
+            "groups": [
+              "alpha"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": true,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": 3,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [
+              "east"
+            ],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "ios"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": null,
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator makes no group",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "body": {
+          "name": "mine",
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator changes no group",
+      "as": "key:alice",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/groups/alpha",
+        "body": {
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator deletes no group",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/groups/alpha"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the administrator puts the user in both groups",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "groups": [
+              "alpha",
+              "beta",
+              "nowhere"
+            ],
+            "pools": [
+              "west"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "alpha",
+            "groups": [
+              "alpha",
+              "beta",
+              "nowhere"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [
+              "west"
+            ],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "where groups disagree the restricting switch and the smallest limit win",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "is_admin": false,
+          "held": false,
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "alpha",
+            "groups": [
+              "alpha",
+              "beta"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": true,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": 2,
+            "session_limit": 1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": 4,
+            "allowance_period": "day",
+            "pools": [
+              "east",
+              "west"
+            ],
+            "pools_denied": [
+              "east"
+            ],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "ios"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": {
+            "hours": 4,
+            "period": "day",
+            "used": 0
+          },
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "the management data lists the groups after the built-in one",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "alpha",
+                "groups": [
+                  "alpha",
+                  "beta",
+                  "nowhere"
+                ],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [
+                  "west"
+                ],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            },
+            {
+              "name": "alpha",
+              "settings": {
+                "active": null,
+                "admin": null,
+                "persistent_storage": null,
+                "public_sharing": true,
+                "harden_container": false,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": null,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": null,
+                "session_limit": 3,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": null,
+                "allowance_period": null,
+                "pools": [
+                  "east"
+                ],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": [
+                  "chrome",
+                  "ios"
+                ],
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": [
+                  "/idp-alpha"
+                ]
+              },
+              "builtin": false
+            },
+            {
+              "name": "beta",
+              "settings": {
+                "active": null,
+                "admin": null,
+                "persistent_storage": null,
+                "public_sharing": false,
+                "harden_container": true,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": null,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": 2,
+                "session_limit": 1,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": 4,
+                "allowance_period": "day",
+                "pools": [],
+                "pools_denied": [
+                  "east"
+                ],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": null,
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": []
+              },
+              "builtin": false
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [],
+          "collaboration_profiles": []
+        }
+      }
+    },
+    {
+      "name": "the administrator replaces a group's settings",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/groups/alpha",
+        "body": {
+          "settings": {
+            "admin": true
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "name": "alpha",
+          "settings": {
+            "active": null,
+            "admin": true,
+            "persistent_storage": null,
+            "public_sharing": null,
+            "harden_container": null,
+            "harden_openbox": null,
+            "edit_templates": null,
+            "gpu": null,
+            "gpu_share": null,
+            "home_migration": null,
+            "storage_limit": null,
+            "session_limit": null,
+            "session_cpus": null,
+            "session_memory_mb": null,
+            "session_hours": null,
+            "session_idle_minutes": null,
+            "allowance_hours": null,
+            "allowance_period": null,
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": null,
+            "application_keys": null,
+            "application_key_clients": null,
+            "application_key_days": null,
+            "application_key_dormant_hours": null,
+            "application_key_follow_sign_in": null,
+            "dashboard_customize": null,
+            "dashboard_links": null,
+            "dashboard_feeds": null,
+            "sso_groups": []
+          },
+          "builtin": false
+        }
+      }
+    },
+    {
+      "name": "a member of a group that administers is an administrator",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "alpha",
+                "groups": [
+                  "alpha",
+                  "beta",
+                  "nowhere"
+                ],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [
+                  "west"
+                ],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": true
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            },
+            {
+              "name": "alpha",
+              "settings": {
+                "active": null,
+                "admin": true,
+                "persistent_storage": null,
+                "public_sharing": null,
+                "harden_container": null,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": null,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": null,
+                "session_limit": null,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": null,
+                "allowance_period": null,
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": null,
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": []
+              },
+              "builtin": false
+            },
+            {
+              "name": "beta",
+              "settings": {
+                "active": null,
+                "admin": null,
+                "persistent_storage": null,
+                "public_sharing": false,
+                "harden_container": true,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": null,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": 2,
+                "session_limit": 1,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": 4,
+                "allowance_period": "day",
+                "pools": [],
+                "pools_denied": [
+                  "east"
+                ],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": null,
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": []
+              },
+              "builtin": false
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [],
+          "collaboration_profiles": []
+        }
+      }
+    },
+    {
+      "name": "the built-in group's settings are not replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/groups/default",
+        "body": {
+          "settings": {
+            "gpu": false
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'default' is built in."
+        }
+      }
+    },
+    {
+      "name": "the settings of a group that does not exist are not replaced",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/groups/nowhere",
+        "body": {
+          "settings": {}
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Group 'nowhere' not found."
+        }
+      }
+    },
+    {
+      "name": "a group's settings that are none are refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/groups/alpha",
+        "body": {
+          "settings": {
+            "session_limit": "many"
+          }
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a group's settings with a collaboration profile that does not exist are refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/groups/alpha",
+        "body": {
+          "settings": {
+            "collaboration_profile": "nope"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The collaboration profile named does not exist."
+        }
+      }
+    },
+    {
+      "name": "the administrator deletes a group",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/groups/alpha"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a member of a deleted group is no administrator any more",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the user runs under the group that is left",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "is_admin": false,
+          "held": false,
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "beta",
+            "groups": [
+              "beta"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": true,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": 2,
+            "session_limit": 1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": 4,
+            "allowance_period": "day",
+            "pools": [
+              "west"
+            ],
+            "pools_denied": [
+              "east"
+            ],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": {
+            "hours": 4,
+            "period": "day",
+            "used": 0
+          },
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "a group that is gone is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/groups/alpha"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Group 'alpha' not found."
+        }
+      }
+    },
+    {
+      "name": "the built-in group is not deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/groups/default"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'default' is built in."
+        }
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the groups are kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "alpha",
+                "groups": [
+                  "alpha",
+                  "beta",
+                  "nowhere"
+                ],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [
+                  "west"
+                ],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            },
+            {
+              "name": "beta",
+              "settings": {
+                "active": null,
+                "admin": null,
+                "persistent_storage": null,
+                "public_sharing": false,
+                "harden_container": true,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": null,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": 2,
+                "session_limit": 1,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": 4,
+                "allowance_period": "day",
+                "pools": [],
+                "pools_denied": [
+                  "east"
+                ],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": null,
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": []
+              },
+              "builtin": false
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [],
+          "collaboration_profiles": []
+        }
+      }
+    }
+  ]
+}

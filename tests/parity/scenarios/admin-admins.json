@@ -1,0 +1,1326 @@
+{
+  "title": "Administrators, and the home directories they manage",
+  "steps": [
+    {
+      "name": "making an administrator without a session is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user with storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user without storage",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "persistent_storage": false
+          }
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": false,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the administrator makes an administrator, who gets a key",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "root2"
+        }
+      },
+      "capture": {
+        "root2": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "root2",
+            "public_key": "<<pem>>",
+            "is_admin": true,
+            "settings": null,
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "an administrator whose name is taken is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "root2"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User or admin 'root2' already exists."
+        }
+      }
+    },
+    {
+      "name": "an administrator named as a user is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "alice"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User or admin 'alice' already exists."
+        }
+      }
+    },
+    {
+      "name": "an administrator named as the built-in one is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "admin"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User or admin 'admin' already exists."
+        }
+      }
+    },
+    {
+      "name": "an administrator whose name is no file name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "../root"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid username. Use only letters, numbers, underscore, or hyphen."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes an administrator with a key of theirs, who gets none",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "root3",
+          "public_key": "${alice.user.public_key}"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "root3",
+            "public_key": "<<pem>>",
+            "is_admin": true,
+            "settings": null,
+            "held": false,
+            "admin": false
+          },
+          "private_key": null
+        }
+      }
+    },
+    {
+      "name": "the new administrator reads the management data",
+      "as": "key:root2",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "root2",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "root3",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "bob",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": false,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [],
+          "collaboration_profiles": []
+        }
+      }
+    },
+    {
+      "name": "the new administrator's status",
+      "as": "key:root2",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "is_admin": true,
+          "held": false,
+          "username": "root2",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": true,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": null,
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator makes no administrator",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins",
+        "body": {
+          "username": "mallory"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator deletes no administrator",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/root2"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the built-in administrator is not deleted",
+      "as": "key:root2",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/admin"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The built-in administrator 'admin' cannot be deleted."
+        }
+      }
+    },
+    {
+      "name": "an administrator who does not exist is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/nobody"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin 'nobody' not found."
+        }
+      }
+    },
+    {
+      "name": "a user is no administrator to delete",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/alice"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin 'alice' not found."
+        }
+      }
+    },
+    {
+      "name": "an administrator is no user to delete",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/root2"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Cannot delete an admin user."
+        }
+      }
+    },
+    {
+      "name": "a user's home directories are listed, none yet",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": []
+        }
+      }
+    },
+    {
+      "name": "the administrator makes a user a home directory",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users/alice/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success"
+        }
+      }
+    },
+    {
+      "name": "a user's home directory that exists is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users/alice/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'work' already exists for user 'alice'."
+        }
+      }
+    },
+    {
+      "name": "the user sees the home directory made for them",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "work"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the home directories of a user who does not exist are not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/nobody/homedirs"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User 'nobody' not found."
+        }
+      }
+    },
+    {
+      "name": "a home directory for a user who does not exist is not found",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users/nobody/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User 'nobody' not found."
+        }
+      }
+    },
+    {
+      "name": "the home directories of a user without storage are refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/bob/homedirs"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this user."
+        }
+      }
+    },
+    {
+      "name": "a home directory for a user without storage is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users/bob/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this user."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator lists no other's home directories",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/homedirs"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "the administrator deletes a user's home directory",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice/homedirs/work"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a user's home directory that is gone is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice/homedirs/work"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'work' not found for user 'alice'."
+        }
+      }
+    },
+    {
+      "name": "a home directory of a user without storage is not deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/bob/homedirs/work"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Persistent storage is disabled for this user."
+        }
+      }
+    },
+    {
+      "name": "an administrator's home directories are listed, none yet",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/admins/root2/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": []
+        }
+      }
+    },
+    {
+      "name": "the administrator makes an administrator a home directory",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins/root2/homedirs",
+        "body": {
+          "home_name": "lab"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success"
+        }
+      }
+    },
+    {
+      "name": "an administrator's home directory that exists is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins/root2/homedirs",
+        "body": {
+          "home_name": "lab"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'lab' already exists for user 'root2'."
+        }
+      }
+    },
+    {
+      "name": "the administrator makes the built-in administrator a home directory",
+      "as": "key:root2",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins/admin/homedirs",
+        "body": {
+          "home_name": "main"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success"
+        }
+      }
+    },
+    {
+      "name": "the built-in administrator sees it among their own",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "main"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an administrator's home directories are listed",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/admins/root2/homedirs"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "home_dirs": [
+            "lab"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a user is no administrator to list home directories of",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/admins/alice/homedirs"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin 'alice' not found."
+        }
+      }
+    },
+    {
+      "name": "a user is no administrator to make a home directory for",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/admins/alice/homedirs",
+        "body": {
+          "home_name": "lab"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin 'alice' not found."
+        }
+      }
+    },
+    {
+      "name": "a user is no administrator to delete a home directory of",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/alice/homedirs/work"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin 'alice' not found."
+        }
+      }
+    },
+    {
+      "name": "the administrator deletes an administrator's home directory",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/root2/homedirs/lab"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "an administrator's home directory that is gone is not found",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/root2/homedirs/lab"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'lab' not found for user 'root2'."
+        }
+      }
+    },
+    {
+      "name": "the administrator deletes an administrator",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/admins/root2"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a deleted administrator's key is refused",
+      "as": "key:root2",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status"
+      },
+      "expect": {
+        "status": 401,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid token."
+        }
+      }
+    },
+    {
+      "name": "the server restarts on the same state",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the administrators are kept over a restart",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "root3",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "bob",
+              "public_key": "<<pem>>",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": false,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [],
+          "collaboration_profiles": []
+        }
+      }
+    }
+  ]
+}

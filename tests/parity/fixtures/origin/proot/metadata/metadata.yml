@@ -1,0 +1,11 @@
+include:
+  - name: "notepad"
+    full_name: "Notepad"
+    description: "A text editor."
+    arch: "linux/none"
+    category: "Office"
+    icon: "notepad.png"
+  - name: "paint"
+    arch: "linux/none"
+    disabled: true
+  - full_name: "No name, left out"
