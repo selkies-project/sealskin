@@ -1,5 +1,17 @@
+/**
+ * The collaboration room: the Selkies session in a frame, with the people
+ * sharing it beside it, their cameras and microphones over the room's socket,
+ * the chat, the start menu, and the hand-off of input and gamepads. The
+ * server's room route serves the page with what the visitor may do in
+ * `window.COLLAB_DATA`; it loads as a classic script.
+ * @module
+ */
+
 import { getTranslator } from './translation.ts';
 import { browserTimezone } from '../../lib/timezone.ts';
+import type { Translator } from '../../lib/i18n.ts';
+import { byId as $, closestTo, findById, query } from '../../lib/elements.ts';
+import { fields, isRecord, messageOf, recordsOf, stringOr, type Fields } from '../../lib/narrow.ts';
 
 // ---------------------------------------------------------------------------
 // WebCodecs track plumbing: capture (MediaStreamTrack -> VideoFrame/AudioData for
@@ -38,10 +50,10 @@ const hasFrameOrientation = typeof VideoFrame !== 'undefined'
 
 const SENSOR_UPRIGHT_ORIENTATION = -90;
 
-const canDeriveOrientation = () =>
+const canDeriveOrientation = (): boolean =>
     !hasFrameOrientation && typeof window.orientation === 'number';
 
-const deriveRotation = () =>
+const deriveRotation = (): number =>
     ((window.orientation - SENSOR_UPRIGHT_ORIENTATION) % 360 + 360) % 360;
 
 // Frames a worker-hosted generator may be behind before new ones are dropped, and
@@ -197,19 +209,54 @@ registerProcessor('mstp-shim', class extends AudioWorkletProcessor {
 });
 `;
 
-let mediaWorker = null;
-let mediaWorkerProbe = null;
+/** Which of the worker-only interfaces the media worker has. */
+interface WorkerCaps {
+    processor: boolean;
+    generator: boolean;
+}
+
+/** A capture source the media worker reads for the page. */
+interface WorkerSource {
+    onStart(): void;
+    onFrame(frame: VideoFrame): void;
+    onEnd(failed: boolean): void;
+}
+
+/** A presentation sink the media worker holds for the page. */
+interface WorkerSink {
+    onTrack(track: MediaStreamTrack | null): void;
+    onFail(): void;
+    onAck(): void;
+}
+
+/** A MediaStreamTrackProcessor-alike: the track's frames, and how to stop reading them. */
+interface TrackProcessor {
+    readable: ReadableStream<VideoFrame | AudioData>;
+    close(): void;
+}
+
+/** Where decoded frames are presented: a track for a `<video>`, fed one frame at a time. */
+interface VideoSink {
+    track: MediaStreamTrack;
+    readonly alive: boolean;
+    /** Hands a frame over; true when the sink took ownership of it. */
+    write(frame: VideoFrame): boolean;
+    close(): void;
+}
+
+let mediaWorker: Worker | null = null;
+let mediaWorkerProbe: Promise<WorkerCaps | null> | null = null;
 let mediaWorkerSeq = 0;
 // Set once the worker's processor failed to read a transferred track: a second
 // track would fail the same way, so the worker capture rung is not offered again.
 let mediaWorkerTrackUnsupported = false;
-const mediaWorkerSources = new Map();
-const mediaWorkerSinks = new Map();
+const mediaWorkerSources = new Map<number, WorkerSource>();
+const mediaWorkerSinks = new Map<number, WorkerSink>();
 
 // Which path a session settled on, said once: knowing that a client fell back to a
 // canvas readback is the difference between explaining its CPU cost and guessing.
-const loggedMediaPaths = new Set();
-const logMediaPath = (message) => {
+const loggedMediaPaths = new Set<string>();
+const logMediaPath = (message: string): void => {
     if (loggedMediaPaths.has(message)) return;
     loggedMediaPaths.add(message);
     console.info(`[Media] ${message}`);
@@ -217,7 +264,7 @@ const logMediaPath = (message) => {
 
 // Every client of the worker gives up when it dies; from then on callers fall back
 // to the DOM shims and the canvas rather than restarting a worker that just failed.
-const failMediaWorker = () => {
+const failMediaWorker = (): void => {
     mediaWorker = null;
     mediaWorkerProbe = Promise.resolve(null);
     const sources = Array.from(mediaWorkerSources.values());
@@ -231,10 +278,10 @@ const failMediaWorker = () => {
 // Create the shared media worker and resolve once it has reported which of the
 // worker-only interfaces it actually has. Resolves null when there is no worker or
 // it has neither, so callers can fall back without probing again.
-const ensureMediaWorker = () => {
+const ensureMediaWorker = (): Promise<WorkerCaps | null> => {
     if (mediaWorkerProbe) return mediaWorkerProbe;
     mediaWorkerProbe = new Promise((resolve) => {
-        let worker;
+        let worker: Worker;
         try {
             const workerURL = URL.createObjectURL(new Blob([MEDIA_WORKER_SRC], { type: 'text/javascript' }));
             worker = new Worker(workerURL);
@@ -247,7 +294,7 @@ const ensureMediaWorker = () => {
         }
 
         let settled = false;
-        const settle = (caps) => {
+        const settle = (caps: WorkerCaps | null): void => {
             if (settled) return;
             settled = true;
             clearTimeout(probeTimer);
@@ -260,7 +307,7 @@ const ensureMediaWorker = () => {
         };
         const probeTimer = setTimeout(() => settle(null), MEDIA_WORKER_PROBE_TIMEOUT_MS);
 
-        worker.onerror = (event) => {
+        worker.onerror = (event: ErrorEvent) => {
             if (!settled) {
                 console.warn('[Media] media worker failed to start:', event.message || event);
                 settle(null);
@@ -271,46 +318,49 @@ const ensureMediaWorker = () => {
             failMediaWorker();
         };
 
-        worker.onmessage = (e) => {
+        worker.onmessage = (e: MessageEvent<unknown>) => {
+            if (!isRecord(e.data)) return;
             const m = e.data;
-            if (!m) return;
+            const id = Number(m.id);
             switch (m.type) {
                 case 'caps':
                     // Nothing worker-only here: not worth keeping the worker alive.
-                    settle((m.processor || m.generator) ? m : null);
+                    settle((m.processor || m.generator) ? { processor: Boolean(m.processor), generator: Boolean(m.generator) } : null);
                     return;
                 case 'frame': {
-                    const source = mediaWorkerSources.get(m.id);
+                    if (!(m.frame instanceof VideoFrame)) return;
+                    const source = mediaWorkerSources.get(id);
                     if (source) source.onFrame(m.frame);
                     else m.frame.close();
                     return;
                 }
                 case 'sourceStarted': {
-                    const source = mediaWorkerSources.get(m.id);
+                    const source = mediaWorkerSources.get(id);
                     if (source) source.onStart();
                     return;
                 }
                 case 'sourceEnd':
                 case 'sourceFailed': {
                     if (m.type === 'sourceFailed') mediaWorkerTrackUnsupported = true;
-                    const source = mediaWorkerSources.get(m.id);
+                    const source = mediaWorkerSources.get(id);
                     if (source) source.onEnd(m.type === 'sourceFailed');
                     return;
                 }
                 case 'sinkTrack': {
-                    const sink = mediaWorkerSinks.get(m.id);
-                    if (sink) sink.onTrack(m.track);
-                    else { try { m.track.stop(); } catch (err) {} }
+                    const track = m.track instanceof MediaStreamTrack ? m.track : null;
+                    const sink = mediaWorkerSinks.get(id);
+                    if (sink) sink.onTrack(track);
+                    else { try { track?.stop(); } catch (err) {} }
                     return;
                 }
                 case 'sinkFailed':
                 case 'sinkError': {
-                    const sink = mediaWorkerSinks.get(m.id);
+                    const sink = mediaWorkerSinks.get(id);
                     if (sink) sink.onFail();
                     return;
                 }
                 case 'sinkAck': {
-                    const sink = mediaWorkerSinks.get(m.id);
+                    const sink = mediaWorkerSinks.get(id);
                     if (sink) sink.onAck();
                     return;
                 }
@@ -324,11 +374,12 @@ const ensureMediaWorker = () => {
 // with the real MediaStreamTrackProcessor and transfers frames back one at a time.
 // Resolves null when the worker cannot read the track, so the caller can take a
 // page rung in the same call instead of erroring at the first read.
-const createWorkerTrackProcessor = async (track) => {
-    if (!mediaWorker) return null;
+const createWorkerTrackProcessor = async (track: MediaStreamTrack): Promise<TrackProcessor | null> => {
+    const worker = mediaWorker;
+    if (!worker) return null;
     // The page keeps the original track for the local preview and the enabled
     // toggle -- transferring it would detach it -- so the worker gets a clone.
-    let clone;
+    let clone: MediaStreamTrack;
     try {
         clone = track.clone();
         // The original's enabled toggle never reaches a clone, and the page
@@ -352,10 +403,10 @@ const createWorkerTrackProcessor = async (track) => {
         if (streamController) { try { streamController.close(); } catch (err) {} }
     };
 
-    let streamController = null;
-    let settleStart = null;
-    const started = new Promise((resolve) => { settleStart = resolve; });
-    const readable = new ReadableStream({
+    let streamController: ReadableStreamDefaultController<VideoFrame> | null = null;
+    let settleStart: (value: boolean) => void = () => {};
+    const started = new Promise<boolean>((resolve) => { settleStart = resolve; });
+    const readable = new ReadableStream<VideoFrame>({
         start(controller) {
             streamController = controller;
             mediaWorkerSources.set(id, {
@@ -383,7 +434,7 @@ const createWorkerTrackProcessor = async (track) => {
     });
 
     try {
-        mediaWorker.postMessage({ type: 'source', id, track: clone }, [clone]);
+        worker.postMessage({ type: 'source', id, track: clone }, [clone]);
     } catch (err) {
         // No transferable MediaStreamTrack here after all.
         console.warn('[Media] track transfer failed:', err);
@@ -398,7 +449,7 @@ const createWorkerTrackProcessor = async (track) => {
 };
 
 // Shim capture path for engines with no processor at all (Firefox today).
-const createShimVideoSource = (track, controller) => {
+const createShimVideoSource = (track: MediaStreamTrack, controller: ReadableStreamDefaultController<VideoFrame | AudioData>): (() => void) => {
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
@@ -412,9 +463,9 @@ const createShimVideoSource = (track, controller) => {
 
     let closed = false;
     let usesFrameCallback = false;
-    let handle = null;
-    let canvas = null;
-    let canvasCtx = null;
+    let handle: number | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    let canvasCtx: CanvasRenderingContext2D | null = null;
     let needsReadback = false;
 
     const teardown = () => {
@@ -438,7 +489,7 @@ const createShimVideoSource = (track, controller) => {
         handle = usesFrameCallback ? video.requestVideoFrameCallback(onFrame) : requestAnimationFrame(onFrame);
     };
 
-    function onFrame(now, metadata) {
+    function onFrame(now: number, metadata?: VideoFrameCallbackMetadata): void {
         handle = null;
         if (closed) return;
         if (track.readyState === 'ended') {
@@ -452,7 +503,7 @@ const createShimVideoSource = (track, controller) => {
             const timestamp = Math.round(metadata && metadata.mediaTime != null
                 ? metadata.mediaTime * 1e6
                 : performance.now() * 1000);
-            let frame = null;
+            let frame: VideoFrame | null = null;
             try {
                 // Zero-copy where the engine takes a video element: no CPU readback.
                 if (needsReadback) throw new Error('readback');
@@ -470,29 +521,28 @@ const createShimVideoSource = (track, controller) => {
                     canvas.height = video.videoHeight;
                 }
                 try {
-                    canvasCtx.drawImage(video, 0, 0);
-                    frame = new VideoFrame(canvas, { timestamp });
-                } catch (readbackErr) {
-                    frame = null;
-                }
+                    if (canvasCtx) {
+                        canvasCtx.drawImage(video, 0, 0);
+                        frame = new VideoFrame(canvas, { timestamp });
+                    }
+                } catch (readbackErr) {}
             }
             if (frame) controller.enqueue(frame);
         }
         schedule();
     }
 
-    const playback = video.play();
-    if (playback && playback.catch) playback.catch(() => {});
+    video.play().catch(() => {});
     schedule();
 
     return teardown;
 };
 
-const createShimAudioSource = (track, controller) => {
+const createShimAudioSource = (track: MediaStreamTrack, controller: ReadableStreamDefaultController<VideoFrame | AudioData>): (() => void) => {
     let closed = false;
-    let audioCtx = null;
-    let sourceNode = null;
-    let workletNode = null;
+    let audioCtx: AudioContext | null = null;
+    let sourceNode: MediaStreamAudioSourceNode | null = null;
+    let workletNode: AudioWorkletNode | null = null;
 
     const teardown = () => {
         closed = true;
@@ -512,26 +562,28 @@ const createShimAudioSource = (track, controller) => {
         }
     };
 
-    (async () => {
+    void (async () => {
         let workletURL = null;
         try {
-            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            audioCtx = ctx;
             workletURL = URL.createObjectURL(new Blob([SHIM_AUDIO_WORKLET_SRC], { type: 'application/javascript' }));
-            await audioCtx.audioWorklet.addModule(workletURL);
+            await ctx.audioWorklet.addModule(workletURL);
             if (closed) { teardown(); return; }
 
-            sourceNode = audioCtx.createMediaStreamSource(new MediaStream([track]));
-            workletNode = new AudioWorkletNode(audioCtx, 'mstp-shim');
+            sourceNode = ctx.createMediaStreamSource(new MediaStream([track]));
+            workletNode = new AudioWorkletNode(ctx, 'mstp-shim');
             sourceNode.connect(workletNode);
 
             // AudioEncoder wants a gap-free, monotonic timeline, which a wall clock
             // read at message-delivery time does not give.
             let sampleCursor = 0;
-            workletNode.port.onmessage = ({ data: channels }) => {
-                if (closed || !channels || channels.length === 0) return;
+            workletNode.port.onmessage = ({ data }: MessageEvent<unknown>) => {
+                const channels = Array.isArray(data) ? data.filter((ch) => ch instanceof Float32Array) : [];
+                if (closed || channels.length === 0) return;
                 const numberOfFrames = channels[0].length;
                 const numberOfChannels = channels.length;
-                const timestamp = Math.round(sampleCursor / audioCtx.sampleRate * 1e6);
+                const timestamp = Math.round(sampleCursor / ctx.sampleRate * 1e6);
                 sampleCursor += numberOfFrames;
                 if (controller.desiredSize !== null && controller.desiredSize <= 0) return;
 
@@ -544,7 +596,7 @@ const createShimAudioSource = (track, controller) => {
                 }
                 controller.enqueue(new AudioData({
                     format: 'f32',
-                    sampleRate: audioCtx.sampleRate,
+                    sampleRate: ctx.sampleRate,
                     numberOfFrames,
                     numberOfChannels,
                     timestamp,
@@ -562,11 +614,11 @@ const createShimAudioSource = (track, controller) => {
     return teardown;
 };
 
-const createShimTrackProcessor = (track) => {
+const createShimTrackProcessor = (track: MediaStreamTrack): TrackProcessor => {
     logMediaPath(`${track.kind} capture: DOM shim (no MediaStreamTrackProcessor in this browser).`);
-    let teardown = () => {};
-    let streamController = null;
-    const readable = new ReadableStream({
+    let teardown = (): void => {};
+    let streamController: ReadableStreamDefaultController<VideoFrame | AudioData> | null = null;
+    const readable = new ReadableStream<VideoFrame | AudioData>({
         start(controller) {
             streamController = controller;
             teardown = (track.kind === 'video')
@@ -580,7 +632,7 @@ const createShimTrackProcessor = (track) => {
         close: () => {
             teardown();
             // Lets a reader waiting on the next frame settle instead of hanging.
-            try { streamController.close(); } catch (err) {}
+            try { streamController?.close(); } catch (err) {}
         }
     };
 };
@@ -589,7 +641,7 @@ const createShimTrackProcessor = (track) => {
 // A worker reader keeps every frame off the page's thread, so it is asked first;
 // the page's own processor is the rung below it, not above. The standard
 // processor is worker-only and video-only, so audio starts at the page rung.
-const createTrackProcessor = async (track) => {
+const createTrackProcessor = async (track: MediaStreamTrack): Promise<TrackProcessor> => {
     if (track.kind === 'video' && !mediaWorkerTrackUnsupported) {
         const caps = await ensureMediaWorker();
         if (caps && caps.processor) {
@@ -615,10 +667,11 @@ const createTrackProcessor = async (track) => {
 };
 
 // Chromium's generator, which is a track rather than having one.
-const createWindowVideoSink = (onFail) => {
-    let generator;
-    let writer;
+const createWindowVideoSink = (onFail?: () => void): VideoSink | null => {
+    let generator: MediaStreamTrackGenerator | undefined;
+    let writer: WritableStreamDefaultWriter<VideoFrame>;
     try {
+        if (typeof MediaStreamTrackGenerator === 'undefined') throw new Error('no MediaStreamTrackGenerator');
         generator = new MediaStreamTrackGenerator({ kind: 'video' });
         writer = generator.writable.getWriter();
     } catch (err) {
@@ -627,18 +680,19 @@ const createWindowVideoSink = (onFail) => {
         return null;
     }
 
+    const track = generator;
     let dead = false;
     let drops = 0;
-    const die = () => {
+    const die = (): void => {
         if (dead) return;
         dead = true;
-        try { writer.close(); } catch (err) {}
-        try { generator.stop(); } catch (err) {}
+        writer.close().catch(() => {});
+        try { track.stop(); } catch (err) {}
         if (onFail) onFail();
     };
 
     return {
-        track: generator,
+        track,
         get alive() { return !dead; },
         // Returns true when the sink took ownership of the frame.
         write(frame) {
@@ -661,21 +715,22 @@ const createWindowVideoSink = (onFail) => {
         close() {
             if (dead) return;
             dead = true;
-            try { writer.close(); } catch (err) {}
-            try { generator.stop(); } catch (err) {}
+            writer.close().catch(() => {});
+            try { track.stop(); } catch (err) {}
         }
     };
 };
 
 // Standard sink: the worker builds the generator and transfers its track back here
 // for <video>.srcObject; decoded frames are transferred the other way.
-const createWorkerVideoSink = async (onFail) => {
-    if (!mediaWorker) return null;
+const createWorkerVideoSink = async (onFail?: () => void): Promise<VideoSink | null> => {
+    const worker = mediaWorker;
+    if (!worker) return null;
     const id = ++mediaWorkerSeq;
     let dead = false;
     let inFlight = 0;
 
-    const track = await new Promise((resolve) => {
+    const track = await new Promise<MediaStreamTrack | null>((resolve) => {
         mediaWorkerSinks.set(id, {
             onTrack: resolve,
             onFail() {
@@ -688,7 +743,7 @@ const createWorkerVideoSink = async (onFail) => {
             onAck() { if (inFlight > 0) inFlight--; }
         });
         try {
-            mediaWorker.postMessage({ type: 'sink', id });
+            worker.postMessage({ type: 'sink', id });
         } catch (err) {
             console.warn('[Media] media worker sink request failed:', err);
             mediaWorkerSinks.delete(id);
@@ -698,7 +753,7 @@ const createWorkerVideoSink = async (onFail) => {
     });
     if (!track) return null;
 
-    const close = () => {
+    const close = (): void => {
         if (dead) return;
         dead = true;
         mediaWorkerSinks.delete(id);
@@ -717,7 +772,7 @@ const createWorkerVideoSink = async (onFail) => {
                 return true;
             }
             try {
-                mediaWorker.postMessage({ type: 'present', id, frame }, [frame]);
+                worker.postMessage({ type: 'present', id, frame }, [frame]);
                 inFlight++;
             } catch (err) {
                 try { frame.close(); } catch (e) {}
@@ -736,7 +791,7 @@ const createWorkerVideoSink = async (onFail) => {
 // The worker's VideoTrackGenerator outranks the page's MediaStreamTrackGenerator,
 // so the worker is asked first and the page generator is taken only once it has
 // reported it holds no generator of its own.
-const createVideoSink = async (onFail) => {
+const createVideoSink = async (onFail?: () => void): Promise<VideoSink | null> => {
     const caps = await ensureMediaWorker();
     if (caps && caps.generator) {
         const sink = await createWorkerVideoSink(onFail);
@@ -964,24 +1019,35 @@ self.onmessage = (e) => {
 // A WebSocket-shaped handle onto the socket the worker owns. Call sites keep
 // the API they had; only the thread the bytes are read on changes.
 class RoomSocket {
-    constructor(url) {
-        this.readyState = WebSocket.CONNECTING;
-        this.binaryType = 'arraybuffer';
-        this.onopen = this.onmessage = this.onerror = this.onclose = null;
-        this._listeners = {};
-        // Called instead of onclose when the worker itself dies before it ever
-        // spoke: a policy that blocks blob workers reports there, not as a
-        // synchronous throw, and the caller retries on a page socket.
-        this.onworkerdead = null;
-        this._workerSpoke = false;
+    readyState: number = WebSocket.CONNECTING;
+    binaryType = 'arraybuffer';
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: ((ev: unknown) => void) | null = null;
+    onclose: ((ev: { code?: unknown; reason?: unknown; wasClean?: unknown }) => void) | null = null;
+    // Called instead of onclose when the worker itself dies before it ever
+    // spoke: a policy that blocks blob workers reports there, not as a
+    // synchronous throw, and the caller retries on a page socket.
+    onworkerdead: ((ev: ErrorEvent) => void) | null = null;
+    private _listeners: Record<string, ((ev: unknown) => void)[]> = {};
+    private _workerSpoke = false;
+    private _retiring = false;
+    private readonly _worker: Worker;
+
+    /**
+     * Open the room's socket in a worker of its own.
+     * @param url The socket's address.
+     * @throws Error Where no worker can be made.
+     */
+    constructor(url: string) {
         const workerURL = URL.createObjectURL(new Blob([ROOM_SOCKET_WORKER_SRC], { type: 'text/javascript' }));
         try {
             this._worker = new Worker(workerURL);
         } finally {
             URL.revokeObjectURL(workerURL);
         }
-        this._worker.onmessage = (e) => {
-            const m = e.data;
+        this._worker.onmessage = (e: MessageEvent<unknown>) => {
+            const m = fields(e.data);
             this._workerSpoke = true;
             if (m.type === 'message') {
                 const ev = { data: m.data };
@@ -1004,7 +1070,7 @@ class RoomSocket {
             }
         };
         // A worker that died reports like a failed socket, not a silent hang.
-        this._worker.onerror = (event) => {
+        this._worker.onerror = (event: ErrorEvent) => {
             if (this.readyState === WebSocket.CLOSED) return;
             this.readyState = WebSocket.CLOSED;
             this._retire();
@@ -1015,7 +1081,7 @@ class RoomSocket {
         this._worker.postMessage({ type: 'open', url });
     }
 
-    send(data) {
+    send(data: string | ArrayBuffer | ArrayBufferView): void {
         if (this.readyState !== WebSocket.OPEN) return;
         if (typeof data === 'string') {
             this._worker.postMessage({ type: 'send', data });
@@ -1024,13 +1090,11 @@ class RoomSocket {
         // An ArrayBuffer is transferred rather than copied, so a caller must
         // not keep it; a view is copied.
         const buf = data instanceof ArrayBuffer ? data
-            : ArrayBuffer.isView(data)
-                ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
-                : data;
+            : new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
         this._worker.postMessage({ type: 'send', data: buf }, [buf]);
     }
 
-    close(code, reason) {
+    close(code?: number, reason?: string): void {
         this.readyState = WebSocket.CLOSING;
         try { this._worker.postMessage({ type: 'close', code, reason }); } catch (err) { /* already gone */ }
         this._retire();
@@ -1038,32 +1102,32 @@ class RoomSocket {
 
     // Transfers a native track-processor stream for the worker to read,
     // encode, and send: the whole microphone chain then skips the page.
-    connectMicStream(readable) {
+    connectMicStream(readable: ReadableStream<VideoFrame | AudioData>): void {
         try { this._worker.postMessage({ type: 'micStream', readable }, [readable]); } catch (err) {}
     }
 
     // The capture worklet's line, for engines with no page processor.
-    connectMicPort(port, sampleRate) {
+    connectMicPort(port: MessagePort, sampleRate: number): void {
         try { this._worker.postMessage({ type: 'micPort', port, sampleRate }, [port]); } catch (err) {}
     }
 
-    setMicActive(active) {
+    setMicActive(active: boolean): void {
         try { this._worker.postMessage({ type: 'micState', active }); } catch (err) {}
     }
 
-    setMicId(idBytes) {
+    setMicId(idBytes: Uint8Array): void {
         try { this._worker.postMessage({ type: 'micState', id: idBytes }); } catch (err) {}
     }
 
-    stopMic() {
+    stopMic(): void {
         try { this._worker.postMessage({ type: 'micStop' }); } catch (err) {}
     }
 
-    addEventListener(type, fn) {
+    addEventListener(type: string, fn: (ev: unknown) => void): void {
         (this._listeners[type] || (this._listeners[type] = [])).push(fn);
     }
 
-    removeEventListener(type, fn) {
+    removeEventListener(type: string, fn: (ev: unknown) => void): void {
         const list = this._listeners[type];
         if (!list) return;
         const at = list.indexOf(fn);
@@ -1071,7 +1135,7 @@ class RoomSocket {
     }
 
     // Calls every listener for the type; one throwing does not stop the rest.
-    _emit(type, ev) {
+    private _emit(type: string, ev: unknown): void {
         const list = this._listeners[type];
         if (!list) return;
         for (const fn of list.slice()) {
@@ -1080,39 +1144,209 @@ class RoomSocket {
     }
 
     // Hands the worker a speaking tile's line into its playback worklet.
-    connectAudio(publicId, port) {
+    connectAudio(publicId: string, port: MessagePort): void {
         try { this._worker.postMessage({ type: 'audioPort', publicId, port }, [port]); } catch (err) {}
     }
 
-    setAudioActive(publicId, active) {
+    setAudioActive(publicId: string, active: boolean): void {
         try { this._worker.postMessage({ type: 'audioState', publicId, active }); } catch (err) {}
     }
 
-    closeAudio(publicId) {
+    closeAudio(publicId: string): void {
         try { this._worker.postMessage({ type: 'audioClose', publicId }); } catch (err) {}
     }
 
     // Ends the worker once, whichever side closed the socket.
-    _retire() {
+    private _retire(): void {
         if (this._retiring) return;
         this._retiring = true;
         setTimeout(() => { try { this._worker.terminate(); } catch (err) {} }, 2000);
     }
 }
 
-function applyTranslations(scope, t) {
-  scope.querySelectorAll('[data-i18n]').forEach(el => {
-    const key = el.getAttribute('data-i18n');
+/**
+ * Put a language's strings into the elements under a scope that name one.
+ * @param scope Where to look.
+ * @param t The room's translator.
+ */
+function applyTranslations(scope: ParentNode, t: Translator): void {
+  scope.querySelectorAll<HTMLElement>('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n') ?? '';
     el.innerHTML = t(key);
   });
-  scope.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
-    const key = el.getAttribute('data-i18n-placeholder');
-    el.placeholder = t(key);
+  scope.querySelectorAll<HTMLElement>('[data-i18n-placeholder]').forEach(el => {
+    const key = el.getAttribute('data-i18n-placeholder') ?? '';
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.placeholder = t(key);
   });
-  scope.querySelectorAll('[data-i18n-title]').forEach(el => {
-    const key = el.getAttribute('data-i18n-title');
+  scope.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach(el => {
+    const key = el.getAttribute('data-i18n-title') ?? '';
     el.title = t(key);
   });
+}
+
+/** What the room's route tells the page of the visitor and of the room. */
+interface CollabData {
+    sessionId: string;
+    /** `controller` or `viewer`. */
+    userRole: string;
+    userToken: string;
+    /** `participant` or `readonly` for a viewer. */
+    userPermission: string;
+    rules: Fields;
+    participantJoinUrl: string | undefined;
+    readonlyJoinUrl: string | undefined;
+}
+
+/**
+ * What the room's route put on the page, read field by field.
+ * @param value `window.COLLAB_DATA`.
+ * @returns The visitor and the room; a field that is no string reads as empty.
+ */
+function collabDataOf(value: unknown): CollabData {
+    const data = fields(value);
+    return {
+        sessionId: stringOr(data.sessionId) ?? '',
+        userRole: stringOr(data.userRole) ?? '',
+        userToken: stringOr(data.userToken) ?? '',
+        userPermission: stringOr(data.userPermission) ?? '',
+        rules: fields(data.rules),
+        participantJoinUrl: stringOr(data.participantJoinUrl),
+        readonlyJoinUrl: stringOr(data.readonlyJoinUrl),
+    };
+}
+
+/** A person in the room, as the server's state lists them. */
+interface Viewer {
+    token: string;
+    username: string;
+    /** `controller`, `participant`, or `readonly`. */
+    permission: string;
+    online: boolean;
+    publicId: string | undefined;
+    has_mk: boolean;
+    /** The gamepad slot held, or a list of them for a participant with several controllers. */
+    slot: unknown;
+    camera: boolean;
+    mic: boolean;
+}
+
+/**
+ * A person of the server's state, read field by field.
+ * @param value One entry of a state's `viewers`.
+ * @returns The person.
+ */
+function viewerOf(value: Fields): Viewer {
+    return {
+        token: stringOr(value.token) ?? '',
+        username: stringOr(value.username) ?? '',
+        permission: stringOr(value.permission) ?? '',
+        online: Boolean(value.online),
+        publicId: stringOr(value.publicId),
+        has_mk: Boolean(value.has_mk),
+        slot: value.slot,
+        camera: Boolean(value.camera),
+        mic: Boolean(value.mic),
+    };
+}
+
+/**
+ * The gamepad slots a person holds.
+ * @param slot A person's `slot`: one, a list, or none.
+ * @returns The slots, in the order the person's controllers take them.
+ */
+function slotsOf(slot: unknown): unknown[] {
+    return Array.isArray(slot) ? slot : (slot ? [slot] : []);
+}
+
+/** A chat message as the room's socket delivers it. */
+interface ChatMessage {
+    messageId: string;
+    sender: string;
+    message: string;
+    replyTo: string | undefined;
+    timestamp: unknown;
+}
+
+/**
+ * A chat message of the room's socket, read field by field.
+ * @param data The socket's message.
+ * @returns The chat message; a field that is no string reads as its text.
+ */
+function chatMessageOf(data: Fields): ChatMessage {
+    return {
+        messageId: String(data.messageId),
+        sender: String(data.sender),
+        message: String(data.message),
+        replyTo: stringOr(data.replyTo),
+        timestamp: data.timestamp,
+    };
+}
+
+/** An application of the session's start menu. */
+interface App {
+    id: string;
+    name: string;
+    logo: string | undefined;
+    running: boolean;
+    active: boolean;
+}
+
+/**
+ * An application of an `app_list`, read field by field.
+ * @param value One entry of its `apps`.
+ * @returns The application.
+ */
+function appOf(value: Fields): App {
+    return {
+        id: String(value.id),
+        name: String(value.name),
+        logo: stringOr(value.logo) || undefined,
+        running: Boolean(value.running),
+        active: Boolean(value.active),
+    };
+}
+
+/** A client's screen, as it reports it: device pixels and their scale. */
+interface Resolution {
+    width: unknown;
+    height: unknown;
+    scale: unknown;
+}
+
+/** A participant's tile: their camera's decoder and where it paints, and their voice's. */
+interface RemoteStream {
+    username: string;
+    container: HTMLDivElement;
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    video: HTMLVideoElement;
+    publicId: string | undefined;
+    videoMuted: boolean;
+    audioMuted: boolean;
+    hasReceivedKeyFrame: boolean;
+    sink: VideoSink | null;
+    sinkShown: boolean;
+    sinkRevealed: boolean;
+    sinkGeneration: number;
+    videoDecoder: VideoDecoder;
+    audioDecoder?: AudioDecoder;
+    audioContext?: AudioContext;
+    workletNode?: AudioWorkletNode;
+    analyser?: AnalyserNode;
+    speakingData?: Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * A canvas's 2D context.
+ * @param canvas The canvas.
+ * @param settings What the context is asked for.
+ * @returns The context.
+ * @throws Error Where the canvas gives none.
+ */
+function context2d(canvas: HTMLCanvasElement, settings: CanvasRenderingContext2DSettings): CanvasRenderingContext2D {
+    const ctx = canvas.getContext('2d', settings);
+    if (!ctx) throw new Error('No 2D context.');
+    return ctx;
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1120,20 +1354,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const t = translator.t;
     document.title = t('pageTitle');
 
-    const COLLAB_DATA = window.COLLAB_DATA;
-    if (!COLLAB_DATA) {
+    if (!window.COLLAB_DATA) {
         console.error("Collaboration data not found.");
         return;
     }
+    const COLLAB_DATA = collabDataOf(window.COLLAB_DATA);
 
     // The room's rules (collaboration profiles): what is off is left out here and refused by the server.
+    const given = COLLAB_DATA.rules;
+    const rule = (name: string): boolean => (Object.hasOwn(given, name) ? Boolean(given[name]) : true);
     const RULES = {
-        chat: true, webcams: true, microphones: true, app_switcher: true, gamepads: true,
-        input_handoff: true, participants_share: true, resolution: 'follow', max_viewers: -1,
-        ...(COLLAB_DATA.rules || {}),
+        chat: rule('chat'), webcams: rule('webcams'), microphones: rule('microphones'), app_switcher: rule('app_switcher'),
+        gamepads: rule('gamepads'), input_handoff: rule('input_handoff'),
+        resolution: Object.hasOwn(given, 'resolution') ? given.resolution : 'follow',
     };
     const FIXED_RESOLUTION = RULES.resolution === 'controller';
-    const hideById = (id) => document.getElementById(id)?.classList.add('hidden');
+    const hideById = (id: string): void => document.getElementById(id)?.classList.add('hidden');
     if (!RULES.chat) document.body.classList.add('no-chat');
     if (!RULES.app_switcher) hideById('start-menu-btn');
     if (!RULES.gamepads) {
@@ -1169,29 +1405,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    let localStream = null;
-    let audioEncoder = null;
-    let videoEncoder = null;
-    let audioProcessor = null;
-    let videoProcessor = null;
-    let remoteStreams = {};
+    let localStream: MediaStream | null = null;
+    let audioEncoder: { readonly state: string; close(): void } | null = null;
+    let videoEncoder: VideoEncoder | null = null;
+    let audioProcessor: { close(): void } | null = null;
+    let videoProcessor: TrackProcessor | null = null;
+    const remoteStreams: Record<string, RemoteStream> = {};
     let mediaInitialized = false;
     let isInitializingMedia = false;
     let isMicOn = false;
     let isWebcamOn = false;
     let preferredMicId = localStorage.getItem('collab_preferredMicId') || null;
     let preferredCamId = localStorage.getItem('collab_preferredCamId') || null;
-    let localAudioAnalyser = null;
-    let localAudioContext = null;
-    let localSpeakingData = null;
-    let animationFrameId = null;
+    let localAudioAnalyser: AnalyserNode | null = null;
+    let localAudioContext: AudioContext | null = null;
+    let localSpeakingData: Uint8Array<ArrayBuffer> | null = null;
+    let animationFrameId: number | null = null;
     const WEBCAM_WIDTH = 240;
     const WEBCAM_HEIGHT = 180;
-    let lastKnownVolume = parseFloat(localStorage.getItem('collab_iframe_volume')) || 1.0;
+    let lastKnownVolume = parseFloat(localStorage.getItem('collab_iframe_volume') ?? '') || 1.0;
     let isIframeMuted = false;
 
-    const sendVolumeToIframe = () => {
-        const iframe = document.getElementById('session-frame');
+    const sendVolumeToIframe = (): void => {
+        const iframe = findById('session-frame', 'iframe');
         if (iframe && iframe.contentWindow) {
             const vol = isIframeMuted ? 0 : lastKnownVolume;
             iframe.contentWindow.postMessage({ type: 'setVolume', value: vol }, window.location.origin);
@@ -1199,20 +1435,20 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const streamMuteBtn = document.getElementById('stream-mute-btn');
-    const streamVolumeSlider = document.getElementById('stream-volume-slider');
-    const syncStreamVolumeControls = () => {
-        streamMuteBtn.querySelector('i').className = isIframeMuted ? 'fas fa-volume-mute' : 'fas fa-volume-up';
+    const streamMuteBtn = $('stream-mute-btn');
+    const streamVolumeSlider = $('stream-volume-slider', 'input');
+    const syncStreamVolumeControls = (): void => {
+        query(streamMuteBtn, 'i').className = isIframeMuted ? 'fas fa-volume-mute' : 'fas fa-volume-up';
         streamMuteBtn.classList.toggle('inactive', isIframeMuted);
-        streamVolumeSlider.value = isIframeMuted ? 0 : lastKnownVolume;
+        streamVolumeSlider.value = String(isIframeMuted ? 0 : lastKnownVolume);
     };
     syncStreamVolumeControls();
-    streamVolumeSlider.addEventListener('input', (e) => {
-        const value = parseFloat(e.target.value);
+    streamVolumeSlider.addEventListener('input', () => {
+        const value = parseFloat(streamVolumeSlider.value);
         isIframeMuted = value === 0;
         if (!isIframeMuted) {
             lastKnownVolume = value;
-            localStorage.setItem('collab_iframe_volume', lastKnownVolume);
+            localStorage.setItem('collab_iframe_volume', String(lastKnownVolume));
         }
         syncStreamVolumeControls();
         sendVolumeToIframe();
@@ -1223,43 +1459,43 @@ document.addEventListener('DOMContentLoaded', () => {
         sendVolumeToIframe();
     });
 
-    const handlePageInteraction = () => {
+    const handlePageInteraction = (): void => {
         setTimeout(sendVolumeToIframe, 500);
         ['click', 'keydown', 'touchstart'].forEach(e => document.removeEventListener(e, handlePageInteraction));
     };
     ['click', 'keydown', 'touchstart'].forEach(e => document.addEventListener(e, handlePageInteraction));
     window.addEventListener('blur', handlePageInteraction);
 
-    let ws;
-    let reconnectTimer = null;
+    let ws: RoomSocket | WebSocket | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempts = 0;
     let sessionEnded = false;
     const MAX_RECONNECT_ATTEMPTS = 8;
     let username = localStorage.getItem('collab_username');
     let isChatOpen = false;
-    let messageStore = {};
+    const messageStore: Record<string, ChatMessage> = {};
     const MAX_STORED_MESSAGES = 200;
-    let replyingTo = null;
+    let replyingTo: ChatMessage | null = null;
     const PEEK_LIFETIME_MS = 6000;
     const MAX_PEEK_BUBBLES = 3;
     const INVITE_FLASH_MS = 1200;
-    let notificationAudioCtx;
-    let gamepadIcons = {};
-    let mkIcon = null;
+    let notificationAudioCtx: AudioContext | undefined;
+    let gamepadIcons: Record<string, HTMLDivElement> = {};
+    let mkIcon: HTMLDivElement | null = null;
     const GAMEPAD_COUNT = 4;
-    let currentUserState = [];
-    let publicIdToTokenMap = {};
-    let currentDesignatedSpeaker = null;
-    let localPublicId = null;
-    let localPublicIdBytes = null;
-    let availableAppsList = [];
-    let pendingActions = new Set();
+    let currentUserState: Viewer[] = [];
+    let publicIdToTokenMap: Record<string, string> = {};
+    let currentDesignatedSpeaker: string | null = null;
+    let localPublicId: string | null = null;
+    let localPublicIdBytes: Uint8Array<ArrayBuffer> | null = null;
+    let availableAppsList: App[] = [];
+    const pendingActions = new Set<string>();
     const textEncoder = new TextEncoder();
-    let clientResolutions = {};
+    const clientResolutions: Record<string, Resolution> = {};
     let isResolutionLocked = FIXED_RESOLUTION;
-    let currentMkOwner = null;
+    let currentMkOwner: string | null = null;
 
-    const frameResolution = (frame) => {
+    const frameResolution = (frame: HTMLElement): { width: number; height: number; scale: number } => {
         const scale = window.devicePixelRatio || 1;
         return {
             width: Math.round(frame.clientWidth * scale),
@@ -1268,18 +1504,18 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     };
 
-    const scaleDpi = (scale) => Math.min(288, Math.max(96, Math.round(scale * 4) * 24));
+    const scaleDpi = (scale: number): number => Math.min(288, Math.max(96, Math.round(scale * 4) * 24));
 
-    const resizeFrameTo = (iframe, res) => {
+    const resizeFrameTo = (frameWindow: Window, res: Resolution): void => {
         const origin = window.location.origin;
-        iframe.contentWindow.postMessage({ type: 'setManualResolution', width: res.width, height: res.height }, origin);
-        iframe.contentWindow.postMessage({ type: 'settings', settings: { scaling_dpi: scaleDpi(res.scale || 1) } }, origin);
+        frameWindow.postMessage({ type: 'setManualResolution', width: res.width, height: res.height }, origin);
+        frameWindow.postMessage({ type: 'settings', settings: { scaling_dpi: scaleDpi(Number(res.scale) || 1) } }, origin);
     };
 
-    const applyAutoResolution = () => {
+    const applyAutoResolution = (): void => {
         if (COLLAB_DATA.userRole !== 'controller') return;
         const targetToken = currentMkOwner || COLLAB_DATA.userToken;
-        const iframe = document.getElementById('session-frame');
+        const iframe = findById('session-frame', 'iframe');
         if (!iframe || !iframe.contentWindow) return;
 
         if (isResolutionLocked) return;
@@ -1290,50 +1526,50 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             const res = clientResolutions[targetToken];
             if (res) {
-                console.log(`[Controller] Auto-syncing resolution to MK owner (${targetToken}): ${res.width}x${res.height}`);
-                resizeFrameTo(iframe, res);
+                console.log(`[Controller] Auto-syncing resolution to MK owner (${targetToken}): ${String(res.width)}x${String(res.height)}`);
+                resizeFrameTo(iframe.contentWindow, res);
             }
         }
     };
 
-    const videoToggleHandle = document.getElementById('video-toggle-handle');
+    const videoToggleHandle = findById('video-toggle-handle');
     let isVideoGridVisible = true;
-    const settingsModalOverlay = document.getElementById('settings-modal-overlay');
-    const settingsModalCloseBtn = document.getElementById('settings-modal-close');
-    const usernameModalOverlay = document.getElementById('username-modal-overlay');
-    const noticeModalOverlay = document.getElementById('notice-modal-overlay');
-    const showNotice = (message, title = t('alerts.errorTitle')) => {
-        document.getElementById('notice-modal-title').textContent = title;
-        document.getElementById('notice-modal-message').textContent = message;
+    const settingsModalOverlay = $('settings-modal-overlay');
+    const settingsModalCloseBtn = $('settings-modal-close');
+    const usernameModalOverlay = $('username-modal-overlay');
+    const noticeModalOverlay = $('notice-modal-overlay');
+    const showNotice = (message: string, title = t('alerts.errorTitle')): void => {
+        $('notice-modal-title').textContent = title;
+        $('notice-modal-message').textContent = message;
         noticeModalOverlay.classList.remove('hidden');
-        document.getElementById('notice-modal-close').focus();
+        $('notice-modal-close').focus();
     };
-    document.getElementById('notice-modal-close').addEventListener('click', () => noticeModalOverlay.classList.add('hidden'));
-    const audioInputSelect = document.getElementById('audio-input-select');
-    const videoInputSelect = document.getElementById('video-input-select');
-    const reloadStreamBtn = document.getElementById('reload-stream-btn');
-    const gamingModeBtn = document.getElementById('gaming-mode-btn');
-    const videoGrid = document.getElementById('video-grid');
-    const videoStrip = document.getElementById('video-strip');
-    const videoGridContent = document.getElementById('video-grid-content');
-    const localVideo = document.getElementById('local-video');
-    const localContainer = document.getElementById('local-user-container');
-    const toggleMicBtn = document.getElementById('toggle-mic-btn');
-    const toggleVideoBtn = document.getElementById('toggle-video-btn');
-    const settingsBtn = document.getElementById('settings-btn');
-    const chatForm = document.getElementById('chat-form');
-    const chatInput = document.getElementById('chat-input');
-    const chatDock = document.getElementById('chat-dock');
-    const chatTab = document.getElementById('chat-tab');
-    const chatScroll = document.getElementById('chat-messages-scroll');
-    const chatPeek = document.getElementById('chat-peek');
-    const inviteTile = document.getElementById('invite-tile');
-    const inviteBtn = document.getElementById('invite-btn');
+    $('notice-modal-close').addEventListener('click', () => noticeModalOverlay.classList.add('hidden'));
+    const audioInputSelect = $('audio-input-select', 'select');
+    const videoInputSelect = $('video-input-select', 'select');
+    const reloadStreamBtn = $('reload-stream-btn');
+    const gamingModeBtn = $('gaming-mode-btn');
+    const videoGrid = $('video-grid');
+    const videoStrip = $('video-strip');
+    const videoGridContent = $('video-grid-content');
+    const localVideo = $('local-video', 'video');
+    const localContainer = $('local-user-container');
+    const toggleMicBtn = $('toggle-mic-btn');
+    const toggleVideoBtn = $('toggle-video-btn');
+    const settingsBtn = $('settings-btn');
+    const chatForm = $('chat-form');
+    const chatInput = $('chat-input', 'input');
+    const chatDock = $('chat-dock');
+    const chatTab = $('chat-tab');
+    const chatScroll = $('chat-messages-scroll');
+    const chatPeek = $('chat-peek');
+    const inviteTile = $('invite-tile');
+    const inviteBtn = $('invite-btn');
 
     localContainer.dataset.userToken = COLLAB_DATA.userToken;
     if (COLLAB_DATA.userRole !== 'controller' && RULES.gamepads) gamingModeBtn.classList.remove('hidden');
 
-    const initNotificationAudio = () => {
+    const initNotificationAudio = (): void => {
         if (notificationAudioCtx) return;
         try {
             notificationAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1344,7 +1580,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Tile contexts start suspended until a gesture; any gesture wakes them.
-    const unlockAllAudio = () => {
+    const unlockAllAudio = (): void => {
         Object.values(remoteStreams).forEach(stream => {
             if (stream.audioContext && !stream.audioMuted && stream.audioContext.state === 'suspended') {
                 stream.audioContext.resume().catch(() => {});
@@ -1463,7 +1699,7 @@ document.addEventListener('DOMContentLoaded', () => {
       registerProcessor('audio-player-processor', AudioPlayerProcessor);
     `;
 
-    const closeLocalAudioContext = () => {
+    const closeLocalAudioContext = (): void => {
         if (!localAudioContext) return;
         if (localAudioContext.state !== 'closed') {
             localAudioContext.close().catch(err => console.warn('[Media] local analyser context close failed:', err));
@@ -1474,10 +1710,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // WebKit refuses audio capture under any other session type, and the
     // Selkies client in the frame sets 'playback' for its stream but leaves
     // 'play-and-record' alone.
-    const claimRecordingAudioSession = () => {
+    const claimRecordingAudioSession = (): void => {
         let frameNavigator = null;
         try {
-            const iframe = document.getElementById('session-frame');
+            const iframe = findById('session-frame', 'iframe');
             frameNavigator = iframe && iframe.contentWindow ? iframe.contentWindow.navigator : null;
         } catch (err) {}
         [navigator, frameNavigator].forEach((nav) => {
@@ -1490,7 +1726,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // `quiet` skips the error when the one device the rules allow is missing, as on joining.
-    const startMedia = async (quiet = false) => {
+    const startMedia = async (quiet = false): Promise<boolean> => {
         if (COLLAB_DATA.userPermission === 'readonly' || (!RULES.webcams && !RULES.microphones)) {
             return false;
         }
@@ -1518,8 +1754,9 @@ document.addEventListener('DOMContentLoaded', () => {
             };
 
             const audio = RULES.microphones ? audioConstraints : false;
+            let stream: MediaStream;
             try {
-                localStream = await navigator.mediaDevices.getUserMedia({
+                stream = await navigator.mediaDevices.getUserMedia({
                     audio,
                     video: RULES.webcams ? videoConstraints : false
                 });
@@ -1529,12 +1766,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     return false;
                 }
                 if (!audio || !RULES.webcams) throw err;
-                localStream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+                stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
             }
-            const hasAudio = localStream.getAudioTracks().length > 0;
+            localStream = stream;
+            const hasAudio = stream.getAudioTracks().length > 0;
 
-            if (localStream.getVideoTracks().length > 0) {
-                localVideo.srcObject = localStream;
+            if (stream.getVideoTracks().length > 0) {
+                localVideo.srcObject = stream;
                 localVideo.onloadedmetadata = () => {
                     localVideo.play().catch(e => console.warn("Local video autoplay was blocked.", e));
                 };
@@ -1543,19 +1781,21 @@ document.addEventListener('DOMContentLoaded', () => {
             closeLocalAudioContext();
             localSpeakingData = null;
             if (hasAudio) {
-                localAudioContext = new AudioContext();
-                const source = localAudioContext.createMediaStreamSource(localStream);
-                localAudioAnalyser = localAudioContext.createAnalyser();
-                localAudioAnalyser.fftSize = 512;
-                source.connect(localAudioAnalyser);
+                const context = new AudioContext();
+                localAudioContext = context;
+                const source = context.createMediaStreamSource(stream);
+                const analyser = context.createAnalyser();
+                localAudioAnalyser = analyser;
+                analyser.fftSize = 512;
+                source.connect(analyser);
             }
 
-            localStream.getAudioTracks().forEach(t => t.enabled = isMicOn);
-            localStream.getVideoTracks().forEach(t => t.enabled = isWebcamOn);
+            stream.getAudioTracks().forEach(t => t.enabled = isMicOn);
+            stream.getVideoTracks().forEach(t => t.enabled = isWebcamOn);
 
             if (hasAudio) await setupAudioEncoder();
 
-            if (localStream.getVideoTracks().length > 0) {
+            if (localStream && localStream.getVideoTracks().length > 0) {
                 await setupVideoEncoder();
             }
 
@@ -1563,13 +1803,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return true;
         } catch (err) {
             console.error("Error getting user media:", err);
-            showNotice(t('alerts.mediaAccessError', { message: err.message }));
+            showNotice(t('alerts.mediaAccessError', { message: messageOf(err) }));
             mediaInitialized = false;
             return false;
         }
     };
 
-    const handleMediaToggle = async (type) => {
+    const handleMediaToggle = async (type: 'mic' | 'video'): Promise<void> => {
         if (isInitializingMedia) {
             console.warn("Media initialization is already in progress. Please wait.");
             return;
@@ -1594,7 +1834,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (type === 'mic') {
             isMicOn = !isMicOn;
             if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = isMicOn);
-            if (ws && ws.setMicActive) ws.setMicActive(isMicOn);
+            if (ws instanceof RoomSocket) ws.setMicActive(isMicOn);
             sendControlMessage('audio_state', isMicOn);
         } else if (type === 'video') {
             if (localStream && localStream.getVideoTracks().length > 0) {
@@ -1609,7 +1849,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateMediaButtonUI();
     };
 
-    const stopMedia = () => {
+    const stopMedia = (): void => {
         if (localStream) {
             localStream.getTracks().forEach(track => track.stop());
             localStream = null;
@@ -1630,7 +1870,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mediaInitialized = false;
     };
 
-    const restartMediaForDeviceChange = async () => {
+    const restartMediaForDeviceChange = async (): Promise<void> => {
         if (!mediaInitialized) return;
         if (isInitializingMedia) {
             console.warn('[Media] device switch ignored: media initialization is already in progress.');
@@ -1650,7 +1890,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const composeCtx = composeCanvas.getContext('2d', { alpha: false, desynchronized: true });
     let composeFailed = false;
 
-    const composeFrame = (frame) => {
+    const composeFrame = (frame: VideoFrame): VideoFrame => {
+        if (!composeCtx) throw new Error('no 2D context');
         const dw = frame.displayWidth || frame.codedWidth;
         const dh = frame.displayHeight || frame.codedHeight;
         const turn = canDeriveOrientation() ? deriveRotation() : 0;
@@ -1668,9 +1909,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return new VideoFrame(composeCanvas, { timestamp: frame.timestamp });
     };
 
-    const setupVideoEncoder = async () => {
+    const setupVideoEncoder = async (): Promise<void> => {
         // No VideoEncoder leaves the session audio-only; audio has a PCM floor.
-        if (typeof VideoEncoder === 'undefined') return;
+        if (typeof VideoEncoder === 'undefined' || !localStream) return;
         const [videoTrack] = localStream.getVideoTracks();
         if (!videoTrack) return;
 
@@ -1685,7 +1926,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let frameCounter = 0;
 
-        videoEncoder = new VideoEncoder({
+        const encoder = new VideoEncoder({
             output: (chunk, meta) => {
                 if (!ws || ws.readyState !== WebSocket.OPEN || !localPublicIdBytes) return;
 
@@ -1694,7 +1935,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     const message = new Uint8Array(8 + 1 + description.byteLength);
                     message.set(localPublicIdBytes, 0);
                     message[8] = MSG_TYPE.VIDEO_CONFIG;
-                    message.set(new Uint8Array(description), 9);
+                    message.set(ArrayBuffer.isView(description)
+                        ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+                        : new Uint8Array(description), 9);
                     ws.send(message.buffer);
                 }
 
@@ -1710,8 +1953,9 @@ document.addEventListener('DOMContentLoaded', () => {
             },
             error: (e) => console.error('[Encoder] VideoEncoder error:', e),
         });
+        videoEncoder = encoder;
 
-        videoEncoder.configure({
+        encoder.configure({
             codec: 'vp8',
             width: WEBCAM_WIDTH,
             height: WEBCAM_HEIGHT,
@@ -1720,11 +1964,11 @@ document.addEventListener('DOMContentLoaded', () => {
             latencyMode: 'realtime',
         });
 
-        const readFrame = () => {
+        const readFrame = (): void => {
             videoReader.read().then(({ done, value: frame }) => {
                 if (done || !localStream) return;
 
-                if (videoEncoder.state === 'configured' && isWebcamOn) {
+                if (frame instanceof VideoFrame && encoder.state === 'configured' && isWebcamOn) {
                     const needsKeyFrame = (frameCounter % 120 === 0);
                     let upright = frame;
                     if (!composeFailed) {
@@ -1732,17 +1976,17 @@ document.addEventListener('DOMContentLoaded', () => {
                             upright = composeFrame(frame);
                         } catch (e) {
                             composeFailed = true;
-                            logMediaPath(`webcam compose: canvas path unavailable (${e.message}); encoding raw frames.`);
+                            logMediaPath(`webcam compose: canvas path unavailable (${String(messageOf(e))}); encoding raw frames.`);
                         }
                     }
-                    videoEncoder.encode(upright, { keyFrame: needsKeyFrame });
+                    encoder.encode(upright, { keyFrame: needsKeyFrame });
                     if (upright !== frame) upright.close();
                     frameCounter++;
                 }
 
                 frame.close();
                 readFrame();
-            }).catch(e => console.error("[Encoder] Video reader error", e));
+            }).catch((e: unknown) => console.error("[Encoder] Video reader error", e));
         };
         readFrame();
     };
@@ -1750,8 +1994,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // Encode in the socket worker, else on the page; a ScriptProcessorNode
     // sending raw PCM is the floor, taken only where WebCodecs audio is
     // missing altogether (older iOS Safari).
-    const setupAudioEncoder = async () => {
+    const setupAudioEncoder = async (): Promise<void> => {
         const hasAudioCodec = (typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined');
+        if (!localStream) return;
 
         if (!hasAudioCodec) {
             logMediaPath('audio capture: ScriptProcessorNode PCM (no WebCodecs audio).');
@@ -1785,23 +2030,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 close: () => {
                     source.disconnect();
                     processor.disconnect();
-                    ctx.close();
+                    void ctx.close();
                 }
             };
-        } else if (ws && ws.connectMicStream) {
+        } else if (ws instanceof RoomSocket) {
+            const socket = ws;
             const [audioTrack] = localStream.getAudioTracks();
             if (!audioTrack) return;
-            ws.setMicActive(isMicOn);
-            if (localPublicIdBytes) ws.setMicId(localPublicIdBytes);
+            socket.setMicActive(isMicOn);
+            if (localPublicIdBytes) socket.setMicId(localPublicIdBytes);
             let wired = false;
             if (hasWindowTrackProcessor) {
                 try {
                     const processor = new MediaStreamTrackProcessor({ track: audioTrack });
-                    ws.connectMicStream(processor.readable);
+                    socket.connectMicStream(processor.readable);
                     logMediaPath('audio capture: MediaStreamTrackProcessor read in the socket worker.');
                     // The native readable ends with the track; the worker side is
                     // told to drop its encoder.
-                    audioProcessor = { close: () => { try { ws.stopMic(); } catch (err) {} } };
+                    audioProcessor = { close: () => { try { socket.stopMic(); } catch (err) {} } };
                     wired = true;
                 } catch (err) {
                     console.warn('[Media] mic stream transfer failed:', err);
@@ -1819,16 +2065,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 const node = new AudioWorkletNode(ctx, 'mstp-shim');
                 const line = new MessageChannel();
                 node.port.postMessage({ port: line.port1 }, [line.port1]);
-                ws.connectMicPort(line.port2, ctx.sampleRate);
+                socket.connectMicPort(line.port2, ctx.sampleRate);
                 source.connect(node);
                 logMediaPath('audio capture: worklet feeding the socket worker.');
                 audioProcessor = { close: () => {
-                    try { ws.stopMic(); } catch (err) {}
+                    try { socket.stopMic(); } catch (err) {}
                     try { source.disconnect(); node.disconnect(); } catch (err) {}
                     if (ctx.state !== 'closed') ctx.close().catch(() => {});
                 } };
             }
-            audioEncoder = { state: 'configured', close: () => { try { ws.stopMic(); } catch (err) {} } };
+            audioEncoder = { state: 'configured', close: () => { try { socket.stopMic(); } catch (err) {} } };
         } else {
             const [audioTrack] = localStream.getAudioTracks();
             if (!audioTrack) return;
@@ -1842,8 +2088,8 @@ document.addEventListener('DOMContentLoaded', () => {
             audioProcessor = processor;
             const audioReader = processor.readable.getReader();
 
-            audioEncoder = new AudioEncoder({
-                output: (chunk, meta) => {
+            const encoder = new AudioEncoder({
+                output: (chunk) => {
                     if (ws && ws.readyState === WebSocket.OPEN && isMicOn && localPublicIdBytes) {
                         const chunkData = new Uint8Array(8 + chunk.byteLength + 2);
                         chunkData.set(localPublicIdBytes, 0);
@@ -1855,29 +2101,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 },
                 error: (e) => console.error('[Encoder] AudioEncoder error:', e),
             });
+            audioEncoder = encoder;
 
-            audioEncoder.configure({
+            encoder.configure({
                 codec: 'opus',
                 sampleRate: 48000,
                 numberOfChannels: 1,
                 bitrate: 128000,
             });
 
-            const readFrame = () => {
+            const readFrame = (): void => {
                 audioReader.read().then(({ done, value: frame }) => {
                     if (done || !localStream) return;
-                    if (frame && isMicOn && audioEncoder.state === 'configured') {
-                        audioEncoder.encode(frame);
+                    if (frame instanceof AudioData && isMicOn && encoder.state === 'configured') {
+                        encoder.encode(frame);
                     }
                     if (frame) frame.close();
                     readFrame();
-                }).catch(e => console.error("[Encoder] Audio reader error", e));
+                }).catch((e: unknown) => console.error("[Encoder] Audio reader error", e));
             };
             readFrame();
         }
     };
 
-    const handleRemoteStream = (token, data) => {
+    const handleRemoteStream = (token: string, data: ArrayBuffer): void => {
         const stream = remoteStreams[token];
         if (!stream) return;
 
@@ -1885,15 +2132,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         try {
             switch (mediaType) {
-                case MSG_TYPE.VIDEO_CONFIG:
+                case MSG_TYPE.VIDEO_CONFIG: {
                     const description = data.slice(1);
-                    const config = { codec: 'vp8', description: description };
+                    const config: VideoDecoderConfig = { codec: 'vp8', description: description };
                     if (stream.videoDecoder.state !== 'closed') {
                         stream.videoDecoder.configure(config);
                     }
                     break;
+                }
 
-                case MSG_TYPE.VIDEO_FRAME:
+                case MSG_TYPE.VIDEO_FRAME: {
                     if (stream.videoDecoder.state !== 'configured' || stream.videoMuted) return;
 
                     const frameType = new Uint8Array(data, 1, 1)[0];
@@ -1915,8 +2163,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                     stream.videoDecoder.decode(chunk);
                     break;
+                }
 
-                case MSG_TYPE.AUDIO_FRAME:
+                case MSG_TYPE.AUDIO_FRAME: {
                     if (!stream.audioDecoder || stream.audioDecoder.state !== 'configured' || stream.audioMuted) return;
                     const audioChunkData = data.slice(2);
                     const audioChunk = new EncodedAudioChunk({
@@ -1926,8 +2175,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                     stream.audioDecoder.decode(audioChunk);
                     break;
+                }
 
-                case MSG_TYPE.PCM_FRAME:
+                case MSG_TYPE.PCM_FRAME: {
                     if (stream.audioMuted || !stream.workletNode) return;
 
                     const rawBytes = data.slice(1);
@@ -1944,6 +2194,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     stream.workletNode.port.postMessage(float32Data, [float32Data.buffer]);
                     break;
+                }
             }
         } catch (e) {
             console.error(`[Decoder:${token}] Error handling remote stream data:`, e);
@@ -1954,15 +2205,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // browser has one, and to the tile's canvas otherwise. The canvas stays behind
     // the <video> as the fallback: it is what shows until the sink has actually
     // painted a frame, and what takes over again if the sink dies.
-    const paintRemoteFrame = (stream, frame) => {
+    const paintRemoteFrame = (stream: RemoteStream, frame: VideoFrame): void => {
         stream.ctx.drawImage(frame, 0, 0, stream.canvas.width, stream.canvas.height);
     };
 
-    const revealRemoteSink = (stream) => {
+    const revealRemoteSink = (stream: RemoteStream): void => {
         stream.sinkShown = true;
         stream.video.style.display = 'block';
-        const playback = stream.video.play();
-        if (playback && playback.catch) playback.catch(() => {});
+        stream.video.play().catch(() => {});
         if (typeof stream.video.requestVideoFrameCallback === 'function') {
             // Hiding the canvas on the first write instead flashes black: the first
             // track frame can arrive well before the <video> starts rendering.
@@ -1979,7 +2229,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const hideRemoteSink = (stream) => {
+    const hideRemoteSink = (stream: RemoteStream): void => {
         stream.sinkShown = false;
         stream.sinkRevealed = false;
         stream.sinkGeneration++;
@@ -1987,7 +2237,7 @@ document.addEventListener('DOMContentLoaded', () => {
         stream.canvas.style.display = 'block';
     };
 
-    const detachRemoteSink = (stream) => {
+    const detachRemoteSink = (stream: RemoteStream): void => {
         if (stream.sink) {
             stream.sink.close();
             stream.sink = null;
@@ -1996,7 +2246,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try { stream.video.srcObject = null; } catch (err) {}
     };
 
-    const presentRemoteFrame = (stream, frame) => {
+    const presentRemoteFrame = (stream: RemoteStream, frame: VideoFrame): void => {
         if (stream.sink) {
             if (stream.sink.alive) {
                 if (!stream.sinkShown) revealRemoteSink(stream);
@@ -2009,7 +2259,7 @@ document.addEventListener('DOMContentLoaded', () => {
         frame.close();
     };
 
-    const addRemoteStream = async (token, username, publicId) => {
+    const addRemoteStream = async (token: string, username: string, publicId: string | undefined): Promise<void> => {
         if (remoteStreams[token]) return;
 
         const container = document.createElement('div');
@@ -2020,7 +2270,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const canvas = document.createElement('canvas');
         canvas.width = WEBCAM_WIDTH;
         canvas.height = WEBCAM_HEIGHT;
-        const ctx = canvas.getContext('2d', { desynchronized: true });
+        const ctx = context2d(canvas, { desynchronized: true });
         ctx.fillStyle = '#222';
         ctx.fillRect(0, 0, WEBCAM_WIDTH, WEBCAM_HEIGHT);
 
@@ -2064,13 +2314,6 @@ document.addEventListener('DOMContentLoaded', () => {
         container.appendChild(overlay);
         videoGridContent.insertBefore(container, inviteTile);
 
-        const stream = {
-            username, container, canvas, ctx, video, publicId,
-            videoMuted: false, audioMuted: false,
-            hasReceivedKeyFrame: false,
-            sink: null, sinkShown: false, sinkRevealed: false, sinkGeneration: 0
-        };
-
         const videoDecoder = new VideoDecoder({
             output: (frame) => {
                 if (remoteStreams[token] !== stream) {
@@ -2084,33 +2327,40 @@ document.addEventListener('DOMContentLoaded', () => {
 
         videoDecoder.configure({ codec: 'vp8' });
 
-        stream.videoDecoder = videoDecoder;
+        const stream: RemoteStream = {
+            username, container, canvas, ctx, video, publicId,
+            videoMuted: false, audioMuted: false,
+            hasReceivedKeyFrame: false,
+            sink: null, sinkShown: false, sinkRevealed: false, sinkGeneration: 0,
+            videoDecoder,
+        };
         remoteStreams[token] = stream;
 
-        let audioContext;
-        let workletNode;
-        let analyser;
+        let audioContext: AudioContext | undefined;
+        let workletNode: AudioWorkletNode;
+        let analyser: AnalyserNode;
         try {
-            audioContext = new AudioContext({ sampleRate: 48000 });
-            if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+            const context = new AudioContext({ sampleRate: 48000 });
+            audioContext = context;
+            if (context.state === 'suspended') context.resume().catch(() => {});
 
             const workletBlob = new Blob([audioWorkletCode], { type: 'application/javascript' });
             const workletURL = URL.createObjectURL(workletBlob);
             try {
-                await audioContext.audioWorklet.addModule(workletURL);
+                await context.audioWorklet.addModule(workletURL);
             } finally {
                 URL.revokeObjectURL(workletURL);
             }
-            workletNode = new AudioWorkletNode(audioContext, 'audio-player-processor');
+            workletNode = new AudioWorkletNode(context, 'audio-player-processor');
 
-            analyser = audioContext.createAnalyser();
+            analyser = context.createAnalyser();
             analyser.fftSize = 512;
             workletNode.connect(analyser);
-            analyser.connect(audioContext.destination);
+            analyser.connect(context.destination);
         } catch (err) {
             console.error(`[Media] audio playback setup failed for ${token}:`, err);
             if (audioContext && audioContext.state !== 'closed') {
-                audioContext.close().catch(e => console.warn(`[Media] audio context close failed for ${token}:`, e));
+                audioContext.close().catch((e: unknown) => console.warn(`[Media] audio context close failed for ${token}:`, e));
             }
             if (remoteStreams[token] === stream) removeRemoteStream(token);
             return;
@@ -2119,7 +2369,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (remoteStreams[token] !== stream) {
             workletNode.disconnect();
             if (audioContext.state !== 'closed') {
-                audioContext.close().catch(e => console.warn(`[Media] audio context close failed for ${token}:`, e));
+                audioContext.close().catch((e: unknown) => console.warn(`[Media] audio context close failed for ${token}:`, e));
             }
             return;
         }
@@ -2139,7 +2389,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // The socket worker decodes this speaker and feeds the worklet down its
         // own line; the in-page decoder above is the path for a page-owned socket.
-        if (publicId && ws && ws.connectAudio) {
+        if (publicId && ws instanceof RoomSocket) {
             const line = new MessageChannel();
             workletNode.port.postMessage({ port: line.port1 }, [line.port1]);
             ws.connectAudio(publicId, line.port2);
@@ -2147,7 +2397,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // The handshake can involve a worker round-trip, so the canvas renders until
         // it lands -- and again from wherever the sink gives out.
-        createVideoSink(() => {
+        void createVideoSink(() => {
             if (remoteStreams[token] === stream) detachRemoteSink(stream);
         }).then((sink) => {
             if (!sink) return;
@@ -2167,9 +2417,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
-    const removeRemoteStream = (token) => {
+    const removeRemoteStream = (token: string): void => {
         const stream = remoteStreams[token];
-        if (stream && stream.publicId && ws && ws.closeAudio) ws.closeAudio(stream.publicId);
+        if (stream && stream.publicId && ws instanceof RoomSocket) ws.closeAudio(stream.publicId);
         if (stream) {
             if (stream.sink) {
                 stream.sink.close();
@@ -2186,7 +2436,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (stream.audioContext) {
                 if (stream.audioContext.state !== 'closed') {
-                    stream.audioContext.close();
+                    void stream.audioContext.close();
                 }
             }
             if (stream.workletNode) {
@@ -2201,11 +2451,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const populateDeviceLists = async () => {
+    const populateDeviceLists = async (): Promise<void> => {
         try {
             await navigator.mediaDevices.getUserMedia({audio:true, video:true});
         } catch (err) {
-            console.warn("Could not get media stream for device enumeration:", err.message);
+            console.warn("Could not get media stream for device enumeration:", messageOf(err));
         }
 
         try {
@@ -2236,7 +2486,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const updateSpeakingIndicators = () => {
+    const updateSpeakingIndicators = (): void => {
         if (sessionEnded) {
             animationFrameId = null;
             return;
@@ -2279,7 +2529,7 @@ document.addEventListener('DOMContentLoaded', () => {
         animationFrameId = requestAnimationFrame(updateSpeakingIndicators);
     };
 
-    const toggleVideoGrid = () => {
+    const toggleVideoGrid = (): void => {
         isVideoGridVisible = !isVideoGridVisible;
 
         if (isVideoGridVisible) {
@@ -2289,7 +2539,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const updateGestureOverlay = () => {
+    const updateGestureOverlay = (): void => {
         const gestureOverlay = document.getElementById('gesture-overlay');
         if (!gestureOverlay) return;
 
@@ -2308,7 +2558,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const initGestures = () => {
+    const initGestures = (): void => {
         let vbTouchStartX = 0;
         let vbTouchStartY = 0;
 
@@ -2344,9 +2594,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const adoptSocketWorker = async () => {
+    const adoptSocketWorker = async (): Promise<void> => {
         if (!ws) return;
-        if (ws.connectAudio) {
+        if (ws instanceof RoomSocket) {
             for (const stream of Object.values(remoteStreams)) {
                 if (!stream.publicId || !stream.workletNode) continue;
                 const line = new MessageChannel();
@@ -2367,47 +2617,49 @@ document.addEventListener('DOMContentLoaded', () => {
         await setupAudioEncoder();
     };
 
-    const connectWebSocket = () => {
+    const connectWebSocket = (): void => {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const url = `${proto}//${window.location.host}/ws/room/${COLLAB_DATA.sessionId}?token=${encodeURIComponent(COLLAB_DATA.userToken)}`;
         // No worker to be had (a policy forbidding blob workers, say -- reported
         // as a throw or as the worker dying unspoken, depending on the engine).
         // The socket then runs here and audio takes the in-page decode path.
-        const usePageSocket = () => {
+        const usePageSocket = (): void => {
             console.warn('[WS] socket worker unavailable, reading on the page.');
-            ws = new WebSocket(url);
-            ws.binaryType = 'arraybuffer';
-            attachSocketHandlers();
+            const socket = new WebSocket(url);
+            ws = socket;
+            socket.binaryType = 'arraybuffer';
+            attachSocketHandlers(socket);
         };
         try {
-            ws = new RoomSocket(url);
-            ws.onworkerdead = usePageSocket;
-            attachSocketHandlers();
+            const socket = new RoomSocket(url);
+            ws = socket;
+            socket.onworkerdead = usePageSocket;
+            attachSocketHandlers(socket);
         } catch (err) {
             console.warn('[WS] socket worker could not start:', err);
             usePageSocket();
         }
-        function attachSocketHandlers() {
+        function attachSocketHandlers(socket: RoomSocket | WebSocket): void {
 
-            ws.onopen = () => {
+            socket.onopen = () => {
                 console.log('[WS] Collaboration WebSocket connected.');
                 reconnectAttempts = 0;
-                adoptSocketWorker();
+                void adoptSocketWorker();
                 if (COLLAB_DATA.userRole === 'controller') {
-                    ws.send(JSON.stringify({ action: 'get_apps' }));
-                    ws.send(JSON.stringify({ action: 'request_resolutions' }));
+                    ws?.send(JSON.stringify({ action: 'get_apps' }));
+                    ws?.send(JSON.stringify({ action: 'request_resolutions' }));
                 }
-                const iframe = document.getElementById('session-frame')
+                const iframe = findById('session-frame', 'iframe');
                 if (iframe) {
                     const res = frameResolution(iframe);
-                    ws.send(JSON.stringify({ action: 'client_resolution', ...res }));
+                    ws?.send(JSON.stringify({ action: 'client_resolution', ...res }));
                     if (COLLAB_DATA.userRole === 'controller') {
                         clientResolutions[COLLAB_DATA.userToken] = res;
                     }
                 }
             };
 
-            const dispatchSocketMessage = (event) => {
+            const dispatchSocketMessage = (event: { data: unknown }): void => {
                 if (event.data instanceof ArrayBuffer) {
                     const publicId = new TextDecoder().decode(event.data.slice(0, 8));
                     const token = publicIdToTokenMap[publicId];
@@ -2417,39 +2669,40 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
-                let data;
+                let parsed: unknown;
                 try {
-                    data = JSON.parse(event.data);
+                    parsed = JSON.parse(String(event.data));
                 } catch (err) {
                     console.error('[WS] dropping an unparseable frame:', err);
                     return;
                 }
-                if (!data || typeof data !== 'object') {
+                if (!isRecord(parsed)) {
                     console.warn('[WS] dropping a frame that is not a JSON object.');
                     return;
                 }
+                const data = parsed;
                 switch (data.type) {
                     case 'session_ended':
                         handleControllerDisconnect();
                         break;
                     case 'room_full':
-                        document.getElementById('disconnection-title').textContent = t('roomFull.title');
-                        document.getElementById('disconnection-text').textContent = t('roomFull.message');
+                        $('disconnection-title').textContent = t('roomFull.title');
+                        $('disconnection-text').textContent = t('roomFull.message');
                         break;
                     case 'request_resolutions': {
-                        const reqIframe = document.getElementById('session-frame');
+                        const reqIframe = findById('session-frame', 'iframe');
                         if (reqIframe && ws && ws.readyState === WebSocket.OPEN) {
                             ws.send(JSON.stringify({ action: 'client_resolution', ...frameResolution(reqIframe) }));
                         }
                         break;
                     }
                     case 'resolution_update':
-                        clientResolutions[data.token] = { width: data.width, height: data.height, scale: data.scale };
+                        clientResolutions[String(data.token)] = { width: data.width, height: data.height, scale: data.scale };
                         if (COLLAB_DATA.userRole === 'controller' && !isResolutionLocked && currentMkOwner === data.token) {
                             applyAutoResolution();
                         }
                         break;
-                    case 'state_update':
+                    case 'state_update': {
                         if (!Array.isArray(data.viewers)) {
                             console.warn('[WS] dropping a state_update with no viewers list.');
                             break;
@@ -2458,10 +2711,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (COLLAB_DATA.userRole === 'viewer' && !hasJoined) {
                             return;
                         }
-                        currentUserState = data.viewers;
-                        const controllerUser = data.viewers.find(u => u.permission === 'controller');
+                        const viewers = recordsOf(data.viewers).map(viewerOf);
+                        currentUserState = viewers;
+                        const controllerUser = viewers.find(u => u.permission === 'controller');
                         const waitingOverlay = document.getElementById('waiting-overlay');
-                        const iframe = document.getElementById('session-frame');
+                        const iframe = findById('session-frame', 'iframe');
                         if (controllerUser && controllerUser.online) {
                             if (iframe && iframe.getAttribute('src') === 'about:blank' && iframe.dataset.src) {
                                 iframe.src = iframe.dataset.src;
@@ -2475,17 +2729,17 @@ document.addEventListener('DOMContentLoaded', () => {
                             }
                         }
 
-                        currentDesignatedSpeaker = data.designated_speaker;
+                        currentDesignatedSpeaker = stringOr(data.designated_speaker) ?? null;
 
-                        const self = data.viewers.find(u => u.token === COLLAB_DATA.userToken);
+                        const self = viewers.find(u => u.token === COLLAB_DATA.userToken);
                         if (self && self.publicId && self.publicId !== localPublicId) {
                             localPublicId = self.publicId;
                             localPublicIdBytes = textEncoder.encode(localPublicId);
-                            if (ws && ws.setMicId) ws.setMicId(localPublicIdBytes);
+                            if (ws instanceof RoomSocket) ws.setMicId(localPublicIdBytes);
                         }
 
                         publicIdToTokenMap = {};
-                        data.viewers.forEach(user => {
+                        viewers.forEach(user => {
                             if (user.publicId) publicIdToTokenMap[user.publicId] = user.token;
                         });
 
@@ -2502,7 +2756,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                         updateGestureOverlay();
 
-                        const mkOwnerUser = data.viewers.find(u => u.has_mk);
+                        const mkOwnerUser = viewers.find(u => u.has_mk);
                         const newMkOwner = mkOwnerUser ? mkOwnerUser.token : COLLAB_DATA.userToken;
 
                         const iHaveMk = (mkOwnerUser && mkOwnerUser.token === COLLAB_DATA.userToken)
@@ -2516,7 +2770,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             }
                         }
 
-                        const participantsToShow = data.viewers.filter(u =>
+                        const participantsToShow = viewers.filter(u =>
                             u.permission !== 'readonly' &&
                             u.online &&
                             u.token !== COLLAB_DATA.userToken
@@ -2533,42 +2787,46 @@ document.addEventListener('DOMContentLoaded', () => {
                         for (const user of participantsToShow) {
                             const stream = remoteStreams[user.token];
                             if (!stream) {
-                                addRemoteStream(user.token, user.username, user.publicId);
+                                void addRemoteStream(user.token, user.username, user.publicId);
                             } else if (stream.username !== user.username) {
                                 stream.username = user.username;
                                 const usernameEl = stream.container.querySelector('.username');
                                 if (usernameEl) {
                                     usernameEl.textContent = user.username;
                                 }
-                                stream.container.querySelector('.tile-avatar span').textContent = initialOf(user.username);
+                                query(stream.container, '.tile-avatar span').textContent = initialOf(user.username);
                             }
                             remoteStreams[user.token]?.container.classList.toggle('camera-off', !(RULES.webcams && user.camera));
                         }
 
                         renderPeople();
 
-                        updateGamepadIcons(data.viewers);
+                        updateGamepadIcons(viewers);
                         break;
-                    case 'chat_message':
-                        messageStore[data.messageId] = data;
+                    }
+                    case 'chat_message': {
+                        const message = chatMessageOf(data);
+                        messageStore[message.messageId] = message;
                         while (Object.keys(messageStore).length > MAX_STORED_MESSAGES) {
                             delete messageStore[Object.keys(messageStore)[0]];
                         }
-                        appendChatMessage(data, 'chat');
+                        appendChatMessage({ type: 'chat', data: message });
                         break;
+                    }
                     case 'user_joined':
                     case 'user_left':
                     case 'username_changed':
                     case 'gamepad_change':
                     case 'mk_change':
-                        appendChatMessage(data, 'system');
+                        appendChatMessage({ type: 'system', data });
                         break;
                     case 'control':
-                        handleControlMessage(data.payload);
+                        handleControlMessage(fields(data.payload));
                         break;
-                    case 'app_list':
-                        availableAppsList = data.apps;
-                        if (document.getElementById('start-menu-modal') && !document.getElementById('start-menu-modal').classList.contains('hidden')) {
+                    case 'app_list': {
+                        availableAppsList = recordsOf(data.apps).map(appOf);
+                        const startMenu = document.getElementById('start-menu-modal');
+                        if (startMenu && !startMenu.classList.contains('hidden')) {
                             renderStartMenu();
                         }
                         const activeApp = availableAppsList.find(app => app.active);
@@ -2576,9 +2834,11 @@ document.addEventListener('DOMContentLoaded', () => {
                             document.title = activeApp.name;
                         }
                         break;
+                    }
                     case 'app_swapped': {
                         pendingActions.clear();
-                        const swapIframe = document.getElementById('session-frame');
+                        const swapIframe = findById('session-frame', 'iframe');
+                        if (!swapIframe) break;
                         let urlStr = swapIframe.src;
                         const isBlank = swapIframe.getAttribute('src') === 'about:blank';
 
@@ -2588,7 +2848,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (urlStr && urlStr !== 'about:blank') {
                             try {
                                 const currentSrc = new URL(urlStr, window.location.href);
-                                currentSrc.searchParams.set('t', Date.now());
+                                currentSrc.searchParams.set('t', String(Date.now()));
 
                                 if (isBlank) {
                                     swapIframe.dataset.src = currentSrc.toString();
@@ -2599,20 +2859,20 @@ document.addEventListener('DOMContentLoaded', () => {
                                 console.warn("Could not reload iframe on swap:", e);
                             }
                         }
-                        document.title = data.app_name;
-                        ws.send(JSON.stringify({ action: 'get_apps' }));
+                        document.title = String(data.app_name);
+                        ws?.send(JSON.stringify({ action: 'get_apps' }));
                         showChatPeek({ sender: t('systemMessages.systemSender'), message: t('systemMessages.swappedApp', { app_name: data.app_name }) });
                         break;
                     }
                     case 'error':
                         pendingActions.clear();
                         if (document.getElementById('start-menu-modal')) renderStartMenu();
-                        showNotice(data.message);
+                        showNotice(String(data.message));
                         break;
                 }
             };
 
-            ws.onmessage = (event) => {
+            socket.onmessage = (event: { data: unknown }) => {
                 try {
                     dispatchSocketMessage(event);
                 } catch (err) {
@@ -2620,7 +2880,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             };
 
-            ws.onclose = (event) => {
+            socket.onclose = (event: { code?: unknown }) => {
                 console.log('[WS] WebSocket closed.', event ? event.code : undefined);
                 if (sessionEnded || (event && event.code === 1008) || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
                     handleControllerDisconnect();
@@ -2630,11 +2890,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const delay = Math.min(1000 * 2 ** (reconnectAttempts - 1), 10000);
                 reconnectTimer = setTimeout(connectWebSocket, delay);
             };
-            ws.onerror = (err) => console.error('[WS] WebSocket error:', err);
+            socket.onerror = (err: unknown) => console.error('[WS] WebSocket error:', err);
         }
     };
 
-    const handleControllerDisconnect = () => {
+    const handleControllerDisconnect = (): void => {
         sessionEnded = true;
         if (reconnectTimer) {
             clearTimeout(reconnectTimer);
@@ -2644,27 +2904,27 @@ document.addEventListener('DOMContentLoaded', () => {
             cancelAnimationFrame(animationFrameId);
             animationFrameId = null;
         }
-        document.getElementById('disconnection-overlay').classList.remove('hidden');
+        $('disconnection-overlay').classList.remove('hidden');
         const iframe = document.getElementById('session-frame');
         if (iframe) iframe.remove();
         if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
         stopMedia();
     };
 
-    const handleControlMessage = (payload) => {
+    const handleControlMessage = (payload: Fields): void => {
         const { action, sender_token, state } = payload;
 
         if (action === 'force_cursor_render') {
             if (COLLAB_DATA.userRole === 'controller') {
-                const iframe = document.getElementById('session-frame');
+                const iframe = findById('session-frame', 'iframe');
                 if (iframe && iframe.contentWindow && iframe.contentWindow.webrtcInput) {
-                    iframe.contentWindow.webrtcInput.send(`SET_NATIVE_CURSOR_RENDERING,${state}`);
+                    iframe.contentWindow.webrtcInput.send(`SET_NATIVE_CURSOR_RENDERING,${String(state)}`);
                 }
             }
             return;
         }
 
-        const stream = remoteStreams[sender_token];
+        const stream = remoteStreams[String(sender_token)];
         if (!stream) return;
 
         if (action === 'video_state') {
@@ -2672,13 +2932,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const sendControlMessage = (action, state) => {
+    const sendControlMessage = (action: string, state: boolean): void => {
         if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ action, state }));
         }
     };
 
-    const renderRoom = () => {
+    const renderRoom = (): void => {
         const hasJoined = sessionStorage.getItem('collab_hasJoined_' + COLLAB_DATA.sessionId);
         if (COLLAB_DATA.userRole === 'viewer' && !hasJoined) {
             showUsernamePrompt();
@@ -2687,8 +2947,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const showUsernamePrompt = () => {
-        const usernameInput = document.getElementById('username-input');
+    const showUsernamePrompt = (): void => {
+        const usernameInput = $('username-input', 'input');
         if (username) {
             usernameInput.value = username;
         }
@@ -2696,7 +2956,7 @@ document.addEventListener('DOMContentLoaded', () => {
         usernameInput.focus();
     };
 
-    const renderMainRoom = () => {
+    const renderMainRoom = (): void => {
         usernameModalOverlay.classList.add('hidden');
         const isController = COLLAB_DATA.userRole === 'controller';
         const isParticipant = COLLAB_DATA.userRole === 'viewer' && COLLAB_DATA.userPermission === 'participant';
@@ -2714,27 +2974,27 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         const localName = isController ? t('people.controller') : (username || t('localUsername'));
-        localContainer.querySelector('.video-overlay').innerHTML = `
+        query(localContainer, '.video-overlay').innerHTML = `
             <span class="username">${escapeHTML(localName)}</span>
             <div class="remote-controls">${localControls}</div>`;
-        localContainer.querySelector('.tile-avatar span').textContent = initialOf(localName);
+        query(localContainer, '.tile-avatar span').textContent = initialOf(localName);
 
         if (isController || isParticipant) {
             initGamepadControls();
         }
         const canInviteParticipant = isController && Boolean(COLLAB_DATA.participantJoinUrl);
         const canInviteReadonly = (isController || isParticipant) && Boolean(COLLAB_DATA.readonlyJoinUrl);
-        inviteTile.querySelector('[data-permission="participant"]').classList.toggle('hidden', !canInviteParticipant);
-        inviteTile.querySelector('[data-permission="readonly"]').classList.toggle('hidden', !canInviteReadonly);
+        query(inviteTile, '[data-permission="participant"]').classList.toggle('hidden', !canInviteParticipant);
+        query(inviteTile, '[data-permission="readonly"]').classList.toggle('hidden', !canInviteReadonly);
         inviteTile.classList.toggle('hidden', !canInviteParticipant && !canInviteReadonly);
         updateMediaButtonUI();
     };
 
-    const scrollChatToBottom = () => {
+    const scrollChatToBottom = (): void => {
         chatScroll.scrollTop = chatScroll.scrollHeight;
     };
 
-    const openChat = () => {
+    const openChat = (): void => {
         if (isChatOpen) return;
         isChatOpen = true;
         chatTab.classList.remove('unread');
@@ -2743,7 +3003,7 @@ document.addEventListener('DOMContentLoaded', () => {
         scrollChatToBottom();
     };
 
-    const closeChat = () => {
+    const closeChat = (): void => {
         if (!isChatOpen) return;
         isChatOpen = false;
         chatDock.classList.remove('open');
@@ -2751,20 +3011,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (document.activeElement === chatInput) chatInput.blur();
     };
 
-    const isInviteOpen = () => inviteTile.classList.contains('open');
-    const openInvite = () => inviteTile.classList.add('open');
-    const closeInvite = () => inviteTile.classList.remove('open');
+    const isInviteOpen = (): boolean => inviteTile.classList.contains('open');
+    const openInvite = (): void => inviteTile.classList.add('open');
+    const closeInvite = (): void => inviteTile.classList.remove('open');
 
-    const initInviteControls = () => {
+    const initInviteControls = (): void => {
         inviteBtn.addEventListener('click', openInvite);
-        const absolute = (url) => (url ? new URL(url, window.location.href).href : url);
-        const inviteUrls = {
+        const absolute = (url: string | undefined): string | undefined => (url ? new URL(url, window.location.href).href : url);
+        const inviteUrls: Record<string, string | undefined> = {
             participant: absolute(COLLAB_DATA.participantJoinUrl),
             readonly: absolute(COLLAB_DATA.readonlyJoinUrl),
         };
-        inviteTile.querySelectorAll('.invite-copy').forEach((button) => {
-            let resetTimer = null;
-            const flash = (text) => {
+        inviteTile.querySelectorAll<HTMLElement>('.invite-copy').forEach((button) => {
+            let resetTimer: ReturnType<typeof setTimeout> | undefined;
+            const flash = (text: string): void => {
                 const label = button.textContent;
                 button.textContent = text;
                 clearTimeout(resetTimer);
@@ -2773,7 +3033,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }, INVITE_FLASH_MS);
             };
             button.addEventListener('click', async () => {
-                const url = inviteUrls[button.dataset.permission];
+                const url = inviteUrls[button.dataset.permission ?? ''];
                 if (!url) return;
                 try {
                     await navigator.clipboard.writeText(url);
@@ -2787,16 +3047,16 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
-    const initDock = () => {
-        toggleMicBtn.addEventListener('click', () => handleMediaToggle('mic'));
-        toggleVideoBtn.addEventListener('click', () => handleMediaToggle('video'));
+    const initDock = (): void => {
+        toggleMicBtn.addEventListener('click', () => { void handleMediaToggle('mic'); });
+        toggleVideoBtn.addEventListener('click', () => { void handleMediaToggle('video'); });
         settingsBtn.addEventListener('click', () => {
             unlockAllAudio();
-            populateDeviceLists();
+            void populateDeviceLists();
             settingsModalOverlay.classList.remove('hidden');
         });
         localContainer.addEventListener('click', (e) => {
-            if (e.target.closest('button, .gamepad-icon')) return;
+            if (closestTo(e, 'button, .gamepad-icon')) return;
             localContainer.classList.toggle('controls-shown');
         });
 
@@ -2806,19 +3066,19 @@ document.addEventListener('DOMContentLoaded', () => {
             if (e.key === 'Escape') closeChat();
         });
         chatScroll.addEventListener('click', handleChatAreaClick);
-        document.getElementById('username-form').addEventListener('submit', handleUsernameSubmit);
+        $('username-form').addEventListener('submit', (e) => { void handleUsernameSubmit(e); });
 
         initInviteControls();
         if (COLLAB_DATA.userRole === 'controller' && RULES.app_switcher) initStartMenu();
 
         reloadStreamBtn.addEventListener('click', () => {
-            const iframe = document.getElementById('session-frame');
+            const iframe = findById('session-frame', 'iframe');
             if (iframe) {
                 if (iframe.getAttribute('src') === 'about:blank' && iframe.dataset.src) {
                     iframe.src = iframe.dataset.src;
                 } else {
                     const currentSrc = new URL(iframe.src);
-                    currentSrc.searchParams.set('t', Date.now());
+                    currentSrc.searchParams.set('t', String(Date.now()));
                     iframe.src = currentSrc.toString();
                 }
             }
@@ -2827,11 +3087,11 @@ document.addEventListener('DOMContentLoaded', () => {
         gamingModeBtn.addEventListener('click', () => gamingMode.toggle());
 
         document.addEventListener('pointerdown', (e) => {
-            if (isChatOpen && !e.target.closest('#chat-dock')) closeChat();
-            if (isInviteOpen() && !e.target.closest('#invite-tile')) closeInvite();
-            if (!e.target.closest('#local-user-container')) localContainer.classList.remove('controls-shown');
+            if (isChatOpen && !closestTo(e, '#chat-dock')) closeChat();
+            if (isInviteOpen() && !closestTo(e, '#invite-tile')) closeInvite();
+            if (!closestTo(e, '#local-user-container')) localContainer.classList.remove('controls-shown');
         }, true);
-        const updateBarLayout = () => {
+        const updateBarLayout = (): void => {
             document.documentElement.style.setProperty('--bar-height', `${videoGrid.offsetHeight}px`);
             const styles = getComputedStyle(videoGrid);
             const gap = parseFloat(styles.columnGap) || 0;
@@ -2853,17 +3113,17 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
-    const escapeHTML = (str) => str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-    const initialOf = (name) => (String(name || '').trim()[0] || '?').toUpperCase();
+    const escapeHTML = (str: string): string => str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    const initialOf = (name: string | null): string => (String(name || '').trim()[0] || '?').toUpperCase();
 
     // Everyone in the room, read-only viewers and those with their camera off included.
-    const peopleBtn = document.getElementById('people-btn');
-    const peoplePanel = document.getElementById('people-panel');
-    const peopleList = document.getElementById('people-list');
+    const peopleBtn = $('people-btn');
+    const peoplePanel = $('people-panel');
+    const peopleList = $('people-list');
     const ROLE_ORDER = { controller: 0, participant: 1, readonly: 2 };
-    const roleOf = (user) => (user.permission === 'controller' || user.permission === 'readonly' ? user.permission : 'participant');
+    const roleOf = (user: Viewer): keyof typeof ROLE_ORDER => (user.permission === 'controller' || user.permission === 'readonly' ? user.permission : 'participant');
 
-    const personHTML = (user) => {
+    const personHTML = (user: Viewer): string => {
         const role = roleOf(user);
         const isSelf = user.token === COLLAB_DATA.userToken;
         const name = role === 'controller' ? t('people.controller') : user.username;
@@ -2878,8 +3138,7 @@ document.addEventListener('DOMContentLoaded', () => {
             status.push(`<i class="fas fa-keyboard held" title="${t('people.hasInput')}"></i>`);
         }
         if (RULES.gamepads) {
-            const slots = Array.isArray(user.slot) ? user.slot : (user.slot ? [user.slot] : []);
-            slots.forEach(slot => status.push(`<span class="people-slot" title="${t('people.gamepad', { number: slot })}"><i class="fas fa-gamepad"></i>${slot}</span>`));
+            slotsOf(user.slot).forEach(slot => status.push(`<span class="people-slot" title="${t('people.gamepad', { number: slot })}"><i class="fas fa-gamepad"></i>${String(slot)}</span>`));
         }
         let action = '';
         if (COLLAB_DATA.userRole === 'controller' && RULES.input_handoff && role === 'participant' && user.online) {
@@ -2899,17 +3158,17 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>`;
     };
 
-    const renderPeople = () => {
+    const renderPeople = (): void => {
         const present = currentUserState
             .filter(u => u.online || u.permission === 'controller')
             .sort((a, b) => ROLE_ORDER[roleOf(a)] - ROLE_ORDER[roleOf(b)]);
         const online = String(present.filter(u => u.online).length);
-        document.getElementById('people-count').textContent = online;
-        document.getElementById('people-panel-count').textContent = online;
+        $('people-count').textContent = online;
+        $('people-panel-count').textContent = online;
         peopleList.innerHTML = present.map(personHTML).join('');
     };
 
-    const togglePeople = (open = peoplePanel.classList.contains('hidden')) => {
+    const togglePeople = (open = peoplePanel.classList.contains('hidden')): void => {
         peoplePanel.classList.toggle('hidden', !open);
         peopleBtn.classList.toggle('open', open);
     };
@@ -2918,27 +3177,28 @@ document.addEventListener('DOMContentLoaded', () => {
         togglePeople();
     });
     document.addEventListener('click', (e) => {
-        if (!peoplePanel.contains(e.target) && !peopleBtn.contains(e.target)) togglePeople(false);
+        const target = e.target instanceof Node ? e.target : null;
+        if (!peoplePanel.contains(target) && !peopleBtn.contains(target)) togglePeople(false);
     });
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') togglePeople(false);
     });
     peopleList.addEventListener('click', (e) => {
-        const button = e.target.closest('.people-action');
+        const button = closestTo(e, '.people-action');
         if (button && ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ action: 'assign_mk', token: button.dataset.token }));
         }
     });
 
-    const linkify = (text) => {
-        const urlRegex = /(\b(https?|ftp|file):\/\/[-A-Z0-9+&@#\/%?=~_|!:,.;]*[-A-Z0-9+&@#\/%=~_|])/ig;
+    const linkify = (text: string): string => {
+        const urlRegex = /(\b(https?|ftp|file):\/\/[-A-Z0-9+&@#/%?=~_|!:,.;]*[-A-Z0-9+&@#/%=~_|])/ig;
         return text.replace(urlRegex, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
     };
 
-    const isOwnChatMessage = (data) =>
+    const isOwnChatMessage = (data: ChatMessage): boolean =>
         data.sender === username || (COLLAB_DATA.userRole === 'controller' && data.sender === 'Controller');
 
-    const createMessageHTML = (data) => {
+    const createMessageHTML = (data: ChatMessage): string => {
         const isSelf = isOwnChatMessage(data);
         const senderName = isSelf ? t('chat.selfUsername') : escapeHTML(data.sender);
 
@@ -2957,7 +3217,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const sanitizedMessage = escapeHTML(data.message);
         const linkedMessage = linkify(sanitizedMessage);
-        const timestamp = new Date(data.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const timestamp = new Date(typeof data.timestamp === 'number' || typeof data.timestamp === 'string' ? data.timestamp : NaN).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
         return `
             <div class="chat-message" data-message-id="${data.messageId}">
@@ -2976,7 +3236,7 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
     };
 
-    const appendChatMessage = (data, type) => {
+    const appendChatMessage = (posted: { type: 'chat'; data: ChatMessage } | { type: 'system'; data: Fields }): void => {
         const messagesContainer = document.getElementById('chat-messages');
         if (!messagesContainer || !RULES.chat) return;
 
@@ -2985,24 +3245,25 @@ document.addEventListener('DOMContentLoaded', () => {
         const msgEl = document.createElement('div');
         let isOwnMessage = false;
 
-        if (type === 'chat') {
-            isOwnMessage = isOwnChatMessage(data);
-            msgEl.innerHTML = createMessageHTML(data);
+        if (posted.type === 'chat') {
+            isOwnMessage = isOwnChatMessage(posted.data);
+            msgEl.innerHTML = createMessageHTML(posted.data);
         } else {
+            const data = posted.data;
             let content = '';
             switch (data.type) {
-                case 'user_joined': content = t('systemMessages.userJoined', { username: escapeHTML(data.username) }); break;
-                case 'user_left': content = t('systemMessages.userLeft', { username: escapeHTML(data.username) }); break;
-                case 'username_changed': content = t('systemMessages.usernameChanged', { old_username: escapeHTML(data.old_username), new_username: escapeHTML(data.new_username) }); break;
-                case 'gamepad_change': content = escapeHTML(data.message); break;
-                case 'mk_change': content = escapeHTML(data.message); break;
+                case 'user_joined': content = t('systemMessages.userJoined', { username: escapeHTML(String(data.username)) }); break;
+                case 'user_left': content = t('systemMessages.userLeft', { username: escapeHTML(String(data.username)) }); break;
+                case 'username_changed': content = t('systemMessages.usernameChanged', { old_username: escapeHTML(String(data.old_username)), new_username: escapeHTML(String(data.new_username)) }); break;
+                case 'gamepad_change': content = escapeHTML(String(data.message)); break;
+                case 'mk_change': content = escapeHTML(String(data.message)); break;
             }
             msgEl.className = 'system-message';
             msgEl.innerHTML = `<span>${content}</span>`;
         }
 
         messagesContainer.appendChild(msgEl);
-        while (messagesContainer.children.length > MAX_STORED_MESSAGES) {
+        while (messagesContainer.firstChild && messagesContainer.children.length > MAX_STORED_MESSAGES) {
             messagesContainer.removeChild(messagesContainer.firstChild);
         }
 
@@ -3010,24 +3271,24 @@ document.addEventListener('DOMContentLoaded', () => {
             scrollChatToBottom();
         }
 
-        if (type === 'chat' && !isOwnMessage) {
+        if (posted.type === 'chat' && !isOwnMessage) {
             playNotificationSound();
             if (!isChatOpen) {
-                showChatPeek(data);
+                showChatPeek(posted.data);
             }
         }
     };
 
-    const handleUsernameSubmit = async (e) => {
+    const handleUsernameSubmit = async (e: Event): Promise<void> => {
         e.preventDefault();
-        const input = document.getElementById('username-input');
+        const input = $('username-input', 'input');
         const newUsername = input.value.trim();
         if (newUsername) {
             unlockAllAudio();
             username = newUsername;
             localStorage.setItem('collab_username', username);
             sessionStorage.setItem('collab_hasJoined_' + COLLAB_DATA.sessionId, 'true');
-            ws.send(JSON.stringify({ action: 'set_username', username: username }));
+            ws?.send(JSON.stringify({ action: 'set_username', username: username }));
             renderRoom();
 
             if (!mediaInitialized) {
@@ -3038,7 +3299,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (localStream.getAudioTracks().length > 0) {
                 isMicOn = true;
                 localStream.getAudioTracks().forEach(t => t.enabled = true);
-                if (ws && ws.setMicActive) ws.setMicActive(true);
+                if (ws instanceof RoomSocket) ws.setMicActive(true);
                 sendControlMessage('audio_state', true);
                 updateMediaButtonUI();
                 await new Promise(r => setTimeout(r, 1000));
@@ -3054,7 +3315,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const handleChatSubmit = (e) => {
+    const handleChatSubmit = (e: Event): void => {
         e.preventDefault();
         const message = chatInput.value.trim();
         if (!message) return;
@@ -3064,7 +3325,7 @@ document.addEventListener('DOMContentLoaded', () => {
             requestAnimationFrame(() => chatForm.classList.add('send-failed'));
             return;
         }
-        const payload = {
+        const payload: { action: string; message: string; replyTo?: string } = {
             action: 'send_chat_message',
             message
         };
@@ -3076,11 +3337,11 @@ document.addEventListener('DOMContentLoaded', () => {
         cancelReply();
     };
 
-    const handleChatAreaClick = (e) => {
-        const replyBtn = e.target.closest('.reply-btn');
+    const handleChatAreaClick = (e: Event): void => {
+        const replyBtn = closestTo(e, '.reply-btn');
         if (replyBtn) {
-            const messageEl = e.target.closest('.chat-message');
-            const messageId = messageEl.dataset.messageId;
+            const messageEl = closestTo(e, '.chat-message');
+            const messageId = messageEl?.dataset.messageId ?? '';
             if (messageStore[messageId]) {
                 replyingTo = messageStore[messageId];
                 renderReplyBanner();
@@ -3089,7 +3350,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const renderReplyBanner = () => {
+    const renderReplyBanner = (): void => {
         const banner = document.getElementById('chat-reply-banner');
         if (!banner) return;
         if (replyingTo) {
@@ -3098,32 +3359,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span class="reply-target-text">${t('chat.replyingTo', { sender: escapeHTML(replyingTo.sender) })}</span>
                 <button id="cancel-reply-btn" title="${t('tooltips.cancelReply')}">&times;</button>
             `;
-            document.getElementById('cancel-reply-btn').addEventListener('click', cancelReply);
+            $('cancel-reply-btn').addEventListener('click', cancelReply);
         } else {
             banner.style.display = 'none';
             banner.innerHTML = '';
         }
     };
 
-    const cancelReply = () => {
+    const cancelReply = (): void => {
         replyingTo = null;
         renderReplyBanner();
     };
 
-    const closeModal = () => settingsModalOverlay.classList.add('hidden');
+    const closeModal = (): void => settingsModalOverlay.classList.add('hidden');
 
-    const updateMediaButtonUI = () => {
-        if (!toggleMicBtn || !toggleVideoBtn) return;
-
+    const updateMediaButtonUI = (): void => {
         toggleMicBtn.classList.toggle('inactive', !isMicOn);
-        toggleMicBtn.querySelector('i').className = isMicOn ? 'fas fa-microphone' : 'fas fa-microphone-slash';
+        query(toggleMicBtn, 'i').className = isMicOn ? 'fas fa-microphone' : 'fas fa-microphone-slash';
 
         toggleVideoBtn.classList.toggle('inactive', !isWebcamOn);
-        toggleVideoBtn.querySelector('i').className = isWebcamOn ? 'fas fa-video' : 'fas fa-video-slash';
+        query(toggleVideoBtn, 'i').className = isWebcamOn ? 'fas fa-video' : 'fas fa-video-slash';
         localContainer.classList.toggle('camera-off', !isWebcamOn);
     };
 
-    const playNotificationSound = () => {
+    const playNotificationSound = (): void => {
         if (!notificationAudioCtx || notificationAudioCtx.state !== 'running') return;
         const oscillator = notificationAudioCtx.createOscillator();
         const gainNode = notificationAudioCtx.createGain();
@@ -3139,7 +3398,7 @@ document.addEventListener('DOMContentLoaded', () => {
         oscillator.stop(notificationAudioCtx.currentTime + 0.1);
     };
 
-    const showChatPeek = (data) => {
+    const showChatPeek = (data: { sender: string; message: string }): void => {
         const bubble = document.createElement('div');
         bubble.className = 'chat-peek-bubble';
         bubble.innerHTML = `
@@ -3152,7 +3411,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         chatTab.classList.add('unread');
         chatPeek.appendChild(bubble);
-        while (chatPeek.children.length > MAX_PEEK_BUBBLES) {
+        while (chatPeek.firstChild && chatPeek.children.length > MAX_PEEK_BUBBLES) {
             chatPeek.removeChild(chatPeek.firstChild);
         }
 
@@ -3162,7 +3421,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }, PEEK_LIFETIME_MS);
     };
 
-    const initStartMenu = () => {
+    const initStartMenu = (): void => {
         const btn = document.getElementById('start-menu-btn');
         const modal = document.getElementById('start-menu-modal');
         if(!btn || !modal) return;
@@ -3171,35 +3430,37 @@ document.addEventListener('DOMContentLoaded', () => {
             e.stopPropagation();
             if (modal.classList.contains('hidden')) {
                 modal.classList.remove('hidden');
-                ws.send(JSON.stringify({ action: 'get_apps' }));
+                ws?.send(JSON.stringify({ action: 'get_apps' }));
             } else {
                 modal.classList.add('hidden');
             }
         });
 
         document.addEventListener('click', (e) => {
-            if (!modal.classList.contains('hidden') && !modal.contains(e.target) && !btn.contains(e.target)) {
+            const target = e.target instanceof Node ? e.target : null;
+            if (!modal.classList.contains('hidden') && !modal.contains(target) && !btn.contains(target)) {
                 modal.classList.add('hidden');
             }
         });
 
-        const tabs = modal.querySelectorAll('.sm-tab-btn');
+        const tabs = modal.querySelectorAll<HTMLElement>('.sm-tab-btn');
         tabs.forEach(tab => {
             tab.addEventListener('click', () => {
                 tabs.forEach(t => t.classList.remove('active'));
                 tab.classList.add('active');
                 modal.querySelectorAll('.sm-view').forEach(v => v.classList.remove('active'));
-                document.getElementById(`sm-view-${tab.dataset.tab}`).classList.add('active');
+                $(`sm-view-${String(tab.dataset.tab)}`).classList.add('active');
             });
         });
 
-        document.getElementById('sm-app-search').addEventListener('input', (e) => {
-            renderStartMenu(e.target.value);
+        const search = $('sm-app-search', 'input');
+        search.addEventListener('input', () => {
+            renderStartMenu(search.value);
         });
     };
 
-    const renderStartMenu = (filter = '') => {
-        const searchInput = document.getElementById('sm-app-search');
+    const renderStartMenu = (filter = ''): void => {
+        const searchInput = findById('sm-app-search', 'input');
         const currentFilter = filter || (searchInput ? searchInput.value : '');
         const launchGrid = document.getElementById('sm-app-grid');
         const activeList = document.getElementById('sm-active-list');
@@ -3231,7 +3492,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         e.stopPropagation();
                         pendingActions.add(`swap_${app.id}`);
                         renderStartMenu(currentFilter);
-                        ws.send(JSON.stringify({ action: 'swap_app', app_id: app.id, timezone: browserTimezone() }));
+                        ws?.send(JSON.stringify({ action: 'swap_app', app_id: app.id, timezone: browserTimezone() }));
                     };
                 }
             }
@@ -3251,7 +3512,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `<button class="sm-btn-action sm-btn-swap" data-action="swap" data-id="${escapeHTML(app.id)}" title="${t('tooltips.swapApp')}"><i class="fas fa-exchange-alt"></i></button>`
                 : '';
 
-            let actionButtons = '';
+            let actionButtons: string;
             if (pendingActions.has(`app_${app.id}`)) {
                 actionButtons = `<div class="spinner"></div>`;
             } else {
@@ -3271,29 +3532,29 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
             item.querySelectorAll('button').forEach(b => b.onclick = (e) => {
                 e.stopPropagation();
-                handleSessionAction(e.currentTarget.dataset.action, app.id, app.name);
+                handleSessionAction(b.dataset.action, app.id);
             });
             if (activeList) activeList.appendChild(item);
         });
     };
 
-    const handleSessionAction = (action, appId, appName) => {
+    const handleSessionAction = (action: string | undefined, appId: string): void => {
         if (action === 'swap') {
             pendingActions.add(`swap_${appId}`);
             renderStartMenu();
-            ws.send(JSON.stringify({ action: 'swap_app', app_id: appId, timezone: browserTimezone() }));
+            ws?.send(JSON.stringify({ action: 'swap_app', app_id: appId, timezone: browserTimezone() }));
         } else if (action === 'stop') {
             pendingActions.add(`app_${appId}`);
             renderStartMenu();
-            ws.send(JSON.stringify({ action: 'stop_app', app_id: appId }));
+            ws?.send(JSON.stringify({ action: 'stop_app', app_id: appId }));
         } else if (action === 'restart') {
             pendingActions.add(`app_${appId}`);
             renderStartMenu();
-            ws.send(JSON.stringify({ action: 'restart_app', app_id: appId, timezone: browserTimezone() }));
+            ws?.send(JSON.stringify({ action: 'restart_app', app_id: appId, timezone: browserTimezone() }));
         }
     };
 
-    const initGamepadControls = () => {
+    const initGamepadControls = (): void => {
         const sourceBox = document.getElementById('gamepad-source-box');
         if (!sourceBox) return;
 
@@ -3320,31 +3581,31 @@ document.addEventListener('DOMContentLoaded', () => {
             if (COLLAB_DATA.userRole === 'controller') {
                 icon.classList.add('draggable');
             }
-            icon.dataset.gamepadId = i;
+            icon.dataset.gamepadId = String(i);
             icon.innerHTML = `<i class="fas fa-gamepad"></i><span class="gamepad-number">${i}</span>`;
             gamepadIcons[i] = icon;
             sourceBox.appendChild(icon);
         }
     };
 
-    const updateGamepadIcons = (users) => {
+    const updateGamepadIcons = (users: Viewer[]): void => {
         const sourceBox = document.getElementById('gamepad-source-box');
         if (!sourceBox || (!mkIcon && Object.keys(gamepadIcons).length === 0)) return;
 
-        const assignedGamepadIds = new Set();
+        const assignedGamepadIds = new Set<unknown>();
         let mkAssigned = false;
         users.forEach(user => {
             // One slot, or a list for a participant with several controllers.
-            const slots = Array.isArray(user.slot) ? user.slot : (user.slot ? [user.slot] : []);
+            const slots = slotsOf(user.slot);
             const slotContainer = user.token === COLLAB_DATA.userToken
                 ? document.getElementById('local-user-container')
                 : document.getElementById(`container-${user.token}`);
             slots.forEach((slot, position) => {
                 assignedGamepadIds.add(slot);
-                const icon = gamepadIcons[slot];
+                const icon = gamepadIcons[String(slot)];
                 if (!icon || !slotContainer) return;
                 // Side by side in the order the participant's controllers take them.
-                icon.style.setProperty('--slot-position', position);
+                icon.style.setProperty('--slot-position', String(position));
                 if (icon.parentElement !== slotContainer) {
                     slotContainer.appendChild(icon);
                 }
@@ -3383,16 +3644,35 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const DRAG_START_PX = 5;
-    let drag = null;
 
-    const dragTargets = () => Array.from(document.querySelectorAll('.video-container')).filter((container) => {
+    /** A press on a gamepad, the input icon, or a tile, until it moves far enough to drag. */
+    interface PendingDrag {
+        source: HTMLElement;
+        kind: 'mk' | 'gamepad' | 'stream';
+        pointerId: number;
+        startX: number;
+        startY: number;
+    }
+
+    /** A drag under way, its ghost under the pointer. */
+    interface Drag extends PendingDrag {
+        ghost: HTMLElement;
+        offsetX: number;
+        offsetY: number;
+        over: HTMLElement | null;
+    }
+
+    let drag: Drag | null = null;
+
+    const dragTargets = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('.video-container')).filter((container) => {
         const user = currentUserState.find(u => u.token === container.dataset.userToken);
         return container.id === 'gamepad-source-box' || user;
     });
 
-    const beginDrag = (pending) => {
+    const beginDrag = (pending: PendingDrag): Drag => {
         const { source, pointerId } = pending;
         const ghost = source.cloneNode(true);
+        if (!(ghost instanceof HTMLElement)) throw new Error('An element cloned to no element.');
         ghost.classList.add('drag-ghost');
         ghost.removeAttribute('id');
         const rect = source.getBoundingClientRect();
@@ -3400,29 +3680,32 @@ document.addEventListener('DOMContentLoaded', () => {
         ghost.style.height = `${rect.height}px`;
         document.body.appendChild(ghost);
 
-        drag = { ...pending, ghost, offsetX: pending.startX - rect.left, offsetY: pending.startY - rect.top, over: null };
+        const started: Drag = { ...pending, ghost, offsetX: pending.startX - rect.left, offsetY: pending.startY - rect.top, over: null };
+        drag = started;
         source.setPointerCapture(pointerId);
 
-        if (drag.kind === 'stream') {
+        if (started.kind === 'stream') {
             document.body.classList.add('dragging-stream');
             source.classList.add('reordering');
         } else {
-            document.body.classList.add(drag.kind === 'mk' ? 'dragging-mk' : 'dragging-gamepad');
+            document.body.classList.add(started.kind === 'mk' ? 'dragging-mk' : 'dragging-gamepad');
             source.classList.add('dragging');
             dragTargets().forEach(c => c.classList.add('can-drop-gamepad'));
         }
+        return started;
     };
 
-    const moveGhost = (e) => {
-        drag.ghost.style.transform = `translate(${e.clientX - drag.offsetX}px, ${e.clientY - drag.offsetY}px)`;
+    const moveGhost = (current: Drag, e: PointerEvent): void => {
+        current.ghost.style.transform = `translate(${e.clientX - current.offsetX}px, ${e.clientY - current.offsetY}px)`;
     };
 
-    const containerUnder = (e) => {
+    const containerUnder = (e: PointerEvent): HTMLElement | null => {
         const el = document.elementFromPoint(e.clientX, e.clientY);
-        return el ? el.closest('.video-container') : null;
+        const found = el ? el.closest('.video-container') : null;
+        return found instanceof HTMLElement ? found : null;
     };
 
-    const endDrag = (dropped) => {
+    const endDrag = (dropped: boolean): void => {
         if (!drag) return;
         const { source, kind, ghost, over } = drag;
         drag = null;
@@ -3434,61 +3717,62 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (kind === 'mk') {
             const tokenToAssign = (over.id === 'gamepad-source-box') ? COLLAB_DATA.userToken : over.dataset.userToken;
-            ws.send(JSON.stringify({ action: 'assign_mk', token: tokenToAssign }));
+            ws?.send(JSON.stringify({ action: 'assign_mk', token: tokenToAssign }));
             return;
         }
-        const gamepadId = parseInt(source.dataset.gamepadId, 10);
+        const gamepadId = parseInt(source.dataset.gamepadId ?? '', 10);
         if (over.id === 'gamepad-source-box') {
             const parentContainer = source.parentElement;
             if (parentContainer && parentContainer.id !== 'gamepad-source-box') {
                 // Only this slot: its holder keeps any others.
-                ws.send(JSON.stringify({ action: 'release_slot', slot: gamepadId }));
+                ws?.send(JSON.stringify({ action: 'release_slot', slot: gamepadId }));
             }
         } else {
             const userToken = over.dataset.userToken;
-            if (userToken) ws.send(JSON.stringify({ action: 'assign_slot', viewer_token: userToken, slot: gamepadId }));
+            if (userToken) ws?.send(JSON.stringify({ action: 'assign_slot', viewer_token: userToken, slot: gamepadId }));
         }
     };
 
     videoStrip.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || drag) return;
-        const icon = e.target.closest('.gamepad-icon.draggable');
-        const tile = e.target.closest('.video-container.reorderable');
-        let source, kind;
+        const icon = closestTo(e, '.gamepad-icon.draggable');
+        const tile = closestTo(e, '.video-container.reorderable');
+        let source: HTMLElement, kind: PendingDrag['kind'];
         if (icon) {
             source = icon;
             kind = icon.classList.contains('mk-icon') ? 'mk' : 'gamepad';
-        } else if (tile && e.pointerType === 'mouse' && !e.target.closest('button')) {
+        } else if (tile && e.pointerType === 'mouse' && !closestTo(e, 'button')) {
             source = tile;
             kind = 'stream';
         } else {
             return;
         }
-        const pending = { source, kind, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY };
-        const onMove = (ev) => {
+        const pending: PendingDrag = { source, kind, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY };
+        const onMove = (ev: PointerEvent): void => {
             if (ev.pointerId !== pending.pointerId) return;
-            if (!drag) {
+            let current = drag;
+            if (!current) {
                 if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_START_PX) return;
-                beginDrag(pending);
+                current = beginDrag(pending);
             }
-            moveGhost(ev);
+            moveGhost(current, ev);
             const over = containerUnder(ev);
-            if (drag.kind === 'stream') {
-                if (over && !over.classList.contains('pinned') && over !== drag.source) {
+            if (current.kind === 'stream') {
+                if (over && !over.classList.contains('pinned') && over !== current.source) {
                     const rect = over.getBoundingClientRect();
                     const before = ev.clientX - rect.left < rect.width / 2;
-                    over.parentNode.insertBefore(drag.source, before ? over : over.nextSibling);
+                    over.parentNode?.insertBefore(current.source, before ? over : over.nextSibling);
                 }
                 return;
             }
             const target = over && over.classList.contains('can-drop-gamepad') ? over : null;
-            if (target !== drag.over) {
-                drag.over?.classList.remove('drop-target');
+            if (target !== current.over) {
+                current.over?.classList.remove('drop-target');
                 target?.classList.add('drop-target');
-                drag.over = target;
+                current.over = target;
             }
         };
-        const onEnd = (ev) => {
+        const onEnd = (ev: PointerEvent): void => {
             if (ev.pointerId !== pending.pointerId) return;
             source.removeEventListener('pointermove', onMove);
             source.removeEventListener('pointerup', onEnd);
@@ -3532,43 +3816,45 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target === settingsModalOverlay) closeModal();
     });
 
-    audioInputSelect.addEventListener('change', (e) => {
-        preferredMicId = e.target.value;
-        localStorage.setItem('collab_preferredMicId', preferredMicId);
-        restartMediaForDeviceChange().catch(err => console.error('[Media] microphone switch failed:', err));
+    audioInputSelect.addEventListener('change', () => {
+        const chosen = audioInputSelect.value;
+        preferredMicId = chosen;
+        localStorage.setItem('collab_preferredMicId', chosen);
+        restartMediaForDeviceChange().catch((err: unknown) => console.error('[Media] microphone switch failed:', err));
     });
-    videoInputSelect.addEventListener('change', (e) => {
-        preferredCamId = e.target.value;
-        localStorage.setItem('collab_preferredCamId', preferredCamId);
-        restartMediaForDeviceChange().catch(err => console.error('[Media] webcam switch failed:', err));
+    videoInputSelect.addEventListener('change', () => {
+        const chosen = videoInputSelect.value;
+        preferredCamId = chosen;
+        localStorage.setItem('collab_preferredCamId', chosen);
+        restartMediaForDeviceChange().catch((err: unknown) => console.error('[Media] webcam switch failed:', err));
     });
 
     videoStrip.addEventListener('click', (e) => {
-        const btn = e.target.closest('.remote-control-btn');
+        const btn = closestTo(e, '.remote-control-btn');
         if (!btn) return;
 
         unlockAllAudio();
-        const token = btn.dataset.token;
-        const stream = remoteStreams[token];
+        const token = btn.dataset.token ?? '';
+        const stream = Object.hasOwn(remoteStreams, token) ? remoteStreams[token] : undefined;
 
         if (btn.classList.contains('mute-audio')) {
             if (!stream) return;
             stream.audioMuted = !stream.audioMuted;
-            if (stream.publicId && ws && ws.setAudioActive) ws.setAudioActive(stream.publicId, !stream.audioMuted);
+            if (stream.publicId && ws instanceof RoomSocket) ws.setAudioActive(stream.publicId, !stream.audioMuted);
             if (stream.audioContext) {
                 if (stream.audioMuted && stream.audioContext.state === 'running') {
-                    stream.audioContext.suspend();
+                    void stream.audioContext.suspend();
                 } else if (!stream.audioMuted && stream.audioContext.state === 'suspended') {
-                    stream.audioContext.resume();
+                    void stream.audioContext.resume();
                 }
             }
             btn.classList.toggle('inactive', stream.audioMuted);
-            btn.querySelector('i').className = stream.audioMuted ? 'fas fa-microphone-slash' : 'fas fa-microphone';
+            query(btn, 'i').className = stream.audioMuted ? 'fas fa-microphone-slash' : 'fas fa-microphone';
         } else if (btn.classList.contains('mute-video')) {
             if (!stream) return;
             stream.videoMuted = !stream.videoMuted;
             btn.classList.toggle('inactive', stream.videoMuted);
-            btn.querySelector('i').className = stream.videoMuted ? 'fas fa-video-slash' : 'fas fa-video';
+            query(btn, 'i').className = stream.videoMuted ? 'fas fa-video-slash' : 'fas fa-video';
 
             if (stream.videoMuted) {
                 // No further frames are decoded while muted, so the <video> would
@@ -3586,21 +3872,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.warn(`[Controller] No resolution data available for client ${token}`);
                 return;
             }
-            console.log(`[Controller] Manually resizing to client ${token}: ${res.width}x${res.height}`);
-            const iframe = document.getElementById('session-frame');
+            console.log(`[Controller] Manually resizing to client ${token}: ${String(res.width)}x${String(res.height)}`);
+            const iframe = findById('session-frame', 'iframe');
             if (iframe && iframe.contentWindow) {
-                resizeFrameTo(iframe, res);
+                resizeFrameTo(iframe.contentWindow, res);
             }
         } else if (btn.classList.contains('toggle-resolution-lock')) {
             isResolutionLocked = !isResolutionLocked;
-            btn.querySelector('i').className = isResolutionLocked ? 'fas fa-lock' : 'fas fa-lock-open';
+            query(btn, 'i').className = isResolutionLocked ? 'fas fa-lock' : 'fas fa-lock-open';
             console.log(`[Controller] Resolution Lock is now ${isResolutionLocked}`);
             if (!isResolutionLocked) {
                 applyAutoResolution();
             }
         } else if (btn.classList.contains('designate-speaker')) {
             const tokenToSet = (currentDesignatedSpeaker === token) ? null : token;
-            ws.send(JSON.stringify({ action: 'set_designated_speaker', token: tokenToSet }));
+            ws?.send(JSON.stringify({ action: 'set_designated_speaker', token: tokenToSet }));
         }
     });
 
@@ -3614,16 +3900,16 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.addEventListener('keydown', initNotificationAudio, { once: true });
 
     if (window.history.replaceState) {
-        const url = new URL(window.location);
+        const url = new URL(window.location.href);
         url.searchParams.delete('access_token');
         window.history.replaceState({ path: url.href }, '', url.href);
     }
 
-    const iframeEl = document.getElementById('session-frame');
+    const iframeEl = findById('session-frame', 'iframe');
     if (iframeEl) {
         const RESIZE_SETTLE_MS = 250;
-        let resizeTimer = null;
-        const reportResolution = () => {
+        let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+        const reportResolution = (): void => {
             resizeTimer = null;
             if (ws && ws.readyState === WebSocket.OPEN) {
                 const res = frameResolution(iframeEl);
@@ -3636,14 +3922,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         };
-        const scheduleReport = () => {
+        const scheduleReport = (): void => {
             if (resizeTimer) clearTimeout(resizeTimer);
             resizeTimer = setTimeout(reportResolution, RESIZE_SETTLE_MS);
         };
         const resizeObserver = new ResizeObserver(scheduleReport);
         resizeObserver.observe(iframeEl);
         // A scale change keeps the CSS size, so the observer misses it.
-        const watchScale = () => {
+        const watchScale = (): void => {
             window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
                 .addEventListener('change', () => {
                     scheduleReport();
@@ -3663,21 +3949,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const LOCK_RETRIES = 5;
         const ESCAPE_PRESSES = 3;
         const ESCAPE_WINDOW_MS = 1000;
-        let boundDoc = null;
+        let boundDoc: Document | null = null;
         let active = false;
         let escapePresses = 0;
         let lastEscapeAt = 0;
 
-        const frame = () => document.getElementById('session-frame');
-        const isFullscreen = () => {
+        const frame = (): HTMLIFrameElement | null => findById('session-frame', 'iframe');
+        const isFullscreen = (): boolean => {
             const el = frame();
             return !!el && document.fullscreenElement === el;
         };
-        const frameDoc = () => {
+        const frameDoc = (): Document | null => {
             const el = frame();
             try { return el ? el.contentDocument : null; } catch (err) { return null; }
         };
-        const lockTarget = () => {
+        const lockTarget = (): Element | null => {
             const el = frame();
             const doc = frameDoc();
             if (!el || !doc) return null;
@@ -3685,20 +3971,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return (input && input.element) || doc.getElementById('overlayInput');
         };
 
-        const requestLock = (attempt = 0) => {
+        const requestLock = (attempt = 0): void => {
             if (!isFullscreen()) return;
             const doc = frameDoc();
             const target = lockTarget();
             if (!doc || !target || typeof target.requestPointerLock !== 'function') return;
             if (doc.pointerLockElement === target) return;
-            let request;
+            // The frame's promise, or nothing where an older engine locks without one.
+            let request: Promise<void>;
             try {
-                request = target.requestPointerLock();
+                request = Promise.resolve(target.requestPointerLock());
             } catch (err) {
                 request = Promise.reject(err);
             }
-            if (!request || typeof request.catch !== 'function') return;
-            request.catch((err) => {
+            request.catch((err: unknown) => {
                 // Chrome refuses a lock while fullscreen is still settling.
                 if (attempt < LOCK_RETRIES) {
                     setTimeout(() => requestLock(attempt + 1), LOCK_RETRY_MS);
@@ -3707,29 +3993,29 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             });
         };
-        const releaseLock = () => {
+        const releaseLock = (): void => {
             const doc = frameDoc();
             if (doc && doc.pointerLockElement && typeof doc.exitPointerLock === 'function') doc.exitPointerLock();
         };
-        const lockKeyboard = () => {
+        const lockKeyboard = (): void => {
             if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
-                navigator.keyboard.lock(LOCKED_KEYS).catch((err) => console.warn('[Gaming] Keyboard lock refused:', err));
+                navigator.keyboard.lock(LOCKED_KEYS).catch((err: unknown) => console.warn('[Gaming] Keyboard lock refused:', err));
             }
         };
-        const unlockKeyboard = () => {
+        const unlockKeyboard = (): void => {
             if (navigator.keyboard && typeof navigator.keyboard.unlock === 'function') {
                 try { navigator.keyboard.unlock(); } catch (err) { /* nothing was locked */ }
             }
         };
 
         // Clicks in the stream wake audio and re-lock after an Escape release.
-        const onFrameMouseDown = (e) => {
+        const onFrameMouseDown = (e: MouseEvent): void => {
             unlockAllAudio();
             if (e.button === 0) requestLock();
         };
         // Selkies escape hatch: three quick Escapes exit, third press swallowed.
         // Bound at frame load so it runs before the core's keydown listener.
-        const onFrameKeyDown = (e) => {
+        const onFrameKeyDown = (e: KeyboardEvent): void => {
             if (!isFullscreen() || e.repeat) return;
             const now = performance.now();
             if (e.code !== 'Escape' || now - lastEscapeAt > ESCAPE_WINDOW_MS) escapePresses = 0;
@@ -3743,7 +4029,7 @@ document.addEventListener('DOMContentLoaded', () => {
             leave();
         };
         // Keyed by document; the window proxy survives a reload, listeners do not.
-        const unbindFrame = () => {
+        const unbindFrame = (): void => {
             if (!boundDoc) return;
             try {
                 const win = boundDoc.defaultView;
@@ -3752,7 +4038,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (err) { /* frame gone */ }
             boundDoc = null;
         };
-        const bindFrame = () => {
+        const bindFrame = (): void => {
             const doc = frameDoc();
             if (!doc || doc === boundDoc) return;
             unbindFrame();
@@ -3763,7 +4049,7 @@ document.addEventListener('DOMContentLoaded', () => {
             boundDoc = doc;
         };
 
-        const setActive = (next) => {
+        const setActive = (next: boolean): void => {
             if (active === next) return;
             active = next;
             if (COLLAB_DATA.userRole !== 'controller' && ws && ws.readyState === WebSocket.OPEN) {
@@ -3771,16 +4057,16 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
-        const enter = () => {
+        const enter = (): void => {
             const el = frame();
             if (!el || typeof el.requestFullscreen !== 'function') return;
             // Locks are taken on fullscreenchange; the transition cancels an earlier lock.
-            el.requestFullscreen().catch((err) => console.error('[Gaming] Fullscreen refused:', err));
+            el.requestFullscreen().catch((err: unknown) => console.error('[Gaming] Fullscreen refused:', err));
             el.focus();
         };
-        const leave = () => {
+        const leave = (): void => {
             if (document.fullscreenElement && document.exitFullscreen) {
-                document.exitFullscreen().catch((err) => console.error(err));
+                document.exitFullscreen().catch((err: unknown) => console.error(err));
             }
         };
 
