@@ -439,7 +439,7 @@ async function buildExtension() {
   const pages = listHtml(path.join(SRC, 'shell'));
   const { sources } = await buildTarget('extension', {
     pages, outdir, outbase: path.join(SRC, 'shell'), hashed: false, minify: false, shell: true,
-    extraEntries: [{ abs: path.join(SRC, 'shell', 'background.js'), format: 'iife' }],
+    extraEntries: [{ abs: path.join(SRC, 'shell', 'background.ts'), format: 'iife' }],
   });
   emitShellI18n(outdir, sources);
   for (const browser of ['chrome', 'firefox']) {
@@ -468,7 +468,7 @@ async function buildMobile() {
   }
   const { sources } = await buildTarget('mobile', {
     pages: listHtml(path.join(SRC, 'shell', 'mobile')), outdir, outbase: path.join(SRC, 'shell', 'mobile'), hashed: false, minify: false, shell: true,
-    extraEntries: [{ abs: path.join(SRC, 'shell', 'background.js'), format: 'iife' }],
+    extraEntries: [{ abs: path.join(SRC, 'shell', 'background.ts'), format: 'iife' }],
     nodePaths: [MOBILE_NODE_MODULES],
     alias: barcodeStubAlias(),
   });

@@ -8,7 +8,7 @@
  * stored configuration never decides where to connect: reads name this origin
  * as the server.
  */
-import { installPolyfill } from '../shell/polyfill.js';
+import { installPolyfill } from '../shell/polyfill.ts';
 
 const SESSION_ID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 

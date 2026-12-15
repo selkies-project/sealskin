@@ -38,8 +38,8 @@
  */
 
 import { LEFT_FOR_SESSION, adoptLaunchTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.js';
-import '../shell/background.js';
-import { initHost, pageTransport } from '../shell/host.js';
+import '../shell/background.ts';
+import { initHost, pageTransport } from '../shell/host.ts';
 import { callBackground } from '../lib/host-bridge.ts';
 import { apiError } from '../lib/api-error.ts';
 import { escapeHtml, formatBytes, formatDate } from '../lib/format.ts';

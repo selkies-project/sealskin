@@ -64,13 +64,13 @@ globalThis.document = {
   createElement: (tag) => new Element(tag),
   querySelector: () => null,
 };
-const { initHost } = await import('../src/shell/host.js');
+const { initHost } = await import('../src/shell/host.ts');
 const { HandshakeRefused, REFUSED_OLDER } = await import('../src/lib/e2ee.ts');
 
 const CONFIG = { serverIp: '127.0.0.1', apiPort: '8000', sessionPort: '8443', username: 'admin' };
 const OLDER = new HandshakeRefused('The server answered with the first handshake version.', REFUSED_OLDER);
 const ANSWER = new HandshakeRefused('Handshake failed: Server signature verification failed.');
-// What the background answers for a call that failed (`handleMessage` in `shell/background.js`).
+// What the background answers for a call that failed (`handleMessage` in `shell/background.ts`).
 const failed = (error) => ({ success: false, error: error.message, ...(error instanceof HandshakeRefused ? { code: error.code } : {}) });
 
 /** Start a host whose background answers `getUiBase` with `uiBase` and `secureFetch` with `fetched`, and wait for a panel other than loading. */

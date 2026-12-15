@@ -16,9 +16,9 @@ import { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint, CapacitorBarc
 
 // Import order is the load order: polyfill first, then the background
 // (E2EE, JWT, pending context) which runs in this window, then the host.
-import { hooks } from './polyfill-install.js';
-import '../background.js';
-import { initHost } from '../host.js';
+import { hooks } from './polyfill-install.ts';
+import '../background.ts';
+import { initHost } from '../host.ts';
 
 let hostApi = null;
 
