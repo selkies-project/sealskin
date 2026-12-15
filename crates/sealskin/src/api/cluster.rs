@@ -607,7 +607,7 @@ async fn audit_log(
 }
 
 /// `POST /api/admin/cluster/signin/test`: what the configured provider published; one that is
-/// configured is asked by a later port (501).
+/// configured is asked (`sso::provider::test`); the proxy's check is not ported (501).
 async fn test_sign_in(
     State(app): State<Shared>,
     Admin(_): Admin,
@@ -635,7 +635,11 @@ async fn test_sign_in(
             StatusCode::OK,
             &json!({ "ok": false, "error": "No user header is set." }),
         )),
-        Some("oidc" | "saml" | "proxy") => Err(unported()),
+        Some(kind @ ("oidc" | "saml")) => Ok(answer(
+            StatusCode::OK,
+            &crate::sso::provider::test(&app.settings, &app.sso_flows, kind).await,
+        )),
+        Some("proxy") => Err(unported()),
         _ => Err(HttpError::new(
             StatusCode::BAD_REQUEST,
             "The kind is oidc, saml, or proxy.",
