@@ -63,8 +63,7 @@ fn now() -> f64 {
 
 fn random_hex(bytes: usize) -> String {
     let mut data = vec![0; bytes];
-    aws_lc_rs::rand::fill(&mut data)
-        .unwrap_or_else(|_| unreachable!("the system's random source fails"));
+    aws_lc_rs::rand::fill(&mut data).expect("the system's random source");
     data.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -72,8 +71,7 @@ fn random_hex(bytes: usize) -> String {
 #[must_use]
 pub fn token_urlsafe(bytes: usize) -> String {
     let mut data = vec![0; bytes];
-    aws_lc_rs::rand::fill(&mut data)
-        .unwrap_or_else(|_| unreachable!("the system's random source fails"));
+    aws_lc_rs::rand::fill(&mut data).expect("the system's random source");
     URL_SAFE_NO_PAD.encode(data)
 }
 

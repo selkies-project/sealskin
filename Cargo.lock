@@ -694,6 +694,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tower",
  "x509-parser",
 ]
 

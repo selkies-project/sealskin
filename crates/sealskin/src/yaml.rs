@@ -826,7 +826,7 @@ fn analyze(text: &str, allow_unicode: bool) -> Analysis {
 /// The YAML 1.1 implicit types PyYAML resolves a plain scalar to, each with the first characters
 /// it is tried on.
 static RESOLVERS: LazyLock<Vec<(&'static str, &'static str, Regex)>> = LazyLock::new(|| {
-    let pattern = |text: &str| Regex::new(text).unwrap_or_else(|error| unreachable!("{error}"));
+    let pattern = |text: &str| Regex::new(text).expect("regex");
     vec![
         (
             "bool",

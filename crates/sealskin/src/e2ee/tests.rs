@@ -322,3 +322,117 @@ fn what_this_server_sealed_for_python_still_opens_here() {
         rust["body"].as_str().expect("text").as_bytes()
     );
 }
+
+#[test]
+fn every_nonce_the_server_signs_is_marked_a_version_1_clients_too() {
+    let opening = Handshakes::default()
+        .begin(&server_key(), None, &[])
+        .expect("an opening");
+    assert!(
+        STANDARD
+            .decode(&opening.nonce)
+            .expect("base64")
+            .starts_with(MARK)
+    );
+}
+
+#[test]
+fn an_exchange_without_the_ml_kem_ciphertext_its_handshake_took_is_refused_and_the_handshake_spent()
+{
+    let key = server_key();
+    let handshakes = Handshakes::default();
+    let opening = handshakes
+        .begin(&key, Some(&[2; 32]), &["ML-KEM-768".to_owned()])
+        .expect("an opening");
+    let (wrapped, kem_ciphertext, _, _) = client(&key, &opening);
+    let id = opening.handshake_id.expect("an id");
+    assert!(handshakes.complete(&key, &id, &wrapped, None).is_err());
+    assert_eq!(
+        handshakes.complete(&key, &id, &wrapped, kem_ciphertext.as_deref()),
+        Err(Refused("unknown, used, or expired handshake")),
+        "the refusal spent the handshake"
+    );
+}
+
+#[test]
+fn an_ml_kem_ciphertext_for_a_handshake_without_ml_kem_or_of_another_size_is_refused() {
+    let key = server_key();
+    let handshakes = Handshakes::default();
+    let opening = handshakes
+        .begin(&key, Some(&[3; 32]), &[])
+        .expect("an opening");
+    let (wrapped, _, _, _) = client(&key, &opening);
+    let id = opening.handshake_id.expect("an id");
+    assert!(
+        handshakes
+            .complete(&key, &id, &wrapped, Some(&[0; ML_KEM_768_CIPHERTEXT_BYTES]))
+            .is_err()
+    );
+    let opening = handshakes
+        .begin(&key, Some(&[3; 32]), &["ML-KEM-768".to_owned()])
+        .expect("an opening");
+    let (wrapped, _, _, _) = client(&key, &opening);
+    let id = opening.handshake_id.expect("an id");
+    assert_eq!(
+        handshakes.complete(&key, &id, &wrapped, Some(&[0; 1087])),
+        Err(Refused("the ML-KEM ciphertext is not 1088 bytes"))
+    );
+}
+
+#[test]
+fn a_tampered_ml_kem_ciphertext_gives_a_confirmation_the_client_refuses() {
+    let key = server_key();
+    let handshakes = Handshakes::default();
+    let opening = handshakes
+        .begin(&key, Some(&[4; 32]), &["ML-KEM-768".to_owned()])
+        .expect("an opening");
+    let (wrapped, kem_ciphertext, session_key, confirmation) = client(&key, &opening);
+    let mut tampered = kem_ciphertext.expect("a ciphertext");
+    tampered[0] ^= 1;
+    let id = opening.handshake_id.expect("an id");
+    // ML-KEM rejects implicitly: another secret, so another key and another confirmation.
+    let (key_agreed, confirmed) = handshakes
+        .complete(&key, &id, &wrapped, Some(&tampered))
+        .expect("completed");
+    assert_ne!(key_agreed, session_key);
+    assert_ne!(confirmed, confirmation);
+}
+
+#[test]
+fn waiting_handshakes_are_capped_and_the_oldest_go() {
+    let key = server_key();
+    let handshakes = Handshakes::with_limit(3);
+    let ids: Vec<String> = (0..5)
+        .map(|_| {
+            handshakes
+                .begin(&key, Some(&[6; 32]), &[])
+                .expect("an opening")
+                .handshake_id
+                .expect("an id")
+        })
+        .collect();
+    let refused = |id: &str| handshakes.complete(&key, id, b"AAAA", None);
+    assert_eq!(
+        refused(&ids[1]),
+        Err(Refused("unknown, used, or expired handshake")),
+        "the oldest went"
+    );
+    assert_eq!(
+        refused(&ids[4]),
+        Err(Refused("the wrapped secret does not open")),
+        "the newest waits"
+    );
+}
+
+#[test]
+fn crypto_sessions_are_capped_and_those_used_least_recently_go() {
+    let sessions = Sessions::with_limit(8);
+    let ids: Vec<String> = (0..20)
+        .map(|_| sessions.register(vec![1; 32], Duration::from_secs(60)))
+        .collect();
+    let held: Vec<&String> = ids
+        .iter()
+        .filter(|id| sessions.touch(id).is_some())
+        .collect();
+    assert_eq!(held, ids[12..].iter().collect::<Vec<_>>());
+}

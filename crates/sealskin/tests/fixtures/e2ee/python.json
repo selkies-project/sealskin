@@ -1,23 +1,23 @@
 {
- "server_public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu4JEyciGKq5vk7B2ObOE\nxlqR1SjftfJ4ntnTugLI8ORwOL81UOWgaGiKfWMEfHSjxO+1TAfuNugnp2rl9dmq\nAC6w/dS7CP/LfqneeyEX7+CbcK427F1uGNmKB4Fd0xkMhVQ8mk4Zf/ctwaQpuaWF\nA2FzN/m94NHPUKUXdSrkMzMV5O1OH10pdtF2w1lJapu9nY2WNMMg59ug2c1DRNUB\n9ZsPa6aiK5Jw9MHqS/2SsqKo035gY1ahiLCkKIEfJx84N5SSd05d0m67huR9tQGl\nwk+5GDN8YYahnNjI9gXnUHQXAqman8bFP6iJfSC6JDi68Jr/vcP63z33EeE1lHus\nKQIDAQAB\n-----END PUBLIC KEY-----\n",
+ "server_public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv7N1NfW66vNNWZjOMVVJ\nhUUprQLAwUTvj9NBk7mC8k0o3Rxk5x3oaqu1xJa9Vr79mW9VPbetQ2zxKTLDJELm\nxBFya5/EQjLDwn0mRAmwWfUSp5dXe/f8RNvxvvy99b7DjfeAjd1dBlad/brrH8il\nPGdEudR4aAngBUth5fpNB2NKcJPv0ANhoxRE6T5GL+BwjOKImTQtBUL4P/nLMFP2\nCQ3hQdP4RJ61CisSknvQA5SwLcvxpCzNrJ/Af0gWSx8gsI9qc6DaOWH2PGUytVkE\nZ9ua/IGqRGh5vxofa6acPeqExvBjJeru7VlitQ0EcQtsFzwxG5bFEL0GGsOe/EEO\n1wIDAQAB\n-----END PUBLIC KEY-----\n",
  "body": "{\"apps\": [\"firefox\"], \"note\": \"sealed by Python\"}",
  "first": {
-  "encrypted_session_key": "JQc/T6axFrQHeiIgXyhpLYUvSNpfJc2xiUbWfgWPX1LyME5t5XSITPBqKk/yfA8nIcklBaIAPRHyi5KwD8LXwZwv2Un0wLdLrwlINBbnbZUg1oDTkXSwDE/iOFoRUpK1wq/dOjoj3Jk5IamyG23ABq9fM9yfQCIuvq1GGZyCRBQJm+OR1XsfPhU0X7BLzKbQbgXL06YCWhmVMyhJFdT/WQj+UZFOfwepVM2yp0Yqovlk8dFPSg/YuN4bDTaK5K9c/ayMaFF09hjnWmeHtyE5jhtB0RD/OZXdAn1enrP7gWzv6PBErAXVmq0etbsQ2HuJYf3ncIZHa28UgHZDm1AQ4A==",
-  "key": "Uv8VriBh4Mq4ND+uhxFJpukXveJqXHvXCofqvsPdLt8=",
+  "encrypted_session_key": "e1ZY7iVMlg42GYf6d8TRQBoqfoKKuEc59HjbNrojgU1ymrLMoJ5E9Lunr6D8SeugK48Bd6mPZn6it1/vlNl6n1MyU2stEeMT29YN6aXGeQQ7VfIWgvhFsZ9cXQ9Mpj9JGNgI4RTG5b+WRVfREip6r+6Gu0KgJk6k4GIP2l7R+MkB6xOuE9PuqPYXl2QabrmkLt7cUQsr77tIPjTmIheANl8PDs6CQ3KJfHbbyl9J82DIKvvcSp67dsu8ebw++9SXX3/Hot3Xgb84n/OxUm3abK5KWnkB0BDRMHD8clrLk1jbXSedP/EusP7hkQOhWB3k0GQMWV9+IinwhWNg390VaQ==",
+  "key": "cn4RoW3JAKmsqislGB39J3WsLi/uYsalZ9GqNoWyIGM=",
   "envelope": {
-   "iv": "hVrWDHJgN+PkQ5qU",
-   "ciphertext": "qvgMsCLrcX9G9hvyUEh8m7uQVivJWroeTaQEu0UJ8jYF7wNCpCltfvJIxseRG/ho7zf8RJXOKikEr8obtIfxGog="
+   "iv": "1N1G9egrtQ2OYW6f",
+   "ciphertext": "QmIMYz1O7UaSp34ILTDADctsmPOMONwSiBIP+8T3FL2PnnwxycN2UFHaziy3zxacf+cjnHiHCbccO5wXyY5RCcs="
   }
  },
  "second": {
-  "nonce": "U2VhbFNraW4gRTJFRSB2MoJ3pNc+ioRjU2vimWEQxSSMNm6RGw99gftJl7IF+LLSWZqNWoNRq8QYgwPtnW8k9jJ7001WSECwVMeKIzbPMS8TF+q0kV3inkV2E+v/Q/mnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-  "secret": "cqs03km7B75wmwIiRtfIhifhzC115LJqRC4gASVs4eI=",
-  "encrypted_session_key": "IwD0J8SV3gf7qRJfp/CMXedR1msKR5t5CtVSzv7IvWdc+s5Kd//z+YQ6otuCSbp9e5wd/IP2JIRXHHCUBPg/pc+Qm9sGBtRlNC7usDNK4Cs0TJisYsZ35qljLZiOAqazlaNoTRzX2ehxhDV07id6rbVpTc3ds08KZJmdcFl+5Rf8uJqrGAG/fC9IeOs8fcKesYofD9hwT8KYvZl9yJoZmlO5rRx4o8EXzvcDzvQ7/dxv5JIKSdDc9+LWgYimGVxOdm3IohvO84MJIGmCB/n+1+QzwMaE9cjSv3L69itOoh6h/MG3w4CEElHWqwYN0Nr1RU9wWUrJFOcNt43ikx76Wg==",
-  "key": "ZiVFCqbbkD1tqqikTFSofgp85noMylH7k1ff8vBJpHA=",
-  "confirm": "pgY7D45b+uljLMVmpjiQ6ygUWNFnZU1RSXRIRZrs3XY=",
+  "nonce": "U2VhbFNraW4gRTJFRSB2MpEsQz8DynxH0GSjAYL+FHs8hB/21MGnFqr8cQzkHOHSSpEDMRfSwGOdDivfVJqbmRtvQWlCId0FxKQiexVOq8I3KKfQHYy/V2iTa2cuZ9VgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "secret": "wXXuR2QL8CfzF4A7JM1tY8gdDALi6T2KXqCz9VzYfDg=",
+  "encrypted_session_key": "SrWBo6PO6roNPMHs+3WUu2rGA8uF+h2RWkFTT3cQrWaXxsDHwrNG+2roUdeYeSRBZK5ezgNjNnnnITkAaruDBFDmwq5g11OBfKnUEeL4KCOMI5Ohn/kKbiGZZKBpUyRuJ9TDlD7vC6+jVbtYZgPAEPe021gJ3sUUxMPUjH+wOCNymezTANlCzadeaaN5bks+XDR/+cxnuudd+wO9vBinrXJv9d6vmTWGQJQ/ojOOcTFOheq/EbGxPvO6LFdpoXcj/409f7mu53vGy56DHgoQVvRh1IQl2i3Ur71PWAmBbl2qmtay0e/BsD6gCKVYWzCeF4ZdU402+Cx38CyQ4iZRvA==",
+  "key": "6gfRvJIjwbK7Spp8fzptoo7eQL0SeqemAEJlyl6En9s=",
+  "confirm": "hCscZ/TPixsXFZXj4c5hUoPKDPqquq5GNnA9M690oIg=",
   "envelope": {
-   "iv": "omPsEPy7BRSn1plh",
-   "ciphertext": "OuzBlmbZaTtY0bhiVX+CXBDT6YcZ5DEkO6hg98pZF8WyuFoWWcl0anYc7ptF3Kdbp/mcyCbsG/BjS3hN+G2/7es="
+   "iv": "E9NcWCuRuSMz2lev",
+   "ciphertext": "T3IOfaG7TD9mHDAXJgX3wUoKbMHhbwlSgSjfz1hpnApzTG+PIdfZhleaeVBt4UgKmJ4HkLHtDyNoLyywcagoadM="
   }
  }
 }

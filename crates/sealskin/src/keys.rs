@@ -54,15 +54,23 @@ pub fn pem(label: &str, der: &[u8]) -> String {
     out
 }
 
-/// The `SubjectPublicKeyInfo` DER of a `PUBLIC KEY` PEM.
+/// The DER of a public key PEM: `SubjectPublicKeyInfo` (`PUBLIC KEY`), or PKCS#1's
+/// `RSAPublicKey` (`RSA PUBLIC KEY`), both of which aws-lc verifies with and the Python server's
+/// `cryptography` loads.
 ///
 /// # Errors
 ///
 /// Text that holds no public key.
 pub fn public_key_der(text: &str) -> Result<Vec<u8>, KeyError> {
-    SubjectPublicKeyInfoDer::from_pem_slice(text.as_bytes())
-        .map(|der| der.as_ref().to_vec())
-        .map_err(KeyError::new)
+    if let Ok(der) = SubjectPublicKeyInfoDer::from_pem_slice(text.as_bytes()) {
+        return Ok(der.as_ref().to_vec());
+    }
+    let body = text
+        .split_once("-----BEGIN RSA PUBLIC KEY-----")
+        .and_then(|(_, rest)| rest.split_once("-----END RSA PUBLIC KEY-----"))
+        .map(|(body, _)| body.split_whitespace().collect::<String>())
+        .ok_or_else(|| KeyError::new("no public key"))?;
+    STANDARD.decode(body).map_err(KeyError::new)
 }
 
 /// The PKCS#8 DER of a private key PEM, PKCS#1 converted.

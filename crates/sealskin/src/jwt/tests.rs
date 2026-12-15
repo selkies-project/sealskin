@@ -19,6 +19,8 @@ fn a_token_is_taken_or_refused_as_pyjwt_takes_or_refuses_it() {
     .expect("JSON");
     let key = crate::keys::public_key_der(fixture["public_key"].as_str().expect("a key"))
         .expect("a public key");
+    let pkcs1 = crate::keys::public_key_der(fixture["public_key_pkcs1"].as_str().expect("a key"))
+        .expect("a PKCS#1 key");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("after the epoch")
@@ -33,6 +35,10 @@ fn a_token_is_taken_or_refused_as_pyjwt_takes_or_refuses_it() {
             (Ok(_), Err(Refusal::Format)) => "format after all",
             (Ok(_), Ok(claims)) => {
                 assert_eq!(claims["sub"], "alice", "{name}");
+                assert!(
+                    verify(token, &pkcs1, now).is_ok(),
+                    "{name}, checked with the key as PKCS#1"
+                );
                 "ok"
             }
         };

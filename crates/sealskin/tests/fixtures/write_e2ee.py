@@ -5,7 +5,7 @@
 and a second-version exchange over RSA alone, each with the key Python's
 `app.e2ee` derives and an envelope it sealed under that key; `e2ee/tokens.json`
 holds tokens PyJWT signed or broke, each with what `security.verify_token`'s
-reading of it comes to. Run from the repository root with the server's Python:
+reading of it comes to, and the key that signed them as SPKI and as PKCS#1. Run from the repository root with the server's Python:
 `python crates/sealskin/tests/fixtures/write_e2ee.py`.
 """
 
@@ -110,9 +110,17 @@ def main() -> None:
         "claims that are no object": "eyJhbGciOiJSUzI1NiJ9.WzFd.AAAA",
         "a header that is no JSON": "bm90.e30.AAAA",
     }
+    signer = jwt.PyJWS()
+    unencoded = json.dumps(claims, separators=(",", ":")).encode()
+    tokens["an unencoded payload"] = signer.encode(unencoded, user, algorithm="RS256", headers={"b64": False, "crit": ["b64"]}, is_payload_detached=False)
+    tokens["an unencoded payload not marked critical"] = signer.encode(unencoded, user, algorithm="RS256", headers={"b64": False})
+    header = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT", "crit": ["exp"]}).encode()).rstrip(b"=").decode()
+    tokens["an unknown critical extension"] = header + "." + tokens["valid"].split(".", 1)[1]
     tokens["tampered"] = tokens["valid"][:-6] + ("A" if tokens["valid"][-6] != "A" else "B") + tokens["valid"][-5:]
     with open(os.path.join(HERE, "tokens.json"), "w", encoding="utf-8") as handle:
-        json.dump({"public_key": user_pem, "tokens": {name: [token, outcome(token, user_pem)] for name, token in tokens.items()}}, handle, indent=1)
+        pkcs1 = user.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.PKCS1).decode()
+        cases = {name: [token, outcome(token, user_pem)] for name, token in tokens.items()}
+        json.dump({"public_key": user_pem, "public_key_pkcs1": pkcs1, "tokens": cases}, handle, indent=1)
         handle.write("\n")
 
 

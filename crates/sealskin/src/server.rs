@@ -151,20 +151,34 @@ pub fn node_id_for(name: &str) -> String {
     }
 }
 
-/// `HOST_URL` split into the address clients use and the port it names, if any.
+/// `HOST_URL` split into the address clients use and the port it names, if any, as Python's
+/// `urlsplit` reads a port: after a bracketed IPv6 address or a name, digits up to 65535, none for
+/// a bare IPv6 address.
 #[must_use]
 pub fn external_address() -> (String, Option<u16>) {
-    let host_url = std::env::var("HOST_URL").unwrap_or_else(|_| "HOST_URL".into());
-    match host_url.rsplit_once(':') {
-        Some((host, port))
-            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
-        {
-            match port.parse::<u16>() {
-                Ok(0) | Err(_) => (host_url.clone(), None),
-                Ok(port) => (host.to_owned(), Some(port)),
-            }
+    split_host_url(&std::env::var("HOST_URL").unwrap_or_else(|_| "HOST_URL".into()))
+}
+
+fn split_host_url(host_url: &str) -> (String, Option<u16>) {
+    let after_host = host_url.rfind(']').map_or(0, |end| end + 1);
+    let port = match host_url[after_host..].split_once(':') {
+        Some((_, port)) if host_url.starts_with('[') || !host_url[..after_host].contains(':') => {
+            port
         }
-        _ => (host_url, None),
+        _ => return (host_url.to_owned(), None),
+    };
+    if host_url[after_host..].matches(':').count() != 1
+        || port.is_empty()
+        || !port.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return (host_url.to_owned(), None);
+    }
+    match port.parse::<u16>() {
+        Ok(port) if port > 0 => (
+            host_url[..host_url.rfind(':').unwrap_or(host_url.len())].to_owned(),
+            Some(port),
+        ),
+        _ => (host_url.to_owned(), None),
     }
 }
 
@@ -509,6 +523,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_external_address_splits_a_port_off_host_url() {
+        for (host_url, expected) in [
+            ("sealskin.example.com", ("sealskin.example.com", None)),
+            (
+                "sealskin.example.com:443",
+                ("sealskin.example.com", Some(443)),
+            ),
+            ("[2001:db8::1]:8443", ("[2001:db8::1]", Some(8443))),
+            ("2001:db8::1", ("2001:db8::1", None)),
+            ("host:0", ("host:0", None)),
+            ("host:99999", ("host:99999", None)),
+        ] {
+            assert_eq!(
+                split_host_url(host_url),
+                (expected.0.to_owned(), expected.1),
+                "{host_url}"
+            );
+        }
+    }
 
     #[test]
     fn a_node_id_is_its_name_cleaned() {

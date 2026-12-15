@@ -1,6 +1,6 @@
 {
   "about": "The parity scenarios (tests/parity/scenarios) this server answers: true for every step of one, a number for its leading steps. SEALSKIN_PARITY_SERVER=rust runs these alone and fails on any that differs.",
   "scenarios": {
-    "handshake.json": 20
+    "handshake.json": true
   }
 }

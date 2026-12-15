@@ -75,7 +75,7 @@ Run what CI runs before reporting a change: `ruff check server` and `pytest serv
 client build, its tests, and the checks of its TypeScript (`npm ci && npm run build && npm test &&
 npm run typecheck && npm run lint` in `client/`, after `npm ci` in `client/test/browserstack/` for
 the driver's types), the parity harness (`npm run parity` there, on
-Node 26), the version consistency check, and `python3 docs/scripts/generate-settings-doc.py --check` for the docs. A
+Node 26, and `npm run parity:rust` for the Rust server), the version consistency check, and `python3 docs/scripts/generate-settings-doc.py --check` for the docs. A
 change to a path the benchmarks in `server/benchmarks` cover (`codspeed.yml`) runs them too:
 `pytest server/benchmarks`, with `--codspeed` once `pytest-codspeed` is installed. A change to the
 served UI or a shell is tried in the extension or app it ships in, not only in the build; a change to a session

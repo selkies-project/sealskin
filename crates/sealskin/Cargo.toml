@@ -38,3 +38,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 granit-parser = "3"
 regex = "1"
 tempfile = "3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
+tower = { version = "0.5", features = ["util"] }

@@ -76,8 +76,7 @@ pub struct Refused(pub &'static str);
 /// Bytes from the system's random source.
 fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
-    aws_lc_rs::rand::fill(&mut bytes)
-        .unwrap_or_else(|_| unreachable!("the system's random source fails"));
+    aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source");
     bytes
 }
 
@@ -143,7 +142,7 @@ pub fn derive(secret: &[u8], record: &[u8]) -> ([u8; 32], [u8; 32]) {
         let mut out = [0; 32];
         prk.expand(&[info], HKDF_SHA256)
             .and_then(|okm| okm.fill(&mut out))
-            .unwrap_or_else(|_| unreachable!("32 bytes are within HKDF-SHA256's reach"));
+            .expect("32 bytes are within HKDF-SHA256's reach");
         out
     };
     let key = expand(SESSION_KEY_INFO);
@@ -175,12 +174,27 @@ struct Pending {
 }
 
 /// The version 2 handshakes waiting for their exchange, oldest first.
-#[derive(Default)]
 pub struct Handshakes {
     pending: Mutex<IndexMap<String, Pending>>,
+    most: usize,
+}
+
+impl Default for Handshakes {
+    fn default() -> Self {
+        Self::with_limit(MAX_PENDING)
+    }
 }
 
 impl Handshakes {
+    /// Handshakes of which at most `most` wait.
+    #[must_use]
+    pub fn with_limit(most: usize) -> Self {
+        Self {
+            pending: Mutex::new(IndexMap::new()),
+            most,
+        }
+    }
+
     /// Answer an initiate with a signed nonce; a version 2 client's also opens its handshake.
     ///
     /// # Errors
@@ -240,7 +254,7 @@ impl Handshakes {
                 .pending
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            prune(&mut pending);
+            prune(&mut pending, self.most);
             pending.insert(
                 id.clone(),
                 Pending {
@@ -314,11 +328,11 @@ impl Handshakes {
     }
 }
 
-/// Drop the waiting handshakes past [`PENDING_SECONDS`], and the oldest past [`MAX_PENDING`].
-fn prune(pending: &mut IndexMap<String, Pending>) {
+/// Drop the waiting handshakes past [`PENDING_SECONDS`], and the oldest past `most`.
+fn prune(pending: &mut IndexMap<String, Pending>, most: usize) {
     let limit = Duration::from_secs(PENDING_SECONDS);
     while let Some((_, oldest)) = pending.first() {
-        if oldest.created.elapsed() <= limit && pending.len() < MAX_PENDING {
+        if oldest.created.elapsed() <= limit && pending.len() < most {
             break;
         }
         pending.shift_remove_index(0);
@@ -378,21 +392,36 @@ struct Session {
 }
 
 /// The crypto sessions the handshakes opened, by id.
-#[derive(Default)]
 pub struct Sessions {
     held: Mutex<HashMap<String, Session>>,
+    most: usize,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::with_limit(MAX_SESSIONS)
+    }
 }
 
 impl Sessions {
+    /// Sessions of which at most `most` are held.
+    #[must_use]
+    pub fn with_limit(most: usize) -> Self {
+        Self {
+            held: Mutex::new(HashMap::new()),
+            most,
+        }
+    }
+
     /// Hold a negotiated key, dropping the sessions idle past `ttl` and those used least recently
-    /// past [`MAX_SESSIONS`], and return its new id: 16 random bytes in hex.
+    /// past the limit, and return its new id: 16 random bytes in hex.
     pub fn register(&self, key: Vec<u8>, ttl: Duration) -> String {
         let mut held = self
             .held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         held.retain(|_, session| session.last_used.elapsed() <= ttl);
-        let excess = (held.len() + 1).saturating_sub(MAX_SESSIONS);
+        let excess = (held.len() + 1).saturating_sub(self.most);
         if excess > 0 {
             let mut idle: Vec<(String, Instant)> = held
                 .iter()
@@ -403,7 +432,8 @@ impl Sessions {
                 held.remove(&id);
             }
             log::warn!(
-                "Dropped {excess} E2EE session(s) used least recently: {MAX_SESSIONS} held."
+                "Dropped {excess} E2EE session(s) used least recently: {} held.",
+                self.most
             );
         }
         let id: String = random::<16>()

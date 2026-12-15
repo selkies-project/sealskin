@@ -82,7 +82,13 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         "SealSkin API server {} starting up on port {port}...",
         app.version
     );
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port)).await?;
+    // Every address, IPv6's and IPv4's, as uvicorn's `host=""` takes them; IPv4's alone where IPv6 is off.
+    let listener = match tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port))
+        .await
+    {
+        Ok(listener) => listener,
+        Err(_) => tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await?,
+    };
     let served = axum::serve(listener, sealskin::api::router(app))
         .with_graceful_shutdown(shutdown())
         .await;

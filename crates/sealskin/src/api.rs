@@ -8,6 +8,9 @@
 //! route nobody serves answers 404 `Not Found`, a method a route does not take 405 `Method Not
 //! Allowed` with its `allow`.
 //!
+//! A path with one slash too many is sent on to the route's with a 307. A `GET` route takes no
+//! `HEAD`.
+//!
 //! The routes of a key-file client are sealed ([`sealed`], the Python server's `EncryptedRoute`):
 //! a request names its crypto session in `X-Session-ID` and its body is that session's envelope
 //! ([`Document`]); the JSON a handler answers with is sealed for the session, and a refusal goes
@@ -18,8 +21,8 @@
 //!
 //! [`SignedIn`] authenticates a request as `security.verify_token` does. Of its credentials this
 //! server takes a key-file client's token; another node's call, a web sign-in's cookie, an
-//! application key, and a trusted proxy's header are refused here, the parts of the Python server
-//! they need not being ported yet.
+//! application key, and a trusted proxy's header are answered 501 ([`unported`]), the parts of the
+//! Python server they need not being ported yet.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -111,17 +114,78 @@ pub fn router(app: Shared) -> Router {
     let sealed_routes = Router::new()
         .route(STATUS_PATH, post(admin_status))
         .route("/api/sessions", get(my_sessions))
+        .route("/api/admin/groups", post(create_group))
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
-    Router::new()
+    let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
         .route("/api/handshake/exchange", post(exchange))
         .route("/api/ui/version", get(ui_version))
         .merge(sealed_routes)
-        .fallback(|| async { HttpError::new(StatusCode::NOT_FOUND, "Not Found") })
+        .fallback(not_found)
         .method_not_allowed_fallback(|| async {
             HttpError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
-        .with_state(app)
+        .with_state(app);
+    // Around the routing, not under it: `HEAD` is renamed before a route is chosen.
+    Router::new()
+        .fallback_service(routes)
+        .layer(middleware::from_fn(as_starlette))
+}
+
+/// The paths of the routes, for the redirect of a path with a slash too many.
+const PATHS: [&str; 6] = [
+    "/api/handshake/initiate",
+    "/api/handshake/exchange",
+    "/api/ui/version",
+    STATUS_PATH,
+    "/api/sessions",
+    "/api/admin/groups",
+];
+
+/// A path nobody serves: 404, or, where the path less its final slash is a route's, a 307 there,
+/// as Starlette's `redirect_slashes` answers.
+async fn not_found(request: Request) -> Response {
+    let path = request.uri().path();
+    if let Some(stripped) = path
+        .strip_suffix('/')
+        .filter(|stripped| PATHS.contains(stripped))
+    {
+        let host = header_text(request.headers(), "host").unwrap_or_default();
+        let query = request
+            .uri()
+            .query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default();
+        if let Ok(location) = HeaderValue::from_str(&format!("http://{host}{stripped}{query}")) {
+            return (
+                StatusCode::TEMPORARY_REDIRECT,
+                [(header::LOCATION, location)],
+            )
+                .into_response();
+        }
+    }
+    HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+/// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
+/// as a method no route takes, and `allow` names the route's methods alone, comma-separated.
+async fn as_starlette(mut request: Request, next: Next) -> Response {
+    if request.method() == Method::HEAD {
+        // A method no route serves; hyper still answers the client's `HEAD` with no body.
+        *request.method_mut() = Method::OPTIONS;
+    }
+    let mut response = next.run(request).await;
+    if let Some(allow) = header_text(response.headers(), "allow") {
+        let methods: Vec<&str> = allow
+            .split(',')
+            .map(str::trim)
+            .filter(|method| *method != "HEAD")
+            .collect();
+        if let Ok(value) = HeaderValue::from_str(&methods.join(", ")) {
+            response.headers_mut().insert(header::ALLOW, value);
+        }
+    }
+    response
 }
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -379,7 +443,7 @@ fn held_settings() -> Map<String, Value> {
         "pools": [],
         "vpn": false,
     }) else {
-        unreachable!("an object")
+        unreachable!("an object literal")
     };
     held
 }
@@ -541,43 +605,57 @@ fn key_user(app: &App, headers: &HeaderMap) -> Result<SignedIn, HttpError> {
     signed_in(app, username, "key", &[], false)
 }
 
-/// The credentials of the Python server this one takes no request by yet.
+/// What a request takes to be signed in by a credential this server does not take yet (another
+/// node's call, a web sign-in's cookie, an application key on the plain lane, a trusted proxy's
+/// header): 501, where the Python server would sign it in or refuse it by modules not ported. An
+/// application key off the plain lane is refused as the Python server refuses it.
 fn unported(app: &App, headers: &HeaderMap) -> Option<HttpError> {
+    let not_yet = |what: &str| {
+        Some(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            &format!("This server does not take {what} yet."),
+        ))
+    };
     let authorization = header_text(headers, "authorization").unwrap_or_default();
     let plain = is_plain(app, headers);
     let on_peer = header_text(headers, "x-sealskin-listener") == Some("peer")
         && app.via_proxy(header_text(headers, "x-sealskin-secret"));
-    if authorization.starts_with("SealSkin ") || on_peer {
-        return Some(HttpError::new(
-            StatusCode::UNAUTHORIZED,
-            "The peer listener takes other nodes' requests alone.",
-        ));
+    if authorization.starts_with("SealSkin-Node ") || on_peer {
+        return not_yet("other nodes' requests");
     }
-    let lane = header_text(headers, "x-sealskin-lane") == Some("companion") && plain;
-    if lane
-        || (plain
-            && header_text(headers, "cookie")
-                .is_some_and(|cookie| cookie.contains("__Host-sealskin=")))
+    if header_text(headers, "x-sealskin-lane") == Some("companion")
+        && app.via_proxy(header_text(headers, "x-sealskin-secret"))
     {
-        return Some(HttpError::new(
-            StatusCode::UNAUTHORIZED,
-            "This sign-in ended.",
-        ));
+        return not_yet("the companion lane");
     }
-    let key = authorization.strip_prefix("Bearer ").map(str::trim);
-    if let Some(key) = key
+    if plain
+        && header_text(headers, "cookie").is_some_and(|cookie| {
+            cookie
+                .split(';')
+                .any(|pair| pair.trim().starts_with("__Host-sealskin="))
+        })
+    {
+        return not_yet("web sign-ins");
+    }
+    if let Some(key) = authorization.strip_prefix("Bearer ").map(str::trim)
         && (application_keys::is_key(key)
             || !app.settings.legacy_auth
             || key.matches('.').count() != 2)
     {
-        return Some(if plain {
-            HttpError::new(StatusCode::UNAUTHORIZED, "unknown")
-        } else {
-            HttpError::new(
+        if !plain {
+            return Some(HttpError::new(
                 StatusCode::UNAUTHORIZED,
                 "Application keys are taken over HTTPS through the proxy alone.",
-            )
-        });
+            ));
+        }
+        return not_yet("application keys");
+    }
+    let proxy_header = app.settings.proxy_auth_user_header.trim();
+    if plain
+        && !proxy_header.is_empty()
+        && header_text(headers, proxy_header).is_some_and(|name| !name.trim().is_empty())
+    {
+        return not_yet("a proxy's sign-in");
     }
     None
 }
@@ -598,6 +676,33 @@ impl FromRequestParts<Shared> for SignedIn {
         }
         Ok(user)
     }
+}
+
+/// An administrator, as `security.verify_admin` requires one.
+pub struct Admin(pub SignedIn);
+
+impl FromRequestParts<Shared> for Admin {
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
+        let user = SignedIn::from_request_parts(parts, app).await?;
+        if !user.is_admin {
+            return Err(HttpError::new(
+                StatusCode::FORBIDDEN,
+                "Admin privileges required.",
+            ));
+        }
+        Ok(Self(user))
+    }
+}
+
+/// `POST /api/admin/groups`: an administrator's sealed body is taken, and the group it would make
+/// is not, the groups' records being kept by the Python server alone yet.
+async fn create_group(Admin(_): Admin, Document(_): Document) -> HttpError {
+    HttpError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "Groups are not managed by this server yet.",
+    )
 }
 
 /// `POST /api/handshake/initiate`'s and `/exchange`'s most body: a wrapped key and an ML-KEM
@@ -1029,3 +1134,6 @@ async fn my_sessions(State(app): State<Shared>, user: SignedIn) -> Response {
     });
     answer(StatusCode::OK, &mine)
 }
+
+#[cfg(test)]
+mod tests;

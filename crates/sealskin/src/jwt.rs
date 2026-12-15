@@ -7,8 +7,9 @@
 //!
 //! A token is three base64url segments, header, claims, and signature, read leniently as Python's
 //! `urlsafe_b64decode` reads them (padding added, characters outside the alphabet skipped). Its
-//! header and claims are JSON objects, a key id in the header text, or it is no token
-//! ([`Refusal::Format`]). A token that is
+//! header and claims are JSON objects, a key id in the header text, its `crit` the `b64` of RFC 7797
+//! alone, and its claims encoded (no `b64: false`, which PyJWT reads only beside a payload given
+//! apart); or it is no token ([`Refusal::Format`]). A token that is
 //! one is taken when its header names `RS256`, its signature checks against the user's key, and
 //! its claims hold: `exp` is required and, like `iat` and `nbf`, an integer in Python's `int()`
 //! sense, within [`LEEWAY_SECONDS`] of now; `aud`, which nobody is asked for here, is absent or
@@ -70,9 +71,23 @@ fn parts(token: &str) -> Result<Parts<'_>, Refusal> {
     if header.get("kid").is_some_and(|kid| !kid.is_string()) {
         return Err(Refusal::Format);
     }
+    // `crit` lists `b64` alone, which the header then holds; `b64: false` asks for it.
+    if let Some(crit) = header.get("crit") {
+        let Some(extensions) = crit.as_array().filter(|extensions| !extensions.is_empty()) else {
+            return Err(Refusal::Format);
+        };
+        if !extensions.iter().all(|extension| extension == "b64") || !header.contains_key("b64") {
+            return Err(Refusal::Format);
+        }
+    }
+    // PyJWT reads an unencoded payload (`b64: false`) only beside one given apart, which no client gives.
+    if header.get("b64") == Some(&Value::Bool(false)) {
+        return Err(Refusal::Format);
+    }
+    let claims = segment(claims).ok_or(Refusal::Format)?;
     Ok(Parts {
         header,
-        claims: object(segment(claims).ok_or(Refusal::Format)?)?,
+        claims: object(claims)?,
         signed,
         signature: segment(signature).ok_or(Refusal::Format)?,
     })

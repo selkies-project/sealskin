@@ -114,7 +114,7 @@ pub fn default_user_settings() -> Map<String, Value> {
         "dashboard_links": true,
         "dashboard_feeds": true,
     }) else {
-        unreachable!("an object")
+        unreachable!("an object literal")
     };
     defaults
 }
