@@ -608,6 +608,11 @@ impl App {
                     "Caddy process started with PID: {}",
                     child.id().unwrap_or_default()
                 );
+                *self
+                    .cluster
+                    .proxy
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = child.id();
                 Some(child)
             }
             Err(error) => {

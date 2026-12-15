@@ -114,6 +114,8 @@ pub struct Cluster {
     /// The peer tokens seen, kept until they could no longer be taken.
     seen_tokens: Mutex<HashMap<String, f64>>,
     client: Mutex<Option<peer::Client>>,
+    /// The id of this node's Caddy while it runs, which reads the trust bundle again on a change.
+    pub proxy: Mutex<Option<u32>>,
 }
 
 impl Cluster {
@@ -128,6 +130,7 @@ impl Cluster {
             peers: Mutex::new(HashMap::new()),
             seen_tokens: Mutex::new(HashMap::new()),
             client: Mutex::new(None),
+            proxy: Mutex::new(None),
         }
     }
 
@@ -514,7 +517,49 @@ pub fn apply_registry(app: &App) {
             .client
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        reload_proxy(app);
     }
+}
+
+/// Have this node's running Caddy read its configuration again, as when the trust bundle changed.
+fn reload_proxy(app: &App) {
+    let Some(pid) = *app
+        .cluster
+        .proxy
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+    else {
+        return;
+    };
+    let running = i32::try_from(pid)
+        .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok());
+    if !running {
+        return;
+    }
+    let config = app.settings.caddyfile_path.clone();
+    std::thread::spawn(move || {
+        let reloaded = std::process::Command::new("caddy")
+            .args([
+                "reload",
+                "--force",
+                "--config",
+                &config,
+                "--adapter",
+                "caddyfile",
+            ])
+            .stdin(std::process::Stdio::null())
+            .output();
+        match reloaded {
+            Ok(output) if output.status.success() => {
+                log::info!("Caddy reloaded its configuration.")
+            }
+            Ok(output) => log::error!(
+                "Could not reload Caddy: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+            Err(error) => log::error!("Could not reload Caddy: {error}"),
+        }
+    });
 }
 
 /// Whether a user's sessions may run in `pool`: not where their settings deny it, and in a
