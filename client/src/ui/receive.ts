@@ -6,15 +6,21 @@
  * opener is gone or cannot fetch the file, and `?from=` the origin of the page
  * that opened this one, which the file has to come from; a bookmarklet saved
  * before it named one is taken from its opener alone.
+ * @module
  */
 import { storePendingFile, storeShared } from '../lib/context-store.ts';
 import { loadTranslator } from '../lib/i18n.ts';
+import { fields, isRecord } from '../lib/narrow.ts';
 
 const from = new URLSearchParams(location.search).get('from');
+/** Whether a value is a window to post to, as the one that opened this page is. */
+function takesMessages(value: unknown): value is { postMessage(message: unknown, targetOrigin: string): void } {
+  return isRecord(value) && typeof value.postMessage === 'function';
+}
 
-addEventListener('message', async (event) => {
+addEventListener('message', async (event: MessageEvent<unknown>) => {
   if (event.source !== opener || (from !== null && event.origin !== from)) return;
-  const { file } = event.data || {};
+  const { file } = fields(event.data);
   if (!(file instanceof File)) return;
   await storePendingFile(file);
   await storeShared({ action: 'file', filename: file.name, hasFile: true });
@@ -22,8 +28,10 @@ addEventListener('message', async (event) => {
 });
 
 const fallback = new URL(decodeURIComponent(location.hash.slice(1)) || './', location.href);
-if (!opener) {
+// The DOM typings leave the opener untyped.
+const opened: unknown = opener;
+if (!opened) {
   if (fallback.origin === location.origin) location.replace(fallback.href);
   else location.replace('./');
-} else opener.postMessage('sealskin-receive', '*');
-loadTranslator(navigator.language).then((t) => { document.body.textContent = t('web.receiving'); });
+} else if (takesMessages(opened)) opened.postMessage('sealskin-receive', '*');
+void loadTranslator(navigator.language).then((t) => { document.body.textContent = t('web.receiving'); });
