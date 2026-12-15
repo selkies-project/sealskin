@@ -584,6 +584,14 @@ async fn unlock(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_password_the_python_server_hashed_is_taken() {
+        let stored = "scrypt$VcG4WjuYyuU20UBtSa55uQ==$FVispsd52VMdJtSrqckRgZtB3i+hZmletdqZwn6noOU=";
+        assert!(verify_password("correct horse", stored));
+        assert!(!verify_password("correct horse ", stored));
+    }
+
     use super::*;
 
     #[test]

@@ -30,6 +30,24 @@ pub fn is_docker_provider(default_provider: &str) -> bool {
     }
 }
 
+/// Why the backend the settings name is not one this server drives yet: a Kubernetes provider,
+/// an engine over TLS, or a `DOCKER_HOST` that is no unix socket or plain TCP address.
+#[must_use]
+pub fn unported(default_provider: &str) -> Option<&'static str> {
+    if !is_docker_provider(default_provider) {
+        return Some("a Kubernetes provider");
+    }
+    if std::env::var("DOCKER_TLS_VERIFY").is_ok_and(|verify| !verify.is_empty()) {
+        return Some("a container engine over TLS");
+    }
+    let host = std::env::var("DOCKER_HOST").unwrap_or_default();
+    let spoken = host.is_empty()
+        || ["unix://", "tcp://", "http://"]
+            .iter()
+            .any(|scheme| host.starts_with(scheme));
+    (!spoken).then_some("a container engine at this DOCKER_HOST")
+}
+
 /// Where the engine listens.
 #[derive(Clone, Debug)]
 enum Place {

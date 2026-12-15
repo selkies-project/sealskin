@@ -830,6 +830,7 @@ pub(super) async fn launch_application(
             "This application is not open to this account.",
         ));
     }
+    super::backend_unported(app)?;
     if let Some(vpn) = &vpn {
         if !truthy(effective.get("vpn")) {
             return Err(HttpError::new(

@@ -126,11 +126,10 @@ fn not_ported(what: &str) -> HttpError {
     )
 }
 
-/// The refusal where the image operations would reach a Kubernetes provider, which this server
-/// does not drive yet.
+/// The refusal where the image operations would reach a backend this server does not drive yet.
 fn engine_unported(app: &Shared) -> Option<HttpError> {
-    (!crate::docker::is_docker_provider(&app.settings.default_provider))
-        .then(|| not_ported("ask a Kubernetes provider for images"))
+    crate::docker::unported(&app.settings.default_provider)
+        .map(|backend| not_ported(&format!("ask {backend} for images")))
 }
 
 fn validation(why: String) -> HttpError {

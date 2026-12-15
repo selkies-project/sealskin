@@ -124,6 +124,10 @@ impl Host {
 /// The chunks being written of each upload's directory: the writer's ticket, the chunk, its size.
 pub type Writing = HashMap<PathBuf, Vec<(u64, String, u64)>>;
 
+/// One session's last thumbnail and when it was taken, held through a capture so pages asking
+/// at once share it.
+pub type Screenshot = std::sync::Arc<tokio::sync::Mutex<Option<(f64, Option<Value>)>>>;
+
 /// The work of this node.
 #[derive(Debug, Default)]
 pub struct Running {
@@ -140,7 +144,7 @@ pub struct Running {
     /// When each share's latest wrong passwords were given, oldest first.
     pub password_failures: Mutex<HashMap<String, VecDeque<Instant>>>,
     /// Session id to when its thumbnail was taken and the thumbnail, none for a refusal.
-    pub screenshots: tokio::sync::Mutex<HashMap<String, (f64, Option<Value>)>>,
+    pub screenshots: Mutex<HashMap<String, Screenshot>>,
     /// Held while the sessions' records are written.
     pub saving: tokio::sync::Mutex<()>,
     /// The engine's view of the server.

@@ -79,7 +79,10 @@ async fn close_lab(
     State(app): State<Shared>,
     Admin(user): Admin,
     Query(query): Query<HashMap<String, String>>,
-) -> Response {
+) -> Result<Response, HttpError> {
+    if lab_session(&app, &user.username).is_some() {
+        super::backend_unported(&app)?;
+    }
     let launch_id = query.get("progress_id").map(|id| json!(id));
     let followed = app.running.begin(launch_id.as_ref(), &user.username);
     let followed = followed.as_deref();
@@ -108,7 +111,7 @@ async fn close_lab(
     if let Value::Object(result) = &result {
         app.running.finish(followed, result.clone(), "");
     }
-    answer(StatusCode::OK, &result)
+    Ok(answer(StatusCode::OK, &result))
 }
 
 /// `GET /api/admin/sessions`: every session but the App Laboratory's, by user, the newest first.
@@ -167,6 +170,7 @@ async fn stop_any(
     if !known {
         return Err(HttpError::new(StatusCode::NOT_FOUND, "Session not found."));
     }
+    super::backend_unported(&app)?;
     stop_session(&app, &session_id).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -204,6 +204,17 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
     log::info!("[{session_id}] Session stopped and cleaned up successfully.");
 }
 
+/// The refusal where a session operation would reach a backend this server does not drive yet.
+pub(in crate::api) fn backend_unported(app: &Shared) -> Result<(), HttpError> {
+    match crate::docker::unported(&app.settings.default_provider) {
+        Some(backend) => Err(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            &format!("Sessions on {backend} are not ported to this server yet."),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Python's `html.escape`, quotes included.
 pub(in crate::api) fn html_escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -221,6 +232,9 @@ const RECONCILE_SECONDS: u64 = 30;
 /// when it ends, a backend that cannot be asked skips the pass, and an unreferenced instance is
 /// left alone for [`crate::provider::ORPHAN_GRACE`], while a launch may still own it.
 pub(super) async fn reconcile_sessions(app: &Shared) {
+    if crate::docker::unported(&app.settings.default_provider).is_some() {
+        return;
+    }
     let instance_name = app
         .running
         .host

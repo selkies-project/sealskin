@@ -92,9 +92,7 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     let caddy = app.run_caddy();
     let prepared = match app.inspect_self().await {
         Ok(()) => {
-            if sealskin::docker::is_docker_provider(&app.settings.default_provider) {
-                sealskin::api::reconcile_sessions(&app).await;
-            }
+            sealskin::api::reconcile_sessions(&app).await;
             app.prepare().await
         }
         Err(error) => Err(error),

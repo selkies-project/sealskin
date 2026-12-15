@@ -581,7 +581,13 @@ impl App {
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
         log::info!("Populating initial image metadata cache...");
-        if crate::docker::is_docker_provider(&self.settings.default_provider) {
+        if let Some(backend) = crate::docker::unported(&self.settings.default_provider) {
+            if catalog.apps().next().is_some() {
+                log::warn!(
+                    "The installed applications' images are not asked after: {backend} is not ported."
+                );
+            }
+        } else {
             let mut images: Vec<String> = catalog
                 .apps()
                 .filter_map(|app| app["provider_config"]["image"].as_str().map(str::to_owned))
@@ -607,7 +613,7 @@ impl App {
     ///
     /// Another container runs under this server's name.
     pub async fn inspect_self(&self) -> Result<(), StartError> {
-        if !crate::docker::is_docker_provider(&self.settings.default_provider) {
+        if crate::docker::unported(&self.settings.default_provider).is_some() {
             return Ok(());
         }
         let host = crate::provider::inspect_self(&self.settings.node_name)

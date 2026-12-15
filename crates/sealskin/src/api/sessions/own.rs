@@ -76,6 +76,7 @@ async fn stop_mine(
     Param(session_id): Param<String>,
 ) -> Result<Response, HttpError> {
     mine(&app, &session_id, &user)?;
+    super::backend_unported(&app)?;
     stop_session(&app, &session_id).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -214,36 +215,41 @@ async fn screenshot(
         },
     };
     let session = mine(&app, &session_id, &user)?;
-    let result = {
-        // Held across the capture, so pages asking at once share one.
-        let mut kept = app.running.screenshots.lock().await;
+    let held = {
+        let sessions = app
+            .sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut kept = app
+            .running
+            .screenshots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.retain(|id, _| sessions.contains_key(id));
+        kept.entry(session_id.clone()).or_default().clone()
+    };
+    // Held across the capture, so pages asking at once share one; other sessions go on.
+    let mut kept = held.lock().await;
+    let now = crate::running::now();
+    let result = match kept.as_ref() {
+        Some((taken, result))
+            if !fresh
+                && now - taken
+                    < if result.is_some() {
+                        FRESH_SECONDS
+                    } else {
+                        RETRY_SECONDS
+                    } =>
         {
-            let sessions = app
-                .sessions
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            kept.retain(|id, _| sessions.contains_key(id));
+            result.clone()
         }
-        let now = crate::running::now();
-        match kept.get(&session_id) {
-            Some((taken, result))
-                if !fresh
-                    && now - taken
-                        < if result.is_some() {
-                            FRESH_SECONDS
-                        } else {
-                            RETRY_SECONDS
-                        } =>
-            {
-                result.clone()
-            }
-            _ => {
-                let result = capture(&session_id, &session).await;
-                kept.insert(session_id.clone(), (crate::running::now(), result.clone()));
-                result
-            }
+        _ => {
+            let result = capture(&session_id, &session).await;
+            *kept = Some((crate::running::now(), result.clone()));
+            result
         }
     };
+    drop(kept);
     result
         .map(|thumbnail| answer(StatusCode::OK, &thumbnail))
         .ok_or_else(|| {
@@ -300,6 +306,7 @@ async fn open_url(
             "The session's application opens no addresses.",
         ));
     };
+    super::backend_unported(&app)?;
     let took = match crate::provider::open_url(&instance, &url).await {
         Ok(took) => took,
         // docker-py's client raises past the route's refusals: Starlette's plain 500.
