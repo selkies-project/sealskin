@@ -20,14 +20,17 @@
  * one idempotency key, which the server answers once however often it is
  * asked, and the launch is followed by its progress whatever became of the
  * request that started it.
+ * @module
  */
 
-import { loadTranslator } from '../lib/i18n.ts';
-import { createLaunchView } from '../lib/launch-view.ts';
+import { byId as $, textOf } from '../lib/elements.ts';
+import { loadTranslator, type Translator } from '../lib/i18n.ts';
+import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
 import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { gpuRequest } from '../lib/gpus.ts';
 import { GATEWAY_STATUSES } from '../lib/api-error.ts';
+import { fields, isRecord, isTag, listOf, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
 
 const POLL_MS = 600;
 const POLL_SLOW_MS = 1500;
@@ -36,28 +39,31 @@ const SLOW_AFTER_MS = 30000;
 const REMEMBER_MS = 15 * 60 * 1000;
 // Pauses between the tries of a request the network dropped.
 const RETRY_MS = [1000, 2000, 3000, 4000, 6000, 8000];
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const $ = (name) => document.getElementById(name);
 const appId = (location.pathname.match(/^\/app\/([A-Za-z0-9_-]+)\//) || [])[1] || '';
 const params = new URLSearchParams(location.search);
 const started = Date.now();
-const flag = (value) => ['1', 'true'].includes(String(value || '').toLowerCase());
+const flag = (value: string | null): boolean => ['1', 'true'].includes(String(value || '').toLowerCase());
+/** The HTTP status a failed call carries, where the server answered one. */
+const statusOf = (error: unknown): number | undefined => (isRecord(error) ? numberOr(error.status) : undefined);
 
-let t = (key) => key;
-let view = null;
+let t: Translator = (key) => key;
+let view: LaunchView;
 
 // The page's assets resolve under /ui/ (its <base>); its manifest and icon are its own, beside the address.
-document.querySelector('link[rel="manifest"]').href = `${location.pathname}manifest.json${location.search}`;
-document.querySelector('link[rel="icon"]').href = `${location.pathname}icon.png`;
+const manifest = document.querySelector('link[rel="manifest"]');
+const icon = document.querySelector('link[rel="icon"]');
+if (isTag(manifest, 'link')) manifest.href = `${location.pathname}manifest.json${location.search}`;
+if (isTag(icon, 'link')) icon.href = `${location.pathname}icon.png`;
 
-async function once(url, options) {
+async function once(url: string, options: RequestInit): Promise<unknown> {
   const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...options });
   if (response.status === 401) throw Object.assign(new Error(t('web.signIn.ended')), { status: 401 });
   if (!response.ok) {
     let detail = response.statusText;
     try {
-      const body = await response.json();
+      const body = fields(await response.json());
       if (typeof body.detail === 'string') detail = body.detail;
     } catch (e) { /* no body */ }
     throw Object.assign(new Error(detail), { status: response.status });
@@ -67,31 +73,32 @@ async function once(url, options) {
 
 /**
  * Call the API, again after a network error.
- *
- * @param {string} url
- * @param {object} [options] fetch options.
- * @param {string} [key] An idempotency key for a request that must not act twice.
+ * @param url The call's path.
+ * @param options fetch options.
+ * @param key An idempotency key for a request that must not act twice.
+ * @returns The answer's JSON, and an empty object for an answer with no body.
+ * @throws Error With the HTTP status as `status` where the server answered a failure.
  */
-async function api(url, options = {}, key = '') {
+async function api(url: string, options: RequestInit = {}, key = ''): Promise<unknown> {
   const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(key ? { 'X-Idempotency-Key': key } : {}) };
   for (let attempt = 0; ; attempt++) {
     try {
       return await once(url, { ...options, headers });
     } catch (error) {
-      if (error.status || attempt >= RETRY_MS.length) throw error;
+      if (statusOf(error) || attempt >= RETRY_MS.length) throw error;
       await sleep(RETRY_MS[attempt]);
     }
   }
 }
 
 /** Sign in through the web app, which comes back here afterwards. */
-function toSignIn() {
+function toSignIn(): void {
   location.replace(`/?next=${encodeURIComponent(location.pathname + location.search)}`);
 }
 
 /** Take this tab to a session, whose address the server names as a path on this origin. */
-function go(url) {
-  const target = new URL(url, location.href);
+function go(url: unknown): void {
+  const target = new URL(String(url), location.href);
   if (target.origin !== location.origin) {
     view.fail(t('web.launch.failed'));
     return;
@@ -101,28 +108,28 @@ function go(url) {
 }
 
 /** The storage directory the address names, as the launcher names it: `auto` is the application's own. */
-function wantedHome(app, status) {
-  if (!status.settings.persistent_storage || app.is_meta_app) return app.is_meta_app ? 'auto' : 'cleanroom';
+function wantedHome(app: Fields, status: Fields): string {
+  if (!fields(status.settings).persistent_storage || app.is_meta_app) return app.is_meta_app ? 'auto' : 'cleanroom';
   const home = (params.get('home') || 'auto').trim();
   if (home.toLowerCase() === 'cleanroom') return 'cleanroom';
-  if (home === 'auto') return `auto-${app.name.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+  if (home === 'auto') return `auto-${String(app.name).toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
   return home;
 }
 
-function rememberKey(home) {
+function rememberKey(home: string): string {
   return `sealskin-open:${appId}:${home}:${flag(params.get('room')) ? 'room' : 'single'}`;
 }
 
-function remembered(key) {
+function remembered(key: string): string | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(key) || 'null');
-    return kept && Date.now() - kept.at < REMEMBER_MS ? kept.id : null;
+    const kept: unknown = JSON.parse(sessionStorage.getItem(key) || 'null');
+    return isRecord(kept) && Date.now() - Number(kept.at) < REMEMBER_MS ? stringOr(kept.id) ?? null : null;
   } catch (e) {
     return null;
   }
 }
 
-function remember(key, id) {
+function remember(key: string, id: string | null): void {
   try {
     if (id) sessionStorage.setItem(key, JSON.stringify({ id, at: Date.now() }));
     else sessionStorage.removeItem(key);
@@ -131,16 +138,15 @@ function remember(key, id) {
 
 /**
  * Follow a launch's progress until it ends.
- *
- * @param {string} id The launch id.
- * @param {boolean} [known] Whether the server already has the launch; a 404 then ends it.
- * @returns {Promise<object>} The progress at `ready`.
+ * @param id The launch id.
+ * @param known Whether the server already has the launch; a 404 then ends it.
+ * @returns The progress at `ready`.
  */
-function follow(id, known = false) {
+function follow(id: string, known = false): Promise<Fields> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const end = (fn, value) => { if (!settled) { settled = true; fn(value); } };
-    const poll = async () => {
+    const end = <T>(fn: (value: T) => void, value: T): void => { if (!settled) { settled = true; fn(value); } };
+    const poll = async (): Promise<void> => {
       if (settled || view.done()) return;
       let wait = Date.now() - started > SLOW_AFTER_MS ? POLL_SLOW_MS : POLL_MS;
       try {
@@ -148,35 +154,46 @@ function follow(id, known = false) {
         if (response.status === 401) end(reject, Object.assign(new Error(t('web.signIn.ended')), { status: 401 }));
         else if (response.status === 404 && known) end(reject, new Error(t('web.launch.failed')));
         else if (response.ok) {
-          const progress = await response.json();
-          if (progress.stage === 'failed') end(reject, new Error(progress.error || t('web.launch.failed')));
+          const progress = fields(await response.json());
+          if (progress.stage === 'failed') end(reject, new Error(stringOr(progress.error) || t('web.launch.failed')));
           else if (progress.stage === 'ready') end(resolve, progress);
-          else view.show(progress.stage, progress.detail || {});
+          else view.show(stringOr(progress.stage) ?? '', stageDetail(progress.detail));
         }
       } catch (e) {
         wait = POLL_SLOW_MS;
       }
       if (!settled) setTimeout(poll, wait);
     };
-    poll();
+    void poll();
   });
 }
 
-/** Start a session with the address's options and wait for it. */
-async function launch(app, status, home) {
+/** The storage directories the server lists for the user. */
+async function homeDirs(): Promise<unknown[]> {
+  return listOf(fields(await api('/api/homedirs')).home_dirs);
+}
+
+/**
+ * Start a session with the address's options and wait for it.
+ * @param app The application.
+ * @param status The server's status for the user.
+ * @param home The storage directory, as `wantedHome` names it.
+ * @returns The session's address, as the server names it.
+ */
+async function launch(app: Fields, status: Fields, home: string): Promise<unknown> {
   const id = crypto.randomUUID();
   const key = rememberKey(home);
   if (home !== 'cleanroom' && home.startsWith('auto-') && !app.is_meta_app) {
-    const { home_dirs: homes } = await api('/api/homedirs');
+    const homes = await homeDirs();
     if (!homes.includes(home)) await api('/api/homedirs', { method: 'POST', body: JSON.stringify({ home_name: home }) });
   } else if (home !== 'cleanroom' && !app.is_meta_app) {
-    const { home_dirs: homes } = await api('/api/homedirs');
+    const homes = await homeDirs();
     if (!homes.includes(home)) throw new Error(t('web.open.noHome', { home }));
   }
   const gpu = params.get('gpu') || '';
-  const vpn = (status.vpns || []).find((item) => item.id === params.get('vpn')) || null;
+  const vpn = listOf(status.vpns).find((item): item is Fields => isRecord(item) && item.id === params.get('vpn')) || null;
   const language = params.get('lang') || '';
-  const payload = {
+  const payload: Fields = {
     launch_id: id,
     application_id: app.id,
     home_name: app.is_meta_app ? null : home,
@@ -185,34 +202,35 @@ async function launch(app, status, home) {
     launch_in_room_mode: flag(params.get('room')),
     wayland_mode: !['0', 'false'].includes(String(params.get('wayland') || '').toLowerCase()),
     vpn: vpn ? vpn.id : null,
-    vpn_endpoint: vpn && vpn.endpoints.some((e) => e.id === params.get('vpn_endpoint')) ? params.get('vpn_endpoint') : null,
+    vpn_endpoint: vpn && listOf(vpn.endpoints).some((e) => isRecord(e) && e.id === params.get('vpn_endpoint')) ? params.get('vpn_endpoint') : null,
   };
   const [whereKind, whereName] = (params.get('where') || '').split(/:(.*)/);
   if (whereKind === 'pool' && whereName) payload.pool = whereName;
   else if (whereKind === 'node' && whereName) payload.node = whereName;
   // A plain device is one of this node's, in a cluster as on one node; the node that holds any other GPU checks it.
-  const known = (status.gpus || []).some((item) => item.device === gpu) || (status.clustered && /^auto(:|$)|@/.test(gpu));
+  const known = listOf(status.gpus).some((item) => isRecord(item) && item.device === gpu) || (status.clustered && /^auto(:|$)|@/.test(gpu));
   Object.assign(payload, gpuRequest(known ? gpu : null));
 
   remember(key, id);
   view.show('requesting');
   const following = follow(id);
   // A request the network dropped for good, or a proxy gave up on, is not the launch: the server may well have it.
-  const request = api('/api/launch/simple', { method: 'POST', body: JSON.stringify(payload) }, id).catch((error) => {
-    if (error.status && !GATEWAY_STATUSES.has(error.status)) throw error;
+  const request = api('/api/launch/simple', { method: 'POST', body: JSON.stringify(payload) }, id).catch((error: unknown) => {
+    const failed = statusOf(error);
+    if (failed && !GATEWAY_STATUSES.has(failed)) throw error;
     return follow(id, true);
   });
   try {
     const result = await Promise.race([request, following]);
     remember(key, null);
-    return result.session_url;
+    return fields(result).session_url;
   } catch (error) {
     remember(key, null);
     throw error;
   }
 }
 
-async function start() {
+async function start(): Promise<void> {
   t = await loadTranslator(navigator.language);
   view = createLaunchView(t, $);
   $('app-name').textContent = '…';
@@ -225,31 +243,32 @@ async function start() {
   }
   try {
     view.show('signingIn', {}, t('web.open.signingIn'));
-    let status;
+    let status: Fields;
     try {
-      status = await api('/api/admin/status', { method: 'POST', body: '{}' });
+      status = fields(await api('/api/admin/status', { method: 'POST', body: '{}' }));
     } catch (error) {
-      if (error.status === 401) {
+      if (statusOf(error) === 401) {
         toSignIn();
         return;
       }
       throw error;
     }
-    const app = (await api('/api/applications', { method: 'POST', body: '{}' })).find((item) => item.id === appId);
+    const app = listOf(await api('/api/applications', { method: 'POST', body: '{}' })).find((item): item is Fields => isRecord(item) && item.id === appId);
     if (!app) {
       view.fail(t('web.open.notYours'));
       return;
     }
     document.title = t('web.open.title', { app: app.name });
-    $('app-name').textContent = app.name;
-    view.showLogo(app.logo || '').catch(() => {});
+    $('app-name').textContent = textOf(app.name);
+    view.showLogo(stringOr(app.logo) || '').catch(() => {});
 
     view.show('looking', {}, t('web.open.looking'));
     const home = wantedHome(app, status);
     const room = flag(params.get('room'));
-    const sessions = (await api('/api/sessions'))
+    const sessions = listOf(await api('/api/sessions'))
+      .filter(isRecord)
       .filter((s) => s.app_id === appId && Boolean(s.is_collaboration) === room && (s.home || 'cleanroom') === (home === 'cleanroom' ? 'cleanroom' : home))
-      .sort((a, b) => a.created_at - b.created_at || a.session_id.localeCompare(b.session_id));
+      .sort((a, b) => Number(a.created_at) - Number(b.created_at) || String(a.session_id).localeCompare(String(b.session_id)));
     if (sessions.length) {
       view.show('attaching', {}, t('web.open.attaching'));
       go(sessions[0].session_url);
@@ -264,18 +283,18 @@ async function start() {
         go(progress.session_url);
         return;
       } catch (error) {
-        if (error.status === 401) throw error;
+        if (statusOf(error) === 401) throw error;
         remember(key, null);
       }
     }
     go(await launch(app, status, home));
   } catch (error) {
-    if (error.status === 401) {
+    if (statusOf(error) === 401) {
       toSignIn();
       return;
     }
-    view.fail(error.message || t('web.launch.failed'));
+    view.fail(messageOf(error) || t('web.launch.failed'));
   }
 }
 
-start();
+void start();

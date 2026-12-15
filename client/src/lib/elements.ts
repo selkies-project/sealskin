@@ -45,3 +45,14 @@ export function findById<K extends keyof HTMLElementTagNameMap>(id: string, tag?
 export function inputText(value: unknown): string {
   return value === null ? '' : String(value);
 }
+
+/**
+ * What an element shows for a value assigned to its `textContent`: the
+ * value's text, and nothing for null or undefined, as the DOM's own
+ * conversion has it.
+ * @param value What is assigned.
+ * @returns The text the element takes.
+ */
+export function textOf(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value);
+}
