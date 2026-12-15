@@ -1,0 +1,61 @@
+/**
+ * The translation loader over the language modules the build emits for the
+ * shells: a language loads, and one that cannot be loaded reads in English.
+ * Runs after `npm run build`.
+ * @module
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+import { fields, stringOr } from '../src/lib/narrow.ts';
+
+/**
+ * The source dictionary's word for "Cancel" in a language.
+ * @param lang The language code, the name of its file under `src/i18n`.
+ * @returns `common.cancel` of that file.
+ */
+const cancelIn = (lang: string): string | undefined =>
+  stringOr(fields(fields(JSON.parse(fs.readFileSync(new URL(`../src/i18n/${lang}.json`, import.meta.url), 'utf8'))).common).cancel);
+const EN = cancelIn('en');
+const DE = cancelIn('de');
+
+const PAGE = new URL('../dist/extension/connect.html', import.meta.url);
+assert.ok(fs.existsSync(PAGE), 'build the client first (npm run build)');
+
+// A module whose default export is no dictionary.
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sealskin-i18n-'));
+after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+const notCatalog = path.join(scratch, 'not-catalog.mjs');
+fs.writeFileSync(notCatalog, 'export const strings = {};\n');
+
+// What a shell page gives the loader: its address and the build's map of language files.
+Object.assign(globalThis, {
+  document: { baseURI: PAGE.href, querySelector: () => null },
+  __I18N_FILES__: { en: 'i18n/en.js', de: 'i18n/de.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href },
+});
+const { loadTranslator } = await import('../src/lib/i18n.ts');
+
+void test('a language loads from its module', async () => {
+  const t = await loadTranslator('de-DE');
+  assert.notEqual(DE, EN);
+  assert.equal(t('common.cancel'), DE);
+});
+
+void test('a language that fails to load reads in English', async () => {
+  const silent = console.error;
+  console.error = () => {};
+  try {
+    assert.equal((await loadTranslator('fr'))('common.cancel'), EN);
+    assert.equal((await loadTranslator('ja'))('common.cancel'), EN);
+  } finally {
+    console.error = silent;
+  }
+});
+
+void test('a language the build has no file for reads in English', async () => {
+  assert.equal((await loadTranslator('xx'))('common.cancel'), EN);
+});

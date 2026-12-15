@@ -65,4 +65,15 @@ export default [
     plugins,
     rules: tsRules,
   },
+  {
+    files: ['test/**/*.ts'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      globals: nodeGlobals,
+      parser,
+      parserOptions: { sourceType: 'module', project: ['tsconfig.node.json'], tsconfigRootDir: import.meta.dirname },
+    },
+    plugins,
+    rules: tsRules,
+  },
 ]
