@@ -4234,14 +4234,18 @@ function renderAvailableAppsGrid(): void {
 
 // --- PROOT APPS CATALOGS ---
 
-/** The state of this node's copy of a catalog, as a cell. */
-function prootStateHtml(item) {
-  const size = item.size ? ` · ${formatBytes(item.size, t, 1)}` : '';
+/**
+ * The state of this node's copy of a catalog, as a cell.
+ * @param item The catalog as the server lists it.
+ * @returns The cell's markup.
+ */
+function prootStateHtml(item: Fields): string {
+  const size = item.size ? ` · ${formatBytes(Number(item.size), t, 1)}` : '';
   if (item.state === 'syncing') {
     return `<span class="proot-state"><div class="spinner-small"></div> ${t('options.prootApps.stateSyncing', { done: item.done, total: item.total })}${item.current ? ` (${escapeHtml(item.current)})` : ''}</span>`;
   }
   if (item.state === 'ready') {
-    const ago = item.synced_at ? ` · ${t('options.prootApps.syncedAgo', { ago: timeAgo(item.synced_at, t) })}` : '';
+    const ago = item.synced_at ? ` · ${t('options.prootApps.syncedAgo', { ago: timeAgo(Number(item.synced_at), t) })}` : '';
     return `<span class="proot-state" title="${escapeHtml(item.message || '')}"><i class="fas fa-check-circle" style="color: var(--color-success);"></i> ${t('options.prootApps.stateReady')}${size}${ago}</span>`;
   }
   if (item.state === 'error') {
@@ -4251,80 +4255,92 @@ function prootStateHtml(item) {
 }
 
 /** Load the catalogs with this node's state of each, and poll while one is syncing. */
-async function refreshProotCatalogs() {
+async function refreshProotCatalogs(): Promise<void> {
   try {
-    adminData.prootCatalogs = await secureFetch('/api/admin/proot/catalogs', { method: 'GET' });
-    adminData.proot_catalogs = adminData.prootCatalogs.map(({ id, name }) => ({ id, name }));
+    adminData.prootCatalogs = recordsOf(await secureFetch('/api/admin/proot/catalogs', { method: 'GET' }));
+    adminData.proot_catalogs = namedOf(adminData.prootCatalogs);
     renderTable('prootCatalogs');
     populateCatalogDropdowns();
     const syncing = adminData.prootCatalogs.some((c) => c.state === 'syncing');
     if (syncing && !prootPoll) prootPoll = setInterval(refreshProotCatalogs, 3000);
-    if (!syncing && prootPoll) { clearInterval(prootPoll); prootPoll = null; }
+    if (!syncing && prootPoll) { clearInterval(prootPoll); prootPoll = undefined; }
   } catch (error) {
     clearInterval(prootPoll);
-    prootPoll = null;
-    displayStatus(t('options.status.catalogsRefreshFailed', { error: error.message }), true);
+    prootPoll = undefined;
+    displayStatus(t('options.status.catalogsRefreshFailed', { error: messageOf(error) }), true);
   }
 }
 
-/** The key a remote is listed under: owner/repo in lower case, a URL form as typed. */
-const prootRemoteKey = (remote) => (remote.includes('://') ? remote.trim().replace(/\s+/g, ' ') : remote.toLowerCase());
-const prootKey = (remote, name) => `${prootRemoteKey(remote)}:${name}`;
-const prootSelected = (remote, name) => prootEditor.apps.some((a) => prootKey(a.remote, a.name) === prootKey(remote, name));
+/**
+ * The key a remote is listed under: owner/repo in lower case, a URL form as typed.
+ * @param remote The remote.
+ * @returns The key.
+ */
+const prootRemoteKey = (remote: string): string => (remote.includes('://') ? remote.trim().replace(/\s+/g, ' ') : remote.toLowerCase());
+const prootKey = (remote: string, name: string): string => `${prootRemoteKey(remote)}:${name}`;
+const prootSelected = (remote: string, name: string): boolean => prootEditor.apps.some((a) => prootKey(a.remote, a.name) === prootKey(remote, name));
 
-/** Open the editor on a catalog, or empty for a new one. */
-async function openProotEditor(catalog) {
+/**
+ * Open the editor on a catalog, or empty for a new one.
+ * @param catalog The catalog, or none for a new one.
+ */
+async function openProotEditor(catalog: Fields | null | undefined): Promise<void> {
+  const apps = recordsOf(catalog?.apps);
   prootEditor.id = catalog ? catalog.id : null;
-  prootEditor.apps = catalog ? catalog.apps.map((a) => ({ remote: a.remote, name: a.name })) : [];
-  document.getElementById('proot-editor-title').textContent = catalog
+  prootEditor.apps = catalog ? apps.map((a) => ({ remote: String(a.remote), name: String(a.name) })) : [];
+  $('proot-editor-title').textContent = catalog
     ? t('options.prootApps.editCatalog', { name: catalog.name })
     : t('options.prootApps.newCatalog');
-  document.getElementById('proot-catalog-name').value = catalog ? catalog.name : '';
-  document.getElementById('proot-catalog-auto-update').checked = catalog ? catalog.auto_update : true;
-  document.getElementById('proot-remote-search').value = '';
+  $('proot-catalog-name', 'input').value = catalog ? inputText(catalog.name) : '';
+  $('proot-catalog-auto-update', 'input').checked = catalog ? Boolean(catalog.auto_update) : true;
+  $('proot-remote-search', 'input').value = '';
   prootEditor.search = '';
-  const remote = (catalog && catalog.apps[0] && catalog.apps[0].remote) || adminData.proot_remote;
-  document.getElementById('proot-remote').value = remote;
-  document.getElementById('proot-editor').style.display = 'block';
+  const remote = String(apps[0]?.remote || adminData.proot_remote);
+  $('proot-remote', 'input').value = remote;
+  $('proot-editor').style.display = 'block';
   renderProotSelected();
   await loadProotRemote(remote, false);
-  document.getElementById('proot-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('proot-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function closeProotEditor() {
-  document.getElementById('proot-editor').style.display = 'none';
+function closeProotEditor(): void {
+  $('proot-editor').style.display = 'none';
   prootEditor.id = null;
   prootEditor.apps = [];
 }
 
-/** Fetch the apps a remote publishes and show them in the grid. */
-async function loadProotRemote(remote, refresh) {
-  const grid = document.getElementById('proot-remote-grid');
+/**
+ * Fetch the apps a remote publishes and show them in the grid.
+ * @param remote The remote.
+ * @param refresh Have the server read the remote again.
+ */
+async function loadProotRemote(remote: string, refresh: boolean): Promise<void> {
+  const grid = $('proot-remote-grid');
   grid.innerHTML = '<div class="spinner-small"></div>';
   try {
-    const apps = await secureFetch(`/api/admin/proot/remote?remote=${encodeURIComponent(remote)}&refresh=${refresh ? 'true' : 'false'}`, { method: 'GET' });
+    const apps = recordsOf(await secureFetch(`/api/admin/proot/remote?remote=${encodeURIComponent(remote)}&refresh=${refresh ? 'true' : 'false'}`, { method: 'GET' }));
     prootEditor.remote = remote;
     prootEditor.remoteApps = apps;
-    apps.forEach((app) => { if (app.icon) prootEditor.icons[prootKey(remote, app.name)] = app.icon; });
+    apps.forEach((app) => { if (app.icon) prootEditor.icons[prootKey(remote, String(app.name))] = String(app.icon); });
     renderProotRemoteGrid();
     renderProotSelected();
   } catch (error) {
     prootEditor.remoteApps = [];
-    grid.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${escapeHtml(t('options.prootApps.couldNotLoad', { remote, error: error.message }))}</p>`;
+    grid.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${escapeHtml(t('options.prootApps.couldNotLoad', { remote, error: messageOf(error) }))}</p>`;
   }
 }
 
-function renderProotRemoteGrid() {
-  const grid = document.getElementById('proot-remote-grid');
+function renderProotRemoteGrid(): void {
+  const grid = $('proot-remote-grid');
   const term = prootEditor.search.toLowerCase();
-  const apps = prootEditor.remoteApps.filter((app) => !app.disabled && (!term || app.name.toLowerCase().includes(term) || app.full_name.toLowerCase().includes(term)));
+  const apps = prootEditor.remoteApps.filter((app) => !app.disabled && (!term || lower(app.name).includes(term) || lower(app.full_name).includes(term)));
   if (!apps.length) {
     grid.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${t('options.prootApps.noApps')}</p>`;
     return;
   }
   grid.innerHTML = apps.map((app, i) => {
     const classes = ['app-card-popup'];
-    if (prootSelected(prootEditor.remote, app.name)) classes.push('selected');
+    if (prootSelected(prootEditor.remote, String(app.name))) classes.push('selected');
     return `
       <div class="${classes.join(' ')}" style="--i: ${i}" data-name="${escapeHtml(app.name)}" title="${escapeHtml(app.description)}">
         <img src="${escapeHtml(app.icon ? apiUrl(app.icon) : 'icons/icon128.png')}" alt="">
@@ -4333,21 +4349,21 @@ function renderProotRemoteGrid() {
   }).join('');
 }
 
-function renderProotSelected() {
-  const box = document.getElementById('proot-selected');
+function renderProotSelected(): void {
+  const box = $('proot-selected');
   if (!prootEditor.apps.length) {
     box.innerHTML = `<span class="description">${t('options.prootApps.noneSelected')}</span>`;
     return;
   }
   box.innerHTML = prootEditor.apps.map((app) => {
     const icon = prootEditor.icons[prootKey(app.remote, app.name)];
-    const other = prootRemoteKey(app.remote) !== prootRemoteKey(adminData.proot_remote)
+    const other = prootRemoteKey(app.remote) !== prootRemoteKey(String(adminData.proot_remote))
       ? ` <small>${escapeHtml(t('options.prootApps.fromRemote', { remote: app.remote }))}</small>` : '';
     return `<span class="chip">${icon ? `<img src="${escapeHtml(icon)}" alt="">` : ''}${escapeHtml(app.name)}${other}<button type="button" data-remote="${escapeHtml(app.remote)}" data-name="${escapeHtml(app.name)}" title="${t('common.delete')}">&times;</button></span>`;
   }).join('');
 }
 
-function toggleProotApp(remote, name) {
+function toggleProotApp(remote: string, name: string): void {
   const selected = !prootSelected(remote, name);
   if (selected) {
     prootEditor.apps.push({ remote, name });
@@ -4357,7 +4373,7 @@ function toggleProotApp(remote, name) {
   renderProotSelected();
   // Flip the one card rather than rebuild the grid, which would animate every card again.
   if (prootRemoteKey(remote) === prootRemoteKey(prootEditor.remote)) {
-    const card = [...document.querySelectorAll('#proot-remote-grid .app-card-popup[data-name]')].find((c) => c.dataset.name === name);
+    const card = queryAll(document, '#proot-remote-grid .app-card-popup[data-name]').find((c) => c.dataset.name === name);
     if (card) card.classList.toggle('selected', selected);
   }
 }
@@ -4366,27 +4382,38 @@ function toggleProotApp(remote, name) {
 
 const VPN_CHUNK_BYTES = 2 * 1024 * 1024;
 
+/** An endpoint of the profile in the editor, as edited; a preshared key of null keeps the one the server has. */
+type VpnEndpoint = Fields & { id: string; label: string; host: string; public_key: string; preshared_key: string | null };
+
 /** Load the profiles with the gateways this node runs for each. */
-async function refreshVpnProfiles() {
+async function refreshVpnProfiles(): Promise<void> {
   try {
-    adminData.vpnProfiles = await secureFetch('/api/admin/vpn', { method: 'GET' });
+    adminData.vpnProfiles = recordsOf(await secureFetch('/api/admin/vpn', { method: 'GET' }));
     renderTable('vpnProfiles');
   } catch (error) {
-    displayStatus(t('options.vpn.loadFailed', { error: error.message }), true);
+    displayStatus(t('options.vpn.loadFailed', { error: messageOf(error) }), true);
   }
 }
 
-/** Fill a users or groups select: Everyone first, then every account or group, with `chosen` selected. */
-function fillAccessSelect(select, names, chosen) {
+/**
+ * Fill a users or groups select: Everyone first, then every account or group, with `chosen` selected.
+ * @param select The select.
+ * @param names The accounts or groups.
+ * @param chosen The names selected, `all` for Everyone.
+ */
+function fillAccessSelect(select: HTMLSelectElement, names: unknown[], chosen: unknown[]): void {
   const picked = new Set(chosen);
   select.innerHTML = `<option value="all">${escapeHtml(t('options.vpn.everyone'))}</option>`
     + names.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
   [...select.options].forEach((option) => { option.selected = picked.has(option.value); });
 }
 
-/** Everyone and specific names exclude each other: picking a name drops Everyone, picking Everyone drops the names. */
-function keepAccessExclusive(select) {
-  const settle = (justPicked) => {
+/**
+ * Everyone and specific names exclude each other: picking a name drops Everyone, picking Everyone drops the names.
+ * @param select A users or groups select.
+ */
+function keepAccessExclusive(select: HTMLSelectElement): void {
+  const settle = (justPicked: HTMLOptionElement | null | undefined): void => {
     const everyone = select.options[0];
     const names = [...select.options].slice(1).filter((o) => o.selected);
     if (everyone.selected && names.length) {
@@ -4399,7 +4426,7 @@ function keepAccessExclusive(select) {
     select.dataset.wasEveryone = everyone.selected ? '1' : '0';
   };
   select.addEventListener('mousedown', (e) => {
-    const option = e.target.closest('option');
+    const option = closestTo(e, 'option', 'option');
     if (!option || e.ctrlKey || e.metaKey || e.shiftKey) return;
     // Without a modifier a click toggles the one option, as a list of checkboxes would.
     e.preventDefault();
@@ -4411,9 +4438,9 @@ function keepAccessExclusive(select) {
   select.addEventListener('change', (e) => { if (e.isTrusted) settle(null); });
 }
 
-const readAccess = (select) => [...select.selectedOptions].map((o) => o.value);
+const readAccess = (select: HTMLSelectElement): string[] => [...select.selectedOptions].map((o) => o.value);
 
-async function fillAccessSelects(usersSelect, groupsSelect, users, groups) {
+async function fillAccessSelects(usersSelect: HTMLSelectElement, groupsSelect: HTMLSelectElement, users: unknown[], groups: unknown[]): Promise<void> {
   if (!adminData.users.length && !adminData.groups.length) await refreshAdminData();
   const userNames = [...adminData.admins.map((u) => u.username), ...adminData.users.map((u) => u.username)].filter((n, i, all) => all.indexOf(n) === i).sort();
   fillAccessSelect(usersSelect, userNames, users);
@@ -4422,59 +4449,67 @@ async function fillAccessSelects(usersSelect, groupsSelect, users, groups) {
   groupsSelect.dataset.wasEveryone = groups.includes('all') ? '1' : '0';
 }
 
-/** Whether a profile type joins a coordination plane rather than being imported from a config. */
-function isVpnMeshKind(kind) {
+/**
+ * Whether a profile type joins a coordination plane rather than being imported from a config.
+ * @param kind The profile's type.
+ * @returns True for a mesh.
+ */
+function isVpnMeshKind(kind: unknown): boolean {
   return kind === 'tailscale';
 }
 
 /** Show what the chosen type and source need: an address and a key for a mesh, credentials for OpenVPN, a file button or a text box. */
-function updateVpnImportForm() {
-  const kind = document.getElementById('vpn-import-kind').value;
+function updateVpnImportForm(): void {
+  const kind = $('vpn-import-kind', 'select').value;
   const mesh = isVpnMeshKind(kind);
-  document.querySelectorAll('#vpn-import-form .vpn-openvpn-only').forEach((row) => { row.hidden = mesh || kind !== 'openvpn'; });
-  document.querySelectorAll('#vpn-import-form .vpn-file-only').forEach((row) => { row.hidden = mesh; });
-  document.querySelectorAll('#vpn-import-form .vpn-mesh-only').forEach((row) => { row.hidden = !mesh; });
+  queryAll(document, '#vpn-import-form .vpn-openvpn-only').forEach((row) => { row.hidden = mesh || kind !== 'openvpn'; });
+  queryAll(document, '#vpn-import-form .vpn-file-only').forEach((row) => { row.hidden = mesh; });
+  queryAll(document, '#vpn-import-form .vpn-mesh-only').forEach((row) => { row.hidden = !mesh; });
   // The peer is asked for only where the sessions are to leave by one.
-  const byPeer = mesh && document.getElementById('vpn-import-mesh-egress').value === 'exit';
-  document.getElementById('vpn-import-exit-field').hidden = !byPeer;
+  const byPeer = mesh && $('vpn-import-mesh-egress', 'select').value === 'exit';
+  $('vpn-import-exit-field').hidden = !byPeer;
   // A hidden field still answers reportValidity, so only the ones in use are required.
-  document.getElementById('vpn-import-control-url').required = mesh;
-  document.getElementById('vpn-import-join-key').required = mesh;
-  document.getElementById('vpn-import-mesh-exit').required = byPeer;
+  $('vpn-import-control-url', 'input').required = mesh;
+  $('vpn-import-join-key', 'input').required = mesh;
+  $('vpn-import-mesh-exit', 'input').required = byPeer;
   if (mesh) return;
-  const source = document.querySelector('input[name="vpn-source"]:checked').value;
-  document.getElementById('vpn-source-file').hidden = source !== 'file';
-  document.getElementById('vpn-source-text').hidden = source !== 'text';
-  document.getElementById('vpn-import-text').placeholder = t(kind === 'openvpn' ? 'options.vpn.pasteOpenvpn' : 'options.vpn.pasteWireguard');
+  const source = query(document, 'input[name="vpn-source"]:checked', 'input').value;
+  $('vpn-source-file').hidden = source !== 'file';
+  $('vpn-source-text').hidden = source !== 'text';
+  $('vpn-import-text', 'textarea').placeholder = t(kind === 'openvpn' ? 'options.vpn.pasteOpenvpn' : 'options.vpn.pasteWireguard');
 }
 
-async function openVpnImport() {
+async function openVpnImport(): Promise<void> {
   closeVpnEditor();
   // reset() restores the markup's values, which is where the mesh defaults live.
-  document.getElementById('vpn-import-form').reset();
-  document.getElementById('vpn-import-filename').textContent = t('options.vpn.noFile');
-  await fillAccessSelects(document.getElementById('vpn-import-users'), document.getElementById('vpn-import-groups'), ['all'], ['all']);
+  $('vpn-import-form', 'form').reset();
+  $('vpn-import-filename').textContent = t('options.vpn.noFile');
+  await fillAccessSelects($('vpn-import-users', 'select'), $('vpn-import-groups', 'select'), ['all'], ['all']);
   updateVpnImportForm();
-  document.getElementById('vpn-import').style.display = 'block';
-  document.getElementById('vpn-import').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('vpn-import').style.display = 'block';
+  $('vpn-import').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function closeVpnImport() {
-  document.getElementById('vpn-import').style.display = 'none';
+function closeVpnImport(): void {
+  $('vpn-import').style.display = 'none';
 }
 
-/** Send a file through the chunked upload and return what the import takes to find it. */
-async function uploadVpnFile(file) {
-  const { upload_id: uploadId } = await secureFetch('/api/upload/initiate', {
+/**
+ * Send a file through the chunked upload and return what the import takes to find it.
+ * @param file The config file.
+ * @returns The upload's id and how many chunks it took.
+ */
+async function uploadVpnFile(file: File): Promise<{ upload_id: unknown; total_chunks: number }> {
+  const { upload_id: uploadId } = fields(await secureFetch('/api/upload/initiate', {
     method: 'POST',
     body: JSON.stringify({ filename: file.name, total_size: file.size }),
-  });
+  }));
   const total = Math.max(1, Math.ceil(file.size / VPN_CHUNK_BYTES));
   for (let i = 0; i < total; i++) {
     const chunk = file.slice(i * VPN_CHUNK_BYTES, Math.min((i + 1) * VPN_CHUNK_BYTES, file.size));
-    const chunkDataB64 = await new Promise((resolve, reject) => {
+    const chunkDataB64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(',')[1] || '');
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result.split(',')[1] || '' : '');
       reader.onerror = reject;
       reader.readAsDataURL(chunk);
     });
@@ -4486,57 +4521,60 @@ async function uploadVpnFile(file) {
   return { upload_id: uploadId, total_chunks: total };
 }
 
-/** The config to import: the chosen file, or the pasted text as a file of the chosen type. */
-function vpnImportSource() {
-  const kind = document.getElementById('vpn-import-kind').value;
-  if (document.querySelector('input[name="vpn-source"]:checked').value === 'file') {
-    return document.getElementById('vpn-import-file').files[0] || null;
+/**
+ * The config to import: the chosen file, or the pasted text as a file of the chosen type.
+ * @returns The file, or null where none is chosen or pasted.
+ */
+function vpnImportSource(): File | null {
+  const kind = $('vpn-import-kind', 'select').value;
+  if (query(document, 'input[name="vpn-source"]:checked', 'input').value === 'file') {
+    return $('vpn-import-file', 'input').files?.[0] || null;
   }
-  const text = document.getElementById('vpn-import-text').value.trim();
+  const text = $('vpn-import-text', 'textarea').value.trim();
   if (!text) return null;
   return new File([`${text}\n`], kind === 'openvpn' ? 'pasted.ovpn' : 'pasted.conf', { type: 'text/plain' });
 }
 
 /** Make the profile the mesh fields describe; it is an address and a key, so nothing is uploaded. */
-async function importVpnMesh() {
-  const button = document.getElementById('vpn-import-save-btn');
+async function importVpnMesh(): Promise<void> {
+  const button = $('vpn-import-save-btn', 'button');
   button.disabled = true;
-  const label = button.querySelector('span');
+  const label = query(button, 'span');
   const idle = label.textContent;
   label.textContent = t('options.vpn.importing');
   try {
-    const profile = await secureFetch('/api/admin/vpn/mesh', {
+    const profile = fields(await secureFetch('/api/admin/vpn/mesh', {
       method: 'POST',
       body: JSON.stringify({
-        name: document.getElementById('vpn-import-name').value.trim(),
-        kind: document.getElementById('vpn-import-kind').value,
-        control_url: document.getElementById('vpn-import-control-url').value.trim(),
-        join_key: document.getElementById('vpn-import-join-key').value.trim(),
-        hostname: document.getElementById('vpn-import-mesh-hostname').value.trim(),
-        tags: document.getElementById('vpn-import-mesh-tags').value.trim(),
-        direct: document.getElementById('vpn-import-mesh-direct').checked,
-        egress: document.getElementById('vpn-import-mesh-egress').value,
-        exit_node: document.getElementById('vpn-import-mesh-exit').value.trim(),
-        users: readAccess(document.getElementById('vpn-import-users')),
-        groups: readAccess(document.getElementById('vpn-import-groups')),
+        name: $('vpn-import-name', 'input').value.trim(),
+        kind: $('vpn-import-kind', 'select').value,
+        control_url: $('vpn-import-control-url', 'input').value.trim(),
+        join_key: $('vpn-import-join-key', 'input').value.trim(),
+        hostname: $('vpn-import-mesh-hostname', 'input').value.trim(),
+        tags: $('vpn-import-mesh-tags', 'input').value.trim(),
+        direct: $('vpn-import-mesh-direct', 'input').checked,
+        egress: $('vpn-import-mesh-egress', 'select').value,
+        exit_node: $('vpn-import-mesh-exit', 'input').value.trim(),
+        users: readAccess($('vpn-import-users', 'select')),
+        groups: readAccess($('vpn-import-groups', 'select')),
       }),
-    });
+    }));
     displayStatus(t('options.vpn.imported', { count: 1 }));
     closeVpnImport();
     await refreshVpnProfiles();
-    openVpnEditor(adminData.vpnProfiles.find((p) => p.id === profile.id) || profile);
+    void openVpnEditor(adminData.vpnProfiles.find((p) => p.id === profile.id) || profile);
   } catch (error) {
-    await writeFailed(error, t('options.vpn.importFailed', { error: error.message }), refreshVpnProfiles);
+    await writeFailed(error, t('options.vpn.importFailed', { error: messageOf(error) }), refreshVpnProfiles);
   } finally {
     button.disabled = false;
     label.textContent = idle;
   }
 }
 
-async function importVpnProfile() {
-  const form = document.getElementById('vpn-import-form');
+async function importVpnProfile(): Promise<void> {
+  const form = $('vpn-import-form', 'form');
   if (!form.reportValidity()) return;
-  if (isVpnMeshKind(document.getElementById('vpn-import-kind').value)) {
+  if (isVpnMeshKind($('vpn-import-kind', 'select').value)) {
     await importVpnMesh();
     return;
   }
@@ -4545,104 +4583,108 @@ async function importVpnProfile() {
     displayStatus(t('options.vpn.noConfig'), true);
     return;
   }
-  const button = document.getElementById('vpn-import-save-btn');
+  const button = $('vpn-import-save-btn', 'button');
   button.disabled = true;
-  const label = button.querySelector('span');
+  const label = query(button, 'span');
   const idle = label.textContent;
   label.textContent = t('options.vpn.importing');
   try {
     const upload = await uploadVpnFile(file);
-    const profiles = await secureFetch('/api/admin/vpn/import', {
+    const profiles = recordsOf(await secureFetch('/api/admin/vpn/import', {
       method: 'POST',
       body: JSON.stringify({
         ...upload,
-        name: document.getElementById('vpn-import-name').value.trim(),
-        kind: document.getElementById('vpn-import-kind').value,
+        name: $('vpn-import-name', 'input').value.trim(),
+        kind: $('vpn-import-kind', 'select').value,
         filename: file.name,
-        username: document.getElementById('vpn-import-username').value.trim(),
-        password: document.getElementById('vpn-import-password').value,
-        users: readAccess(document.getElementById('vpn-import-users')),
-        groups: readAccess(document.getElementById('vpn-import-groups')),
+        username: $('vpn-import-username', 'input').value.trim(),
+        password: $('vpn-import-password', 'input').value,
+        users: readAccess($('vpn-import-users', 'select')),
+        groups: readAccess($('vpn-import-groups', 'select')),
       }),
-    });
+    }));
     displayStatus(t('options.vpn.imported', { count: profiles.length }));
     closeVpnImport();
     await refreshVpnProfiles();
-    if (profiles.length === 1) openVpnEditor(adminData.vpnProfiles.find((p) => p.id === profiles[0].id) || profiles[0]);
+    if (profiles.length === 1) void openVpnEditor(adminData.vpnProfiles.find((p) => p.id === profiles[0].id) || profiles[0]);
   } catch (error) {
-    await writeFailed(error, t('options.vpn.importFailed', { error: error.message }), refreshVpnProfiles);
+    await writeFailed(error, t('options.vpn.importFailed', { error: messageOf(error) }), refreshVpnProfiles);
   } finally {
     button.disabled = false;
     label.textContent = idle;
   }
 }
 
-async function openVpnEditor(profile) {
+async function openVpnEditor(profile: Fields): Promise<void> {
+  const text = (value: unknown): string => stringOr(value) ?? '';
   closeVpnImport();
   vpnEditor.profile = profile;
-  vpnEditor.published = [...profile.published];
-  vpnEditor.endpoints = profile.endpoints.map((e) => ({ ...e, preshared_key: null }));
+  vpnEditor.published = listOf(profile.published).map(String);
+  vpnEditor.endpoints = recordsOf(profile.endpoints).map((e) => ({ ...e, id: String(e.id), label: text(e.label), host: text(e.host), public_key: text(e.public_key), preshared_key: null }));
   vpnEditor.added = 0;
   vpnEditor.search = '';
-  document.getElementById('vpn-editor-title').textContent = t('options.vpn.editTitle', { name: profile.name });
-  document.getElementById('vpn-name').value = profile.name;
-  document.getElementById('vpn-max-tunnels').value = profile.max_tunnels;
-  await fillAccessSelects(document.getElementById('vpn-users'), document.getElementById('vpn-groups'), profile.users, profile.groups);
-  document.getElementById('vpn-username').value = '';
-  document.getElementById('vpn-password').value = '';
-  document.getElementById('vpn-username').placeholder = profile.has_credentials ? t('options.vpn.credentialsKept') : '';
-  document.getElementById('vpn-credentials').style.display = profile.kind === 'openvpn' ? '' : 'none';
-  document.getElementById('vpn-credentials-password').style.display = profile.kind === 'openvpn' ? '' : 'none';
-  document.getElementById('vpn-join-key').value = '';
+  $('vpn-editor-title').textContent = t('options.vpn.editTitle', { name: profile.name });
+  $('vpn-name', 'input').value = inputText(profile.name);
+  $('vpn-max-tunnels', 'input').value = inputText(profile.max_tunnels);
+  await fillAccessSelects($('vpn-users', 'select'), $('vpn-groups', 'select'), listOf(profile.users), listOf(profile.groups));
+  $('vpn-username', 'input').value = '';
+  $('vpn-password', 'input').value = '';
+  $('vpn-username', 'input').placeholder = profile.has_credentials ? t('options.vpn.credentialsKept') : '';
+  $('vpn-credentials').style.display = profile.kind === 'openvpn' ? '' : 'none';
+  $('vpn-credentials-password').style.display = profile.kind === 'openvpn' ? '' : 'none';
+  $('vpn-join-key', 'input').value = '';
   // A plane expires its keys, so the one field a mesh profile is edited for is its key.
-  document.getElementById('vpn-join-key').placeholder = t('options.vpn.joinKeyKept');
+  $('vpn-join-key', 'input').placeholder = t('options.vpn.joinKeyKept');
   const mesh = isVpnMeshKind(profile.kind);
-  document.getElementById('vpn-join-key-field').style.display = mesh ? '' : 'none';
-  document.getElementById('vpn-plane-field').style.display = mesh ? '' : 'none';
+  $('vpn-join-key-field').style.display = mesh ? '' : 'none';
+  $('vpn-plane-field').style.display = mesh ? '' : 'none';
   // The plane a profile joined is fixed, but where its sessions go for the rest is not.
-  document.getElementById('vpn-egress-field').style.display = mesh ? '' : 'none';
-  document.getElementById('vpn-egress').value = profile.mesh_egress || 'direct';
-  document.getElementById('vpn-exit-node').value = profile.mesh_exit_node || '';
+  $('vpn-egress-field').style.display = mesh ? '' : 'none';
+  $('vpn-egress', 'select').value = String(profile.mesh_egress || 'direct');
+  $('vpn-exit-node', 'input').value = inputText(profile.mesh_exit_node || '');
   showVpnExitField();
-  document.getElementById('vpn-plane').textContent = profile.control_url || '';
+  $('vpn-plane').textContent = textOf(profile.control_url || '');
   // A mesh profile's one endpoint is its plane, derived from that address: there is nothing to
   // publish, order, or edit, so the section that does those things is not shown.
-  document.getElementById('vpn-endpoints-section').style.display = mesh ? 'none' : '';
-  document.getElementById('vpn-endpoint-search').value = '';
+  $('vpn-endpoints-section').style.display = mesh ? 'none' : '';
+  $('vpn-endpoint-search', 'input').value = '';
   renderVpnEndpoints();
-  document.getElementById('vpn-editor').style.display = 'block';
-  document.getElementById('vpn-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('vpn-editor').style.display = 'block';
+  $('vpn-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 /** Show the peer to leave by only where a mesh profile's sessions are set to leave by one. */
-function showVpnExitField() {
-  const mesh = document.getElementById('vpn-egress-field').style.display !== 'none';
-  const byPeer = mesh && document.getElementById('vpn-egress').value === 'exit';
-  document.getElementById('vpn-exit-field').style.display = byPeer ? '' : 'none';
-  document.getElementById('vpn-exit-node').required = byPeer;
+function showVpnExitField(): void {
+  const mesh = $('vpn-egress-field').style.display !== 'none';
+  const byPeer = mesh && $('vpn-egress', 'select').value === 'exit';
+  $('vpn-exit-field').style.display = byPeer ? '' : 'none';
+  $('vpn-exit-node', 'input').required = byPeer;
 }
 
 
-function closeVpnEditor() {
-  document.getElementById('vpn-editor').style.display = 'none';
+function closeVpnEditor(): void {
+  $('vpn-editor').style.display = 'none';
   vpnEditor.profile = null;
   vpnEditor.endpoints = [];
 }
 
-/** List the endpoints that match the search as editable rows, the published ones with their place in the offer. */
-function renderVpnEndpoints(focusLast = false) {
-  const box = document.getElementById('vpn-endpoints');
+/**
+ * List the endpoints that match the search as editable rows, the published ones with their place in the offer.
+ * @param focusLast Put the cursor in the last row's host, for a row just added.
+ */
+function renderVpnEndpoints(focusLast = false): void {
+  const box = $('vpn-endpoints');
   const profile = vpnEditor.profile;
   if (!profile) return;
   const wireguard = profile.kind === 'wireguard';
-  box.className = `vpn-endpoints ${profile.kind}`;
+  box.className = `vpn-endpoints ${String(profile.kind)}`;
   const term = vpnEditor.search.toLowerCase();
   const all = vpnEditor.endpoints;
   const shown = all.map((endpoint, index) => ({ endpoint, index }))
     .filter(({ endpoint }) => !term || endpoint.label.toLowerCase().includes(term) || endpoint.host.toLowerCase().includes(term))
     .slice(0, 500);
-  document.getElementById('vpn-endpoints-summary').textContent = `${t('options.vpn.allEndpoints', { count: shown.length, total: all.length })} · ${t('options.vpn.publishedCount', { count: vpnEditor.published.length, total: all.length })}`;
-  const field = (index, name, value, extra = '') => `<input type="text" data-index="${index}" data-field="${name}" value="${escapeHtml(value)}" ${extra}>`;
+  $('vpn-endpoints-summary').textContent = `${t('options.vpn.allEndpoints', { count: shown.length, total: all.length })} · ${t('options.vpn.publishedCount', { count: vpnEditor.published.length, total: all.length })}`;
+  const field = (index: number, name: string, value: unknown, extra = ''): string => `<input type="text" data-index="${index}" data-field="${name}" value="${escapeHtml(value)}" ${extra}>`;
   const head = `
       <div class="vpn-endpoint head">
         <span>${escapeHtml(t('options.vpn.offer'))}</span><span>${escapeHtml(t('options.vpn.label'))}</span><span>${escapeHtml(t('options.vpn.host'))}</span><span>${escapeHtml(t('options.vpn.port'))}</span>
@@ -4665,32 +4707,35 @@ function renderVpnEndpoints(focusLast = false) {
       </div>`;
   }).join('');
   if (focusLast) {
-    const inputs = box.querySelectorAll('input[data-field="host"]');
+    const inputs = queryAll(box, 'input[data-field="host"]');
     if (inputs.length) inputs[inputs.length - 1].focus();
   }
 }
 
-function addVpnEndpoint() {
+function addVpnEndpoint(): void {
   const profile = vpnEditor.profile;
   vpnEditor.added += 1;
   vpnEditor.endpoints.push({
-    id: `new-${vpnEditor.added}`, label: '', host: '', port: profile.kind === 'wireguard' ? 51820 : 1194, proto: 'udp',
+    id: `new-${vpnEditor.added}`, label: '', host: '', port: profile?.kind === 'wireguard' ? 51820 : 1194, proto: 'udp',
     public_key: '', preshared_key: null, allowed_ips: '0.0.0.0/0', has_preshared_key: false,
   });
   vpnEditor.search = '';
-  document.getElementById('vpn-endpoint-search').value = '';
+  $('vpn-endpoint-search', 'input').value = '';
   renderVpnEndpoints(true);
 }
 
-/** The endpoints as the server takes them back; `null` when a row is not valid, which it then shows. */
-function vpnEndpointsPayload() {
-  const box = document.getElementById('vpn-endpoints');
-  const bad = [...box.querySelectorAll('input')].find((input) => !input.checkValidity());
+/**
+ * The endpoints as the server takes them back.
+ * @returns The endpoints; `null` when a row is not valid, which it then shows.
+ */
+function vpnEndpointsPayload(): Fields[] | null {
+  const box = $('vpn-endpoints');
+  const bad = queryAll(box, 'input', 'input').find((input) => !input.checkValidity());
   if (bad) {
     bad.reportValidity();
     return null;
   }
-  const incomplete = vpnEditor.endpoints.find((e) => !e.host.trim() || !(Number(e.port) >= 1 && Number(e.port) <= 65535) || (vpnEditor.profile.kind === 'wireguard' && !e.public_key.trim()));
+  const incomplete = vpnEditor.endpoints.find((e) => !e.host.trim() || !(Number(e.port) >= 1 && Number(e.port) <= 65535) || (vpnEditor.profile?.kind === 'wireguard' && !e.public_key.trim()));
   if (incomplete) {
     displayStatus(t('options.vpn.endpointIncomplete', { label: incomplete.label || incomplete.host || '?' }), true);
     return null;
@@ -4704,38 +4749,40 @@ function vpnEndpointsPayload() {
 /**
  * Save the profile. With `stay`, the editor reopens on the saved profile instead of closing,
  * for a step that needs the edits on the server first.
+ * @param stay Reopen the editor on the saved profile.
+ * @returns The saved profile, or null where nothing was saved.
  */
-async function saveVpnProfile(stay = false) {
+async function saveVpnProfile(stay = false): Promise<Fields | null> {
   const profile = vpnEditor.profile;
   if (!profile) return null;
-  const form = document.getElementById('vpn-editor-form');
+  const form = $('vpn-editor-form', 'form');
   if (!form.reportValidity()) return null;
   // A mesh profile's endpoint follows its plane, so the editor neither shows nor sends one.
   const mesh = isVpnMeshKind(profile.kind);
   const endpoints = mesh ? null : vpnEndpointsPayload();
   if (!mesh && !endpoints) return null;
-  const payload = {
-    name: document.getElementById('vpn-name').value.trim(),
-    max_tunnels: Number(document.getElementById('vpn-max-tunnels').value) || 0,
-    users: readAccess(document.getElementById('vpn-users')),
-    groups: readAccess(document.getElementById('vpn-groups')),
+  const payload: Fields = {
+    name: $('vpn-name', 'input').value.trim(),
+    max_tunnels: Number($('vpn-max-tunnels', 'input').value) || 0,
+    users: readAccess($('vpn-users', 'select')),
+    groups: readAccess($('vpn-groups', 'select')),
   };
   if (!mesh) {
     payload.endpoints = endpoints;
     payload.published = vpnEditor.published;
   } else {
-    payload.egress = document.getElementById('vpn-egress').value;
-    payload.exit_node = document.getElementById('vpn-exit-node').value.trim();
+    payload.egress = $('vpn-egress', 'select').value;
+    payload.exit_node = $('vpn-exit-node', 'input').value.trim();
   }
-  const username = document.getElementById('vpn-username').value.trim();
+  const username = $('vpn-username', 'input').value.trim();
   if (username) {
     payload.username = username;
-    payload.password = document.getElementById('vpn-password').value;
+    payload.password = $('vpn-password', 'input').value;
   }
-  const joinKey = document.getElementById('vpn-join-key').value.trim();
+  const joinKey = $('vpn-join-key', 'input').value.trim();
   if (joinKey) payload.join_key = joinKey;
   try {
-    const saved = await secureFetch(`/api/admin/vpn/${profile.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+    const saved = fields(await secureFetch(`/api/admin/vpn/${String(profile.id)}`, { method: 'PUT', body: JSON.stringify(payload) }));
     if (!stay) {
       displayStatus(t('options.vpn.saved', { name: payload.name }));
       closeVpnEditor();
@@ -4744,33 +4791,37 @@ async function saveVpnProfile(stay = false) {
     if (stay) await openVpnEditor(saved);
     return saved;
   } catch (error) {
-    await writeFailed(error, t('options.vpn.saveFailed', { error: error.message }), refreshVpnProfiles);
+    await writeFailed(error, t('options.vpn.saveFailed', { error: messageOf(error) }), refreshVpnProfiles);
     return null;
   }
 }
 
-/** Add the endpoints of another config file: the edits so far are saved first, so none is lost. */
-async function addVpnEndpointsFromFile(file) {
+/**
+ * Add the endpoints of another config file: the edits so far are saved first, so none is lost.
+ * @param file The config file.
+ */
+async function addVpnEndpointsFromFile(file: File): Promise<void> {
   const saved = await saveVpnProfile(true);
   if (!saved) return;
   try {
     const upload = await uploadVpnFile(file);
-    const before = saved.endpoints.length;
-    const profile = await secureFetch(`/api/admin/vpn/${saved.id}/endpoints`, { method: 'POST', body: JSON.stringify({ ...upload, filename: file.name }) });
-    displayStatus(t('options.vpn.endpointsAdded', { count: profile.endpoints.length - before }));
+    const before = listOf(saved.endpoints).length;
+    const profile = fields(await secureFetch(`/api/admin/vpn/${String(saved.id)}/endpoints`, { method: 'POST', body: JSON.stringify({ ...upload, filename: file.name }) }));
+    displayStatus(t('options.vpn.endpointsAdded', { count: listOf(profile.endpoints).length - before }));
     await refreshVpnProfiles();
     await openVpnEditor(profile);
   } catch (error) {
-    await writeFailed(error, t('options.vpn.importFailed', { error: error.message }), refreshVpnProfiles);
+    await writeFailed(error, t('options.vpn.importFailed', { error: messageOf(error) }), refreshVpnProfiles);
   }
 }
 
-async function saveProotCatalog() {
-  const name = document.getElementById('proot-catalog-name').value.trim();
-  if (!name) return document.getElementById('proot-catalog-name').reportValidity();
-  const payload = { name, auto_update: document.getElementById('proot-catalog-auto-update').checked, apps: prootEditor.apps };
+async function saveProotCatalog(): Promise<boolean | undefined> {
+  const nameInput = $('proot-catalog-name', 'input');
+  const name = nameInput.value.trim();
+  if (!name) return nameInput.reportValidity();
+  const payload = { name, auto_update: $('proot-catalog-auto-update', 'input').checked, apps: prootEditor.apps };
   try {
-    await secureFetch(prootEditor.id ? `/api/admin/proot/catalogs/${prootEditor.id}` : '/api/admin/proot/catalogs', {
+    await secureFetch(prootEditor.id ? `/api/admin/proot/catalogs/${String(prootEditor.id)}` : '/api/admin/proot/catalogs', {
       method: prootEditor.id ? 'PUT' : 'POST',
       body: JSON.stringify(payload),
     });
@@ -4778,14 +4829,14 @@ async function saveProotCatalog() {
     closeProotEditor();
     await refreshProotCatalogs();
   } catch (error) {
-    await writeFailed(error, t('options.status.catalogSaveFailed', { error: error.message }), refreshProotCatalogs);
+    await writeFailed(error, t('options.status.catalogSaveFailed', { error: messageOf(error) }), refreshProotCatalogs);
   }
   return undefined;
 }
 
 // An uploaded icon is kept by the server as `/api/app_icon/<id>`; `data:` is one picked and not saved yet.
 const ICON_MAX_BYTES = 4_000_000;
-const isCustomIcon = (logo) => logo.startsWith('data:') || logo.startsWith('/api/app_icon/');
+const isCustomIcon = (logo: string): boolean => logo.startsWith('data:') || logo.startsWith('/api/app_icon/');
 
 /** Read a picture picked as an application's icon into a `data:` URL; `null`, with the reason shown, for one that is not taken. */
 function readIconFile(file) {
