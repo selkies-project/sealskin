@@ -25,8 +25,8 @@
 //! A persistent launch brings the user's shared files up to date from the store behind it
 //! ([`crate::filesync`]); a launch of one shared file fetches that file first.
 //!
-//! Answered 501, after the refusals the Python server makes first: a collaboration profile that
-//! exists.
+//! A collaboration room starts its other applications in the session through the same spec and
+//! backend ([`ensure_container_for_session`]).
 
 use std::path::{Path, PathBuf};
 
@@ -646,48 +646,13 @@ async fn launch_file_path(
     .await
 }
 
-fn not_ported(what: &str) -> HttpError {
-    HttpError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        &format!("{what} are not ported to this server yet."),
-    )
-}
-
-/// The ids of the records of a list a file keeps.
-fn record_ids(path: &str) -> Vec<String> {
-    crate::persistence::read_yaml(Path::new(path))
-        .ok()
-        .and_then(|records| records.as_array().cloned())
-        .into_iter()
-        .flatten()
-        .filter_map(|record| record.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect()
-}
-
-/// The rules a user's rooms run under: every feature on where no profile governs them.
+/// The rules a user's rooms run under, their profiles' at the most restrictive; 409 where a
+/// profile they name is no longer kept.
 fn rules_for(app: &Shared, effective: &Map<String, Value>) -> Result<Value, HttpError> {
-    let named: Vec<String> = effective
-        .get("collaboration_profiles")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|id| id.as_str().map(str::to_owned))
-        .collect();
-    let kept = record_ids(&app.settings.collaboration_profiles_path);
-    if named.iter().any(|id| !kept.contains(id)) {
-        return Err(HttpError::new(
-            StatusCode::CONFLICT,
-            "A collaboration profile assigned to this account no longer exists; ask an administrator.",
-        ));
-    }
-    if !named.is_empty() {
-        return Err(not_ported("Rooms under collaboration profiles"));
-    }
-    Ok(json!({
-        "chat": true, "webcams": true, "microphones": true, "app_switcher": true, "gamepads": true,
-        "input_handoff": true, "participant_invites": true, "readonly_invites": true,
-        "participants_share": true, "resolution": "follow", "max_viewers": -1,
-    }))
+    app.collaboration_profiles
+        .rules_for(effective)
+        .map(Value::Object)
+        .map_err(|why| HttpError::new(StatusCode::CONFLICT, &why))
 }
 
 /// Python's `sanitize_for_filename`: lower-case letters, digits, and dashes, at most 50.
@@ -1072,6 +1037,453 @@ async fn autostart_cache(
     cache
 }
 
+/// What a container of an application in a session is started from.
+struct Container<'a> {
+    installed: &'a Map<String, Value>,
+    session_id: &'a str,
+    base_env: spec::Env,
+    extra_env: spec::Env,
+    language: Option<&'a str>,
+    wayland: bool,
+    gpu: Option<Value>,
+    home: Option<&'a Path>,
+    shared: Option<&'a Path>,
+    effective: &'a Map<String, Value>,
+    image: Option<&'a str>,
+}
+
+/// A container's spec: its template, autostart script, the user's PRoot Apps catalog and the
+/// browser policy's files, the image the Bakery built where there is one, the resources capped to
+/// the user's.
+///
+/// # Errors
+///
+/// 409 where the application names a browser policy this node lacks.
+async fn container_spec(
+    app: &Shared,
+    container: Container<'_>,
+) -> Result<spec::LaunchSpec, HttpError> {
+    let Container {
+        installed,
+        session_id,
+        base_env,
+        extra_env,
+        language,
+        wayland,
+        gpu,
+        home,
+        shared,
+        effective,
+        image,
+    } = container;
+    let proot_catalog = app.proot.mount_path_for(effective);
+    let policy = installed.get("browser_policy").and_then(Value::as_str);
+    let policy_volumes = app.browser_policies.mounts_for(policy).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            // Launching without the policy would open the browser unrestricted.
+            HttpError::new(
+                StatusCode::CONFLICT,
+                &format!(
+                    "The browser policy of '{}' is not on this node; assign the application one that exists.",
+                    installed["name"].as_str().unwrap_or_default()
+                ),
+            )
+        } else {
+            log::error!("[{session_id}] Could not write the browser policy's files: {error}");
+            HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+        }
+    })?;
+    let template_name = installed["app_template"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let template = {
+        let templates = app
+            .templates
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        templates
+            .names()
+            .any(|name| *name == template_name)
+            .then(|| templates.get(&template_name))
+    };
+    let cache = autostart_cache(app, installed, wayland).await;
+    let mut built = spec::build_launch_spec(spec::SpecRequest {
+        app: installed,
+        template: template.as_ref(),
+        session_id,
+        base_env,
+        extra_env,
+        language,
+        wayland,
+        gpu_config: gpu,
+        home,
+        shared,
+        forced_env: spec::hardening_env(effective),
+        container_config_path: &app.settings.container_config_path,
+        autostart_cache: cache.as_deref(),
+        proot_catalog: proot_catalog.as_deref().map(|catalog| {
+            (
+                catalog,
+                crate::prootapps::default_repo(&app.settings.proot_apps_remote),
+            )
+        }),
+        policy_volumes,
+    });
+    if let Some(Value::Object(config)) = built.app_config.get_mut("provider_config") {
+        if let Some(tag) = image {
+            config.insert("image".into(), json!(tag));
+        }
+        if let Some(Value::Object(overrides)) = config.get_mut("docker_overrides") {
+            spec::cap_resources(overrides, effective);
+        }
+    }
+    Ok(built)
+}
+
+/// Start a container of `built` on the backend: a pod on Kubernetes, else a container of the
+/// engine on the server's network, or the gateway's where it leaves through one.
+async fn start_instance(
+    app: &Shared,
+    session_id: &str,
+    built: &spec::LaunchSpec,
+    room: Option<provider::Room>,
+    gateway: Option<&Value>,
+    step: &provider::Step,
+) -> Result<provider::Instance, provider::LaunchError> {
+    if let Some(kube) = crate::backend::kube(app) {
+        return crate::kubernetes::sessions::launch(
+            app,
+            kube.map_err(provider::LaunchError::Failed)?,
+            crate::kubernetes::sessions::Launch {
+                session_id,
+                spec: built,
+                room,
+                step,
+                vpn: gateway,
+            },
+        )
+        .await;
+    }
+    let host = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    provider::launch(provider::Launch {
+        session_id,
+        spec: built,
+        network: gateway
+            .and_then(|info| info["network"].as_str().map(str::to_owned))
+            .or_else(|| host.network.clone()),
+        room,
+        host,
+        image_mirrors: &app.settings.image_mirrors,
+        registry_auth_path: &app.settings.registry_auth_path,
+        step,
+        vpn: gateway.map(|info| provider::Gateway {
+            resolv_conf: info["resolv_conf"].as_str().unwrap_or_default(),
+            gateway_ip: info["gateway_ip"].as_str().unwrap_or_default(),
+            image: crate::registries::mirror(&app.settings.vpn_image, &app.settings.image_mirrors),
+        }),
+    })
+    .await
+}
+
+/// The session's VPN record with the spoke a gateway's acquire gave this container.
+fn with_spoke(vpn: &Value, info: &Value) -> Value {
+    let mut held = vpn.clone();
+    for spoke in ["spoke_public_key", "spoke_address"] {
+        if let (Some(value), Value::Object(held)) = (info.get(spoke), &mut held) {
+            held.insert(spoke.into(), value.clone());
+        }
+    }
+    held
+}
+
+fn launch_refusal(failure: provider::LaunchError) -> HttpError {
+    match failure {
+        provider::LaunchError::Refused(status, detail) => HttpError::new(status, &detail),
+        provider::LaunchError::Failed(why) => {
+            HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, &why)
+        }
+    }
+}
+
+/// Start (or reuse) a container of another application inside a session, as a collaboration
+/// room swaps between applications: its entry of the session's `container_registry`.
+///
+/// Its home follows the rule a first launch does: kept where the user keeps homes and the
+/// application has them (a meta-app's copied from its template), else a new cleanroom home, which
+/// lives until the session ends. Its GPU is the session's where the application takes that kind,
+/// and it leaves through the session's VPN.
+///
+/// # Errors
+///
+/// 404 for a session or application that is unknown; 400 for a template's network mode in a
+/// session that leaves through a VPN; 409 where the session's VPN profile is gone or the session
+/// ended while the application started; what the Bakery or the backend refused.
+pub(in crate::api) async fn ensure_container_for_session(
+    app: &Shared,
+    session_id: &str,
+    target: &str,
+    timezone: Option<&str>,
+) -> Result<Value, HttpError> {
+    let session = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session_id)
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "Session not found."))?;
+    if let Some(entry) = session
+        .get("container_registry")
+        .and_then(|registry| registry.get(target))
+    {
+        return Ok(entry.clone());
+    }
+    let installed = app
+        .catalog
+        .read()
+        .await
+        .app(target)
+        .cloned()
+        .ok_or_else(|| {
+            HttpError::new(StatusCode::NOT_FOUND, &format!("App {target} not found."))
+        })?;
+    let wayland = session
+        .get("wayland_mode")
+        .is_none_or(|on| truthy(Some(on)));
+    let username = text(&session, "username").to_owned();
+    let effective = (!username.is_empty()).then(|| {
+        app.users
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .effective_settings(&username, None)
+    });
+    let ephemeral = ephemeral_base(app);
+    let under_ephemeral = |path: &Path| path.starts_with(&ephemeral) && path != ephemeral;
+    let current = PathBuf::from(text(&session, "host_mount_path"));
+    let current_ephemeral = !current.as_os_str().is_empty() && under_ephemeral(&current);
+    let meta = truthy(installed.get("is_meta_app"));
+    let keeps = effective.as_ref().is_none_or(|effective| {
+        truthy(effective.get("persistent_storage"))
+            && (meta || truthy(installed.get("home_directories")))
+    });
+    let template = installed["home_template_name"]
+        .as_str()
+        .filter(|name| meta && !name.is_empty())
+        .and_then(|name| fsutil::safe_join(Path::new(&app.settings.home_templates_path), &[name]))
+        .filter(|template| template.is_dir());
+    let mut cleanroom_homes: Vec<Value> = session
+        .get("cleanroom_homes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let home = if current_ephemeral || !keeps {
+        let home = new_ephemeral_dir(app, "");
+        // Each is deleted with the session, whichever app's home is the current one by then.
+        cleanroom_homes.push(json!(home.to_string_lossy()));
+        if let Some(template) = template {
+            let _ = std::fs::remove_dir(&home);
+            let to = home.clone();
+            let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
+        }
+        Some(home)
+    } else if username.is_empty() {
+        None
+    } else {
+        let name = installed["name"].as_str().unwrap_or_default();
+        let home = fsutil::safe_join(
+            Path::new(&app.settings.storage_path),
+            &[&username, &format!("auto-{}", sanitize_for_filename(name))],
+        )
+        .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "Invalid user storage path."))?;
+        if let Some(template) = template.filter(|_| !home.exists()) {
+            let to = home.clone();
+            let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
+        }
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+        let _ = builder.create(&home);
+        Some(home)
+    };
+    let current_text = json!(current.to_string_lossy());
+    if current_ephemeral && !cleanroom_homes.contains(&current_text) {
+        // The first app's, which no list holds yet.
+        cleanroom_homes.push(current_text);
+    }
+    if let Some(Value::Object(live)) = app
+        .sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(session_id)
+    {
+        live.insert("cleanroom_homes".into(), Value::Array(cleanroom_homes));
+        live.insert(
+            "host_mount_path".into(),
+            home.as_ref()
+                .map_or(Value::Null, |home| json!(home.to_string_lossy())),
+        );
+    }
+    let shared = Some(PathBuf::from(text(&session, "shared_files_path")))
+        .filter(|shared| !shared.as_os_str().is_empty() && shared.exists());
+    let collaboration = truthy(session.get("is_collaboration"));
+    let master = collaboration.then(|| text(&session, "master_token").to_owned());
+    let room = master.clone().map(|master_token| provider::Room {
+        master_token,
+        initial_tokens: crate::collaboration::initial_tokens(&session),
+    });
+    let gpu = session
+        .get("gpu_config")
+        .filter(|gpu| truthy(Some(gpu)))
+        .filter(|gpu| spec::supports_gpu(&installed, gpu["type"].as_str().unwrap_or_default()))
+        .cloned();
+    let base = match installed.get("base_app_id").and_then(Value::as_str) {
+        Some(base_id) => app.catalog.read().await.app(base_id).cloned(),
+        None => None,
+    };
+    let recipe = app.bakery.recipe_for(&installed, base.as_ref());
+    let quiet = |_: &str, _: &[(&str, &str)]| {};
+    let baked = crate::bakery::builds::image_for(app, &installed, recipe, &quiet)
+        .await
+        .map_err(|(status, detail)| HttpError::new(status, &detail))?;
+    let no_settings = Map::new();
+    let effective = effective.as_ref().unwrap_or(&no_settings);
+    let field = |name: &str, fallback: &'static str| {
+        session
+            .get(name)
+            .map_or_else(|| fallback.to_owned(), crate::yaml::python_str)
+    };
+    let built = container_spec(
+        app,
+        Container {
+            installed: &installed,
+            session_id,
+            base_env: spec::session_base_env(
+                &app.settings,
+                session_id,
+                &field("custom_user", "abc"),
+                &field("password", "abc"),
+                master.as_deref(),
+                &spec::resolve_timezone(&[
+                    timezone,
+                    session.get("timezone").and_then(Value::as_str),
+                ]),
+            ),
+            extra_env: spec::Env::new(),
+            language: None,
+            wayland,
+            gpu,
+            home: home.as_deref(),
+            shared: shared.as_deref(),
+            effective,
+            image: baked.as_deref(),
+        },
+    )
+    .await?;
+    let vpn = session.get("vpn").filter(|vpn| truthy(Some(vpn)));
+    if vpn.is_some()
+        && truthy(built.app_config["provider_config"]["docker_overrides"].get("network_mode"))
+    {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "The application's template sets a network mode, which leaves no room for a VPN.",
+        ));
+    }
+    let mut gateway = None;
+    let mut holding = None;
+    if let Some(vpn) = vpn {
+        let record = app
+            .vpn
+            .read()
+            .get(vpn["profile"].as_str().unwrap_or_default())
+            .and_then(Value::as_object)
+            .cloned();
+        let endpoint = record.as_ref().and_then(|record| {
+            crate::vpn::endpoint_of(record, vpn["endpoint"].as_str().unwrap_or_default())
+        });
+        let (Some(record), Some(endpoint)) = (record, endpoint) else {
+            return Err(HttpError::new(
+                StatusCode::CONFLICT,
+                "The session's VPN profile is gone.",
+            ));
+        };
+        let (info, hold) = crate::vpn::gateways::acquire(
+            app,
+            &record,
+            &endpoint,
+            &format!("{session_id}:{target}"),
+            &quiet,
+        )
+        .await
+        .map_err(launch_refusal)?;
+        gateway = Some(info);
+        holding = Some(hold);
+    }
+    let held_vpn = vpn
+        .zip(gateway.as_ref())
+        .map(|(vpn, info)| with_spoke(vpn, info));
+    let instance =
+        match start_instance(app, session_id, &built, room, gateway.as_ref(), &quiet).await {
+            Ok(instance) => instance,
+            Err(failure) => {
+                drop(holding);
+                if let Some(held) = &held_vpn {
+                    crate::vpn::gateways::release(app, held).await;
+                }
+                return Err(launch_refusal(failure));
+            }
+        };
+    let mut entry = json!({
+        "instance_id": instance.instance_id,
+        "ip": instance.ip,
+        "port": instance.port,
+        "app_id": target,
+        "created_at": crate::running::now(),
+        "template_limits": built.limits,
+    });
+    if let Some(held) = &held_vpn {
+        entry["vpn"] = held.clone();
+    }
+    let registered = {
+        let mut sessions = app
+            .sessions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match sessions.get_mut(session_id).and_then(Value::as_object_mut) {
+            Some(live) if live.get("access_token") == session.get("access_token") => {
+                if let Some(registry) = live
+                    .entry("container_registry")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                {
+                    registry.insert(target.to_owned(), entry.clone());
+                }
+                true
+            }
+            _ => false,
+        }
+    };
+    drop(holding);
+    if !registered {
+        // The session was stopped while the app started: what started goes.
+        if let Err(error) = crate::backend::stop(app, &instance.instance_id).await {
+            log::error!(
+                "[{session_id}] Could not remove an app started after its session ended: {error}"
+            );
+        }
+        if let Some(held) = &held_vpn {
+            crate::vpn::gateways::release(app, held).await;
+        }
+        return Err(HttpError::new(StatusCode::CONFLICT, "The session ended."));
+    }
+    save_sessions(app).await;
+    Ok(entry)
+}
+
 /// Start a new session for a user on this node: `{"session_url", "session_id"}`.
 #[expect(
     clippy::too_many_lines,
@@ -1209,75 +1621,30 @@ pub(in crate::api) async fn launch_application(
                 })?
         }
     };
-    let proot_catalog = app.proot.mount_path_for(effective);
-    let policy = installed.get("browser_policy").and_then(Value::as_str);
-    let policy_volumes = app.browser_policies.mounts_for(policy).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            // Launching without the policy would open the browser unrestricted.
-            HttpError::new(
-                StatusCode::CONFLICT,
-                &format!(
-                    "The browser policy of '{}' is not on this node; assign the application one that exists.",
-                    installed["name"].as_str().unwrap_or_default()
-                ),
-            )
-        } else {
-            log::error!("[{session_id}] Could not write the browser policy's files: {error}");
-            HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
-        }
-    })?;
-    let template_name = installed["app_template"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let template = {
-        let templates = app
-            .templates
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        templates
-            .names()
-            .any(|name| *name == template_name)
-            .then(|| templates.get(&template_name))
-    };
-    let cache = autostart_cache(app, &installed, wayland).await;
-    let mut built = spec::build_launch_spec(spec::SpecRequest {
-        app: &installed,
-        template: template.as_ref(),
-        session_id: &session_id,
-        base_env: spec::session_base_env(
-            &app.settings,
-            &session_id,
-            &custom_user,
-            &password,
-            master.as_deref(),
-            &timezone,
-        ),
-        extra_env: env,
-        language: language.as_deref(),
-        wayland,
-        gpu_config: gpu.clone(),
-        home: Some(&home),
-        shared: shared.as_deref(),
-        forced_env: spec::hardening_env(effective),
-        container_config_path: &app.settings.container_config_path,
-        autostart_cache: cache.as_deref(),
-        proot_catalog: proot_catalog.as_deref().map(|catalog| {
-            (
-                catalog,
-                crate::prootapps::default_repo(&app.settings.proot_apps_remote),
-            )
-        }),
-        policy_volumes,
-    });
-    if let Some(Value::Object(config)) = built.app_config.get_mut("provider_config") {
-        if let Some(tag) = &baked {
-            config.insert("image".into(), json!(tag));
-        }
-        if let Some(Value::Object(overrides)) = config.get_mut("docker_overrides") {
-            spec::cap_resources(overrides, effective);
-        }
-    }
+    let mut built = container_spec(
+        app,
+        Container {
+            installed: &installed,
+            session_id: &session_id,
+            base_env: spec::session_base_env(
+                &app.settings,
+                &session_id,
+                &custom_user,
+                &password,
+                master.as_deref(),
+                &timezone,
+            ),
+            extra_env: env,
+            language: language.as_deref(),
+            wayland,
+            gpu: gpu.clone(),
+            home: Some(&home),
+            shared: shared.as_deref(),
+            effective,
+            image: baked.as_deref(),
+        },
+    )
+    .await?;
     if vpn_choice.is_some()
         && truthy(built.app_config["provider_config"]["docker_overrides"].get("network_mode"))
     {
@@ -1322,12 +1689,6 @@ pub(in crate::api) async fn launch_application(
             .running
             .step(followed_owned.as_deref(), stage, detail)
     };
-    let host = app
-        .running
-        .host
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
     let image = baked.as_deref().unwrap_or_else(|| {
         installed["provider_config"]["image"]
             .as_str()
@@ -1359,43 +1720,8 @@ pub(in crate::api) async fn launch_application(
             master_token: master.clone(),
             initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null, "mk_control": true } }),
         });
-        let instance = if let Some(kube) = crate::backend::kube(app) {
-            crate::kubernetes::sessions::launch(
-                app,
-                kube.map_err(provider::LaunchError::Failed)?,
-                crate::kubernetes::sessions::Launch {
-                    session_id: &session_id,
-                    spec: &built,
-                    room,
-                    step: &step,
-                    vpn: gateway.as_ref(),
-                },
-            )
-            .await?
-        } else {
-            provider::launch(provider::Launch {
-            session_id: &session_id,
-            spec: &built,
-            network: gateway
-                .as_ref()
-                .and_then(|info| info["network"].as_str().map(str::to_owned))
-                .or_else(|| host.network.clone()),
-            room,
-            host: host.clone(),
-            image_mirrors: &app.settings.image_mirrors,
-            registry_auth_path: &app.settings.registry_auth_path,
-            step: &step,
-            vpn: gateway.as_ref().map(|info| provider::Gateway {
-                resolv_conf: info["resolv_conf"].as_str().unwrap_or_default(),
-                gateway_ip: info["gateway_ip"].as_str().unwrap_or_default(),
-                image: crate::registries::mirror(
-                    &app.settings.vpn_image,
-                    &app.settings.image_mirrors,
-                ),
-            }),
-        })
-        .await?
-        };
+        let instance =
+            start_instance(app, &session_id, &built, room, gateway.as_ref(), &step).await?;
         app.running.step(followed, "client", &[]);
         let required = native && !app.settings.session_isolation;
         match crate::webclient::root_for_session(app, image, &built.env, required).await {
@@ -1552,6 +1878,9 @@ pub(in crate::api) async fn launch_application(
         "session_id": session_id,
     }))
 }
+
+#[cfg(test)]
+mod rooms;
 
 #[cfg(test)]
 mod tests {

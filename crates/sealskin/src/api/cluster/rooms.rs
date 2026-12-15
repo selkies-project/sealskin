@@ -1001,8 +1001,13 @@ impl Step<'_> {
                 if let Some(target) = target
                     && active.as_ref() != Some(target)
                 {
-                    if let Some(target) = target.as_str() {
-                        stop_container_in_session(app, session_id, target).await;
+                    if let Some(target) = target.as_str()
+                        && let Err(error) = stop_container_in_session(app, session_id, target).await
+                    {
+                        log::error!(
+                            "[{session_id}] Could not stop the container of '{target}': {error}"
+                        );
+                        return Err(());
                     }
                     self.reply(&app_list(app, session_id).await);
                 }
@@ -1012,20 +1017,30 @@ impl Step<'_> {
                 if let Some(target) = target {
                     let target = crate::yaml::python_str(target);
                     if owner_may_run(app, session_id, &target).await {
-                        let failed = if kind == "swap_app" {
-                            "Failed to swap application."
-                        } else {
-                            "Failed to restart application."
-                        };
-                        log::error!(
-                            "[{session_id}] {} of '{target}' failed: this server does not start another application in a room yet.",
-                            if kind == "swap_app" {
-                                "Swap"
+                        let (app, session_id) = (app.clone(), session_id.to_owned());
+                        let timezone = data
+                            .get("timezone")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        let sender = self.sender.clone();
+                        let swap = kind == "swap_app";
+                        tokio::spawn(async move {
+                            let done = if swap {
+                                swap_app(&app, &session_id, &target, timezone.as_deref()).await
                             } else {
-                                "Restart"
+                                restart_app(&app, &session_id, &target, timezone.as_deref()).await
+                            };
+                            if let Err(error) = done {
+                                let (what, failed) = if swap {
+                                    ("Swap", "Failed to swap application.")
+                                } else {
+                                    ("Restart", "Failed to restart application.")
+                                };
+                                log::error!("{what} failed: {error}");
+                                let reply = json!({ "type": "error", "message": failed });
+                                let _ = sender.send(Out::Text(reply.to_string()));
                             }
-                        );
-                        self.reply(&json!({ "type": "error", "message": failed }));
+                        });
                     } else {
                         self.reply(&json!({ "type": "error", "message": "This application is not open to the session's owner." }));
                     }
@@ -1133,27 +1148,28 @@ async fn app_list(app: &Shared, session_id: &str) -> Value {
     json!({ "type": "app_list", "apps": apps })
 }
 
-/// Stop one app's container inside a session without ending the session.
-async fn stop_container_in_session(app: &Shared, session_id: &str, app_id: &str) {
+/// Stop one app's container inside a session without ending the session; one that does not stop
+/// stays in the session.
+pub(in crate::api) async fn stop_container_in_session(
+    app: &Shared,
+    session_id: &str,
+    app_id: &str,
+) -> Result<(), String> {
     let Some(entry) = session(app, session_id).and_then(|data| {
         data.get("container_registry")
             .and_then(|registry| registry.get(app_id))
             .cloned()
     }) else {
-        return;
+        return Ok(());
     };
     let instance = entry
         .get("instance_id")
         .and_then(Value::as_str)
         .unwrap_or_default();
     if let Some(backend) = crate::backend::unported(app) {
-        log::error!("[{session_id}] Could not stop '{app_id}': {backend} is not ported.");
-        return;
+        return Err(format!("{backend} is not ported"));
     }
-    if let Err(error) = crate::backend::stop(app, instance).await {
-        log::error!("[{session_id}] Could not stop the container of '{app_id}': {error}");
-        return;
-    }
+    crate::backend::stop(app, instance).await?;
     change(app, session_id, |record| {
         if let Some(registry) = record
             .get_mut("container_registry")
@@ -1163,11 +1179,101 @@ async fn stop_container_in_session(app: &Shared, session_id: &str, app_id: &str)
         }
     });
     super::super::sessions::save_sessions(app).await;
-    if entry.get("vpn").is_some_and(|vpn| truthy(Some(vpn))) {
-        log::warn!(
-            "[{session_id}] The VPN gateway of '{app_id}' is not released: VPNs are not ported."
+    if let Some(vpn) = entry.get("vpn").filter(|vpn| truthy(Some(vpn))) {
+        crate::vpn::gateways::release(app, vpn).await;
+    }
+    Ok(())
+}
+
+/// The session's record, where it is still the one `access_token` names.
+fn same_session(app: &Shared, session_id: &str, access_token: &Value) -> bool {
+    session(app, session_id).is_some_and(|data| data.get("access_token") == Some(access_token))
+}
+
+/// Restart one app's container inside the session; the room is told where it was the active one.
+async fn restart_app(
+    app: &Shared,
+    session_id: &str,
+    target: &str,
+    timezone: Option<&str>,
+) -> Result<(), String> {
+    let access_token = session(app, session_id)
+        .and_then(|data| data.get("access_token").cloned())
+        .unwrap_or(Value::Null);
+    stop_container_in_session(app, session_id, target).await?;
+    let info = super::super::sessions::launch::ensure_container_for_session(
+        app, session_id, target, timezone,
+    )
+    .await
+    .map_err(|refused| crate::yaml::python_str(&refused.detail))?;
+    if !same_session(app, session_id, &access_token) {
+        return Ok(()); // Stopped meanwhile: the room is not brought back.
+    }
+    let mut active_name = None;
+    change(app, session_id, |record| {
+        if record.get("provider_app_id").and_then(Value::as_str) == Some(target) {
+            for field in ["instance_id", "ip", "port"] {
+                record.insert(field.into(), info[field].clone());
+            }
+            active_name = Some(record.get("app_name").cloned().unwrap_or(Value::Null));
+        }
+    });
+    if let Some(app_name) = active_name {
+        super::super::sessions::save_sessions(app).await;
+        app.rooms.broadcast(
+            session_id,
+            &json!({ "type": "app_swapped", "app_name": app_name, "timestamp": now_ms() }),
         );
     }
+    Ok(())
+}
+
+/// Make another app the active one, starting its container where it has none.
+async fn swap_app(
+    app: &Shared,
+    session_id: &str,
+    target: &str,
+    timezone: Option<&str>,
+) -> Result<(), String> {
+    let access_token = session(app, session_id)
+        .and_then(|data| data.get("access_token").cloned())
+        .unwrap_or(Value::Null);
+    let info = super::super::sessions::launch::ensure_container_for_session(
+        app, session_id, target, timezone,
+    )
+    .await
+    .map_err(|refused| crate::yaml::python_str(&refused.detail))?;
+    let installed = app
+        .catalog
+        .read()
+        .await
+        .app(target)
+        .cloned()
+        .ok_or_else(|| "'NoneType' object has no attribute 'name'".to_owned())?;
+    if !same_session(app, session_id, &access_token) {
+        return Ok(()); // Stopped meanwhile: the room is not brought back.
+    }
+    change(app, session_id, |record| {
+        for field in ["instance_id", "ip", "port"] {
+            record.insert(field.into(), info[field].clone());
+        }
+        record.insert("provider_app_id".into(), json!(target));
+        record.insert("app_name".into(), installed["name"].clone());
+        record.insert(
+            "app_logo".into(),
+            installed.get("logo").cloned().unwrap_or(Value::Null),
+        );
+    });
+    broadcast_token_state(app, session_id).await;
+    if !same_session(app, session_id, &access_token) {
+        return Ok(());
+    }
+    super::super::sessions::save_sessions(app).await;
+    app.rooms.broadcast(
+        session_id,
+        &json!({ "type": "app_swapped", "app_name": installed["name"], "timestamp": now_ms() }),
+    );
+    Ok(())
 }
 
 /// Every participant that can hold gamepad slots: the controller's slots under the record's

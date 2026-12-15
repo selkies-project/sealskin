@@ -33,6 +33,8 @@ pub(super) use moves::{Asked as Sent, home_elsewhere, send_on};
 pub(super) use peers::{gather, reload, send};
 pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
+pub(super) use rooms::stop_container_in_session;
+#[cfg(test)]
 mod tests;
 
 /// The paths of these routes, with the methods of the first registered on each.
