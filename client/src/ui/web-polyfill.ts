@@ -7,27 +7,28 @@
  * is served from this one, and its pages can edit this origin's storage, so a
  * stored configuration never decides where to connect: reads name this origin
  * as the server.
+ * @module
  */
 import { installPolyfill } from '../shell/polyfill.ts';
+import { isRecord } from '../lib/narrow.ts';
 
 const SESSION_ID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 
-export const hooks = {
+export const hooks: { openPopup: () => void } = {
   openPopup: () => {},
 };
 
-const sessionTabs = new Map();
-let reserved = null;
+const sessionTabs = new Map<string, Window>();
+let reserved: Window | null = null;
 /** Set in the tab's session storage while this tab shows a session in the web app's place (see `app.js`). */
 export const LEFT_FOR_SESSION = 'sealskin-left-for-session';
 
 /**
  * Take a blank tab while the click that launches a session still allows one,
  * or close it when the launch fails.
- *
- * @param {boolean} reserve
+ * @param reserve Take the tab, or false to give it back.
  */
-export function reserveTab(reserve) {
+export function reserveTab(reserve: boolean): void {
   if (reserve) {
     if (!reserved || reserved.closed) reserved = window.open();
     if (reserved) reserved.opener = null;
@@ -38,17 +39,16 @@ export function reserveTab(reserve) {
 }
 
 // Tabs showing the launching page, by launch id, until their session is known.
-const launchTabs = new Map();
+const launchTabs = new Map<unknown, Window>();
 
 /**
  * Open the launching page in a tab while the click that launches a session
  * still allows one. The page takes itself to the session.
- *
- * @param {string} id The launch id.
- * @param {string} url The launching page's address.
- * @returns {boolean} False when the browser blocked the tab.
+ * @param id The launch id.
+ * @param url The launching page's address.
+ * @returns False when the browser blocked the tab.
  */
-export function openLaunchTab(id, url) {
+export function openLaunchTab(id: unknown, url: string): boolean {
   const tab = window.open(url);
   if (!tab) return false;
   tab.opener = null;
@@ -58,16 +58,15 @@ export function openLaunchTab(id, url) {
 
 /**
  * Keep a launch's tab as its session's, to focus and close it later.
- *
- * @param {string} id The launch id.
- * @param {string} sessionId
- * @returns {boolean} False when the launch has no open tab.
+ * @param id The launch id.
+ * @param sessionId The session the launch ended in.
+ * @returns False when the launch has no open tab.
  */
-export function adoptLaunchTab(id, sessionId) {
+export function adoptLaunchTab(id: unknown, sessionId: unknown): boolean {
   const tab = launchTabs.get(id);
   launchTabs.delete(id);
   if (!tab || tab.closed) return false;
-  sessionTabs.set(sessionId, tab);
+  sessionTabs.set(String(sessionId), tab);
   return true;
 }
 
@@ -82,10 +81,9 @@ export function adoptLaunchTab(id, sessionId) {
  * name starts with the session's id, over HTTPS. Session tabs keep no
  * `opener`. Any other web address opens detached, and an address of another
  * scheme not at all.
- *
- * @param {string} url
+ * @param url The address to open.
  */
-function openTab(url) {
+function openTab(url: string): void {
   const target = new URL(url, location.href);
   const id = (target.pathname.match(SESSION_ID) || [])[0];
   const session = id && (target.origin === location.origin || (target.protocol === 'https:' && target.hostname.startsWith(`${id}.`))) && id;
@@ -93,7 +91,7 @@ function openTab(url) {
     if (target.protocol === 'https:' || target.protocol === 'http:') window.open(target.href, '_blank', 'noopener');
     return;
   }
-  let tab = sessionTabs.get(session);
+  let tab: Window | null | undefined = sessionTabs.get(session);
   if (!tab || tab.closed) {
     tab = reserved && !reserved.closed ? reserved : null;
     reserved = null;
@@ -113,8 +111,9 @@ installPolyfill({
   openExternal: async (url) => openTab(url),
   closeExternal: (url) => {
     const session = new URL(url, location.href).pathname.match(SESSION_ID);
-    if (session && sessionTabs.has(session[0])) {
-      sessionTabs.get(session[0]).close();
+    const tab = session && sessionTabs.get(session[0]);
+    if (session && tab) {
+      tab.close();
       sessionTabs.delete(session[0]);
     }
   },
@@ -124,7 +123,7 @@ installPolyfill({
 const { get } = chrome.storage.local;
 chrome.storage.local.get = async (keys, cb) => {
   const result = await get(keys);
-  if (result.sealskinConfig) {
+  if (isRecord(result.sealskinConfig)) {
     const port = location.port || '443';
     Object.assign(result.sealskinConfig, { serverIp: location.hostname, apiPort: port, sessionPort: port });
   }
