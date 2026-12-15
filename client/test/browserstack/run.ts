@@ -1,12 +1,15 @@
-// The E2EE handshake's tests (client/test/e2ee.test.mjs) on real browsers BrowserStack runs: each case opens a page
-// from a secure origin, runs the bundled tests in it against the browser's own WebCrypto, and reads the report back.
-//
-//   BROWSERSTACK_USERNAME=... BROWSERSTACK_ACCESS_KEY=... node test/browserstack/run.mjs
-//
-// BROWSERSTACK_CASES names a subset ("edge-windows,safari-macos"), BROWSERSTACK_OUT where the report goes
-// (browserstack-out), BROWSERSTACK_BUILD the build the sessions are grouped under. The ML-KEM-768 cases skip in a
-// browser whose WebCrypto has none, which the report says: the client uses the browser's own ML-KEM and carries none,
-// so this run is how a browser gaining it shows up, in the stable channel, the beta, or behind a preference.
+/**
+ * The E2EE handshake's tests (client/test/e2ee.test.ts) on real browsers BrowserStack runs: each case opens a page
+ * from a secure origin, runs the bundled tests in it against the browser's own WebCrypto, and reads the report back.
+ *
+ *   BROWSERSTACK_USERNAME=... BROWSERSTACK_ACCESS_KEY=... node test/browserstack/run.ts
+ *
+ * BROWSERSTACK_CASES names a subset ("edge-windows,safari-macos"), BROWSERSTACK_OUT where the report goes
+ * (browserstack-out), BROWSERSTACK_BUILD the build the sessions are grouped under. The ML-KEM-768 cases skip in a
+ * browser whose WebCrypto has none, which the report says: the client uses the browser's own ML-KEM and carries none,
+ * so this run is how a browser gaining it shows up, in the stable channel, the beta, or behind a preference.
+ * @module
+ */
 
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,10 +17,11 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 import { remote } from 'webdriverio';
 
+import { fields, listOf, recordsOf, stringOr, type Fields } from '../../src/lib/narrow.ts';
 import { bundleTests } from './bundle.ts';
 import { ORIGIN, POLL, SECURE, inject } from './page.ts';
 
-const PLATFORMS = {
+const PLATFORMS: Record<string, WebdriverIO.Capabilities> = {
   'edge-windows': { browserName: 'MicrosoftEdge', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
   'firefox-windows': { browserName: 'Firefox', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
   // Firefox's own ML-KEM, which its preference turns on, and its beta: the native implementation tried before it is the default
@@ -46,7 +50,23 @@ const build = process.env.BROWSERSTACK_BUILD ?? `sealskin E2EE ${process.env.GIT
 const names = (process.env.BROWSERSTACK_CASES ?? Object.keys(PLATFORMS).join(',')).split(',').filter(Boolean);
 for (const name of names) if (!PLATFORMS[name]) throw new Error(`No platform ${name}: ${Object.keys(PLATFORMS).join(', ')}`);
 
-async function open(name) {
+/** How a case ended: the tests' results as the page reported them, and what went wrong where something did. */
+interface Outcome {
+  platform: string;
+  ok: boolean;
+  results: Fields[];
+  runtime: string;
+  note: string;
+  mlKem?: boolean;
+}
+
+/**
+ * Open a session on a platform.
+ * @param name The platform, a key of `PLATFORMS`.
+ * @returns The session's browser.
+ * @throws Error Where the second attempt fails too.
+ */
+async function open(name: string): Promise<WebdriverIO.Browser> {
   const capabilities = {
     ...PLATFORMS[name],
     'bstack:options': { ...PLATFORMS[name]['bstack:options'], projectName: 'sealskin', buildName: build, sessionName: `E2EE ${name}`, idleTimeout: 120 },
@@ -62,29 +82,35 @@ async function open(name) {
   }
 }
 
-async function runCase(name, bundle) {
-  const outcome = { platform: name, ok: false, results: [], runtime: '', note: '' };
-  let browser;
+/**
+ * Run the tests on a platform.
+ * @param name The platform, a key of `PLATFORMS`.
+ * @param bundle The tests, bundled for a page.
+ * @returns How the case ended; a failure is its note, never a rejection.
+ */
+async function runCase(name: string, bundle: string): Promise<Outcome> {
+  const outcome: Outcome = { platform: name, ok: false, results: [], runtime: '', note: '' };
+  let browser: WebdriverIO.Browser | undefined;
   try {
     browser = await open(name);
     await browser.url(ORIGIN);
-    const context = JSON.parse(await browser.execute(SECURE));
+    const context = fields(JSON.parse(String(await browser.execute(SECURE))));
     if (!context.secure || context.subtle !== 'object') throw new Error(`The page is no secure context with WebCrypto: ${JSON.stringify(context)}`);
     await browser.execute(inject(bundle));
     const deadline = Date.now() + RUN_MS;
-    let report = null;
+    let report: Fields | null = null;
     while (Date.now() < deadline) {
       const raw = await browser.execute(POLL);
-      report = raw ? JSON.parse(raw) : null;
+      report = raw ? fields(JSON.parse(String(raw))) : null;
       if (report?.done) break;
       await pause(500);
     }
-    if (!report?.done) throw new Error(`The tests did not finish in ${RUN_MS / 1000} s (${report?.results.length ?? 0} reported)`);
-    outcome.results = report.results;
-    outcome.runtime = report.runtime;
-    outcome.mlKem = report.mlKem;
-    const failed = report.results.filter((result) => result.status === 'fail');
-    const passed = report.results.filter((result) => result.status === 'pass');
+    if (!report?.done) throw new Error(`The tests did not finish in ${RUN_MS / 1000} s (${listOf(report?.results).length} reported)`);
+    outcome.results = recordsOf(report.results);
+    outcome.runtime = stringOr(report.runtime) ?? '';
+    outcome.mlKem = typeof report.mlKem === 'boolean' ? report.mlKem : undefined;
+    const failed = outcome.results.filter((result) => result.status === 'fail');
+    const passed = outcome.results.filter((result) => result.status === 'pass');
     if (passed.length === 0) throw new Error('No test ran');
     outcome.ok = failed.length === 0;
     if (failed.length > 0) outcome.note = `${failed.length} failed`;
@@ -102,11 +128,11 @@ async function runCase(name, bundle) {
 
 const bundle = await bundleTests();
 mkdirSync(out, { recursive: true });
-const outcomes = [];
+const outcomes: Outcome[] = [];
 for (const name of names) {
   const outcome = await runCase(name, bundle);
   outcomes.push(outcome);
-  const count = (status) => outcome.results.filter((result) => result.status === status).length;
+  const count = (status: string) => outcome.results.filter((result) => result.status === status).length;
   console.log(`${outcome.ok ? 'ok  ' : 'FAIL'} ${name.padEnd(16)} pass ${count('pass')} fail ${count('fail')} skip ${count('skip')} ML-KEM ${outcome.mlKem ?? '-'} ${outcome.note}`);
   console.log(`     ${outcome.runtime}`);
   for (const result of outcome.results) {
@@ -122,11 +148,11 @@ for (const name of names) {
 }
 
 // What a browser is, from its user agent: the token that names it
-const browserOf = (runtime) => /Edg\/[\d.]+/.exec(runtime)?.[0] ?? /(?:Firefox|Version|Chrome)\/[\d.]+/.exec(runtime)?.[0] ?? runtime.slice(0, 40);
+const browserOf = (runtime: string) => /Edg\/[\d.]+/.exec(runtime)?.[0] ?? /(?:Firefox|Version|Chrome)\/[\d.]+/.exec(runtime)?.[0] ?? runtime.slice(0, 40);
 const summary = process.env.GITHUB_STEP_SUMMARY;
 if (summary) {
   const rows = outcomes.map((outcome) => {
-    const count = (status) => outcome.results.filter((result) => result.status === status).length;
+    const count = (status: string) => outcome.results.filter((result) => result.status === status).length;
     return `| ${outcome.ok ? 'ok' : 'FAIL'} | ${outcome.platform} | ${browserOf(outcome.runtime)} | ${count('pass')} | ${count('fail')} | ${count('skip')} | ${outcome.mlKem ?? '-'} |`;
   });
   appendFileSync(summary, ['## E2EE tests in real browsers', '', '| | Platform | Browser | Pass | Fail | Skip | ML-KEM-768 |', '| --- | --- | --- | ---: | ---: | ---: | --- |', ...rows, ''].join('\n'));

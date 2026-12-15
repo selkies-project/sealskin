@@ -4,7 +4,7 @@
   "description": "SealSkin's E2EE handshake tests on real browsers through BrowserStack",
   "type": "module",
   "scripts": {
-    "run": "node run.mjs"
+    "run": "node run.ts"
   },
   "dependencies": {
     "webdriverio": "^10.2.0"
