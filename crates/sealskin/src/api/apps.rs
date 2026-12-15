@@ -258,7 +258,7 @@ pub(super) async fn delete_store(
 }
 
 /// A query FastAPI refuses: 422 with its list.
-fn query_refusal(kind: &str, name: &str, message: &str) -> HttpError {
+pub(super) fn query_refusal(kind: &str, name: &str, message: &str) -> HttpError {
     HttpError {
         status: StatusCode::UNPROCESSABLE_ENTITY,
         detail: json!([{ "type": kind, "loc": ["query", name], "msg": message, "input": null }]),

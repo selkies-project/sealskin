@@ -387,12 +387,28 @@ fn managed_routes() -> Router<Shared> {
             "/api/admin/browser-policies/{policy_id}",
             put(policies::update_policy).delete(policies::delete_policy),
         )
+        .route(
+            "/api/admin/proot/catalogs",
+            get(proot::list_catalogs).post(proot::create_catalog),
+        )
+        .route("/api/admin/proot/remote", get(proot::list_remote))
+        .route(
+            "/api/admin/proot/catalogs/{catalog_id}",
+            put(proot::update_catalog).delete(proot::delete_catalog),
+        )
+        .route(
+            "/api/admin/proot/catalogs/{catalog_id}/update",
+            post(proot::refresh_catalog),
+        )
 }
 
 /// The first route whose path a request's is, a parameter taking any one segment that is not
 /// empty: the methods Starlette's `allow` names for it.
 fn route_of(path: &str) -> Option<&'static str> {
-    let managed = profiles::ROUTES.iter().chain(policies::ROUTES);
+    let managed = profiles::ROUTES
+        .iter()
+        .chain(policies::ROUTES)
+        .chain(proot::ROUTES);
     ROUTES.iter().chain(managed).find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
         loop {
@@ -482,6 +498,7 @@ mod credentials;
 mod entry;
 mod policies;
 mod profiles;
+mod proot;
 mod providers;
 mod ui;
 

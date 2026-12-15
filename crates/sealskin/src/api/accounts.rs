@@ -117,30 +117,6 @@ fn default_group() -> Result<Value, HttpError> {
     group_view(users::DEFAULT_GROUP, &Value::Object(settings), true)
 }
 
-/// The `id` and `name` of each record of a list a file keeps, sorted by name in any case.
-fn named_records(path: &str) -> Vec<Value> {
-    let records = persistence::read_yaml(Path::new(path)).unwrap_or_else(|error| {
-        log::warn!("Could not read {path}: {error}");
-        Value::Null
-    });
-    let mut named: Vec<(String, String)> = records
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|record| {
-            Some((
-                record.get("id")?.as_str()?.to_owned(),
-                record.get("name")?.as_str()?.to_owned(),
-            ))
-        })
-        .collect();
-    named.sort_by_key(|(_, name)| name.to_lowercase());
-    named
-        .into_iter()
-        .map(|(id, name)| json!({ "id": id, "name": name }))
-        .collect()
-}
-
 /// Refuse settings that name a collaboration profile no longer kept.
 fn require_collaboration_profile(
     app: &Shared,
@@ -255,7 +231,7 @@ pub(super) async fn management_data(
             "api_port": app.settings.api_port,
             "session_port": app.settings.session_port,
             "gpus": app.gpus,
-            "proot_catalogs": named_records(&app.settings.proot_catalogs_path),
+            "proot_catalogs": app.proot.names(),
             "proot_remote": app.settings.proot_apps_remote,
             "browser_policies": app.browser_policies.names(),
             "collaboration_profiles": app.collaboration_profiles.names(),

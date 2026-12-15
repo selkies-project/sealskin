@@ -117,6 +117,8 @@ pub struct App {
     pub collaboration_profiles: crate::collaboration_profiles::Profiles,
     /// The browser policies.
     pub browser_policies: crate::browser_policies::Policies,
+    /// The PRoot Apps catalogs.
+    pub proot: crate::prootapps::Proot,
 }
 
 impl std::fmt::Debug for App {
@@ -499,6 +501,7 @@ impl App {
                 Path::new(&settings.browser_policies_path),
                 Path::new(&settings.browser_policy_files_path),
             ),
+            proot: crate::prootapps::Proot::load(&settings),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

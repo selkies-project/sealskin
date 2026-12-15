@@ -4,6 +4,7 @@
     "admin-admins.json": true,
     "admin-apps.json": true,
     "admin-groups.json": true,
+    "admin-proot.json": true,
     "admin-stores.json": true,
     "admin-templates.json": true,
     "admin-users.json": true,
