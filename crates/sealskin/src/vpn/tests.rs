@@ -49,7 +49,7 @@ fn import(
     filename: &str,
     data: &[u8],
     username: &str,
-) -> Result<Vec<Map<String, Value>>, Refused> {
+) -> Result<Vec<Map<String, Value>>, EditRefused> {
     let import = Import {
         name: name.into(),
         username: username.into(),
@@ -77,6 +77,15 @@ fn mesh(name: &str, url: &str, key: &str, egress: &str, exit_node: &str) -> Mesh
         groups: vec!["all".into()],
         kind: "tailscale".into(),
         ..Mesh::default()
+    }
+}
+
+fn why(refused: EditRefused) -> String {
+    match refused {
+        EditRefused::Refused(Refused(why))
+        | EditRefused::Invalid(why)
+        | EditRefused::Broken(why) => why,
+        EditRefused::Unusable(Unusable(why)) => why,
     }
 }
 
@@ -120,7 +129,7 @@ fn imported_profiles_are_named_after_the_upload_and_need_their_credentials() {
     let mut kept = Map::new();
     let refused =
         import(&mut kept, "Nord", "ovpn.zip", &nord(&["us100"]), "").expect_err("refused");
-    assert!(refused.0.contains("username and password"));
+    assert!(why(refused).contains("username and password"));
     let records =
         import(&mut kept, "Nord", "ovpn.zip", &nord(&["us100"]), "svc").expect("imported");
     let [record] = records.as_slice() else {
@@ -172,7 +181,7 @@ fn split_certificate_files_are_inlined_from_the_bundle_and_a_missing_one_refused
     assert_eq!(groups[0].endpoints[0].label, "openvpn");
     let refused =
         parse_bundle("x.ovpn", b"client\nremote a.b 1194\nca missing.crt\n").expect_err("refused");
-    assert!(refused.0.contains("not in the upload"));
+    assert!(why(refused).contains("not in the upload"));
 }
 
 #[test]
@@ -275,7 +284,7 @@ fn the_chosen_type_must_match_the_config_and_an_upload_needs_a_config() {
     let refused =
         import_profiles(&mut kept, &asked, "ovpn.zip", &nord(&["us1"]), "").expect_err("refused");
     assert!(
-        refused.0.contains("is an OpenVPN config; pick that type"),
+        why(refused.clone()).contains("is an OpenVPN config; pick that type"),
         "{refused:?}"
     );
     asked.kind = Some("openvpn".into());
@@ -284,7 +293,7 @@ fn the_chosen_type_must_match_the_config_and_an_upload_needs_a_config() {
     assert_eq!(records[0]["kind"], "openvpn");
     let refused =
         parse_bundle("readme.zip", &zipped(&[("readme.txt", "hi".into())])).expect_err("refused");
-    assert!(refused.0.starts_with("Nothing in the upload"));
+    assert!(why(refused).starts_with("Nothing in the upload"));
 }
 
 #[test]
@@ -652,5 +661,156 @@ fn an_endpoint_the_model_refuses_is_worded_as_pydantic_words_it() {
     assert_eq!(
         endpoint_model("a", &plain(&"x".repeat(254), 1), None),
         Err(Refused("1 validation error for VpnEndpoint\nhost\n  String should have at most 253 characters [type=string_too_long, input_value='xxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxx', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_long".into()))
+    );
+}
+
+#[test]
+fn an_archive_is_told_by_its_central_directory_and_one_python_cannot_read_is_no_refusal() {
+    let config = "client\nremote a.b 1194\n<ca>\nx\n</ca>\n";
+    let mut archive = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+    let packed =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Bzip2);
+    archive.start_file("a.ovpn", packed).expect("a member");
+    archive.write_all(config.as_bytes()).expect("written");
+    let bzipped = archive.finish().expect("an archive").into_inner();
+    assert!(is_zipfile(&bzipped) && !is_zipfile(config.as_bytes()));
+    assert_eq!(
+        parse_bundle("a.zip", &bzipped).expect("parsed")[0].endpoints[0].host,
+        "a.b"
+    );
+    let mut cut = bzipped;
+    let middle = cut.len() / 3;
+    cut[middle..middle + 8].fill(0);
+    assert!(matches!(
+        parse_bundle("a.zip", &cut),
+        Err(EditRefused::Broken(_))
+    ));
+}
+
+fn allowed(vpn: bool) -> Map<String, Value> {
+    changes(json!({ "vpn": vpn }))
+}
+
+#[test]
+fn users_are_offered_the_profiles_open_to_them_and_the_endpoints_published() {
+    let mut kept = Map::new();
+    let asked = Import {
+        name: "Nord".into(),
+        username: "u".into(),
+        password: "p".into(),
+        users: vec!["bob".into()],
+        groups: vec!["staff".into()],
+        kind: None,
+    };
+    let mut record = import_profiles(
+        &mut kept,
+        &asked,
+        "ovpn.zip",
+        &nord(&["us1", "de1", "fr1"]),
+        "",
+    )
+    .expect("imported")
+    .remove(0);
+    let ids: Vec<Value> = endpoints(&record).iter().map(|e| e["id"].clone()).collect();
+    assert_eq!(ids.len(), 6);
+    let names =
+        |kept: &Map<String, Value>, user: &str, groups: &[String], vpn: bool| -> Vec<Value> {
+            choices_for(kept, user, groups, &allowed(vpn))
+                .iter()
+                .map(|c| c["name"].clone())
+                .collect()
+        };
+    assert!(names(&kept, "alice", &[], true).is_empty());
+    assert_eq!(names(&kept, "bob", &[], true), [json!("Nord")]);
+    assert_eq!(
+        names(&kept, "carol", &["staff".into()], true),
+        [json!("Nord")]
+    );
+    // Nothing published offers the first endpoint alone; publishing orders the offer.
+    let offered = |kept: &Map<String, Value>| -> Vec<Value> {
+        choices_for(kept, "bob", &[], &allowed(true))[0]["endpoints"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|e| e["id"].clone())
+            .collect()
+    };
+    assert_eq!(offered(&kept), ids[..1]);
+    update_profile(
+        &mut record,
+        &changes(json!({ "published": [ids[2], ids[0]] })),
+        "",
+    )
+    .expect("changed");
+    kept.insert(
+        record["id"].as_str().expect("an id").into(),
+        Value::Object(record.clone()),
+    );
+    assert_eq!(offered(&kept), [ids[2].clone(), ids[0].clone()]);
+    assert!(names(&kept, "bob", &[], false).is_empty());
+}
+
+#[test]
+fn choose_resolves_a_launch_to_a_profile_and_an_endpoint() {
+    let mut kept = Map::new();
+    let asked = Import {
+        name: "Nord".into(),
+        username: "u".into(),
+        password: "p".into(),
+        users: vec!["bob".into()],
+        groups: Vec::new(),
+        kind: None,
+    };
+    let mut record = import_profiles(&mut kept, &asked, "ovpn.zip", &nord(&["us1", "de1"]), "")
+        .expect("imported")
+        .remove(0);
+    let id = record["id"].as_str().expect("an id").to_owned();
+    let ids: Vec<String> = endpoints(&record)
+        .iter()
+        .map(|e| id_of(e).to_owned())
+        .collect();
+    let bob = Some(("bob", false, [].as_slice()));
+    let chosen = choose(&kept, &id, None, bob, &allowed(true), "").expect("chosen");
+    assert_eq!(id_of(&chosen.1), ids[0]);
+    update_profile(&mut record, &changes(json!({ "published": [ids[1]] })), "").expect("changed");
+    kept.insert(id.clone(), Value::Object(record));
+    assert_eq!(
+        choose(&kept, &id, Some(&ids[0]), bob, &allowed(true), "").map(|_| ()),
+        Err((404, "That VPN endpoint is not offered."))
+    );
+    assert_eq!(
+        choose(
+            &kept,
+            &id,
+            None,
+            Some(("alice", false, [].as_slice())),
+            &allowed(true),
+            ""
+        )
+        .map(|_| ()),
+        Err((403, "That VPN profile is not open to this account."))
+    );
+    assert_eq!(
+        choose(&kept, &id, None, bob, &allowed(false), "").map(|_| ()),
+        Err((403, "VPNs are not open to this account."))
+    );
+    assert_eq!(
+        choose(&kept, "gone", None, bob, &allowed(true), "").map(|_| ()),
+        Err((404, "That VPN profile is gone."))
+    );
+    let admin = choose(
+        &kept,
+        &id,
+        None,
+        Some(("admin", true, [].as_slice())),
+        &allowed(true),
+        "",
+    )
+    .expect("chosen");
+    assert_eq!(id_of(&admin.1), ids[1]);
+    assert_eq!(
+        choose(&kept, &id, None, bob, &allowed(true), "a-store-key").map(|_| ()),
+        Ok(()),
+        "kept in the clear, read without a key"
     );
 }

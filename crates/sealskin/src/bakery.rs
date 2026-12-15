@@ -305,6 +305,33 @@ impl Recipes {
         Ok(())
     }
 
+    /// The recipe an application's sessions run the image of: its own, else that of the
+    /// application a meta-app was made from while both run the same image.
+    #[must_use]
+    pub fn recipe_for(
+        &self,
+        installed: &Map<String, Value>,
+        base: Option<&Map<String, Value>>,
+    ) -> Option<Map<String, Value>> {
+        if let Some(own) = self.get(
+            installed
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        ) {
+            return Some(own);
+        }
+        let base = base?;
+        let image = |app: &Map<String, Value>| {
+            app.get("provider_config")
+                .and_then(|config| config.get("image"))
+                .cloned()
+        };
+        (image(base) == image(installed))
+            .then(|| self.get(base.get("id").and_then(Value::as_str).unwrap_or_default()))
+            .flatten()
+    }
+
     fn file_path(&self, digest: &str) -> Result<PathBuf, RecipeError> {
         if !is_sha256(digest) {
             return Err(RecipeError("A recipe file is named by its SHA-256.".into()));

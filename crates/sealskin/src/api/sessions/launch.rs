@@ -213,6 +213,7 @@ pub(super) struct LaunchRequest {
     pub wayland: bool,
     pub timezone: Option<String>,
     pub vpn: Option<String>,
+    pub vpn_endpoint: Option<String>,
 }
 
 fn optional(taken: &Map<String, Value>, name: &str) -> Option<String> {
@@ -232,6 +233,7 @@ fn request_of(taken: &Map<String, Value>) -> LaunchRequest {
             .is_none_or(|mode| truthy(Some(mode))),
         timezone: optional(taken, "timezone"),
         vpn: optional(taken, "vpn").filter(|vpn| !vpn.is_empty()),
+        vpn_endpoint: optional(taken, "vpn_endpoint"),
         ..LaunchRequest::default()
     }
 }
@@ -563,14 +565,10 @@ async fn resolve_storage(
 
 /// A baked application's home template made where it has none: the empty one it was made with.
 fn ensure_template(app: &Shared, installed: &Map<String, Value>, template: &Path) {
-    let recipes =
-        crate::persistence::read_yaml(&Path::new(&app.settings.bakery_path).join("recipes.yml"))
-            .unwrap_or(Value::Null);
-    let baked = recipes["recipes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|recipe| recipe["app_id"] == installed["id"]);
+    let baked = app
+        .bakery
+        .get(installed["id"].as_str().unwrap_or_default())
+        .is_some();
     if baked {
         let _ = std::fs::create_dir_all(template.join("Desktop/files"));
         let _ = std::fs::set_permissions(
@@ -807,6 +805,7 @@ pub(super) async fn launch_application(
         wayland,
         timezone,
         vpn,
+        vpn_endpoint,
     } = request;
     let username = user.username.as_str();
     let effective = &user.effective;
@@ -832,23 +831,23 @@ pub(super) async fn launch_application(
     }
     super::backend_unported(app)?;
     if let Some(vpn) = &vpn {
-        if !truthy(effective.get("vpn")) {
-            return Err(HttpError::new(
-                StatusCode::FORBIDDEN,
-                "VPNs are not open to this account.",
-            ));
-        }
-        let profiles = crate::persistence::read_yaml(Path::new(&app.settings.vpn_profiles_path))
-            .unwrap_or(Value::Null);
-        let known = profiles["profiles"][vpn.as_str()]["kind"]
-            .as_str()
-            .is_some_and(|kind| matches!(kind, "wireguard" | "openvpn" | "tailscale"));
-        if !known {
-            return Err(HttpError::new(
-                StatusCode::NOT_FOUND,
-                "That VPN profile is gone.",
-            ));
-        }
+        let kept = app.vpn.read();
+        let groups = crate::vpn::groups_of(&user.groups, effective);
+        let user_of = (username, user.is_admin, groups.as_slice());
+        crate::vpn::choose(
+            &kept,
+            vpn,
+            vpn_endpoint.as_deref(),
+            Some(user_of),
+            effective,
+            &app.settings.store_key,
+        )
+        .map_err(|(status, why)| {
+            HttpError::new(
+                StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                why,
+            )
+        })?;
         return Err(not_ported("Sessions through a VPN"));
     }
     let native = user.via != "key";
@@ -891,19 +890,14 @@ pub(super) async fn launch_application(
             );
         }
     }
-    let recipes =
-        crate::persistence::read_yaml(&Path::new(&app.settings.bakery_path).join("recipes.yml"))
-            .unwrap_or(Value::Null);
-    let baked = recipes["recipes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|recipe| {
-            recipe["app_id"] == installed["id"]
-                && recipe
-                    .get("enabled")
-                    .is_none_or(|enabled| truthy(Some(enabled)))
-        });
+    let base = match installed.get("base_app_id").and_then(Value::as_str) {
+        Some(base_id) => app.catalog.read().await.app(base_id).cloned(),
+        None => None,
+    };
+    let baked = app
+        .bakery
+        .recipe_for(&installed, base.as_ref())
+        .is_some_and(|recipe| truthy(recipe.get("enabled")));
     if baked {
         return Err(not_ported("Baked images"));
     }

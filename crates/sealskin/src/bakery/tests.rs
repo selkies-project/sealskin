@@ -153,3 +153,30 @@ fn an_image_this_node_never_built_is_pending_and_a_build_cut_short_is_what_came_
     );
     assert_eq!(recipes.last_log("firefox"), ["Step 1", "Done"]);
 }
+
+#[test]
+fn a_meta_app_runs_the_bake_of_the_application_it_was_made_from_while_their_images_agree() {
+    let (_directory, recipes) = place();
+    let taken = recipe(&body(
+        json!({ "app_id": "firefox", "steps": [{ "kind": "packages", "packages": ["vim"] }] }),
+    ))
+    .expect("a recipe");
+    recipes
+        .write()
+        .insert("firefox".into(), Value::Object(taken));
+    let base = body(json!({ "id": "firefox", "provider_config": { "image": "a:1" } }));
+    let same = body(
+        json!({ "id": "variant", "base_app_id": "firefox", "provider_config": { "image": "a:1" } }),
+    );
+    let other = body(
+        json!({ "id": "other", "base_app_id": "firefox", "provider_config": { "image": "b:1" } }),
+    );
+    assert!(recipes.recipe_for(&base, None).is_some());
+    assert_eq!(
+        recipes
+            .recipe_for(&same, Some(&base))
+            .map(|r| r["app_id"].clone()),
+        Some(json!("firefox"))
+    );
+    assert!(recipes.recipe_for(&other, Some(&base)).is_none());
+}

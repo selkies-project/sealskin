@@ -1281,8 +1281,12 @@ async fn admin_status(
             "expires": user.expires,
             "storage_used": storage_used,
             "gpus": gpus,
-            // This node has no backend to route a session through a VPN profile with.
-            "vpns": [],
+            "vpns": crate::vpn::choices_for(
+                &app.vpn.read(),
+                &user.username,
+                &crate::vpn::groups_of(&user.groups, &user.effective),
+                &user.effective,
+            ),
             "cpu_model": app.cpu_model,
             "disk_total": disk_total,
             "disk_used": disk_used,

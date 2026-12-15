@@ -156,6 +156,17 @@ async fn view(app: &App, record: &Map<String, Value>) -> Value {
     vpn::view(record, tunnels, store_key(app))
 }
 
+/// The refusal where a profile's gateways are on a backend this server does not list yet: the
+/// Kubernetes hubs, or an engine it does not drive.
+fn gateways_unported(app: &App) -> Result<(), HttpError> {
+    crate::docker::unported(&app.settings.default_provider).map_or(Ok(()), |backend| {
+        Err(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            &format!("This server does not list the VPN gateways of {backend} yet."),
+        ))
+    })
+}
+
 fn saved(app: &App, kept: &Map<String, Value>) -> Result<(), HttpError> {
     app.vpn
         .save(kept)
@@ -185,7 +196,11 @@ async fn upload_bytes(
 }
 
 /// `GET /api/admin/vpn`: the profiles by name, each with its gateways on this node.
-pub(super) async fn list_profiles(State(app): State<Shared>, Admin(_): Admin) -> Response {
+pub(super) async fn list_profiles(
+    State(app): State<Shared>,
+    Admin(_): Admin,
+) -> Result<Response, HttpError> {
+    gateways_unported(&app)?;
     let records: Vec<Map<String, Value>> = app
         .vpn
         .read()
@@ -197,7 +212,7 @@ pub(super) async fn list_profiles(State(app): State<Shared>, Admin(_): Admin) ->
         views.push(view(&app, record).await);
     }
     views.sort_by_key(|view| view["name"].as_str().unwrap_or_default().to_lowercase());
-    answer(StatusCode::OK, &views)
+    Ok(answer(StatusCode::OK, &views))
 }
 
 /// `POST /api/admin/vpn/import`: profiles made of an uploaded config file or archive.
@@ -205,7 +220,8 @@ pub(super) async fn import_profiles(
     State(app): State<Shared>,
     Admin(user): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
+    gateways_unported(&app)?;
     let taken = model(
         "VpnImportRequest",
         &[
@@ -243,7 +259,7 @@ pub(super) async fn import_profiles(
     let records = {
         let mut kept = app.vpn.write();
         let records = vpn::import_profiles(&mut kept, &import, &filename, &data, store_key(&app))
-            .map_err(|Refused(why)| bad(&why))?;
+            .map_err(edit_refused)?;
         saved(&app, &kept)?;
         records
     };
@@ -260,6 +276,7 @@ pub(super) async fn import_mesh(
     Admin(_): Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
+    gateways_unported(&app)?;
     let taken = model(
         "VpnMeshImport",
         &[
@@ -319,14 +336,22 @@ fn record_of(app: &App, profile_id: &str) -> Result<Map<String, Value>, HttpErro
         .ok_or_else(not_found)
 }
 
-fn edit_refused(refused: EditRefused) -> HttpError {
+impl From<HttpError> for Response {
+    fn from(refused: HttpError) -> Self {
+        refused.into_response()
+    }
+}
+
+fn edit_refused(refused: EditRefused) -> Response {
     match refused {
-        EditRefused::Refused(Refused(why)) => bad(&why),
-        EditRefused::Unusable(vpn::Unusable(why)) => bad(&why),
+        EditRefused::Refused(Refused(why)) => bad(&why).into(),
+        EditRefused::Unusable(vpn::Unusable(why)) => bad(&why).into(),
         EditRefused::Invalid(why) => HttpError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             &format!("Invalid request body: {why}"),
-        ),
+        )
+        .into(),
+        EditRefused::Broken(why) => super::apps::unhandled(&why),
     }
 }
 
@@ -336,10 +361,10 @@ fn change(
     app: &App,
     profile_id: &str,
     change: impl FnOnce(&mut Map<String, Value>) -> Result<(), EditRefused>,
-) -> Result<Map<String, Value>, HttpError> {
+) -> Result<Map<String, Value>, Response> {
     let mut kept = app.vpn.write();
     let Some(Value::Object(record)) = kept.get_mut(profile_id) else {
-        return Err(not_found());
+        return Err(not_found().into());
     };
     change(record).map_err(edit_refused)?;
     let record = record.clone();
@@ -354,7 +379,8 @@ pub(super) async fn update_profile(
     Path(profile_id): Path<String>,
     Admin(_): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
+    gateways_unported(&app)?;
     record_of(&app, &profile_id)?;
     let taken = model(
         "VpnProfileUpdate",
@@ -389,7 +415,8 @@ pub(super) async fn add_endpoints(
     Path(profile_id): Path<String>,
     Admin(user): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
+    gateways_unported(&app)?;
     record_of(&app, &profile_id)?;
     let taken = model(
         "VpnEndpointsImport",

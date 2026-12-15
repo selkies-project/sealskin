@@ -393,6 +393,90 @@ pub fn can_access(record: &Map<String, Value>, username: &str, groups: &[String]
     groups.iter().any(|group| allowed.contains(group))
 }
 
+/// A user's groups as the VPN checks read them: the record's, else the effective settings'.
+#[must_use]
+pub fn groups_of(groups: &[String], effective: &Map<String, Value>) -> Vec<String> {
+    if groups.is_empty() {
+        texts(effective.get("groups"))
+    } else {
+        groups.to_vec()
+    }
+}
+
+/// The profiles the launcher offers a user, by name, each with the endpoints it offers
+/// (`VpnChoice`); none where VPNs are closed to the user.
+#[must_use]
+pub fn choices_for(
+    kept: &Map<String, Value>,
+    username: &str,
+    groups: &[String],
+    effective: &Map<String, Value>,
+) -> Vec<Value> {
+    if !truthy(effective.get("vpn")) {
+        return Vec::new();
+    }
+    let mut choices: Vec<Value> = kept
+        .values()
+        .filter_map(Value::as_object)
+        .filter(|record| can_access(record, username, groups))
+        .map(|record| {
+            let endpoints: Vec<Value> = offered(record)
+                .iter()
+                .map(|endpoint| json!({ "id": endpoint["id"], "label": endpoint["label"] }))
+                .collect();
+            json!({ "id": record["id"], "name": record["name"], "kind": record["kind"], "endpoints": endpoints })
+        })
+        .collect();
+    choices.sort_by_key(|choice| choice["name"].as_str().unwrap_or_default().to_lowercase());
+    choices
+}
+
+/// A profile and one of its endpoints.
+pub type Chosen = (Map<String, Value>, Map<String, Value>);
+
+/// A launch's VPN choice resolved to a profile and an endpoint, as `vpn.choose` refuses it: 403
+/// where VPNs or the profile are closed to the user, 404 for a profile or endpoint not offered,
+/// 503 where this node cannot read the profile.
+///
+/// # Errors
+///
+/// The status and what the Python server says.
+pub fn choose(
+    kept: &Map<String, Value>,
+    profile_id: &str,
+    endpoint_id: Option<&str>,
+    user: Option<(&str, bool, &[String])>,
+    effective: &Map<String, Value>,
+    store_key: &str,
+) -> Result<Chosen, (u16, &'static str)> {
+    if !truthy(effective.get("vpn")) {
+        return Err((403, "VPNs are not open to this account."));
+    }
+    let Some(record) = kept.get(profile_id).and_then(Value::as_object) else {
+        return Err((404, "That VPN profile is gone."));
+    };
+    if let Some((username, false, groups)) = user
+        && !can_access(record, username, groups)
+    {
+        return Err((403, "That VPN profile is not open to this account."));
+    }
+    let offered = offered(record);
+    let endpoint = match endpoint_id.filter(|id| !id.is_empty()) {
+        Some(id) => offered.into_iter().find(|endpoint| id_of(endpoint) == id),
+        None => offered.into_iter().next(),
+    };
+    let Some(endpoint) = endpoint else {
+        return Err((404, "That VPN endpoint is not offered."));
+    };
+    if !readable(record, store_key) {
+        return Err((
+            503,
+            "This node cannot read the VPN profile's secrets; its store key differs.",
+        ));
+    }
+    Ok((record.clone(), endpoint))
+}
+
 /// How a mesh profile's sessions leave what the mesh does not answer for; a profile that names a
 /// peer and nothing else leaves by it.
 #[must_use]
@@ -907,42 +991,79 @@ pub fn parse_wireguard(path: &str, text: &str) -> Result<Parsed, Refused> {
     })
 }
 
-/// The files of an upload: an archive's members, or the one file.
-fn bundle_files(filename: &str, data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Refused> {
-    if data.len() as u64 > MAX_BUNDLE_BYTES {
-        return refused("The upload is larger than 64 MiB.");
+/// Python's `zipfile.is_zipfile`: an end of central directory record in the last 64 KiB, and the
+/// central directory where it says, or an empty archive.
+fn is_zipfile(data: &[u8]) -> bool {
+    const END: &[u8] = b"PK\x05\x06";
+    if data.len() < 22 {
+        return false;
     }
-    let Ok(mut archive) = zip::ZipArchive::new(io::Cursor::new(data)) else {
-        return Ok(vec![(filename.to_owned(), data.to_vec())]);
+    let record = if data[data.len() - 22..].starts_with(END) && data.ends_with(b"\0\0") {
+        data.len() - 22
+    } else {
+        let from = data.len().saturating_sub((1 << 16) + 22);
+        match data[from..].windows(4).rposition(|window| window == END) {
+            Some(at) if from + at + 22 <= data.len() => from + at,
+            _ => return false,
+        }
     };
-    let members: Vec<usize> = (0..archive.len())
-        .filter(|index| {
-            archive
-                .by_index_raw(*index)
-                .is_ok_and(|member| !member.is_dir())
-        })
-        .collect();
+    let field = |at: usize, width: usize| {
+        data[record + at..record + at + width]
+            .iter()
+            .rev()
+            .fold(0usize, |value, byte| (value << 8) | usize::from(*byte))
+    };
+    let (disk, start, entries, size, offset) = (
+        field(4, 2),
+        field(6, 2),
+        field(10, 2),
+        field(12, 4),
+        field(16, 4),
+    );
+    if entries == 0 && size == 0 && offset == 0 {
+        return true;
+    }
+    disk == start && data.get(offset..offset + 4) == Some(b"PK\x01\x02".as_slice())
+}
+
+/// The files of an upload: an archive's members, or the one file.
+///
+/// # Errors
+///
+/// An upload too large; an archive with too many files, or that cannot be read
+/// ([`EditRefused::Broken`], where Python's `zipfile` raises).
+fn bundle_files(filename: &str, data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, EditRefused> {
+    if data.len() as u64 > MAX_BUNDLE_BYTES {
+        return Err(Refused("The upload is larger than 64 MiB.".into()).into());
+    }
+    if !is_zipfile(data) {
+        return Ok(vec![(filename.to_owned(), data.to_vec())]);
+    }
+    let broken = |error: zip::result::ZipError| EditRefused::Broken(error.to_string());
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(data)).map_err(broken)?;
+    let mut members = Vec::new();
+    for index in 0..archive.len() {
+        let member = archive.by_index_raw(index).map_err(broken)?;
+        let name = member.name().map_err(broken)?.replace('\\', "/");
+        if !member.name().map_err(broken)?.ends_with('/') {
+            members.push((index, name, member.size()));
+        }
+    }
     if members.len() > MAX_FILES {
-        return refused(format!("The archive holds more than {MAX_FILES} files."));
+        return Err(Refused(format!("The archive holds more than {MAX_FILES} files.")).into());
     }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for index in members {
-        let Ok(mut member) = archive.by_index(index) else {
-            return refused("The archive could not be read.");
-        };
-        let Ok(name) = member.name().map(|name| name.replace('\\', "/")) else {
-            return refused("The archive could not be read.");
-        };
-        if name.starts_with("__MACOSX/") || fsutil::basename(&name).starts_with('.') {
+    for (index, name, size) in members {
+        if name.starts_with("__MACOSX/")
+            || fsutil::basename(&name).starts_with('.')
+            || size > MAX_FILE_BYTES
+        {
             continue;
         }
-        if member.size() > MAX_FILE_BYTES {
-            continue;
-        }
+        let mut member = archive.by_index(index).map_err(broken)?;
         let mut content = Vec::new();
-        if io::Read::read_to_end(&mut member, &mut content).is_err() {
-            return refused("The archive could not be read.");
-        }
+        io::Read::read_to_end(&mut member, &mut content)
+            .map_err(|error| EditRefused::Broken(error.to_string()))?;
         match files.iter_mut().find(|(known, _)| *known == name) {
             Some(entry) => entry.1 = content,
             None => files.push((name, content)),
@@ -957,7 +1078,7 @@ fn bundle_files(filename: &str, data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, R
 /// # Errors
 ///
 /// Nothing in the upload is a config, or a config cannot be used.
-pub fn parse_bundle(filename: &str, data: &[u8]) -> Result<Vec<Parsed>, Refused> {
+pub fn parse_bundle(filename: &str, data: &[u8]) -> Result<Vec<Parsed>, EditRefused> {
     static WIREGUARD: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         #[expect(clippy::expect_used, reason = "a literal pattern")]
         Regex::new(r"(?mi)^\s*\[Interface\]").expect("a pattern")
@@ -975,7 +1096,10 @@ pub fn parse_bundle(filename: &str, data: &[u8]) -> Result<Vec<Parsed>, Refused>
         .collect();
     configs.sort_unstable();
     if configs.is_empty() {
-        return refused("Nothing in the upload is an OpenVPN (.ovpn) or WireGuard (.conf) config.");
+        return Err(Refused(
+            "Nothing in the upload is an OpenVPN (.ovpn) or WireGuard (.conf) config.".into(),
+        )
+        .into());
     }
     let mut groups: Vec<Parsed> = Vec::new();
     for path in configs {
@@ -986,7 +1110,7 @@ pub fn parse_bundle(filename: &str, data: &[u8]) -> Result<Vec<Parsed>, Refused>
             .unwrap_or_default();
         let content = content.strip_prefix(b"\xef\xbb\xbf").unwrap_or(content);
         let Ok(text) = std::str::from_utf8(content) else {
-            return refused(format!("'{path}' is not a text file."));
+            return Err(Refused(format!("'{path}' is not a text file.")).into());
         };
         let parsed = if WIREGUARD.is_match(text) {
             parse_wireguard(path, text)?
@@ -1205,7 +1329,7 @@ pub fn import_profiles(
     filename: &str,
     data: &[u8],
     store_key: &str,
-) -> Result<Vec<Map<String, Value>>, Refused> {
+) -> Result<Vec<Map<String, Value>>, EditRefused> {
     let parsed = parse_bundle(filename, data)?;
     if let Some(kind) = &import.kind
         && let Some(other) = parsed.iter().find(|group| group.kind != kind)
@@ -1215,16 +1339,18 @@ pub fn import_profiles(
         } else {
             "an OpenVPN config"
         };
-        return refused(format!(
+        return Err(EditRefused::Refused(Refused(format!(
             "'{}' is {found}; pick that type, or upload a {} config.",
             other.files[0],
             kind_name(kind)
-        ));
+        ))));
     }
     if parsed.iter().any(|group| group.needs_credentials) && import.username.is_empty() {
-        return refused(
-            "The config asks for a username and password; give the provider's service credentials.",
-        );
+        return Err(Refused(
+            "The config asks for a username and password; give the provider's service credentials."
+                .into(),
+        )
+        .into());
     }
     let mut records = Vec::new();
     let now = crate::running::now();
@@ -1390,6 +1516,8 @@ pub enum EditRefused {
     Invalid(String),
     /// The profile's secrets cannot be read here.
     Unusable(Unusable),
+    /// An archive Python's `zipfile` raises on, which the Python server answers with a plain 500.
+    Broken(String),
 }
 
 impl From<Refused> for EditRefused {
