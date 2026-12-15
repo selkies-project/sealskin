@@ -65,7 +65,7 @@ globalThis.document = {
   querySelector: () => null,
 };
 const { initHost } = await import('../src/shell/host.js');
-const { HandshakeRefused, REFUSED_OLDER } = await import('../src/lib/e2ee.js');
+const { HandshakeRefused, REFUSED_OLDER } = await import('../src/lib/e2ee.ts');
 
 const CONFIG = { serverIp: '127.0.0.1', apiPort: '8000', sessionPort: '8443', username: 'admin' };
 const OLDER = new HandshakeRefused('The server answered with the first handshake version.', REFUSED_OLDER);

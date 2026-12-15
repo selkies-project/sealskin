@@ -9,8 +9,8 @@
  * for failing, which a launch the server refused itself (503, 504) also gives.
  */
 
-import { secureFetch } from './api.js';
-import { GATEWAY_STATUSES } from './api-error.js';
+import { secureFetch } from './api.ts';
+import { GATEWAY_STATUSES } from './api-error.ts';
 const POLL_MS = 1000;
 /** How long a launch the server keeps no record of may stay unseen before the request counts as lost. */
 const UNSEEN_MS = 20000;

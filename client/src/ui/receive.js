@@ -7,8 +7,8 @@
  * that opened this one, which the file has to come from; a bookmarklet saved
  * before it named one is taken from its opener alone.
  */
-import { storePendingFile, storeShared } from '../lib/context-store.js';
-import { loadTranslator } from '../lib/i18n.js';
+import { storePendingFile, storeShared } from '../lib/context-store.ts';
+import { loadTranslator } from '../lib/i18n.ts';
 
 const from = new URLSearchParams(location.search).get('from');
 

@@ -113,7 +113,7 @@
   are on or a hub's cluster away from them; an E2EE session key a version 2
   handshake agrees on depends on both its RSA and its ML-KEM-768 secret and on a transcript of the whole exchange,
   which the server confirms before the client uses it, and a client that has completed version 2 with a server, or
-  whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.js`) until the
+  whose key file says `"e2ee": 2`, takes no version 1 answer from that server (`client/src/lib/e2ee.ts`) until the
   user imports a key file for it again, so neither a replayed signature nor a server of an older release brings it
   back to RSA alone (a client's first handshake with a server, from a key file written before `e2ee`, can still be
   answered in version 1 by a replay); a template editor sets none of the variables a store may not (`S6_*`, `LD_*`,

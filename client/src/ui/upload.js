@@ -3,9 +3,9 @@
  * context (structured clone carries the File) and the shell opens the popup.
  */
 
-import { bridge } from '../lib/bridge.js';
-import { loadTranslator, applyTranslations } from '../lib/i18n.js';
-import { announce, addMobileBackButton } from '../lib/dom.js';
+import { bridge } from '../lib/bridge.ts';
+import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { announce, addMobileBackButton } from '../lib/dom.ts';
 
 let t;
 let selectedFile = null;

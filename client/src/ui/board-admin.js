@@ -17,10 +17,10 @@
  * server, and saved.
  */
 
-import { escapeHtml } from '../lib/dom.js';
-import { confirmDialog } from '../lib/modal.js';
-import { newId, opmlFeeds } from '../lib/board-model.js';
-import { WIDGET_ICONS, drawWidget, drawWidgetFailure } from '../lib/widget-view.js';
+import { escapeHtml } from '../lib/dom.ts';
+import { confirmDialog } from '../lib/modal.ts';
+import { newId, opmlFeeds } from '../lib/board-model.ts';
+import { WIDGET_ICONS, drawWidget, drawWidgetFailure } from '../lib/widget-view.ts';
 
 const $ = (id) => document.getElementById(id);
 const copy = (value) => JSON.parse(JSON.stringify(value));

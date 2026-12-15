@@ -1,5 +1,5 @@
 import { getTranslator } from './translation.js';
-import { browserTimezone } from '../../lib/timezone.js';
+import { browserTimezone } from '../../lib/timezone.ts';
 
 // ---------------------------------------------------------------------------
 // WebCodecs track plumbing: capture (MediaStreamTrack -> VideoFrame/AudioData for

@@ -2,10 +2,10 @@
  * DOM and formatting helpers shared by the served pages.
  */
 
-import { bridge } from './bridge.js';
-import { secureFetch } from './api.js';
+import { bridge } from './bridge.ts';
+import { secureFetch } from './api.ts';
 
-export { escapeHtml, formatBytes, formatDate } from './format.js';
+export { escapeHtml, formatBytes, formatDate } from './format.ts';
 
 /** Locale reported by the shell, falling back to the browser's. */
 export function currentLocale() {

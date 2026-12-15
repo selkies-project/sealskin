@@ -22,12 +22,12 @@
  * request that started it.
  */
 
-import { loadTranslator } from '../lib/i18n.js';
-import { createLaunchView } from '../lib/launch-view.js';
-import { defaultLanguage, supportedLangs } from '../lib/languages.js';
-import { browserTimezone } from '../lib/timezone.js';
-import { gpuRequest } from '../lib/gpus.js';
-import { GATEWAY_STATUSES } from '../lib/api-error.js';
+import { loadTranslator } from '../lib/i18n.ts';
+import { createLaunchView } from '../lib/launch-view.ts';
+import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
+import { browserTimezone } from '../lib/timezone.ts';
+import { gpuRequest } from '../lib/gpus.ts';
+import { GATEWAY_STATUSES } from '../lib/api-error.ts';
 
 const POLL_MS = 600;
 const POLL_SLOW_MS = 1500;

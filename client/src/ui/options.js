@@ -6,25 +6,25 @@
  * In the web app there are none: the page shows who is signed in and signs out.
  */
 
-import { bridge, request } from '../lib/bridge.js';
-import { secureFetch, fetchSchema, openPage } from '../lib/api.js';
-import { postLaunch } from '../lib/launch-answer.js';
-import { loadTranslator, applyTranslations } from '../lib/i18n.js';
-import { browserTimezone } from '../lib/timezone.js';
-import { supportedLangs } from '../lib/languages.js';
-import { sendForgedSignIn } from '../lib/proxy-check.js';
-import { reachableSessionOrigin } from '../lib/session-origin.js';
-import { confirmDialog } from '../lib/modal.js';
-import { apiError } from '../lib/api-error.js';
-import { qrSvg } from '../lib/qr.js';
-import { gpuLabel } from '../lib/gpus.js';
+import { bridge, request } from '../lib/bridge.ts';
+import { secureFetch, fetchSchema, openPage } from '../lib/api.ts';
+import { postLaunch } from '../lib/launch-answer.ts';
+import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { browserTimezone } from '../lib/timezone.ts';
+import { supportedLangs } from '../lib/languages.ts';
+import { sendForgedSignIn } from '../lib/proxy-check.ts';
+import { reachableSessionOrigin } from '../lib/session-origin.ts';
+import { confirmDialog } from '../lib/modal.ts';
+import { apiError } from '../lib/api-error.ts';
+import { qrSvg } from '../lib/qr.ts';
+import { gpuLabel } from '../lib/gpus.ts';
 import { openBakery, editBaked } from './bakery.js';
 import { openBrowserPolicies } from './browser-policies.js';
 import { openCollaborationProfiles } from './collaboration-profiles.js';
 import {
   announce, escapeHtml, formatBytes, formatDate, timeAgo, formatLogoSrc, hydrateLogos, showToast, tOr,
   addMobileSafeArea, addMobileBackButton, downloadBlob, currentLocale, apiUrl,
-} from '../lib/dom.js';
+} from '../lib/dom.ts';
 
 let t;
 let info;

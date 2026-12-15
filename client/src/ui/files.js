@@ -4,14 +4,14 @@
  * through the bridge.
  */
 
-import { bridge } from '../lib/bridge.js';
-import { secureFetch } from '../lib/api.js';
-import { loadTranslator, applyTranslations } from '../lib/i18n.js';
-import { confirmDialog } from '../lib/modal.js';
+import { bridge } from '../lib/bridge.ts';
+import { secureFetch } from '../lib/api.ts';
+import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { confirmDialog } from '../lib/modal.ts';
 import {
   announce, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
   addMobileSafeArea, addMobileBackButton,
-} from '../lib/dom.js';
+} from '../lib/dom.ts';
 
 let t;
 let info;

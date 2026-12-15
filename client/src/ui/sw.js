@@ -3,11 +3,11 @@
  * and serves the app's streamed downloads.
  *
  * The POST carries a file, a link, or text; the worker parks it where the
- * app picks it up (`context-store.js`) and opens the app. A download is a
+ * app picks it up (`context-store.ts`) and opens the app. A download is a
  * stream the app hands over, answered once at `download/<id>`. Nothing is
  * cached, so every page still comes from the server.
  */
-import { storePendingFile, storeShared } from '../lib/context-store.js';
+import { storePendingFile, storeShared } from '../lib/context-store.ts';
 
 async function receiveShare(request) {
   // A share the worker cannot read still opens the app, with nothing attached, rather than a failed navigation.

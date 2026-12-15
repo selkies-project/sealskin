@@ -26,7 +26,7 @@ POST /api/handshake/exchange         {"encrypted_session_key": b64}
 
 That is the first version, which the server keeps answering. The second
 agrees on the key over ML-KEM-768 beside RSA (`server/app/e2ee.py` describes
-it, and `client/src/lib/e2ee.js` is a client of it):
+it, and `client/src/lib/e2ee.ts` is a client of it):
 
 ```
 POST /api/handshake/initiate         {"client_random": b64(32 bytes), "kem": ["ML-KEM-768"]}

@@ -20,10 +20,10 @@
  * on mobile). Every handler always answers with `{success, data|error}`.
  */
 
-import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.js';
-import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.js';
-import { probeSessionOrigin } from '../lib/session-origin.js';
-import { detectPlatform } from '../lib/platform.js';
+import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
+import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
+import { probeSessionOrigin } from '../lib/session-origin.ts';
+import { detectPlatform } from '../lib/platform.ts';
 // Context menu titles per language. The build generates this module from
 // `background.contextMenu` of src/i18n/*.json (see build.mjs); it is bundled
 // because the menus are registered before any page could fetch a language file.
@@ -135,7 +135,7 @@ async function decryptAesGcm(key, iv, ciphertext) {
 }
 
 /**
- * Establish the E2EE session (`lib/e2ee.js`). Tries the https session port
+ * Establish the E2EE session (`lib/e2ee.ts`). Tries the https session port
  * first and falls back to the plain http API port (Chrome allows E2EE over
  * http for servers with a self-signed certificate that has not been accepted
  * yet), except for a server that has answered over https before
@@ -528,7 +528,7 @@ const handlers = {
   },
 
   // `keyFile`: the connect page took the configuration from a key file just imported, which lifts the
-  // server's E2EE pin (`lib/e2ee.js`): the file's `e2ee` says what the server is taken at from now on.
+  // server's E2EE pin (`lib/e2ee.ts`): the file's `e2ee` says what the server is taken at from now on.
   async saveConfig({ config, keyFile }) {
     if (!config || typeof config !== 'object') throw new Error('Invalid configuration.');
     await chrome.storage.local.set({ sealskinConfig: config });

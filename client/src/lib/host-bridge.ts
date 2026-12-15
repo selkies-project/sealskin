@@ -15,8 +15,8 @@
  * See docs/content/architecture.md ("The bridge") for the contract.
  */
 
-import { storePendingFile, takePendingFile } from './context-store.js';
-import { detectPlatform } from './platform.js';
+import { storePendingFile, takePendingFile } from './context-store.ts';
+import { detectPlatform } from './platform.ts';
 
 export const BRIDGE_VERSION = 1;
 
@@ -37,7 +37,7 @@ export async function callBackground(transport, type, payload = {}) {
   if (!reply) throw new Error(`No response from background for '${type}'`);
   if (reply.success === false) {
     const error = new Error(reply.error || `Background request '${type}' failed`);
-    // A refused E2EE handshake's code (`lib/e2ee.js`), which the host shows a panel of its own by.
+    // A refused E2EE handshake's code (`lib/e2ee.ts`), which the host shows a panel of its own by.
     if (typeof reply.code === 'string') error.code = reply.code;
     throw error;
   }

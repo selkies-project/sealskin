@@ -40,12 +40,12 @@
 import { LEFT_FOR_SESSION, adoptLaunchTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.js';
 import '../shell/background.js';
 import { initHost, pageTransport } from '../shell/host.js';
-import { callBackground } from '../lib/host-bridge.js';
-import { apiError } from '../lib/api-error.js';
-import { escapeHtml, formatBytes, formatDate } from '../lib/format.js';
-import { storePendingFile, takeShared } from '../lib/context-store.js';
-import { loadTranslator } from '../lib/i18n.js';
-import { sendForgedSignIn } from '../lib/proxy-check.js';
+import { callBackground } from '../lib/host-bridge.ts';
+import { apiError } from '../lib/api-error.ts';
+import { escapeHtml, formatBytes, formatDate } from '../lib/format.ts';
+import { storePendingFile, takeShared } from '../lib/context-store.ts';
+import { loadTranslator } from '../lib/i18n.ts';
+import { sendForgedSignIn } from '../lib/proxy-check.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 // Firefox stops a service worker 30 s after its last event, cutting a download short without an error.
@@ -87,7 +87,7 @@ const $$ = (selector) => document.querySelectorAll(selector);
 let signOutUrl = '';
 /** How this page's user was last signed in; a reload forgets it. */
 let signedInVia = '';
-/** Whether the server serves sessions on origins of their own (see `session-origin.js`). */
+/** Whether the server serves sessions on origins of their own (see `session-origin.ts`). */
 let isolated = false;
 /** The status of whoever is signed in, as the profile shows it. */
 let lastStatus = null;

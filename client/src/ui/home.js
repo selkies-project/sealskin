@@ -32,7 +32,7 @@
  * withheld.
  *
  * A launch shows its progress on the tile and as a card in the sessions
- * row with the launching page's checklist of stages (`launch-view.js`), and the
+ * row with the launching page's checklist of stages (`launch-view.ts`), and the
  * web app goes to the session when it is ready; asked to open in a new tab,
  * the launch takes a tab at the click, which shows `launching.html` until
  * then. The launch logic mirrors `popup.js`, which the extension and the
@@ -41,18 +41,18 @@
  * the same session again from a bookmark or an installed web app.
  */
 
-import { bridge, request } from '../lib/bridge.js';
-import { secureFetch, getContextBlob, uploadInChunks, openPage } from '../lib/api.js';
-import { postLaunch } from '../lib/launch-answer.js';
-import { loadTranslator, applyTranslations } from '../lib/i18n.js';
-import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.js';
-import { browserTimezone } from '../lib/timezone.js';
-import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.js';
-import { noticeDialog } from '../lib/modal.js';
-import { createLaunchView } from '../lib/launch-view.js';
-import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.js';
-import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.js';
-import { readLayout } from '../lib/board-model.js';
+import { bridge, request } from '../lib/bridge.ts';
+import { secureFetch, getContextBlob, uploadInChunks, openPage } from '../lib/api.ts';
+import { postLaunch } from '../lib/launch-answer.ts';
+import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
+import { browserTimezone } from '../lib/timezone.ts';
+import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
+import { noticeDialog } from '../lib/modal.ts';
+import { createLaunchView } from '../lib/launch-view.ts';
+import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.ts';
+import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
+import { readLayout } from '../lib/board-model.ts';
 import { createBoard } from './board.js';
 import { attachAdmin } from './board-admin.js';
 
@@ -113,7 +113,7 @@ let cluster = null;
 let context = null;
 // `{apps: {<id>: options}, recent: [<id>]}`, kept in the shell under `simple_launch_profile`.
 let memory = { apps: {}, recent: [] };
-// `{hidden: [<id>], background, look, active, boards, own}` (see `board-model.js`), kept in the shell under `home_layout`.
+// `{hidden: [<id>], background, look, active, boards, own}` (see `board-model.ts`), kept in the shell under `home_layout`.
 let layout = { hidden: [], background: { ...DEFAULT_BACKGROUND }, look: {}, active: '', boards: {}, own: [] };
 // The dashboard between the search box and the page's end.
 let board = null;

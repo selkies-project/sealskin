@@ -15,9 +15,9 @@
  * the access token its URL carries, to.
  */
 
-import { loadTranslator } from '../lib/i18n.js';
-import { createLaunchView } from '../lib/launch-view.js';
-import { probeSessionOrigin } from '../lib/session-origin.js';
+import { loadTranslator } from '../lib/i18n.ts';
+import { createLaunchView } from '../lib/launch-view.ts';
+import { probeSessionOrigin } from '../lib/session-origin.ts';
 
 const POLL_MS = 600;
 const POLL_SLOW_MS = 1500;

@@ -13,18 +13,18 @@
  * The stored `sealskinConfig` keeps its historical shape:
  * `{serverIp, apiPort, sessionPort, username, clientPrivateKey,
  *   serverPublicKey, e2ee, searchEngineUrl, userSettings}`, `e2ee` the
- * handshake version the key file asked for (`lib/e2ee.js`), kept while the
+ * handshake version the key file asked for (`lib/e2ee.ts`), kept while the
  * server key stays the file's; with an application
  * key it holds `applicationKey` and `signIn: 'app_key'` in place of the two
  * key fields, and both ports name the session port. The web app frames no
  * connection page: it signs in with the server's cookie (`ui/app.js`).
  */
 
-import { bridge, request } from '../lib/bridge.js';
-import { loadTranslator, applyTranslations } from '../lib/i18n.js';
-import { generateRsaKeyPair } from '../lib/crypto-utils.js';
-import { confirmDialog } from '../lib/modal.js';
-import { apiError } from '../lib/api-error.js';
+import { bridge, request } from '../lib/bridge.ts';
+import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { generateRsaKeyPair } from '../lib/crypto-utils.ts';
+import { confirmDialog } from '../lib/modal.ts';
+import { apiError } from '../lib/api-error.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 
@@ -257,7 +257,7 @@ async function handleLogin() {
     ...formConfig(),
     searchEngineUrl: (currentConfig && currentConfig.searchEngineUrl) || DEFAULT_SEARCH_ENGINE,
   };
-  // A key file imported again is how a user takes a server back after a refused handshake (`lib/e2ee.js`).
+  // A key file imported again is how a user takes a server back after a refused handshake (`lib/e2ee.ts`).
   const keyFile = importedKeyFor !== null && importedKeyFor === config.serverPublicKey;
   importedKeyFor = null;
   try {

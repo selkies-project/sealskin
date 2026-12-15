@@ -228,7 +228,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* Dialogs (lib/modal.js), laid out as the served pages' modals are. */
+/* Dialogs (lib/modal.ts), laid out as the served pages' modals are. */
 .modal {
   display: none;
   position: fixed;

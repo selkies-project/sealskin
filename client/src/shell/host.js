@@ -30,10 +30,10 @@
  * and web shells import `initHost` and pass their shell name and hooks.
  */
 
-import { createHost, callBackground } from '../lib/host-bridge.js';
-import { loadTranslator } from '../lib/i18n.js';
-import { apiError } from '../lib/api-error.js';
-import { REFUSED_OLDER, REFUSED_ANSWER } from '../lib/e2ee.js';
+import { createHost, callBackground } from '../lib/host-bridge.ts';
+import { loadTranslator } from '../lib/i18n.ts';
+import { apiError } from '../lib/api-error.ts';
+import { REFUSED_OLDER, REFUSED_ANSWER } from '../lib/e2ee.ts';
 
 /* global __SHELL_TARGET__, __UI_VERSION__ */
 
@@ -81,7 +81,7 @@ const STRINGS = {
 };
 // The prefix background.js puts on a handshake failure where plain http waits for the user.
 const HTTPS_HELD = 'https-held: ';
-// The panel of each refused E2EE handshake's code (`lib/e2ee.js`).
+// The panel of each refused E2EE handshake's code (`lib/e2ee.ts`).
 const REFUSED_PANELS = { [REFUSED_OLDER]: 'refusedOlder', [REFUSED_ANSWER]: 'refusedAnswer' };
 // What the server answers for an application key that signs nobody in (`app.application_keys`).
 const KEY_REFUSALS = { dormant: 'dormant', unknown: 'keyUnknown', expired: 'keyExpired', disabled: 'keyDisabled', client: 'keyClient' };

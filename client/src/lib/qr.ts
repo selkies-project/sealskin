@@ -7,7 +7,7 @@
  * with the mask that scores best under the standard's penalty rules.
  *
  * Usage:
- *   import { qrSvg } from '../lib/qr.js';
+ *   import { qrSvg } from '../lib/qr.ts';
  *   element.innerHTML = qrSvg('ssk_…@sealskin.example.com:8443');
  */
 

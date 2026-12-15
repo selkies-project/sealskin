@@ -4,7 +4,7 @@
  * mode in which the user arranges them.
  *
  * A dashboard comes from the server (`/api/dashboard`) or is a page of the
- * user's own; `board-model.js` lays the user's changes over the former.
+ * user's own; `board-model.ts` lays the user's changes over the former.
  * Every tile has its place on a grid twelve cells wide. The catalog of
  * applications is a tile as well, a band the width of the page that grows
  * with what it holds: the grid is drawn in stretches above and below it.
@@ -34,13 +34,13 @@
  * names.
  */
 
-import { downloadBlob, escapeHtml, hydrateLogos, apiUrl } from '../lib/dom.js';
-import { confirmDialog } from '../lib/modal.js';
+import { downloadBlob, escapeHtml, hydrateLogos, apiUrl } from '../lib/dom.ts';
+import { confirmDialog } from '../lib/modal.ts';
 import {
   BANDS, COLUMNS, FA_ICON, HEADING_SCALES, ICON_DATA_MAX, LOOK, MAX_H, PACK_ICON,
   firstFit, insideAddress, newId, opmlFeeds, ownBoard, ownTile, parseBookmarks, placed, readLook, reflow, resolveBoard, settle, snapshot, tidy, typedLink,
-} from '../lib/board-model.js';
-import { WIDGET_ICONS, drawWidget } from '../lib/widget-view.js';
+} from '../lib/board-model.ts';
+import { WIDGET_ICONS, drawWidget } from '../lib/widget-view.ts';
 
 const WIDGETS_REFRESH_MS = 60000;
 const DRAG_THRESHOLD = 6;

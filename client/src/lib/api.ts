@@ -6,8 +6,8 @@
  * under its sign-in cookie. Pages never see a key.
  */
 
-import { bridge, request } from './bridge.js';
-import { apiError } from './api-error.js';
+import { bridge, request } from './bridge.ts';
+import { apiError } from './api-error.ts';
 
 /**
  * API call through the shell.

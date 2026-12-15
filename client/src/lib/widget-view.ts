@@ -9,7 +9,7 @@
  * this page's.
  */
 
-import { escapeHtml, formatBytes, timeAgo } from './dom.js';
+import { escapeHtml, formatBytes, timeAgo } from './dom.ts';
 
 export const WIDGET_ICONS = {
   clock: 'fa-clock', notes: 'fa-sticky-note', weather: 'fa-cloud-sun', stocks: 'fa-chart-line', feed: 'fa-rss', calendar: 'fa-calendar-alt',

@@ -3,16 +3,16 @@
  * the mobile app; every privileged operation goes through the bridge.
  */
 
-import { bridge } from '../lib/bridge.js';
-import { secureFetch, getContextBlob, uploadInChunks } from '../lib/api.js';
-import { postLaunch } from '../lib/launch-answer.js';
-import { loadTranslator, applyTranslations } from '../lib/i18n.js';
-import { supportedLangs } from '../lib/languages.js';
-import { browserTimezone } from '../lib/timezone.js';
-import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale } from '../lib/dom.js';
-import { confirmDialog } from '../lib/modal.js';
-import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.js';
-import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.js';
+import { bridge } from '../lib/bridge.ts';
+import { secureFetch, getContextBlob, uploadInChunks } from '../lib/api.ts';
+import { postLaunch } from '../lib/launch-answer.ts';
+import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { supportedLangs } from '../lib/languages.ts';
+import { browserTimezone } from '../lib/timezone.ts';
+import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale } from '../lib/dom.ts';
+import { confirmDialog } from '../lib/modal.ts';
+import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.ts';
+import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 
 let t;
 let info;

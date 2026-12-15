@@ -14,9 +14,9 @@
  * policy is listed only while the policy sets it or once asked for.
  */
 
-import { secureFetch } from '../lib/api.js';
-import { confirmDialog } from '../lib/modal.js';
-import { escapeHtml, showToast } from '../lib/dom.js';
+import { secureFetch } from '../lib/api.ts';
+import { confirmDialog } from '../lib/modal.ts';
+import { escapeHtml, showToast } from '../lib/dom.ts';
 
 const $ = (id) => document.getElementById(id);
 const copy = (value) => JSON.parse(JSON.stringify(value));

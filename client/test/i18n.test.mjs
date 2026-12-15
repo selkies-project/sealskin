@@ -26,7 +26,7 @@ fs.writeFileSync(notCatalog, 'export const strings = {};\n');
 // What a shell page gives the loader: its address and the build's map of language files.
 globalThis.document = { baseURI: PAGE.href, querySelector: () => null };
 globalThis.__I18N_FILES__ = { en: 'i18n/en.js', de: 'i18n/de.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href };
-const { loadTranslator } = await import('../src/lib/i18n.js');
+const { loadTranslator } = await import('../src/lib/i18n.ts');
 
 test('a language loads from its module', async () => {
   const t = await loadTranslator('de-DE');

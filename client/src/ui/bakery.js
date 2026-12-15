@@ -18,12 +18,12 @@
  * list, where the bake is followed to its end.
  */
 
-import { request } from '../lib/bridge.js';
-import { secureFetch, uploadInChunks } from '../lib/api.js';
-import { postLaunch } from '../lib/launch-answer.js';
-import { confirmDialog } from '../lib/modal.js';
-import { browserTimezone } from '../lib/timezone.js';
-import { escapeHtml, formatBytes, formatLogoSrc, timeAgo, showToast } from '../lib/dom.js';
+import { request } from '../lib/bridge.ts';
+import { secureFetch, uploadInChunks } from '../lib/api.ts';
+import { postLaunch } from '../lib/launch-answer.ts';
+import { confirmDialog } from '../lib/modal.ts';
+import { browserTimezone } from '../lib/timezone.ts';
+import { escapeHtml, formatBytes, formatLogoSrc, timeAgo, showToast } from '../lib/dom.ts';
 
 const $ = (id) => document.getElementById(id);
 const copy = (value) => JSON.parse(JSON.stringify(value));

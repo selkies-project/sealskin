@@ -12,7 +12,7 @@ on:
     branches:
       - main
     paths:
-      - client/src/lib/e2ee.js
+      - client/src/lib/e2ee.ts
       - client/test/e2ee.test.mjs
       - client/test/browserstack/**
       - server/tests/e2ee_v2_vector.json

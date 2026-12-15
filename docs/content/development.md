@@ -203,7 +203,7 @@ then rewrites the tag to the emitted file name:
   as the installed web app's large icon.
 * `{{PLACEHOLDER}}` tokens in HTML (the room page) are left for the server to
   substitute.
-* Pages that import `lib/i18n.js` must sit at the target root, because the
+* Pages that import `lib/i18n.ts` must sit at the target root, because the
   language files are addressed relative to the page.
 
 Bundled code can use these compile-time defines: `__UI_VERSION__` (the

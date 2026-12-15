@@ -6,7 +6,7 @@
  * injects `__I18N_FILES__`, a map from language code to the emitted path
  * relative to the page, so a page imports exactly one:
  *
- *   import { loadTranslator, applyTranslations } from '../lib/i18n.js';
+ *   import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
  *   const t = await loadTranslator(navigator.language);
  *   applyTranslations(document.body, t);
  */

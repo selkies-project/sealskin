@@ -9,7 +9,7 @@
  * bridge") for the full contract.
  *
  * Usage:
- *   import { bridge } from '../lib/bridge.js';
+ *   import { bridge } from '../lib/bridge.ts';
  *   const info = await bridge.hello();
  *   const apps = await bridge.secureFetch('/api/applications', { method: 'POST', body: '{}' });
  */

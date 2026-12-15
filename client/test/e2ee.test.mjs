@@ -1,5 +1,5 @@
 /**
- * The E2EE handshake (`src/lib/e2ee.js`) against a server written here with
+ * The E2EE handshake (`src/lib/e2ee.ts`) against a server written here with
  * WebCrypto, which answers as the server's `app.e2ee` does and lets a test
  * change what goes between them; and the derivation against the vector the
  * server's tests share (`server/tests/e2ee_v2_vector.json`).
@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import {
   HandshakeRefused, MARK, ML_KEM_768, REFUSED_ANSWER, REFUSED_OLDER, connect, derive, fromBase64, handshake, isPinned,
   mlKemAvailable, parseNonce, pin, serverKeyId, toBase64, transcript, unpin,
-} from '../src/lib/e2ee.js';
+} from '../src/lib/e2ee.ts';
 
 const subtle = globalThis.crypto.subtle;
 const VECTOR = JSON.parse(fs.readFileSync(new URL('../../server/tests/e2ee_v2_vector.json', import.meta.url), 'utf8'));
