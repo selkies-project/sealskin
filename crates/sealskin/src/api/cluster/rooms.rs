@@ -1673,6 +1673,67 @@ mod tests {
         app
     }
 
+    #[tokio::test]
+    async fn a_room_controller_swaps_only_to_apps_open_to_the_sessions_owner() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        app.sessions.write().expect("not poisoned")[SESSION]["username"] = json!("alice");
+        for (app_id, users) in [("open", json!(["all"])), ("bobs", json!(["bob"]))] {
+            let Value::Object(record) = json!({
+                "id": app_id, "source": "Nowhere", "source_app_id": app_id, "app_template": "Default",
+                "users": users, "groups": [], "auto_update": true, "home_directories": true, "is_meta_app": false,
+                "overrides": { "name": app_id, "logo": "", "url": "", "provider": "docker", "provider_config": {
+                    "image": "x", "port": 1, "nvidia_support": false, "dri3_support": true, "type": "app",
+                    "url_support": false, "open_support": false, "extensions": [],
+                } },
+            }) else {
+                unreachable!("an object literal")
+            };
+            assert!(app.catalog.write().await.set_record(record).is_some());
+        }
+        let (sender, mut receiver) = collaboration::outbox();
+        let step = Step {
+            app: &app,
+            session_id: SESSION,
+            token: "c",
+            id: 1,
+            is_controller: true,
+            sender: &sender,
+        };
+        let swap = |app_id: &str| {
+            json!({ "action": "swap_app", "app_id": app_id })
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        };
+        let (mut alias, mut changed) = ("Controller".to_owned(), 0.0);
+        let refused = json!({ "type": "error", "message": "This application is not open to the session's owner." });
+        step.act(Some("swap_app"), &swap("bobs"), &mut alias, &mut changed)
+            .await
+            .expect("handled");
+        let Some(Out::Text(first)) = receiver.try_next() else {
+            panic!("a reply")
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&first).expect("JSON"),
+            refused
+        );
+        // An application open to the owner is started (here without a backend, so it fails there).
+        step.act(Some("swap_app"), &swap("open"), &mut alias, &mut changed)
+            .await
+            .expect("handled");
+        let Some(Out::Text(second)) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), receiver.next())
+                .await
+                .expect("an answer")
+        else {
+            panic!("a reply")
+        };
+        let second: Value = serde_json::from_str(&second).expect("JSON");
+        assert_ne!(second, refused);
+        assert_eq!(second["message"], "Failed to swap application.");
+    }
+
     /// The notices a room's controller is sent.
     fn listening(app: &Shared) -> collaboration::Inbox {
         let (sender, receiver) = collaboration::outbox();

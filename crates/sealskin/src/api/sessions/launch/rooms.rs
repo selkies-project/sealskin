@@ -74,8 +74,8 @@ async fn install(app: &Shared, id: &str, more: Value) {
     for (key, value) in more.as_object().into_iter().flatten() {
         match key.as_str() {
             "docker_overrides" => overrides["provider_config"][key] = value.clone(),
-            "home_directories" | "is_meta_app" | "home_template_name" => {
-                record[key] = value.clone()
+            "home_directories" | "is_meta_app" | "home_template_name" | "app_template" => {
+                record[key] = value.clone();
             }
             _ => overrides[key] = value.clone(),
         }
@@ -255,4 +255,77 @@ async fn a_room_app_that_starts_after_its_session_stopped_goes_and_brings_nothin
         [started.as_str().expect("a name")]
     );
     assert!(!app.sessions.read().expect("not poisoned").contains_key("s"));
+}
+
+#[tokio::test]
+async fn a_room_is_held_to_the_limits_of_the_app_it_shows() {
+    use crate::quota::overdue;
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    let template = json!({ "name": "Short", "settings": {}, "session_hours": 1 });
+    app.templates
+        .write()
+        .expect("not poisoned")
+        .save(template.as_object().expect("a map"))
+        .expect("saved");
+    install(&app, "short", json!({ "app_template": "Short" })).await;
+    seed(&app, &new_ephemeral_dir(&app, ""), None);
+    {
+        let mut sessions = app.sessions.write().expect("not poisoned");
+        sessions["s"]["created_at"] = json!(crate::running::now() - 1.5 * 3600.0);
+    }
+    super::super::presence::seen_at("s", crate::running::now());
+    let alone = super::super::presence::alone_seconds;
+    assert!(overdue(&app, alone).is_empty());
+    // What a room's swap does: start the other app's container and show it.
+    let entry = ensure_container_for_session(&app, "s", "short", None)
+        .await
+        .expect("started");
+    assert_eq!(entry["template_limits"], json!({ "session_hours": 1.0 }));
+    app.sessions.write().expect("not poisoned")["s"]["provider_app_id"] = json!("short");
+    assert_eq!(
+        overdue(&app, alone),
+        [(
+            "s".to_owned(),
+            "it reached the session length of 1.0 hour(s)".to_owned()
+        )]
+    );
+    app.sessions.write().expect("not poisoned")["s"]["provider_app_id"] = json!("app-1");
+    assert!(overdue(&app, alone).is_empty());
+}
+
+#[tokio::test]
+async fn a_file_reaches_a_rooms_kept_shared_files_from_a_cleanroom_app() {
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let settings = json!({ "persistent_storage": true });
+    let (_stand, app) = server(dir.path(), &fake, &settings, None).await;
+    let shared = Path::new(&app.settings.storage_path).join("alice/_sealskin_shared_files");
+    std::fs::create_dir_all(&shared).expect("the shared files");
+    install(&app, "app-2", json!({ "home_directories": false })).await;
+    let first = dir.path().join("home");
+    std::fs::create_dir_all(&first).expect("a home");
+    seed(&app, &first, Some(&shared));
+    ensure_container_for_session(&app, "s", "app-2", None)
+        .await
+        .expect("started");
+    let home = PathBuf::from(live(&app, "host_mount_path").as_str().expect("a home"));
+    assert!(home.starts_with(ephemeral_base(&app)));
+    // The session's shared files stay where a file sent to it lands, and the new app mounts them.
+    assert_eq!(
+        live(&app, "shared_files_path"),
+        json!(shared.to_string_lossy())
+    );
+    let mounts =
+        fake.with(|state| state.posted[0]["spec"]["containers"][0]["volumeMounts"].clone());
+    assert!(
+        mounts.as_array().into_iter().flatten().any(|mount| {
+            mount["mountPath"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("/Desktop/files"))
+                && mount["subPath"]
+                    .as_str()
+                    .is_some_and(|sub| sub.ends_with("alice/_sealskin_shared_files"))
+        }),
+        "{mounts}"
+    );
 }

@@ -43,14 +43,9 @@ pub async fn prune_images(app: &App) {
     if kube(app).is_some() {
         return;
     }
-    let filters = crate::audit::python_dumps(&serde_json::json!({ "dangling": ["true"] }), false);
-    let path = format!(
-        "/images/prune?{}",
-        crate::docker::query(&[("filters", &filters)])
-    );
     let pruned = match crate::docker::client().await {
         Ok(client) => client
-            .call(hyper::Method::POST, &path, None)
+            .call(hyper::Method::POST, &prune_path(), None)
             .await
             .map(|_| ())
             .map_err(|failure| failure.to_string()),
@@ -60,6 +55,15 @@ pub async fn prune_images(app: &App) {
         Ok(()) => log::info!("Successfully cleaned up dangling images."),
         Err(error) => log::error!("Failed to prune dangling images: {error}"),
     }
+}
+
+/// docker-py's `images.prune(filters={"dangling": True})` path.
+fn prune_path() -> String {
+    let filters = crate::audit::python_dumps(&serde_json::json!({ "dangling": ["true"] }), false);
+    format!(
+        "/images/prune?{}",
+        crate::docker::query(&[("filters", &filters)])
+    )
 }
 
 /// Stop and remove an instance; a missing one is not an error.
@@ -186,5 +190,17 @@ pub async fn pull(app: &App, image: &str) -> Result<(), String> {
                 .await
                 .map_err(|failure| failure.to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dangling_images_are_pruned_with_docker_py_s_query() {
+        // requests' URL of docker-py 7.2.0's `client.images.prune(filters={"dangling": True})`.
+        assert_eq!(
+            super::prune_path(),
+            "/images/prune?filters=%7B%22dangling%22%3A+%5B%22true%22%5D%7D"
+        );
     }
 }
