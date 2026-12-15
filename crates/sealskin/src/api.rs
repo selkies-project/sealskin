@@ -401,7 +401,7 @@ fn changed_keys(
 
 /// Watch the records' files on this node and read again what an edit changed, as the Python
 /// server's `persistence.watch_paths` does with `watch_config_files`: a batch of changes is taken
-/// once they have been quiet for 500 ms.
+/// once quiet for 200 ms, or 500 ms after its first.
 fn watch_paths(app: &Shared) {
     let targets: Vec<_> = watch_targets(&app.settings)
         .into_iter()
@@ -409,7 +409,19 @@ fn watch_paths(app: &Shared) {
         .collect();
     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event {
+        use notify::EventKind;
+        use notify::event::{MetadataKind, ModifyKind};
+        // A file read, as a reload reads them, is no change: watchfiles passes over the same.
+        if let Ok(event) = event
+            && matches!(
+                event.kind,
+                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+            )
+            && !matches!(
+                event.kind,
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime))
+            )
+        {
             let _ = sender.send(event.paths);
         }
     });
@@ -457,10 +469,16 @@ fn watch_paths(app: &Shared) {
         while let Some(first) = events.recv().await {
             let mut changed: std::collections::HashSet<std::path::PathBuf> =
                 first.into_iter().collect();
-            while let Ok(Some(more)) =
-                tokio::time::timeout(std::time::Duration::from_millis(500), events.recv()).await
-            {
-                changed.extend(more);
+            // watchfiles' step and debounce: a batch ends after 200 ms without a change, or 500 ms
+            // after its first.
+            let ends = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+            loop {
+                let quiet =
+                    (tokio::time::Instant::now() + std::time::Duration::from_millis(200)).min(ends);
+                match tokio::time::timeout_at(quiet, events.recv()).await {
+                    Ok(Some(more)) => changed.extend(more),
+                    _ => break,
+                }
             }
             let keys = changed_keys(&targets, &changed);
             if !keys.is_empty() {
