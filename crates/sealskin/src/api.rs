@@ -1,0 +1,1031 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The API, answered as the Python server's FastAPI application answers it.
+//!
+//! A refusal is `{"detail": ...}` with its status, as FastAPI's `HTTPException` writes it, and a
+//! route nobody serves answers 404 `Not Found`, a method a route does not take 405 `Method Not
+//! Allowed` with its `allow`.
+//!
+//! The routes of a key-file client are sealed ([`sealed`], the Python server's `EncryptedRoute`):
+//! a request names its crypto session in `X-Session-ID` and its body is that session's envelope
+//! ([`Document`]); the JSON a handler answers with is sealed for the session, and a refusal goes
+//! back as it is. A request with no session that came through this node's proxy, so over TLS, is
+//! of the plain lane and is answered as it is; any other is refused before the handler runs. A
+//! request that is not a `GET` and carries `X-Idempotency-Key` runs once per session or
+//! credential: a retry gets the first answer, waiting for it while the first still runs.
+//!
+//! [`SignedIn`] authenticates a request as `security.verify_token` does. Of its credentials this
+//! server takes a key-file client's token; another node's call, a web sign-in's cookie, an
+//! application key, and a trusted proxy's header are refused here, the parts of the Python server
+//! they need not being ported yet.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{FromRequest, FromRequestParts, Query, Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use tokio::sync::OnceCell;
+
+use crate::e2ee::{self, Envelope};
+use crate::server::App;
+use crate::users::{self, truthy};
+use crate::{application_keys, jwt};
+
+/// The application's state, as the handlers take it.
+type Shared = Arc<App>;
+
+/// Marks a refusal, which a sealed route passes back as it is.
+#[derive(Clone, Copy)]
+struct Raised;
+
+/// A refusal: `{"detail": ...}` with its status, as FastAPI's `HTTPException` answers.
+#[derive(Debug)]
+pub struct HttpError {
+    status: StatusCode,
+    detail: Value,
+}
+
+impl HttpError {
+    /// A refusal with a status and what it says.
+    #[must_use]
+    pub fn new(status: StatusCode, detail: &str) -> Self {
+        Self {
+            status,
+            detail: Value::String(detail.to_owned()),
+        }
+    }
+}
+
+impl IntoResponse for HttpError {
+    fn into_response(self) -> Response {
+        let mut response =
+            (self.status, json_body(&json!({ "detail": self.detail }))).into_response();
+        response.extensions_mut().insert(Raised);
+        response
+    }
+}
+
+/// A JSON answer as Starlette's `JSONResponse` writes one: compact, `application/json`.
+fn json_body(value: &impl Serialize) -> Response {
+    let body = serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec());
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        body,
+    )
+        .into_response()
+}
+
+/// A JSON answer with a status.
+fn answer(status: StatusCode, value: &impl Serialize) -> Response {
+    (status, json_body(value)).into_response()
+}
+
+/// The paths of the handshake, which take no session.
+const HANDSHAKE_PATHS: [&str; 2] = ["/api/handshake/initiate", "/api/handshake/exchange"];
+/// The one route a held user may call.
+const STATUS_PATH: &str = "/api/admin/status";
+/// Seconds an idempotent answer is kept.
+const IDEMPOTENCY_SECONDS: u64 = 600;
+/// What a sealed route answers a request with no session it may take.
+const SESSION_REQUIRED: &str = "Secure session required. Encryption key missing or invalid.";
+
+/// The API's routes.
+pub fn router(app: Shared) -> Router {
+    let sealed_routes = Router::new()
+        .route(STATUS_PATH, post(admin_status))
+        .route("/api/sessions", get(my_sessions))
+        .layer(middleware::from_fn_with_state(app.clone(), sealed));
+    Router::new()
+        .route("/api/handshake/initiate", post(initiate))
+        .route("/api/handshake/exchange", post(exchange))
+        .route("/api/ui/version", get(ui_version))
+        .merge(sealed_routes)
+        .fallback(|| async { HttpError::new(StatusCode::NOT_FOUND, "Not Found") })
+        .method_not_allowed_fallback(|| async {
+            HttpError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
+        })
+        .with_state(app)
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+/// Whether a request is of the plain lane: no crypto session, and through this node's proxy.
+fn is_plain(app: &App, headers: &HeaderMap) -> bool {
+    header_text(headers, "x-session-id").is_none_or(str::is_empty)
+        && app.via_proxy(header_text(headers, "x-sealskin-secret"))
+}
+
+/// An answer a sealed route kept: its status, body, and type, and whether it was a refusal.
+#[derive(Clone)]
+struct Captured {
+    status: StatusCode,
+    body: Bytes,
+    content_type: String,
+    raised: bool,
+}
+
+/// An idempotent answer, running or kept, and when it was first asked for.
+type Pending = (Instant, Arc<OnceCell<Captured>>);
+
+/// The idempotent answers, kept and running.
+#[derive(Default)]
+struct Idempotency {
+    cells: Mutex<HashMap<String, Pending>>,
+}
+
+static IDEMPOTENCY: std::sync::LazyLock<Idempotency> =
+    std::sync::LazyLock::new(Idempotency::default);
+
+async fn capture(next: Next, request: Request) -> Captured {
+    let response = next.run(request).await;
+    let raised = response.extensions().get::<Raised>().is_some();
+    let status = response.status();
+    let content_type = header_text(response.headers(), "content-type")
+        .unwrap_or_default()
+        .to_owned();
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap_or_default();
+    Captured {
+        status,
+        body,
+        content_type,
+        raised,
+    }
+}
+
+/// The credential a plain request is signed in by: every header one may be, the trusted proxy's
+/// included.
+fn plain_principal(app: &App, headers: &HeaderMap) -> String {
+    let mut names = vec!["cookie", "authorization", "x-sealskin-remote"];
+    for name in [
+        &app.settings.proxy_auth_user_header,
+        &app.settings.proxy_auth_groups_header,
+    ] {
+        if !name.trim().is_empty() {
+            names.push(name.trim());
+        }
+    }
+    let credential: Vec<String> = names
+        .iter()
+        .map(|name| format!("{name}={}", header_text(headers, name).unwrap_or_default()))
+        .collect();
+    let hash =
+        aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, credential.join("\0").as_bytes());
+    let hex: String = hash
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("plain:{hex}")
+}
+
+/// The Python server's `EncryptedRoute` (see the module's account).
+async fn sealed(State(app): State<Shared>, request: Request, next: Next) -> Response {
+    let headers = request.headers().clone();
+    let path = request.uri().path().to_owned();
+    let session_id = header_text(&headers, "x-session-id")
+        .unwrap_or_default()
+        .to_owned();
+    let key = if session_id.is_empty() {
+        None
+    } else {
+        app.crypto.touch(&session_id)
+    };
+    let plain = is_plain(&app, &headers);
+    if !HANDSHAKE_PATHS.contains(&path.as_str()) && key.is_none() && !plain {
+        log::warn!("Security: Request to {path} has invalid/missing session key.");
+        return answer(
+            StatusCode::BAD_REQUEST,
+            &json!({ "detail": SESSION_REQUIRED }),
+        );
+    }
+    let idempotency_key = header_text(&headers, "x-idempotency-key")
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let captured = if (key.is_some() || plain)
+        && !idempotency_key.is_empty()
+        && request.method() != Method::GET
+    {
+        let principal = if plain {
+            plain_principal(&app, &headers)
+        } else {
+            session_id.clone()
+        };
+        let cache_key = format!("{principal}:{}:{path}:{idempotency_key}", request.method());
+        let cell = {
+            let mut cells = IDEMPOTENCY
+                .cells
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let limit = Duration::from_secs(IDEMPOTENCY_SECONDS);
+            cells.retain(|_, (stamp, cell)| stamp.elapsed() < limit || !cell.initialized());
+            cells
+                .entry(cache_key.clone())
+                .or_insert_with(|| (Instant::now(), Arc::new(OnceCell::new())))
+                .1
+                .clone()
+        };
+        let captured = cell.get_or_init(|| capture(next, request)).await.clone();
+        // A refusal or a failure is not kept: the retry runs again.
+        if captured.raised || captured.status.is_server_error() {
+            IDEMPOTENCY
+                .cells
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&cache_key);
+        }
+        captured
+    } else {
+        capture(next, request).await
+    };
+    if captured.raised {
+        return rebuilt(&captured);
+    }
+    let is_json = captured.content_type.starts_with("application/json");
+    if plain || !(is_json && !captured.body.is_empty()) {
+        return rebuilt(&captured);
+    }
+    if let Some(key) = key {
+        return match e2ee::seal(&key, &captured.body) {
+            Some(envelope) => answer(captured.status, &envelope),
+            None => {
+                log::error!("Encryption Error for {path}");
+                answer(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &json!({ "detail": "Encryption failed server-side." }),
+                )
+            }
+        };
+    }
+    log::error!("Security Block: Prevented unencrypted JSON response for {path}.");
+    answer(
+        StatusCode::BAD_REQUEST,
+        &json!({ "detail": SESSION_REQUIRED }),
+    )
+}
+
+/// A kept answer as the Python server rebuilds it: its status, body, and type alone.
+fn rebuilt(captured: &Captured) -> Response {
+    let mut response = (captured.status, Body::from(captured.body.clone())).into_response();
+    if let Ok(value) = HeaderValue::from_str(&captured.content_type)
+        && !captured.content_type.is_empty()
+    {
+        response.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
+    response
+}
+
+/// A request's JSON body, opened from the session's envelope or, on the plain lane, as it came.
+pub struct Document(pub Map<String, Value>);
+
+impl FromRequest<Shared> for Document {
+    type Rejection = HttpError;
+
+    async fn from_request(request: Request, app: &Shared) -> Result<Self, Self::Rejection> {
+        let headers = request.headers().clone();
+        let body = to_bytes(request.into_body(), usize::MAX)
+            .await
+            .map_err(|_| {
+                HttpError::new(StatusCode::BAD_REQUEST, "The request body is not JSON.")
+            })?;
+        if is_plain(app, &headers) {
+            return match serde_json::from_slice(&body) {
+                Ok(Value::Object(document)) => Ok(Self(document)),
+                Ok(_) => Err(HttpError::new(
+                    StatusCode::BAD_REQUEST,
+                    "The request body is not a JSON object.",
+                )),
+                Err(_) => Err(HttpError::new(
+                    StatusCode::BAD_REQUEST,
+                    "The request body is not JSON.",
+                )),
+            };
+        }
+        let session_id = header_text(&headers, "x-session-id").unwrap_or_default();
+        let key = (!session_id.is_empty())
+            .then(|| app.crypto.touch(session_id))
+            .flatten();
+        let key = key.ok_or_else(|| {
+            HttpError::new(StatusCode::BAD_REQUEST, "Invalid or missing session ID")
+        })?;
+        let refused = || {
+            log::warn!(
+                "Failed to decrypt request for session {}...",
+                session_id.get(..8).unwrap_or(session_id)
+            );
+            HttpError::new(StatusCode::BAD_REQUEST, "Failed to decrypt request")
+        };
+        let envelope: Envelope = serde_json::from_slice(&body).map_err(|_| refused())?;
+        let plaintext = e2ee::open(&key, &envelope).ok_or_else(refused)?;
+        // Python's `json.loads` of the plaintext may be any document; the routes take objects.
+        match serde_json::from_slice(&plaintext) {
+            Ok(Value::Object(document)) => Ok(Self(document)),
+            _ => Err(refused()),
+        }
+    }
+}
+
+/// An authenticated caller, as `security.verify_token` gives it.
+#[derive(Clone, Debug)]
+pub struct SignedIn {
+    /// The name.
+    pub username: String,
+    /// An administrator.
+    pub is_admin: bool,
+    /// Waits for an administrator to place it in a group.
+    pub held: bool,
+    /// The settings its requests run under.
+    pub effective: Map<String, Value>,
+    /// The groups it is in.
+    pub groups: Vec<String>,
+    /// The groups the identity provider or proxy named, sorted.
+    pub provider_groups: Vec<String>,
+    /// How it signed in: `key` for a key-file client.
+    pub via: &'static str,
+    /// When a web sign-in ends.
+    pub expires: Option<f64>,
+}
+
+/// What a held user's requests would run under: nothing, until an administrator lets them in.
+fn held_settings() -> Map<String, Value> {
+    let Value::Object(held) = json!({
+        "persistent_storage": false,
+        "public_sharing": false,
+        "edit_templates": false,
+        "gpu": false,
+        "home_migration": false,
+        "session_limit": 0,
+        "pools": [],
+        "vpn": false,
+    }) else {
+        unreachable!("an object")
+    };
+    held
+}
+
+/// The record of an authenticated user, or the refusal of an unknown or inactive one; the
+/// Python server's `_signed_in`.
+fn signed_in(
+    app: &App,
+    username: &str,
+    via: &'static str,
+    provider_groups: &[Value],
+    admin: bool,
+) -> Result<SignedIn, HttpError> {
+    let directory = app
+        .users
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let user = directory
+        .get(username)
+        .ok_or_else(|| HttpError::new(StatusCode::UNAUTHORIZED, "Invalid token."))?;
+    let mut effective = directory.effective_settings(username, Some(provider_groups));
+    let is_admin = user.is_admin || admin || truthy(effective.get("admin"));
+    let mut held = false;
+    if is_admin {
+        let mut admin_settings = users::default_user_settings();
+        admin_settings.insert("admin".into(), Value::Bool(true));
+        let groups = effective
+            .get("groups")
+            .filter(|groups| truthy(Some(groups)))
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        admin_settings.insert("groups".into(), groups);
+        admin_settings.insert(
+            "proot_catalog".into(),
+            effective
+                .get("proot_catalog")
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+        let profiles = effective
+            .get("collaboration_profiles")
+            .filter(|profiles| truthy(Some(profiles)))
+            .cloned();
+        admin_settings.insert(
+            "collaboration_profiles".into(),
+            profiles.unwrap_or_else(|| json!([])),
+        );
+        for key in users::APP_KEY_SETTINGS {
+            if let Some(value) = effective.get(key) {
+                admin_settings.insert(key.into(), value.clone());
+            }
+        }
+        effective = admin_settings;
+    } else if !truthy(effective.get("active")) {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "User account is inactive.",
+        ));
+    } else if directory.held(username, Some(provider_groups)) {
+        held = true;
+        effective.extend(held_settings());
+    }
+    let text_list = |value: Option<&Value>| -> Vec<String> {
+        value
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut provider: Vec<String> = provider_groups
+        .iter()
+        .filter_map(|group| group.as_str().map(str::to_owned))
+        .collect();
+    provider.sort();
+    Ok(SignedIn {
+        username: username.to_owned(),
+        is_admin,
+        held,
+        groups: text_list(effective.get("groups")),
+        effective,
+        provider_groups: provider,
+        via,
+        expires: None,
+    })
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// A key-file client's signed token; the Python server's `_key_user`.
+fn key_user(app: &App, headers: &HeaderMap) -> Result<SignedIn, HttpError> {
+    let authorization = header_text(headers, "authorization").unwrap_or_default();
+    let token = match authorization.strip_prefix("Bearer ") {
+        Some(token) if app.settings.legacy_auth => token,
+        _ => {
+            return Err(HttpError::new(
+                StatusCode::UNAUTHORIZED,
+                "Authorization header missing or invalid",
+            ));
+        }
+    };
+    let claims = jwt::unverified_claims(token)
+        .map_err(|_| HttpError::new(StatusCode::UNAUTHORIZED, "Invalid token format."))?;
+    let username = claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| HttpError::new(StatusCode::UNAUTHORIZED, "Token missing username claim."))?;
+    let user = app
+        .users
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(username);
+    let public_key = user
+        .map(|user| user.public_key)
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| HttpError::new(StatusCode::UNAUTHORIZED, "Invalid token."))?;
+    let refused = || {
+        HttpError::new(
+            StatusCode::UNAUTHORIZED,
+            "Invalid token signature or claims.",
+        )
+    };
+    let der = crate::keys::public_key_der(&public_key).map_err(|_| refused())?;
+    let claims = jwt::verify(token, &der, now()).map_err(|_| refused())?;
+    // The token rides outside the envelope, so it names the crypto session it was signed for.
+    match claims.get("sid") {
+        None | Some(Value::Null) => {
+            if !app.via_proxy(header_text(headers, "x-sealskin-secret")) {
+                return Err(HttpError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "Token names no session.",
+                ));
+            }
+        }
+        Some(sid) => {
+            let sid = match sid {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            let given = header_text(headers, "x-session-id").unwrap_or_default();
+            if aws_lc_rs::constant_time::verify_slices_are_equal(sid.as_bytes(), given.as_bytes())
+                .is_err()
+            {
+                return Err(HttpError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "Token names another session.",
+                ));
+            }
+        }
+    }
+    signed_in(app, username, "key", &[], false)
+}
+
+/// The credentials of the Python server this one takes no request by yet.
+fn unported(app: &App, headers: &HeaderMap) -> Option<HttpError> {
+    let authorization = header_text(headers, "authorization").unwrap_or_default();
+    let plain = is_plain(app, headers);
+    let on_peer = header_text(headers, "x-sealskin-listener") == Some("peer")
+        && app.via_proxy(header_text(headers, "x-sealskin-secret"));
+    if authorization.starts_with("SealSkin ") || on_peer {
+        return Some(HttpError::new(
+            StatusCode::UNAUTHORIZED,
+            "The peer listener takes other nodes' requests alone.",
+        ));
+    }
+    let lane = header_text(headers, "x-sealskin-lane") == Some("companion") && plain;
+    if lane
+        || (plain
+            && header_text(headers, "cookie")
+                .is_some_and(|cookie| cookie.contains("__Host-sealskin=")))
+    {
+        return Some(HttpError::new(
+            StatusCode::UNAUTHORIZED,
+            "This sign-in ended.",
+        ));
+    }
+    let key = authorization.strip_prefix("Bearer ").map(str::trim);
+    if let Some(key) = key
+        && (application_keys::is_key(key)
+            || !app.settings.legacy_auth
+            || key.matches('.').count() != 2)
+    {
+        return Some(if plain {
+            HttpError::new(StatusCode::UNAUTHORIZED, "unknown")
+        } else {
+            HttpError::new(
+                StatusCode::UNAUTHORIZED,
+                "Application keys are taken over HTTPS through the proxy alone.",
+            )
+        });
+    }
+    None
+}
+
+impl FromRequestParts<Shared> for SignedIn {
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
+        if let Some(refusal) = unported(app, &parts.headers) {
+            return Err(refusal);
+        }
+        let user = key_user(app, &parts.headers)?;
+        if user.held && parts.uri.path() != STATUS_PATH {
+            return Err(HttpError::new(
+                StatusCode::FORBIDDEN,
+                "This account waits for an administrator to place it in a group.",
+            ));
+        }
+        Ok(user)
+    }
+}
+
+/// `POST /api/handshake/initiate`'s and `/exchange`'s most body: a wrapped key and an ML-KEM
+/// ciphertext are a few kilobytes, and the routes answer anyone.
+const HANDSHAKE_BODY_MAX: usize = 16 * 1024;
+
+async fn bounded_body(request: Request) -> Result<Bytes, HttpError> {
+    let too_large = || HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "Handshake body too large.");
+    let declared = header_text(request.headers(), "content-length").unwrap_or_default();
+    if !declared.is_empty()
+        && declared.bytes().all(|byte| byte.is_ascii_digit())
+        && declared
+            .parse::<u64>()
+            .map_or(true, |length| length > 16 * 1024)
+    {
+        return Err(too_large());
+    }
+    to_bytes(request.into_body(), HANDSHAKE_BODY_MAX)
+        .await
+        .map_err(|_| too_large())
+}
+
+/// Python's `base64.b64decode(value, validate=True)`: the standard alphabet with its padding,
+/// whatever the unused bits of the last character.
+const STRICT: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_decode_allow_trailing_bits(true)
+        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical),
+);
+
+fn invalid_body() -> HttpError {
+    HttpError::new(StatusCode::UNPROCESSABLE_ENTITY, "Invalid handshake body.")
+}
+
+fn handshake_bytes(value: &str, size: Option<usize>) -> Result<Vec<u8>, HttpError> {
+    let decoded = STRICT.decode(value).map_err(|_| invalid_body())?;
+    if size.is_some_and(|size| decoded.len() != size) {
+        return Err(invalid_body());
+    }
+    Ok(decoded)
+}
+
+/// A version 2 client's opening; a version 1 client sends no body.
+#[derive(Deserialize)]
+struct InitiateRequest {
+    #[serde(default)]
+    client_random: Option<String>,
+    #[serde(default)]
+    kem: Vec<String>,
+}
+
+async fn initiate(State(app): State<Shared>, request: Request) -> Result<Response, HttpError> {
+    let body = bounded_body(request).await?;
+    let opening = if body.trim_ascii().is_empty() {
+        app.handshakes.begin(&app.key, None, &[])
+    } else {
+        let opening: InitiateRequest = serde_json::from_slice(&body).map_err(|_| invalid_body())?;
+        let valid = opening
+            .client_random
+            .as_ref()
+            .is_none_or(|random| random.chars().count() == 44)
+            && opening.kem.len() <= 8
+            && opening.kem.iter().all(|name| name.chars().count() <= 32);
+        if !valid {
+            return Err(invalid_body());
+        }
+        match opening.client_random {
+            None => app.handshakes.begin(&app.key, None, &[]),
+            Some(random) => {
+                let random = handshake_bytes(&random, Some(e2ee::RANDOM_BYTES))?;
+                app.handshakes.begin(&app.key, Some(&random), &opening.kem)
+            }
+        }
+    };
+    let opening = opening.map_err(|error| {
+        log::error!("Could not answer a handshake: {error}");
+        HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+    })?;
+    Ok(answer(StatusCode::OK, &opening))
+}
+
+/// The client's wrapped secret, and for version 2 its handshake.
+#[derive(Deserialize)]
+struct ExchangeRequest {
+    encrypted_session_key: String,
+    #[serde(default)]
+    handshake_id: Option<String>,
+    #[serde(default)]
+    kem_ciphertext: Option<String>,
+}
+
+async fn exchange(State(app): State<Shared>, request: Request) -> Result<Response, HttpError> {
+    let body = bounded_body(request).await?;
+    let request: ExchangeRequest = serde_json::from_slice(&body).map_err(|_| invalid_body())?;
+    let length = |value: &Option<String>, most: usize| {
+        value
+            .as_ref()
+            .is_none_or(|text| text.chars().count() <= most)
+    };
+    if request.encrypted_session_key.chars().count() > 1024
+        || !length(&request.handshake_id, 24)
+        || !length(&request.kem_ciphertext, 1452)
+    {
+        return Err(invalid_body());
+    }
+    let ttl =
+        Duration::from_secs(u64::try_from(app.settings.crypto_session_ttl_seconds).unwrap_or(0));
+    if let Some(handshake_id) = &request.handshake_id {
+        let wrapped = handshake_bytes(&request.encrypted_session_key, None)?;
+        let kem_ciphertext = request
+            .kem_ciphertext
+            .as_deref()
+            .map(|text| handshake_bytes(text, None))
+            .transpose()?;
+        let (key, confirmation) = app
+            .handshakes
+            .complete(&app.key, handshake_id, &wrapped, kem_ciphertext.as_deref())
+            .map_err(|refused| {
+                log::warn!("Refused an E2EE handshake: {}", refused.0);
+                HttpError::new(
+                    StatusCode::BAD_REQUEST,
+                    "The handshake was refused; start it again.",
+                )
+            })?;
+        let session_id = app.crypto.register(key.to_vec(), ttl);
+        let agreed = if kem_ciphertext.is_some() {
+            "ML-KEM-768 and RSA"
+        } else {
+            "RSA alone"
+        };
+        log::info!(
+            "E2EE handshake (version 2, {agreed}) successful. New crypto session: {}...",
+            &session_id[..8]
+        );
+        return Ok(answer(
+            StatusCode::OK,
+            &json!({ "session_id": session_id, "confirm": STANDARD.encode(confirmation) }),
+        ));
+    }
+    // Python's `b64decode` without `validate` skips what is not of the alphabet.
+    let lenient: String = request
+        .encrypted_session_key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '='))
+        .collect();
+    let refused = || HttpError::new(StatusCode::BAD_REQUEST, "Failed to decrypt session key");
+    let wrapped = STRICT
+        .decode(lenient.trim_end_matches('='))
+        .or_else(|_| STRICT.decode(&lenient))
+        .map_err(|_| refused())?;
+    let key = app.key.unwrap(&wrapped).map_err(|error| {
+        log::error!("Failed to decrypt session key during handshake: {error}");
+        refused()
+    })?;
+    let session_id = app.crypto.register(key, ttl);
+    log::info!(
+        "E2EE handshake successful. New crypto session: {}...",
+        &session_id[..8]
+    );
+    Ok(answer(StatusCode::OK, &json!({ "session_id": session_id })))
+}
+
+/// The protocol of the bridge between the served UI and the shells.
+const BRIDGE_VERSION: u32 = 1;
+
+async fn ui_version(State(app): State<Shared>) -> Response {
+    answer(
+        StatusCode::OK,
+        &json!({ "version": app.version, "bridge": BRIDGE_VERSION }),
+    )
+}
+
+/// A user's settings in the form every answer gives them, the Python server's `UserSettings`.
+#[derive(Deserialize, Serialize)]
+struct UserSettings {
+    active: bool,
+    group: String,
+    groups: Vec<String>,
+    admin: bool,
+    persistent_storage: bool,
+    public_sharing: bool,
+    harden_container: bool,
+    harden_openbox: bool,
+    edit_templates: bool,
+    gpu: bool,
+    gpu_share: bool,
+    home_migration: bool,
+    storage_limit: i64,
+    session_limit: i64,
+    session_cpus: f64,
+    session_memory_mb: i64,
+    session_hours: f64,
+    session_idle_minutes: f64,
+    allowance_hours: f64,
+    allowance_period: String,
+    pools: Vec<String>,
+    pools_denied: Vec<String>,
+    proot_catalog: Option<String>,
+    collaboration_profile: Option<String>,
+    vpn: bool,
+    application_keys: bool,
+    application_key_clients: Vec<String>,
+    application_key_days: f64,
+    application_key_dormant_hours: f64,
+    application_key_follow_sign_in: bool,
+    dashboard_customize: bool,
+    dashboard_links: bool,
+    dashboard_feeds: bool,
+    provider_groups: Vec<String>,
+    approved: bool,
+}
+
+impl UserSettings {
+    /// The form of `settings`, the defaults filling what they leave out, as the model's defaults fill it.
+    fn of(settings: &Map<String, Value>) -> Result<Self, serde_json::Error> {
+        let mut all = users::default_user_settings();
+        all.insert("provider_groups".into(), json!([]));
+        all.insert("approved".into(), json!(true));
+        all.extend(settings.clone());
+        Self::deserialize(Value::Object(all))
+    }
+}
+
+/// The CPU model and the storage's size and use, as the status reports them.
+fn system_stats(app: &App) -> (Value, Value) {
+    match nix::sys::statvfs::statvfs(app.settings.storage_path.as_str()) {
+        Ok(stats) => {
+            let fragment = u128::from(stats.fragment_size());
+            let total = u128::from(stats.blocks()) * fragment;
+            let used = u128::from(stats.blocks().saturating_sub(stats.blocks_free())) * fragment;
+            (
+                json!(u64::try_from(total).unwrap_or(u64::MAX)),
+                json!(u64::try_from(used).unwrap_or(u64::MAX)),
+            )
+        }
+        Err(error) => {
+            log::error!("Failed to get system stats: {error}");
+            (Value::Null, Value::Null)
+        }
+    }
+}
+
+/// When the proxy's TLS certificate ends, seconds since the epoch; none for no readable one.
+fn proxy_cert_not_after(path: &str) -> Option<f64> {
+    let data = std::fs::read(path).ok()?;
+    let (_, pem) = x509_parser::pem::parse_x509_pem(&data).ok()?;
+    let certificate = pem.parse_x509().ok()?;
+    certificate
+        .validity()
+        .not_after
+        .timestamp()
+        .to_string()
+        .parse()
+        .ok()
+}
+
+#[derive(Deserialize)]
+struct StatusQuery {
+    #[serde(default)]
+    storage: Option<String>,
+}
+
+/// The caller's role, settings, and host statistics.
+async fn admin_status(
+    State(app): State<Shared>,
+    Query(query): Query<StatusQuery>,
+    user: SignedIn,
+) -> Result<Response, HttpError> {
+    let hours = user
+        .effective
+        .get("allowance_hours")
+        .and_then(Value::as_f64)
+        .unwrap_or(-1.0);
+    if !user.is_admin && hours >= 0.0 {
+        // The hours spent come from the cluster's usage records, which this server does not keep yet.
+        return Err(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "Allowances are not served by this server yet.",
+        ));
+    }
+    let settings = UserSettings::of(&user.effective).map_err(|error| {
+        log::error!(
+            "The settings of {} do not fit their form: {error}",
+            user.username
+        );
+        HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+    })?;
+    let storage = query.storage.as_deref().is_some_and(|flag| {
+        matches!(
+            flag.to_lowercase().as_str(),
+            "1" | "true" | "on" | "yes" | "t" | "y"
+        )
+    });
+    if storage && truthy(user.effective.get("persistent_storage")) {
+        return Err(HttpError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "Storage use is not measured by this server yet.",
+        ));
+    }
+    let gpus = if truthy(user.effective.get("gpu")) {
+        json!(app.gpus)
+    } else {
+        json!([])
+    };
+    let (disk_total, disk_used) = system_stats(&app);
+    let sign_out_url = if user.via == "proxy" {
+        app.settings.proxy_auth_logout_url.clone()
+    } else {
+        String::new()
+    };
+    Ok(answer(
+        StatusCode::OK,
+        &json!({
+            "is_admin": user.is_admin,
+            "held": user.held,
+            "username": user.username,
+            "settings": settings,
+            "via": user.via,
+            "key_files": app.settings.legacy_auth,
+            "sign_out_url": sign_out_url,
+            "session_domain": app.settings.session_domain,
+            "session_isolation": app.settings.session_isolation,
+            "clustered": false,
+            "node_id": app.node_id,
+            "allowance": null,
+            "provider_groups": user.provider_groups,
+            "expires": user.expires,
+            "storage_used": null,
+            "gpus": gpus,
+            // This node has no backend to route a session through a VPN profile with.
+            "vpns": [],
+            "cpu_model": app.cpu_model,
+            "disk_total": disk_total,
+            "disk_used": disk_used,
+            "proxy_cert_expires_at": proxy_cert_not_after(&app.settings.proxy_cert_path),
+        }),
+    ))
+}
+
+/// The address a client loads a picture from: a web address under the name `/api/logos/` serves
+/// it by, anything else as it is.
+fn logo(address: &str) -> String {
+    if !address.starts_with("http://") && !address.starts_with("https://") {
+        return address.to_owned();
+    }
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, address.as_bytes());
+    let name: String = hash
+        .as_ref()
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("/api/logos/{name}")
+}
+
+/// A session as its owner's list shows it; the Python server's `session_info`.
+fn session_info(app: &App, session_id: &str, data: &Map<String, Value>) -> Value {
+    let text = |name: &str| {
+        data.get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let url = if truthy(data.get("is_collaboration")) {
+        format!("/room/{session_id}?token={}", text("controller_token"))
+    } else {
+        format!("/{session_id}/?access_token={}", text("access_token"))
+    };
+    let mount = text("host_mount_path");
+    let ephemeral = format!(
+        "{}/sealskin_ephemeral/",
+        app.settings.storage_path.trim_end_matches('/')
+    );
+    let home = if mount.is_empty() || mount.starts_with(&ephemeral) {
+        String::new()
+    } else {
+        mount.rsplit('/').next().unwrap_or_default().to_owned()
+    };
+    let gpu_config = data.get("gpu_config").filter(|config| truthy(Some(config)));
+    let gpu_device = gpu_config
+        .and_then(|config| config.get("device"))
+        .filter(|device| truthy(Some(device)))
+        .or_else(|| data.get("selected_gpu").filter(|gpu| truthy(Some(gpu))))
+        .map(|device| {
+            device
+                .as_str()
+                .map_or_else(|| device.to_string(), str::to_owned)
+        })
+        .unwrap_or_default();
+    json!({
+        "session_id": session_id,
+        "app_id": data.get("provider_app_id"),
+        "app_name": data.get("app_name"),
+        "app_logo": logo(&text("app_logo")),
+        "created_at": data.get("created_at"),
+        "session_url": url,
+        "launch_context": data.get("launch_context"),
+        "is_collaboration": truthy(data.get("is_collaboration")),
+        "own_origin": truthy(data.get("own_origin")),
+        "node": app.node_name,
+        "home": home,
+        "gpu": gpu_config.is_some(),
+        "gpu_device": gpu_device,
+        "vpn": data.get("vpn").and_then(|vpn| vpn.get("name")).and_then(Value::as_str).unwrap_or_default(),
+        "language": text("language"),
+        "wayland_mode": data.get("wayland_mode").is_none_or(|mode| truthy(Some(mode))),
+    })
+}
+
+/// The caller's sessions, newest first. This node is the cluster's only one.
+async fn my_sessions(State(app): State<Shared>, user: SignedIn) -> Response {
+    let sessions = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mine: Vec<Value> = sessions
+        .iter()
+        .filter_map(|(id, data)| Some((id, data.as_object()?)))
+        .filter(|(_, data)| {
+            data.get("username").and_then(Value::as_str) == Some(user.username.as_str())
+                && !truthy(data.get("lab"))
+        })
+        .map(|(id, data)| session_info(&app, id, data))
+        .collect();
+    mine.sort_by(|a, b| {
+        let created = |value: &Value| value["created_at"].as_f64().unwrap_or(0.0);
+        created(b).total_cmp(&created(a))
+    });
+    answer(StatusCode::OK, &mine)
+}

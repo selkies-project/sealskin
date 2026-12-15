@@ -2,6 +2,114 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The `sealskin` executable.
+//! The `sealskin` executable: the settings from the environment, the server's state, its proxy,
+//! and the API on `api_port` until `SIGINT` or `SIGTERM`, which end the proxy's process group too.
 
-fn main() {}
+use std::io::Write as _;
+use std::process::ExitCode;
+
+use sealskin::server::App;
+use sealskin::settings::Settings;
+
+/// Log lines to standard error at the level `log_level` names.
+struct Logger;
+
+impl log::Log for Logger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::max_level()
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "{} - {} - {}",
+                record.target(),
+                record.level(),
+                record.args()
+            );
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn level(name: &str) -> log::LevelFilter {
+    match name.to_uppercase().as_str() {
+        "DEBUG" => log::LevelFilter::Debug,
+        "WARNING" | "WARN" => log::LevelFilter::Warn,
+        "ERROR" | "CRITICAL" => log::LevelFilter::Error,
+        _ => log::LevelFilter::Info,
+    }
+}
+
+/// Wait for `SIGINT` or `SIGTERM`.
+async fn shutdown() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut interrupt), Ok(mut terminate)) = (
+        signal(SignalKind::interrupt()),
+        signal(SignalKind::terminate()),
+    ) else {
+        std::future::pending::<()>().await;
+        return;
+    };
+    tokio::select! {
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+/// End the proxy's process group.
+fn stop_caddy(caddy: Option<&tokio::process::Child>) {
+    let Some(pid) = caddy
+        .and_then(tokio::process::Child::id)
+        .and_then(|pid| i32::try_from(pid).ok())
+    else {
+        return;
+    };
+    log::info!("Stopping Caddy process group (PID: {pid})...");
+    let _ = nix::sys::signal::killpg(
+        nix::unistd::Pid::from_raw(pid),
+        nix::sys::signal::Signal::SIGTERM,
+    );
+}
+
+async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
+    let port = u16::try_from(settings.api_port)?;
+    let app = App::start(settings)?;
+    let caddy = app.run_caddy();
+    log::info!(
+        "SealSkin API server {} starting up on port {port}...",
+        app.version
+    );
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port)).await?;
+    let served = axum::serve(listener, sealskin::api::router(app))
+        .with_graceful_shutdown(shutdown())
+        .await;
+    stop_caddy(caddy.as_ref());
+    log::info!("All services shut down.");
+    Ok(served?)
+}
+
+fn main() -> ExitCode {
+    let settings = Settings::from_env();
+    let _ = log::set_logger(&Logger);
+    log::set_max_level(level(&settings.log_level));
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            log::error!("Could not start the runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(serve(settings)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log::error!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

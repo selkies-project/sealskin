@@ -6,10 +6,13 @@
 //! the Python server in `server/` answers it, which the parity scenarios under `tests/parity` hold
 //! it to.
 
+pub mod api;
+pub mod application_keys;
 pub mod e2ee;
 pub mod jwt;
 pub mod keys;
 pub mod persistence;
+pub mod server;
 pub mod settings;
 pub mod users;
 pub mod yaml;

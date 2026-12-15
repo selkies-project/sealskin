@@ -23,6 +23,10 @@ name = "sealskin"
 path = "src/main.rs"
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+nix = { version = "0.31", features = ["fs", "signal", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "process", "sync", "time"] }
+x509-parser = "0.18"
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23"
 indexmap = "2"

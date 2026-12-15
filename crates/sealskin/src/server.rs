@@ -1,0 +1,540 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! What the server holds while it runs, and its start, as the Python server's `main` and the
+//! start of its API's lifespan make them.
+//!
+//! A start reads the server's key (and ends where there is none, so a broken volume mount is
+//! noticed), makes the directories the server keeps its state in, writes the Caddyfile from
+//! `server/app/Caddyfile.tpl` with a proxy secret made anew, starts `caddy run` in a process group
+//! of its own, reads the users and the recorded sessions, writes the key file of the built-in
+//! administrator where no administrator has one (`admin.json`, three levels above the keys
+//! directory), and makes the root key where there is none. The server listens for the API on
+//! `api_port` once all of that is done.
+//!
+//! This node runs no sessions yet: there is no provider, cluster, or peer listener behind it, so
+//! it answers as a node of its own whose backend offers no VPN and whose sessions are the ones it
+//! recorded.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+
+use serde_json::{Map, Value, json};
+
+use crate::application_keys::{self, Keys};
+use crate::e2ee::{Handshakes, Sessions};
+use crate::keys::ServerKey;
+use crate::persistence;
+use crate::settings::Settings;
+use crate::users::{self, Directory};
+
+/// The Caddyfile template the Python server writes its Caddyfile from.
+const CADDYFILE_TEMPLATE: &str = include_str!("../../../server/app/Caddyfile.tpl");
+
+/// The plain HTTP listener of `http_port`, for a reverse proxy that terminates TLS; the Python
+/// server's `HTTP_SITE`.
+const HTTP_SITE: &str = r#"http://:{port} {
+        @stranger not remote_ip {networks}
+        handle @stranger {
+                respond "This port serves the reverse proxies in SEALSKIN_TRUSTED_PROXIES alone, and {remote_host} is not one." 403
+        }
+        @clear {
+                header X-Forwarded-Proto http
+                header X-Forwarded-Proto ws
+        }
+        handle @clear {
+                redir {public}{uri} 308
+        }
+        @secure {
+                header X-Forwarded-Proto https
+                header X-Forwarded-Proto wss
+        }
+        handle @secure {
+                import entrance
+        }
+        handle {
+                respond "The reverse proxy must send X-Forwarded-Proto: https with what it received over HTTPS." 403
+        }
+}
+"#;
+
+/// A GPU sessions may request, as the provider offers it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Gpu {
+    /// Its render node.
+    pub device: String,
+    /// Its kernel driver.
+    pub driver: String,
+    /// Its model, where the node names it.
+    pub model: Option<String>,
+}
+
+/// Everything the server holds while it runs.
+pub struct App {
+    /// The settings.
+    pub settings: Settings,
+    /// The server's RSA key.
+    pub key: ServerKey,
+    /// The version 2 handshakes waiting for their exchange.
+    pub handshakes: Handshakes,
+    /// The crypto sessions.
+    pub crypto: Sessions,
+    /// The users and groups.
+    pub users: RwLock<Directory>,
+    /// The application keys.
+    pub keys: Mutex<Keys>,
+    /// The secret the proxy marks the requests it passes on with.
+    pub proxy_secret: String,
+    /// This node's id.
+    pub node_id: String,
+    /// This node's name.
+    pub node_name: String,
+    /// The sessions recorded, by id.
+    pub sessions: RwLock<Map<String, Value>>,
+    /// The GPUs this node offers.
+    pub gpus: Vec<Gpu>,
+    /// The CPU's model, from `/proc/cpuinfo`.
+    pub cpu_model: Option<String>,
+    /// The version of this tree.
+    pub version: &'static str,
+}
+
+impl std::fmt::Debug for App {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("App")
+            .field("node_id", &self.node_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The version of the server, the one `VERSION` file of the repository.
+pub const VERSION: &str = include_str!("../../../VERSION");
+
+/// Why the server could not start.
+#[derive(Debug)]
+pub struct StartError(pub String);
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StartError {}
+
+fn failed(what: &str) -> impl Fn(std::io::Error) -> StartError + '_ {
+    move |error| StartError(format!("{what}: {error}"))
+}
+
+/// A node's id: its name lowered, anything but letters, digits, `_`, and `-` as `-`, at most 63.
+#[must_use]
+pub fn node_id_for(name: &str) -> String {
+    let mut cleaned = String::new();
+    let mut in_run = false;
+    for ch in name.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            cleaned.push(ch);
+            in_run = false;
+        } else if !in_run {
+            // A run of other characters is one `-`, as `re.sub` with `+` makes it.
+            cleaned.push('-');
+            in_run = true;
+        }
+    }
+    let cleaned: String = cleaned.trim_matches('-').chars().take(63).collect();
+    if cleaned.is_empty() {
+        "node".into()
+    } else {
+        cleaned
+    }
+}
+
+/// `HOST_URL` split into the address clients use and the port it names, if any.
+#[must_use]
+pub fn external_address() -> (String, Option<u16>) {
+    let host_url = std::env::var("HOST_URL").unwrap_or_else(|_| "HOST_URL".into());
+    match host_url.rsplit_once(':') {
+        Some((host, port))
+            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            match port.parse::<u16>() {
+                Ok(0) | Err(_) => (host_url.clone(), None),
+                Ok(port) => (host.to_owned(), Some(port)),
+            }
+        }
+        _ => (host_url, None),
+    }
+}
+
+/// The URL browsers reach this node's web app on.
+#[must_use]
+pub fn public_url(settings: &Settings) -> String {
+    if !settings.public_url.is_empty() {
+        return settings.public_url.trim_end_matches('/').to_owned();
+    }
+    let (host, port) = external_address();
+    let port = port.map_or(settings.session_port, i64::from);
+    if port == 443 {
+        format!("https://{host}")
+    } else {
+        format!("https://{host}:{port}")
+    }
+}
+
+fn trusted_networks(settings: &Settings) -> Vec<&str> {
+    settings
+        .trusted_proxies
+        .split(',')
+        .map(str::trim)
+        .filter(|network| !network.is_empty())
+        .collect()
+}
+
+/// The Caddyfile, from the template and this node's settings.
+#[must_use]
+pub fn caddyfile(settings: &Settings, proxy_secret: &str) -> String {
+    let networks = trusted_networks(settings).join(" ");
+    let mut options = Vec::new();
+    if !networks.is_empty() {
+        // Strict: the address is the last one a trusted proxy did not add, never one the visitor wrote.
+        options.push(format!("trusted_proxies static {networks}"));
+        options.push("trusted_proxies_strict".to_owned());
+    }
+    // HTTP/3's `Alt-Svc` names Caddy's own port, which behind a reverse proxy or a remapped port is
+    // another service's.
+    let own_port =
+        networks.is_empty() && public_port(&public_url(settings)) == settings.session_port;
+    if !own_port {
+        options.push("protocols h1 h2".to_owned());
+    }
+    let trusted = if options.is_empty() {
+        String::new()
+    } else {
+        let lines: String = options
+            .iter()
+            .map(|line| format!("                {line}\n"))
+            .collect();
+        format!("        servers {{\n{lines}        }}")
+    };
+    let http_site = if settings.http_port != 0 && !networks.is_empty() {
+        HTTP_SITE
+            .replace("{port}", &settings.http_port.to_string())
+            .replace("{networks}", &networks)
+            .replace("{public}", &public_url(settings))
+    } else {
+        if settings.http_port != 0 {
+            log::error!(
+                "SEALSKIN_HTTP_PORT is set but SEALSKIN_TRUSTED_PROXIES names no reverse proxy: the HTTP listener stays closed."
+            );
+        }
+        String::new()
+    };
+    let state = Path::new(&settings.node_state_path);
+    let path = |name: &str| state.join(name).to_string_lossy().into_owned();
+    let mut text = CADDYFILE_TEMPLATE.to_owned();
+    for (placeholder, value) in [
+        ("{{API_PORT}}", settings.api_port.to_string()),
+        ("{{SESSION_PORT}}", settings.session_port.to_string()),
+        ("{{PEER_PORT}}", settings.peer_port.to_string()),
+        ("{{PROXY_CERT_PATH}}", settings.proxy_cert_path.clone()),
+        ("{{PROXY_KEY_PATH}}", settings.proxy_key_path.clone()),
+        ("{{PEER_PQ_TLS}}", String::new()),
+        ("{{PEER_CERT_PATH}}", path("peer_cert.pem")),
+        ("{{PEER_KEY_PATH}}", path("peer_key.pem")),
+        ("{{PEER_TRUST_PATH}}", path("peer_trust.pem")),
+        ("{{PROXY_SECRET}}", proxy_secret.to_owned()),
+        ("{{TRUSTED_PROXIES}}", trusted),
+        ("{{HTTP_SITE}}", http_site),
+    ] {
+        text = text.replace(placeholder, &value);
+    }
+    text
+}
+
+/// The port of a URL, 443 where it names none.
+fn public_port(url: &str) -> i64 {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or_default();
+    authority
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .unwrap_or(443)
+}
+
+/// The render nodes under `/sys/class/drm` this node offers: those `node_gpus` names, where it
+/// names any. NVIDIA's carry their device index in the order they are found.
+fn scan_gpus(node_gpus: &str) -> Vec<Gpu> {
+    let root = Path::new("/sys/class/drm");
+    let Ok(entries) = std::fs::read_dir(root) else {
+        log::info!("No DRM devices found. No GPUs will be available.");
+        return Vec::new();
+    };
+    let mut devices: Vec<(u32, String)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter_map(|name| {
+            name.strip_prefix("renderD")
+                .and_then(|number| number.parse().ok())
+                .map(|number| (number, name.clone()))
+        })
+        .collect();
+    devices.sort();
+    let named: Vec<&str> = node_gpus
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    devices
+        .into_iter()
+        .filter_map(|(_, name)| {
+            let driver = std::fs::canonicalize(root.join(&name).join("device/driver")).ok()?;
+            let driver = driver.file_name()?.to_string_lossy().into_owned();
+            Some(Gpu {
+                device: format!("/dev/dri/{name}"),
+                driver,
+                model: None,
+            })
+        })
+        .filter(|gpu| named.is_empty() || named.contains(&gpu.device.as_str()))
+        .collect()
+}
+
+fn cpu_model() -> Option<String> {
+    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    info.lines()
+        .find(|line| line.contains("model name"))
+        .and_then(|line| line.split_once(':'))
+        .map(|(_, model)| model.trim().to_owned())
+}
+
+/// Make a directory and its parents, the last with `mode`.
+fn make_directory(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(mode)
+        .create(path)
+}
+
+/// Write the key file of the built-in administrator where no administrator has one and key-file
+/// clients are taken: a key pair made now, its public half under `keys/admins/admin`, and the
+/// private half in `admin.json` for the operator to import into a client and then delete.
+fn write_admin_key_file(settings: &Settings, server_public_pem: &str) -> Result<(), StartError> {
+    let keys = Path::new(&settings.keys_base_path);
+    let admins = keys.join("admins");
+    if !settings.legacy_auth || !persistence::list_names(&admins).is_empty() {
+        return Ok(());
+    }
+    log::warn!(
+        "No administrator has a key file. Writing one for '{}'.",
+        users::ADMIN
+    );
+    let (private, public) = crate::keys::generate(aws_lc_rs::rsa::KeySize::Rsa4096)
+        .map_err(|error| StartError(error.to_string()))?;
+    persistence::write_bytes(&admins.join(users::ADMIN), public.as_bytes())
+        .map_err(failed("the administrator's key"))?;
+    let path = normalize(&keys.join("../../../admin.json"));
+    let (address, port) = external_address();
+    let api_port = port.map_or(settings.api_port, i64::from);
+    let session_port = port.map_or(settings.session_port, i64::from);
+    let config = json!({
+        "server_endpoint": address,
+        "api_port": api_port,
+        "session_port": session_port,
+        "username": users::ADMIN,
+        "private_key": private,
+        "server_public_key": server_public_pem,
+        "e2ee": crate::e2ee::VERSION,
+    });
+    let text =
+        serde_json::to_string_pretty(&config).map_err(|error| StartError(error.to_string()))?;
+    match persistence::write_bytes(&path, text.as_bytes()) {
+        Ok(()) => log::info!("Generated default admin config at {}", path.display()),
+        Err(error) => log::error!("Failed to write admin config: {error}"),
+    }
+    Ok(())
+}
+
+/// A path with its `.` and `..` resolved by name, as Python's `abspath` resolves them.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+impl App {
+    /// Start the server's state: everything but the listener and the proxy.
+    ///
+    /// # Errors
+    ///
+    /// The server's key is missing or unreadable, or a record cannot be read or written.
+    pub fn start(settings: Settings) -> Result<Arc<Self>, StartError> {
+        let key =
+            ServerKey::load(Path::new(&settings.server_private_key_path)).map_err(|error| {
+                StartError(format!(
+                    "Key file not found or unreadable: {} ({error}). Exiting.",
+                    settings.server_private_key_path
+                ))
+            })?;
+        let storage = Path::new(&settings.storage_path);
+        for (path, mode) in [
+            (PathBuf::from(&settings.upload_dir), 0o700),
+            (PathBuf::from(&settings.app_icons_path), 0o700),
+            (PathBuf::from(&settings.autostart_cache_path), 0o700),
+            (PathBuf::from(&settings.app_store_cache_path), 0o700),
+            (storage.to_path_buf(), 0o755),
+            (PathBuf::from(&settings.home_templates_path), 0o700),
+            (storage.join("sealskin_ephemeral"), 0o700),
+            (PathBuf::from(&settings.public_storage_path), 0o700),
+            (PathBuf::from(&settings.node_state_path), 0o700),
+            (PathBuf::from(&settings.cluster_path), 0o700),
+        ] {
+            make_directory(&path, mode).map_err(failed(&path.to_string_lossy()))?;
+        }
+        let keys_base = Path::new(&settings.keys_base_path);
+        for directory in [
+            keys_base.join("admins"),
+            keys_base.join("users"),
+            PathBuf::from(&settings.groups_base_path),
+        ] {
+            make_directory(&directory, 0o755).map_err(failed(&directory.to_string_lossy()))?;
+        }
+        write_admin_key_file(&settings, &key.public_pem())?;
+        let directory = Directory::load(
+            keys_base,
+            Path::new(&settings.groups_base_path),
+            &settings.sso_admin_group,
+        )
+        .map_err(failed("the users"))?;
+        let mut keys = Keys::new(Path::new(&settings.cluster_path));
+        keys.ensure_root_key(&settings.root_key, Path::new(&settings.root_key_path))
+            .map_err(failed("the root key"))?;
+        let sessions = match persistence::read_yaml(Path::new(&settings.sessions_db_path)) {
+            Ok(Value::Object(sessions)) => sessions,
+            Ok(_) => Map::new(),
+            Err(error) => {
+                log::error!("Failed to load sessions from disk: {error}");
+                Map::new()
+            }
+        };
+        log::info!("Loaded {} session(s) from disk.", sessions.len());
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        let node_name = if settings.node_name.is_empty() {
+            host.trim().to_owned()
+        } else {
+            settings.node_name.clone()
+        };
+        let gpus = scan_gpus(&settings.node_gpus);
+        Ok(Arc::new(Self {
+            node_id: node_id_for(&node_name),
+            node_name,
+            key,
+            handshakes: Handshakes::default(),
+            crypto: Sessions::default(),
+            users: RwLock::new(directory),
+            keys: Mutex::new(keys),
+            proxy_secret: application_keys::token_urlsafe(32),
+            sessions: RwLock::new(sessions),
+            gpus,
+            cpu_model: cpu_model(),
+            version: VERSION.trim(),
+            settings,
+        }))
+    }
+
+    /// Write the Caddyfile and start Caddy on it, in a process group of its own; none where
+    /// there is no `caddy` on the `PATH` or the Caddyfile cannot be written.
+    #[must_use]
+    pub fn run_caddy(&self) -> Option<tokio::process::Child> {
+        let path = Path::new(&self.settings.caddyfile_path);
+        let text = caddyfile(&self.settings, &self.proxy_secret);
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| application_keys::write_private(path, text.as_bytes()));
+        if let Err(error) = written {
+            log::error!("Failed to generate Caddyfile: {error}");
+            return None;
+        }
+        log::info!("Caddyfile written to {}", path.display());
+        let mut command = tokio::process::Command::new("caddy");
+        command
+            .args([
+                "run",
+                "--config",
+                &self.settings.caddyfile_path,
+                "--adapter",
+                "caddyfile",
+            ])
+            .process_group(0)
+            .kill_on_drop(false);
+        match command.spawn() {
+            Ok(child) => {
+                log::info!(
+                    "Caddy process started with PID: {}",
+                    child.id().unwrap_or_default()
+                );
+                Some(child)
+            }
+            Err(error) => {
+                log::error!("Failed to start Caddy: {error}");
+                None
+            }
+        }
+    }
+
+    /// Whether a request came through this node's own proxy, which marks it with the secret.
+    #[must_use]
+    pub fn via_proxy(&self, secret: Option<&str>) -> bool {
+        secret.is_some_and(|secret| {
+            aws_lc_rs::constant_time::verify_slices_are_equal(
+                secret.as_bytes(),
+                self.proxy_secret.as_bytes(),
+            )
+            .is_ok()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_node_id_is_its_name_cleaned() {
+        assert_eq!(node_id_for(" East Node.1 "), "east-node-1");
+        assert_eq!(node_id_for("a..b"), "a-b");
+        assert_eq!(node_id_for("--x--"), "x");
+        assert_eq!(node_id_for("..."), "node");
+        assert_eq!(node_id_for(&"n".repeat(80)).len(), 63);
+    }
+
+    #[test]
+    fn the_caddyfile_carries_the_secret_and_the_ports() {
+        let mut settings = Settings::read(|_| None);
+        settings.api_port = 9100;
+        let text = caddyfile(&settings, "s3cret");
+        assert!(text.contains("request_header X-SealSkin-Secret \"s3cret\""));
+        assert!(text.contains("reverse_proxy 127.0.0.1:9100"));
+        assert!(!text.contains("{{"), "every placeholder is filled");
+        assert!(
+            !text.contains("protocols h1 h2"),
+            "browsers reach the session port under its own number"
+        );
+        settings.public_url = "https://sealskin.example/".into();
+        assert!(
+            caddyfile(&settings, "s3cret").contains("protocols h1 h2"),
+            "behind another port, no HTTP/3"
+        );
+    }
+}
