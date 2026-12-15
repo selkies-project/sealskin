@@ -7,9 +7,12 @@
  * The widget's script reads `window.sealskin`: `data` is the answer of the
  * widget's `source`, `theme` the page's colors, and `onData(callback)` is
  * called with each later answer.
+ * @module
  */
+import { isRecord } from '../lib/narrow.ts';
+
 (() => {
-  const PREAMBLE = (state) => `<script>(() => {
+  const PREAMBLE = (state: unknown): string => `<script>(() => {
     const listeners = [];
     const state = ${JSON.stringify(state).replace(/</g, '\\u003c')};
     window.sealskin = { data: state.data, theme: state.theme, onData(callback) { listeners.push(callback); } };
@@ -24,9 +27,9 @@
 
   // The sandbox gives this page an opaque origin, but its address is the home page's: the parent
   // is the one window of that origin that holds it.
-  function take(event) {
+  function take(event: MessageEvent<unknown>): void {
     if (event.origin !== window.location.origin || event.source !== window.parent) return;
-    if (!event.data || event.data.type !== 'sealskin-widget') return;
+    if (!isRecord(event.data) || event.data.type !== 'sealskin-widget') return;
     window.removeEventListener('message', take);
     const { html, data, theme } = event.data;
     document.open();
