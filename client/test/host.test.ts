@@ -1,0 +1,200 @@
+/**
+ * The shell host's panels for a configured client whose connection fails: a
+ * refused E2EE handshake has a panel of its own, with no certificate advice
+ * and no "Open server", while a server that cannot be reached keeps the
+ * unreachable panel. The host runs on a small stand-in document, with the
+ * English strings the build emits. Runs after `npm run build`.
+ * @module
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { test } from 'node:test';
+
+import { fields, stringOr } from '../src/lib/narrow.ts';
+
+const PAGE = new URL('../dist/extension/host.html', import.meta.url);
+assert.ok(fs.existsSync(PAGE), 'build the client first (npm run build)');
+const HOST = fields(fields(fields(JSON.parse(fs.readFileSync(new URL('../src/i18n/en.json', import.meta.url), 'utf8'))).shell).host);
+/**
+ * An English string of the host.
+ * @param key Its key under `shell.host`.
+ * @returns The string, or undefined where `en.json` has none.
+ */
+const en = (key: string): string | undefined => stringOr(HOST[key]);
+
+/** A message the window's listener is handed, as far as the host reads one. */
+interface WindowMessage {
+  data: unknown;
+  source: unknown;
+  origin: string;
+}
+type Listener = (event: WindowMessage) => unknown;
+
+class Element {
+  tagName: string;
+  children: Element[] = [];
+  listeners: Record<string, Listener[]> = {};
+  dataset: Record<string, string> = {};
+  hidden = false;
+  className = '';
+  textContent = '';
+  classList = { add() {}, remove() {} };
+  src = '';
+  contentWindow?: { postMessage(): void };
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase();
+  }
+
+  appendChild(child: Element): Element { this.children.push(child); return child; }
+  // As the DOM's `append`: a string becomes a text node, never markup.
+  append(...children: (Element | string)[]): void {
+    for (const child of children) {
+      this.children.push(typeof child === 'string' ? Object.assign(new Element('#text'), { textContent: child }) : child);
+    }
+  }
+  before(): void {}
+  remove(): void {}
+  setAttribute(): void {}
+  addEventListener(type: string, listener: Listener): void { (this.listeners[type] ||= []).push(listener); }
+  get childElementCount(): number { return this.children.length; }
+  set innerHTML(_html: string) { this.children = []; }
+}
+
+/**
+ * Every element under an element.
+ * @param root Where to start.
+ * @returns `root` and its descendants, depth first.
+ */
+function walk(root: Element): Element[] {
+  return [root, ...root.children.flatMap(walk)];
+}
+
+const panel = new Element('div');
+const iframe = new Element('iframe');
+iframe.contentWindow = { postMessage() {} };
+let onWindowMessage: Listener | null = null;
+const byId: Record<string, Element> = { 'host-panel': panel, 'app-frame': iframe };
+Object.assign(globalThis, {
+  __SHELL_TARGET__: 'mobile', // the host module starts no host of its own
+  __I18N_FILES__: { en: 'i18n/en.js' },
+  location: { search: '', origin: 'chrome-extension://sealskin' },
+  window: {
+    addEventListener(type: string, listener: Listener) { if (type === 'message') onWindowMessage = listener; },
+    removeEventListener() {},
+  },
+  document: {
+    baseURI: PAGE.href,
+    body: { dataset: { page: 'options' }, appendChild() {} },
+    documentElement: { classList: { add() {}, remove() {} } },
+    getElementById: (id: string) => byId[id] || null,
+    createElement: (tag: string) => new Element(tag),
+    querySelector: () => null,
+  },
+});
+const { initHost } = await import('../src/shell/host.ts');
+const { HandshakeRefused, REFUSED_OLDER } = await import('../src/lib/e2ee.ts');
+
+const CONFIG = { serverIp: '127.0.0.1', apiPort: '8000', sessionPort: '8443', username: 'admin' };
+const OLDER = new HandshakeRefused('The server answered with the first handshake version.', REFUSED_OLDER);
+const ANSWER = new HandshakeRefused('Handshake failed: Server signature verification failed.');
+// What the background answers for a call that failed (`handleMessage` in `shell/background.ts`).
+const failed = (error: Error) => ({ success: false, error: error.message, ...(error instanceof HandshakeRefused ? { code: error.code } : {}) });
+
+/**
+ * Start a host whose background answers `getUiBase` and `secureFetch` as
+ * given, and wait for a panel other than loading.
+ * @param answers What the background answers each.
+ * @param answers.uiBase Its answer to `getUiBase`.
+ * @param answers.fetched Its answer to `secureFetch`.
+ * @returns The host started.
+ */
+async function host({ uiBase, fetched = { success: true, data: {} } }: { uiBase: unknown; fetched?: unknown }) {
+  iframe.hidden = true;
+  iframe.src = '';
+  panel.children = [];
+  const started = initHost({
+    shell: 'extension',
+    transport: async ({ type }) => {
+      if (type === 'getPublicConfig') return { success: true, data: CONFIG };
+      if (type === 'getUiBase') return uiBase;
+      if (type === 'secureFetch') return fetched;
+      return { success: true, data: {} };
+    },
+  });
+  await settled(() => !iframe.hidden || walk(panel).some((el) => el.tagName === 'H2'));
+  return started;
+}
+
+/**
+ * Wait for a condition, two seconds at most.
+ * @param done The condition.
+ * @throws AssertionError Where it does not come to hold.
+ */
+async function settled(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(done(), 'the host did not settle');
+}
+
+/**
+ * What the panel shows.
+ * @returns Its title, its paragraphs' and code's texts, and its buttons' labels.
+ */
+function shown() {
+  const all = walk(panel);
+  return {
+    title: all.find((el) => el.tagName === 'H2')?.textContent,
+    texts: all.filter((el) => el.tagName === 'P' || el.tagName === 'CODE').map((el) => el.textContent),
+    buttons: all.filter((el) => el.tagName === 'BUTTON').map((el) => el.textContent),
+  };
+}
+
+void test('a server answering an older handshake than the client takes shows the refused panel, not the unreachable one', async () => {
+  await host({ uiBase: failed(OLDER) });
+  const { title, texts, buttons } = shown();
+  assert.equal(panel.hidden, false);
+  assert.equal(title, en('refusedOlderTitle'));
+  assert.deepEqual(texts, [en('refusedOlderBody'), '127.0.0.1:8443', OLDER.message, en('refusedOlderCauses'), en('refusedRecover')]);
+  assert.deepEqual(buttons, [en('changeConnection'), en('retry')]);
+  assert.ok(!texts.some((text) => text === en('selfSigned')) && !buttons.some((label) => label === en('openServer')));
+});
+
+void test('an answer that fails a check shows the refused panel with its own reason', async () => {
+  await host({ uiBase: failed(ANSWER) });
+  const { title, texts, buttons } = shown();
+  assert.equal(title, en('refusedAnswerTitle'));
+  assert.deepEqual(texts, [en('refusedAnswerBody'), '127.0.0.1:8443', ANSWER.message, en('refusedAnswerCauses'), en('refusedRecover')]);
+  assert.deepEqual(buttons, [en('changeConnection'), en('retry')]);
+});
+
+void test('a server that cannot be reached keeps the unreachable panel and its certificate advice', async () => {
+  await host({ uiBase: failed(new Error('Could not reach https://127.0.0.1:8443.')) });
+  const { title, texts, buttons } = shown();
+  assert.equal(title, en('unreachableTitle'));
+  assert.ok(texts.some((text) => text === en('selfSigned')));
+  assert.deepEqual(buttons, [en('retry'), en('openServer'), en('changeConnection')]);
+});
+
+void test('a page name the host does not serve opens the launcher, and never reaches the frame', async () => {
+  document.body.dataset.page = '../../api/admin/status';
+  try {
+    await host({ uiBase: { success: true, data: 'https://127.0.0.1:8443' } });
+    assert.match(iframe.src, /^https:\/\/127\.0\.0\.1:8443\/ui\/popup\.html/);
+  } finally {
+    document.body.dataset.page = 'options';
+  }
+});
+
+void test('a refused handshake under a served page takes the frame over', async () => {
+  await host({ uiBase: { success: true, data: 'https://127.0.0.1:8443' }, fetched: failed(OLDER) });
+  assert.equal(iframe.hidden, false);
+  assert.match(iframe.src, /^https:\/\/127\.0\.0\.1:8443\/ui\/options\.html/);
+  assert.ok(onWindowMessage, 'the host listens for messages');
+  await onWindowMessage({
+    data: { sealskin: 1, id: 1, type: 'secureFetch', payload: { url: '/api/admin/status', options: { method: 'GET' } } },
+    source: iframe.contentWindow,
+    origin: 'https://127.0.0.1:8443',
+  });
+  assert.equal(iframe.hidden, true);
+  assert.equal(shown().title, en('refusedOlderTitle'));
+});
