@@ -119,3 +119,30 @@ export function valueIn(event: Event): string {
 export function checkedIn(event: Event): boolean {
   return isTag(event.target, 'input') && event.target.checked;
 }
+
+/** A control of a form: what holds a value under a name. */
+export type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/**
+ * A form's control of a name.
+ * @param root The form, or a part of it.
+ * @param name The control's name.
+ * @returns The control, or null where the form holds none of that name.
+ */
+export function named(root: ParentNode, name: string): Control | null {
+  const found = root.querySelector(`[name="${name}"]`);
+  return isTag(found, 'input') || isTag(found, 'select') || isTag(found, 'textarea') ? found : null;
+}
+
+/**
+ * A control a page wrote into a form.
+ * @param root The form, or a part of it.
+ * @param name The control's name.
+ * @returns The control.
+ * @throws Error Where the form holds none of that name.
+ */
+export function control(root: ParentNode, name: string): Control {
+  const found = named(root, name);
+  if (!found) throw new Error(`The form has no ${name}.`);
+  return found;
+}

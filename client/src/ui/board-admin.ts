@@ -20,7 +20,7 @@
 
 import type { FetchOptions } from '../lib/bridge.ts';
 import { escapeHtml } from '../lib/dom.ts';
-import { byId as $, closestTo, query, queryAll } from '../lib/elements.ts';
+import { byId as $, closestTo, control, named, query, queryAll } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { newId, opmlFeeds } from '../lib/board-model.ts';
@@ -101,33 +101,6 @@ interface Library {
   groups: unknown[];
   secrets: unknown[];
   types: unknown[];
-}
-
-/** A control of a form: what holds a value under a name. */
-type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-
-/**
- * A window's control of a name.
- * @param root The window, or a part of it.
- * @param name The control's name.
- * @returns The control, or null where the window holds none of that name.
- */
-function named(root: ParentNode, name: string): Control | null {
-  const found = root.querySelector(`[name="${name}"]`);
-  return isTag(found, 'input') || isTag(found, 'select') || isTag(found, 'textarea') ? found : null;
-}
-
-/**
- * A control this module wrote into a window.
- * @param root The window, or a part of it.
- * @param name The control's name.
- * @returns The control.
- * @throws Error Where the window holds none of that name.
- */
-function control(root: ParentNode, name: string): Control {
-  const found = named(root, name);
-  if (!found) throw new Error(`The window has no ${name}.`);
-  return found;
 }
 
 /**
