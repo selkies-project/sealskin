@@ -1,0 +1,109 @@
+[
+ {
+  "config": {
+   "auths": {
+    "https://index.docker.io/v1/": {
+     "auth": "aHViOnB3",
+     "email": "a@example.org"
+    },
+    "ghcr.io": {
+     "auth": "bWU6dG9r"
+    },
+    "quay.io": {
+     "identitytoken": "idt"
+    },
+    "registry.example:5000": {}
+   }
+  },
+  "pulls": {
+   "docker.io": "eyJ1c2VybmFtZSI6ICJodWIiLCAicGFzc3dvcmQiOiAicHciLCAiZW1haWwiOiAiYUBleGFtcGxlLm9yZyIsICJzZXJ2ZXJhZGRyZXNzIjogImh0dHBzOi8vaW5kZXguZG9ja2VyLmlvL3YxLyJ9",
+   "ghcr.io": "eyJ1c2VybmFtZSI6ICJtZSIsICJwYXNzd29yZCI6ICJ0b2siLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJnaGNyLmlvIn0=",
+   "quay.io": "eyJJZGVudGl0eVRva2VuIjogImlkdCJ9",
+   "registry.example:5000": null,
+   "registry.example": null,
+   "localhost:5000": null
+  },
+  "build": "eyJodHRwczovL2luZGV4LmRvY2tlci5pby92MS8iOiB7InVzZXJuYW1lIjogImh1YiIsICJwYXNzd29yZCI6ICJwdyIsICJlbWFpbCI6ICJhQGV4YW1wbGUub3JnIiwgInNlcnZlcmFkZHJlc3MiOiAiaHR0cHM6Ly9pbmRleC5kb2NrZXIuaW8vdjEvIn0sICJnaGNyLmlvIjogeyJ1c2VybmFtZSI6ICJtZSIsICJwYXNzd29yZCI6ICJ0b2siLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJnaGNyLmlvIn0sICJxdWF5LmlvIjogeyJJZGVudGl0eVRva2VuIjogImlkdCJ9LCAicmVnaXN0cnkuZXhhbXBsZTo1MDAwIjoge319"
+ },
+ {
+  "config": {
+   "auths": {},
+   "proxies": {
+    "default": {}
+   }
+  },
+  "pulls": {
+   "docker.io": null,
+   "ghcr.io": null,
+   "quay.io": null,
+   "registry.example:5000": null,
+   "registry.example": null,
+   "localhost:5000": null
+  },
+  "build": "eyJhdXRocyI6IHt9LCAicHJveGllcyI6IHt9fQ=="
+ },
+ {
+  "config": {
+   "ghcr.io": {
+    "auth": "bGVnYWN5OnB3"
+   }
+  },
+  "pulls": {
+   "docker.io": null,
+   "ghcr.io": "eyJ1c2VybmFtZSI6ICJsZWdhY3kiLCAicGFzc3dvcmQiOiAicHciLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJnaGNyLmlvIn0=",
+   "quay.io": null,
+   "registry.example:5000": null,
+   "registry.example": null,
+   "localhost:5000": null
+  },
+  "build": "eyJnaGNyLmlvIjogeyJ1c2VybmFtZSI6ICJsZWdhY3kiLCAicGFzc3dvcmQiOiAicHciLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJnaGNyLmlvIn19"
+ },
+ {
+  "config": {
+   "auths": {
+    "https://registry.example/v2/": {
+     "auth": "dTpwOndpdGg6Y29sb25z"
+    },
+    "docker.io": {
+     "auth": "cGxhaW46aHVi"
+    }
+   }
+  },
+  "pulls": {
+   "docker.io": "eyJ1c2VybmFtZSI6ICJwbGFpbiIsICJwYXNzd29yZCI6ICJodWIiLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJkb2NrZXIuaW8ifQ==",
+   "ghcr.io": null,
+   "quay.io": null,
+   "registry.example:5000": null,
+   "registry.example": "eyJ1c2VybmFtZSI6ICJ1IiwgInBhc3N3b3JkIjogInA6d2l0aDpjb2xvbnMiLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJodHRwczovL3JlZ2lzdHJ5LmV4YW1wbGUvdjIvIn0=",
+   "localhost:5000": null
+  },
+  "build": "eyJodHRwczovL3JlZ2lzdHJ5LmV4YW1wbGUvdjIvIjogeyJ1c2VybmFtZSI6ICJ1IiwgInBhc3N3b3JkIjogInA6d2l0aDpjb2xvbnMiLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJodHRwczovL3JlZ2lzdHJ5LmV4YW1wbGUvdjIvIn0sICJkb2NrZXIuaW8iOiB7InVzZXJuYW1lIjogInBsYWluIiwgInBhc3N3b3JkIjogImh1YiIsICJlbWFpbCI6IG51bGwsICJzZXJ2ZXJhZGRyZXNzIjogImRvY2tlci5pbyJ9LCAiaHR0cHM6Ly9pbmRleC5kb2NrZXIuaW8vdjEvIjogeyJ1c2VybmFtZSI6ICJwbGFpbiIsICJwYXNzd29yZCI6ICJodWIiLCAiZW1haWwiOiBudWxsLCAic2VydmVyYWRkcmVzcyI6ICJkb2NrZXIuaW8ifX0="
+ },
+ {
+  "config": {
+   "currentContext": "default",
+   "auths": {}
+  },
+  "pulls": {
+   "docker.io": null,
+   "ghcr.io": null,
+   "quay.io": null,
+   "registry.example:5000": null,
+   "registry.example": null,
+   "localhost:5000": null
+  },
+  "build": null
+ },
+ {
+  "legacy": "auth = b2xkOnB3\nemail = old@example.org\n",
+  "pulls": {
+   "docker.io": "eyJ1c2VybmFtZSI6ICJvbGQiLCAicGFzc3dvcmQiOiAicHciLCAiZW1haWwiOiAib2xkQGV4YW1wbGUub3JnIiwgInNlcnZlcmFkZHJlc3MiOiAiaHR0cHM6Ly9pbmRleC5kb2NrZXIuaW8vdjEvIn0=",
+   "ghcr.io": null,
+   "quay.io": null,
+   "registry.example:5000": null,
+   "registry.example": null,
+   "localhost:5000": null
+  },
+  "build": "eyJkb2NrZXIuaW8iOiB7InVzZXJuYW1lIjogIm9sZCIsICJwYXNzd29yZCI6ICJwdyIsICJlbWFpbCI6ICJvbGRAZXhhbXBsZS5vcmciLCAic2VydmVyYWRkcmVzcyI6ICJodHRwczovL2luZGV4LmRvY2tlci5pby92MS8ifSwgImh0dHBzOi8vaW5kZXguZG9ja2VyLmlvL3YxLyI6IHsidXNlcm5hbWUiOiAib2xkIiwgInBhc3N3b3JkIjogInB3IiwgImVtYWlsIjogIm9sZEBleGFtcGxlLm9yZyIsICJzZXJ2ZXJhZGRyZXNzIjogImh0dHBzOi8vaW5kZXguZG9ja2VyLmlvL3YxLyJ9fQ=="
+ }
+]

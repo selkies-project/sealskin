@@ -532,14 +532,17 @@ async fn build_image(
     }
     pairs.push(("labels", &labels));
     let path = format!("/build?{}", query(&pairs));
+    let mut headers = vec![("content-type", "application/tar".to_owned())];
+    let credentials = tokio::task::spawn_blocking(crate::registries::build_header)
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|found| found)
+        .map_err(|why| format!("Docker could not build the image: {why}"))?;
+    if let Some(credentials) = credentials {
+        headers.push(("X-Registry-Config", credentials));
+    }
     let mut answer = client
-        .stream(
-            Method::POST,
-            &path,
-            context.into(),
-            &[("content-type", "application/tar".to_owned())],
-            idle,
-        )
+        .stream(Method::POST, &path, context.into(), &headers, idle)
         .await
         .map_err(|failure| format!("Docker could not build the image: {}", failure.message))?;
     let mut image_id = String::new();

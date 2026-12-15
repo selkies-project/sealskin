@@ -904,17 +904,7 @@ pub async fn pull(
         Some((repository, tag)) if !tag.contains('/') => (repository, tag),
         _ => (reference, "latest"),
     };
-    let headers: Vec<(&str, String)> =
-        crate::registries::docker_auth(reference, registry_auth_path)
-            .map(|(username, password)| {
-                use base64::Engine as _;
-                let auth = json!({ "username": username, "password": password }).to_string();
-                vec![(
-                    "X-Registry-Auth",
-                    base64::engine::general_purpose::URL_SAFE.encode(auth),
-                )]
-            })
-            .unwrap_or_default();
+    let headers = registry_auth(repository, registry_auth_path).await?;
     let pulled = client
         .raw_with(
             Method::POST,
@@ -1108,7 +1098,7 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
     options.insert("devices".into(), Value::Array(devices));
     step("starting", &[]);
     let name = options["name"].as_str().unwrap_or_default().to_owned();
-    let mut started = run_container(&client, &options, registry_auth_path).await;
+    let mut started = run_container(&client, &options).await;
     if modeset
         && let Err(failure) = &started
         && failure.status.is_some()
@@ -1124,7 +1114,7 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         if let Some(Value::Array(devices)) = options.get_mut("devices") {
             devices.retain(|device| device != "/dev/nvidia-modeset:/dev/nvidia-modeset");
         }
-        started = run_container(&client, &options, registry_auth_path).await;
+        started = run_container(&client, &options).await;
     }
     let container_id = match started {
         Ok(id) => id,
@@ -1159,7 +1149,7 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         container_id.chars().take(12).collect::<String>()
     );
     if let Some(vpn) = &vpn
-        && let Err(failure) = route_through(&client, &container_id, vpn, registry_auth_path).await
+        && let Err(failure) = route_through(&client, &container_id, vpn).await
     {
         if let Err(error) = stop(&container_id).await {
             log::error!(
@@ -1218,12 +1208,32 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
     }
 }
 
+/// The `X-Registry-Auth` a pull or a registry lookup of `reference` sends
+/// ([`crate::registries::pull_header`]).
+async fn registry_auth(
+    reference: &str,
+    registry_auth_path: &str,
+) -> Result<Vec<(&'static str, String)>, docker::Failure> {
+    let (reference, path) = (reference.to_owned(), registry_auth_path.to_owned());
+    let header =
+        tokio::task::spawn_blocking(move || crate::registries::pull_header(&reference, &path))
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|found| found)
+            .map_err(|message| docker::Failure {
+                status: None,
+                message,
+            })?;
+    Ok(header
+        .map(|header| vec![("X-Registry-Auth", header)])
+        .unwrap_or_default())
+}
+
 /// docker-py's `containers.run(detach=True)`: create, pulling the image first where the engine
-/// has none, inspect, start; the container's id.
+/// has none (with the SDK's own credentials alone), inspect, start; the container's id.
 async fn run_container(
     client: &Client,
     options: &Map<String, Value>,
-    registry_auth_path: &str,
 ) -> Result<String, docker::Failure> {
     let (name, body) = create_body(options).map_err(|why| docker::Failure {
         status: None,
@@ -1236,7 +1246,7 @@ async fn run_container(
     let created = match client.call(Method::POST, &path, Some(&body)).await {
         Err(failure) if failure.not_found() => {
             let image = options["image"].as_str().unwrap_or_default();
-            pull(client, image, registry_auth_path).await?;
+            pull(client, image, "").await?;
             client.call(Method::POST, &path, Some(&body)).await?
         }
         other => other?,
@@ -1263,8 +1273,8 @@ async fn run_container(
 pub const BAKERY_VALUE: &str = "sealskin-bakery";
 
 /// The Python provider's `run_once`: `script` run by `/bin/sh -c` in a detached container of
-/// `image` (docker-py's `containers.run(detach=True)`: created, pulling the image where the engine
-/// has none, inspected, started) on `network`, waited on for `timeout`, its standard output read,
+/// `image` (docker-py's `containers.run(detach=True)`: created, pulling the image with the SDK's own
+/// credentials where the engine has none, inspected, started) on `network`, waited on for `timeout`, its standard output read,
 /// and removed by force whatever happened; the exit code and what it printed.
 ///
 /// # Errors
@@ -1275,7 +1285,6 @@ pub async fn run_script(
     (image, script): (&str, &str),
     network: Option<&str>,
     timeout: std::time::Duration,
-    registry_auth_path: &str,
 ) -> Result<(i64, String), String> {
     let failed = |why: &dyn std::fmt::Display| format!("Docker could not run '{image}': {why}");
     let mut options = Map::new();
@@ -1291,7 +1300,7 @@ pub async fn run_script(
         .await
     {
         Err(failure) if failure.not_found() => {
-            pull(client, image, registry_auth_path)
+            pull(client, image, "")
                 .await
                 .map_err(|failure| failed(&failure))?;
             client
@@ -1368,7 +1377,6 @@ async fn route_through(
     client: &Client,
     container_id: &str,
     vpn: &Gateway<'_>,
-    registry_auth_path: &str,
 ) -> Result<String, docker::Failure> {
     let mut options = Map::new();
     options.insert("image".into(), json!(vpn.image));
@@ -1382,11 +1390,11 @@ async fn route_through(
         "labels".into(),
         json!({ MANAGED_BY_LABEL: crate::vpn::gateways::HELPER_VALUE }),
     );
-    run_once(client, &options, registry_auth_path).await
+    run_once(client, &options).await
 }
 
 /// docker-py's `containers.run(remove=True)` waited on: create (pulling the image first where the
-/// engine has none), inspect, start, its standard output followed to the end, the exit waited
+/// engine has none, with the SDK's own credentials alone), inspect, start, its standard output followed to the end, the exit waited
 /// for, its standard error read where it failed, and removed; what it printed.
 ///
 /// # Errors
@@ -1395,7 +1403,6 @@ async fn route_through(
 pub async fn run_once(
     client: &Client,
     options: &Map<String, Value>,
-    registry_auth_path: &str,
 ) -> Result<String, docker::Failure> {
     let (_, body) = create_body(options).map_err(|why| docker::Failure {
         status: None,
@@ -1407,7 +1414,7 @@ pub async fn run_once(
     {
         Err(failure) if failure.not_found() => {
             let image = options["image"].as_str().unwrap_or_default();
-            pull(client, image, registry_auth_path).await?;
+            pull(client, image, "").await?;
             client
                 .call(Method::POST, "/containers/create", Some(&body))
                 .await?
@@ -1851,19 +1858,15 @@ pub async fn remote_image_digest(
     image_mirrors: &str,
     registry_auth_path: &str,
 ) -> Result<Option<String>, Error> {
-    use base64::Engine as _;
     let client = client().await?;
     let reference = crate::registries::mirror(image, image_mirrors);
-    let headers: Vec<(&str, String)> =
-        crate::registries::docker_auth(&reference, registry_auth_path)
-            .map(|(username, password)| {
-                let auth = json!({ "username": username, "password": password }).to_string();
-                vec![(
-                    "X-Registry-Auth",
-                    base64::engine::general_purpose::URL_SAFE.encode(auth),
-                )]
-            })
-            .unwrap_or_default();
+    let headers = match registry_auth(&reference, registry_auth_path).await {
+        Ok(headers) => headers,
+        Err(failure) => {
+            log::error!("Docker API error inspecting remote image '{image}': {failure}");
+            return Ok(None);
+        }
+    };
     let answered = client
         .raw_with(
             Method::GET,

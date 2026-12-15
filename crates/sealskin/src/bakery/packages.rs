@@ -218,14 +218,8 @@ async fn build(app: Arc<App>, image: String, key: String, family: &'static str, 
     let reference = crate::registries::mirror(&image, &app.settings.image_mirrors);
     let listed = match crate::docker::client().await {
         Ok(client) => {
-            crate::provider::run_script(
-                &client,
-                (&reference, script),
-                network.as_deref(),
-                TIMEOUT,
-                &app.settings.registry_auth_path,
-            )
-            .await
+            crate::provider::run_script(&client, (&reference, script), network.as_deref(), TIMEOUT)
+                .await
         }
         Err(error) => Err(format!("Docker could not run '{reference}': {error}")),
     };

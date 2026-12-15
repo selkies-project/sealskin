@@ -13,7 +13,12 @@ one off by force. Run from the repository root with the server's Python:
 import json
 import os
 
+import base64
+import copy
+import tempfile
+
 import docker
+from docker import auth
 from docker.api.client import APIClient
 from docker.models.containers import _create_container_args
 
@@ -154,4 +159,41 @@ with open(os.path.join(HERE, "networks.json"), "w", encoding="utf-8") as handle:
     handle.write("\n")
 with open(os.path.join(HERE, "create.json"), "w", encoding="utf-8") as handle:
     json.dump([{"options": case, **request_of(case)} for case in CASES], handle, indent=1)
+    handle.write("\n")
+
+
+def b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+CONFIGS = [
+    {"auths": {"https://index.docker.io/v1/": {"auth": b64("hub:pw"), "email": "a@example.org"},
+               "ghcr.io": {"auth": b64("me:tok")}, "quay.io": {"identitytoken": "idt"}, "registry.example:5000": {}}},
+    {"auths": {}, "proxies": {"default": {}}},
+    {"ghcr.io": {"auth": b64("legacy:pw")}},
+    {"auths": {"https://registry.example/v2/": {"auth": b64("u:p:with:colons")}, "docker.io": {"auth": b64("plain:hub")}}},
+    {"currentContext": "default", "auths": {}},
+]
+REGISTRIES = ["docker.io", "ghcr.io", "quay.io", "registry.example:5000", "registry.example", "localhost:5000"]
+
+
+def headers_of(config: auth.AuthConfig) -> dict:
+    pulls = {}
+    for registry in REGISTRIES:
+        found = auth.resolve_authconfig(config, registry)
+        pulls[registry] = auth.encode_header(found).decode() if found else None
+    everything = config.get_all_credentials()
+    if auth.INDEX_URL not in everything and auth.INDEX_NAME in everything:
+        everything[auth.INDEX_URL] = everything.get(auth.INDEX_NAME, {})
+    return {"pulls": pulls, "build": auth.encode_header(everything).decode() if everything else None}
+
+
+with open(os.path.join(HERE, "registries.json"), "w", encoding="utf-8") as handle:
+    cases = [{"config": config, **headers_of(auth.load_config(config_dict=copy.deepcopy(config)))} for config in CONFIGS]
+    legacy = f"auth = {b64('old:pw')}\nemail = old@example.org\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".dockercfg") as written:
+        written.write(legacy)
+        written.flush()
+        cases.append({"legacy": legacy, **headers_of(auth.load_config(config_path=written.name))})
+    json.dump(cases, handle, indent=1)
     handle.write("\n")
