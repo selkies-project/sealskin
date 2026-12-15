@@ -83,6 +83,11 @@ fn picture(
         .into_response())
 }
 
+/// The brand's own logo, as `/api/branding/logo` serves it; none where none was uploaded.
+pub(super) fn brand_logo(app: &Shared) -> Option<Response> {
+    picture(app, "logo", &HashMap::new()).ok()
+}
+
 /// `GET /api/branding/logo`: the variant's logo `b` names where it has one, else the brand's.
 pub(super) async fn logo(
     State(app): State<Shared>,

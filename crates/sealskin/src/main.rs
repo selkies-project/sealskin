@@ -78,6 +78,10 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     let port = u16::try_from(settings.api_port)?;
     let app = App::start(settings)?;
     let caddy = app.run_caddy();
+    if let Err(error) = app.prepare().await {
+        stop_caddy(caddy.as_ref());
+        return Err(error.into());
+    }
     log::info!(
         "SealSkin API server {} starting up on port {port}...",
         app.version

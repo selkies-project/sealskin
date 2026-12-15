@@ -1,0 +1,620 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! What the server fetches from the web: an app store, its autostart scripts, and the pictures of
+//! applications and links, as the Python server fetches them with httpx.
+//!
+//! A fetch is `http` or `https` (rustls on aws-lc-rs, the system's roots), HTTP/1.1, and gives up
+//! after its timeout. One of the node's own (a store, an administrator's picture) carries the
+//! credential `netrc_path` holds for its host and follows redirects, the credential dropped once a
+//! redirect leaves the host; one somebody else chose ([`public`], the Python server's
+//! `netguard.fetch` with `public_only`) is resolved here, refused unless every address of its host
+//! is of the public internet, connected to the address checked, and carries no credential.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use http_body_util::{BodyExt as _, Empty};
+use hyper::body::Bytes;
+use hyper::header::{HeaderMap, HeaderName, HeaderValue};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::connect::dns::Name;
+
+/// Redirects httpx follows before giving up.
+const MAX_REDIRECTS: usize = 20;
+/// Redirects a fetch of somebody else's address follows.
+const PUBLIC_REDIRECTS: usize = 4;
+/// What a fetch of somebody else's address names itself.
+const USER_AGENT: &str =
+    "Mozilla/5.0 (compatible; SealSkin-Dashboard; +https://github.com/selkies-project/sealskin)";
+
+/// What an address answered.
+#[derive(Debug)]
+pub struct Answer {
+    /// The status.
+    pub status: u16,
+    /// The headers.
+    pub headers: HeaderMap,
+    /// The body.
+    pub body: Vec<u8>,
+    /// The address that answered, after redirects.
+    pub url: String,
+}
+
+impl Answer {
+    /// The `Content-Type` without its parameters, lower case.
+    #[must_use]
+    pub fn media_type(&self) -> String {
+        self.headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+    }
+
+    /// The body as text, as httpx decodes it.
+    #[must_use]
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// httpx's `raise_for_status`: the account of a 4xx or 5xx answer.
+    ///
+    /// # Errors
+    ///
+    /// An answer of 400 or more.
+    pub fn error_for_status(&self) -> Result<(), String> {
+        let kind = match self.status {
+            400..=499 => "Client error",
+            500..=599 => "Server error",
+            _ => return Ok(()),
+        };
+        let reason = hyper::StatusCode::from_u16(self.status)
+            .ok()
+            .and_then(|status| status.canonical_reason())
+            .unwrap_or_default();
+        Err(format!(
+            "{kind} '{} {reason}' for url '{}'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/{}",
+            self.status, self.url, self.status
+        ))
+    }
+}
+
+/// Resolves every name to the addresses already checked for it.
+#[derive(Clone)]
+struct Pinned(Vec<SocketAddr>);
+
+impl tower_service::Service<Name> for Pinned {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = std::io::Error;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+
+    fn poll_ready(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, _: Name) -> Self::Future {
+        std::future::ready(Ok(self.0.clone().into_iter()))
+    }
+}
+
+fn tls() -> rustls::ClientConfig {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in rustls_native_certs::load_native_certs().certs {
+        let _ = roots.add(certificate);
+    }
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap_or_else(|error| unreachable!("aws-lc-rs speaks TLS 1.2 and 1.3: {error}"))
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
+async fn send_with<R>(
+    connector: hyper_rustls::HttpsConnector<HttpConnector<R>>,
+    url: &url::Url,
+    headers: &HeaderMap,
+) -> Result<hyper::Response<hyper::body::Incoming>, String>
+where
+    R: tower_service::Service<Name> + Clone + Send + Sync + 'static,
+    R::Response: Iterator<Item = SocketAddr>,
+    R::Future: Send,
+    R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let client: Client<_, Empty<Bytes>> =
+        Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector);
+    let mut request = hyper::Request::get(url.as_str())
+        .body(Empty::new())
+        .map_err(|error| error.to_string())?;
+    *request.headers_mut() = headers.clone();
+    client
+        .request(request)
+        .await
+        .map_err(|error| describe(&error))
+}
+
+/// The error and its causes, as one line.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    text
+}
+
+fn connector<R>(resolver: R) -> hyper_rustls::HttpsConnector<HttpConnector<R>> {
+    let mut http = HttpConnector::new_with_resolver(resolver);
+    http.enforce_http(false);
+    http.set_connect_timeout(Some(Duration::from_secs(15)));
+    hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(tls())
+        .https_or_http()
+        .enable_http1()
+        .wrap_connector(http)
+}
+
+async fn read(
+    response: hyper::Response<hyper::body::Incoming>,
+    url: &url::Url,
+    most: Option<usize>,
+) -> Result<Answer, String> {
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let mut body = response.into_body();
+    let mut data = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|error| describe(&error))?;
+        if let Some(chunk) = frame.data_ref() {
+            data.extend_from_slice(chunk);
+            if most.is_some_and(|most| data.len() > most) {
+                return Err(format!(
+                    "The answer is longer than {} bytes.",
+                    most.unwrap_or(0)
+                ));
+            }
+        }
+    }
+    Ok(Answer {
+        status,
+        headers,
+        body: data,
+        url: url.to_string(),
+    })
+}
+
+fn redirect(status: u16, headers: &HeaderMap, from: &url::Url) -> Option<url::Url> {
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = headers.get("location")?.to_str().ok()?;
+    from.join(location).ok()
+}
+
+/// The `Authorization` the netrc file at `path` gives a host, as httpx's `NetRCAuth` gives it:
+/// the host's `machine` entry, else `default`, when it has a password.
+#[must_use]
+pub fn netrc_authorization(path: &str, host: &str) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut tokens = text.split_whitespace();
+    let mut entries: Vec<(Option<String>, String, String)> = Vec::new();
+    let mut current: Option<(Option<String>, String, String)> = None;
+    while let Some(token) = tokens.next() {
+        match token {
+            "machine" | "default" => {
+                entries.extend(current.take());
+                let machine = if token == "machine" {
+                    Some(tokens.next()?.to_owned())
+                } else {
+                    None
+                };
+                current = Some((machine, String::new(), String::new()));
+            }
+            "login" | "user" => {
+                if let Some(entry) = current.as_mut() {
+                    tokens.next()?.clone_into(&mut entry.1);
+                }
+            }
+            "password" => {
+                if let Some(entry) = current.as_mut() {
+                    tokens.next()?.clone_into(&mut entry.2);
+                }
+            }
+            "account" => {
+                tokens.next();
+            }
+            "macdef" => return None,
+            _ => {}
+        }
+    }
+    entries.extend(current);
+    let found = entries
+        .iter()
+        .find(|(machine, _, _)| machine.as_deref() == Some(host))
+        .or_else(|| entries.iter().find(|(machine, _, _)| machine.is_none()))?;
+    if found.2.is_empty() {
+        return None;
+    }
+    let pair = format!("{}:{}", found.1, found.2);
+    Some(format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(pair)
+    ))
+}
+
+fn parse(url: &str) -> Result<url::Url, String> {
+    let parsed = url::Url::parse(url).map_err(|error| format!("Invalid URL '{url}': {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "Request URL has an unsupported protocol '{}://'.",
+            parsed.scheme()
+        ));
+    }
+    Ok(parsed)
+}
+
+/// `GET` an address of the node's own, as httpx does with `NetRCAuth` over the netrc file at
+/// `netrc`: redirects followed where `follow`, the whole exchange bounded by `timeout`.
+///
+/// # Errors
+///
+/// What httpx raises as a `RequestError`: an address that is not one, no connection, a timeout,
+/// too many redirects, or a body cut short or longer than `most`.
+pub async fn get(
+    url: &str,
+    follow: bool,
+    timeout: Duration,
+    netrc: &str,
+    extra: &[(&str, String)],
+    most: Option<usize>,
+) -> Result<Answer, String> {
+    let exchange = async {
+        let mut url = parse(url)?;
+        let first = url.clone();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::USER_AGENT,
+            HeaderValue::from_static("python-httpx/0.29.0"),
+        );
+        headers.insert(hyper::header::ACCEPT, HeaderValue::from_static("*/*"));
+        for (name, value) in extra {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                headers.insert(name, value);
+            }
+        }
+        if let Some(authorization) = url
+            .host_str()
+            .and_then(|host| netrc_authorization(netrc, host))
+            .and_then(|value| HeaderValue::from_str(&value).ok())
+        {
+            headers.insert(hyper::header::AUTHORIZATION, authorization);
+        }
+        for _ in 0..=MAX_REDIRECTS {
+            let response = send_with(
+                connector(hyper_util::client::legacy::connect::dns::GaiResolver::new()),
+                &url,
+                &headers,
+            )
+            .await?;
+            if follow
+                && let Some(next) = redirect(response.status().as_u16(), response.headers(), &url)
+            {
+                if next.origin() != first.origin() {
+                    headers.remove(hyper::header::AUTHORIZATION);
+                }
+                url = parse(next.as_str())?;
+                continue;
+            }
+            return read(response, &url, most).await;
+        }
+        Err("Exceeded maximum allowed redirects.".to_owned())
+    };
+    tokio::time::timeout(timeout, exchange)
+        .await
+        .map_err(|_| "timed out".to_owned())?
+}
+
+/// A fetch of somebody else's address refused, or what failed.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+/// Whether an address is of the public internet, as `netguard.is_public` judges it with Python's
+/// `ipaddress`.
+#[must_use]
+pub fn is_public(address: IpAddr) -> bool {
+    let address = match address {
+        IpAddr::V6(v6) => {
+            let bits = u128::from(v6);
+            if bits >> 118 == 0xfec0 >> 6 {
+                // Site-local, `fec0::/10`.
+                return false;
+            }
+            let embedded = v6
+                .to_ipv4_mapped()
+                .or_else(|| (bits >> 112 == 0x2002).then(|| v4_of(bits >> 80)))
+                .or_else(|| (bits >> 96 == 0x2001_0000).then(|| v4_of(!bits)))
+                .or_else(|| {
+                    (bits >> 32 == 0x0064_ff9b_0000_0000_0000_0000 || bits >> 32 == 0)
+                        .then(|| v4_of(bits))
+                });
+            embedded.map_or(IpAddr::V6(v6), IpAddr::V4)
+        }
+        v4 => v4,
+    };
+    match address {
+        IpAddr::V4(v4) => global_v4(v4) && !v4.is_multicast(),
+        IpAddr::V6(v6) => !private_v6(v6) && !v6.is_multicast(),
+    }
+}
+
+fn v4_of(bits: u128) -> Ipv4Addr {
+    #[expect(clippy::cast_possible_truncation, reason = "the low 32 bits")]
+    Ipv4Addr::from(bits as u32)
+}
+
+fn within_v4(address: Ipv4Addr, network: [u8; 4], prefix: u32) -> bool {
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    u32::from(address) & mask == u32::from(Ipv4Addr::from(network)) & mask
+}
+
+fn within_v6(address: Ipv6Addr, network: u128, prefix: u32) -> bool {
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    };
+    u128::from(address) & mask == network & mask
+}
+
+/// `IPv4Address.is_global`: outside `100.64.0.0/10` and not private.
+fn global_v4(address: Ipv4Addr) -> bool {
+    const PRIVATE: [([u8; 4], u32); 14] = [
+        ([0, 0, 0, 0], 8),
+        ([10, 0, 0, 0], 8),
+        ([127, 0, 0, 0], 8),
+        ([169, 254, 0, 0], 16),
+        ([172, 16, 0, 0], 12),
+        ([192, 0, 0, 0], 24),
+        ([192, 0, 0, 170], 31),
+        ([192, 0, 2, 0], 24),
+        ([192, 168, 0, 0], 16),
+        ([198, 18, 0, 0], 15),
+        ([198, 51, 100, 0], 24),
+        ([203, 0, 113, 0], 24),
+        ([240, 0, 0, 0], 4),
+        ([255, 255, 255, 255], 32),
+    ];
+    const EXCEPTIONS: [([u8; 4], u32); 2] = [([192, 0, 0, 9], 32), ([192, 0, 0, 10], 32)];
+    let private = PRIVATE
+        .iter()
+        .any(|(network, prefix)| within_v4(address, *network, *prefix))
+        && !EXCEPTIONS
+            .iter()
+            .any(|(network, prefix)| within_v4(address, *network, *prefix));
+    !within_v4(address, [100, 64, 0, 0], 10) && !private
+}
+
+/// `IPv6Address.is_private`.
+fn private_v6(address: Ipv6Addr) -> bool {
+    const PRIVATE: [(u128, u32); 11] = [
+        (1, 128),
+        (0, 128),
+        (0xffff_0000_0000, 96),
+        (0x0064_ff9b_0001 << 80, 48),
+        (0x0100 << 112, 64),
+        (0x2001 << 112, 23),
+        (0x2001_0db8 << 96, 32),
+        (0x2002 << 112, 16),
+        (0x3fff << 112, 20),
+        (0xfc00 << 112, 7),
+        (0xfe80 << 112, 10),
+    ];
+    const EXCEPTIONS: [(u128, u32); 6] = [
+        ((0x2001_0001 << 96) | 1, 128),
+        ((0x2001_0001 << 96) | 2, 128),
+        (0x2001_0003 << 96, 32),
+        (0x2001_0004_0112 << 80, 48),
+        (0x2001_0020 << 96, 28),
+        (0x2001_0030 << 96, 28),
+    ];
+    PRIVATE
+        .iter()
+        .any(|(network, prefix)| within_v6(address, *network, *prefix))
+        && !EXCEPTIONS
+            .iter()
+            .any(|(network, prefix)| within_v6(address, *network, *prefix))
+}
+
+/// The scheme's host and port of an `http` or `https` address with no user name or password.
+fn split(url: &url::Url) -> Result<(String, u16), Refused> {
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
+        return Err(Refused(
+            "The address is not an http or https address.".into(),
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Refused(
+            "The address carries a user name or a password.".into(),
+        ));
+    }
+    let host = url.host_str().unwrap_or_default();
+    let host = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_owned();
+    Ok((host, url.port_or_known_default().unwrap_or(80)))
+}
+
+/// `GET` an address somebody other than the node chose, from a public host alone at every hop,
+/// as `netguard.fetch(..., public_only=True)`.
+///
+/// # Errors
+///
+/// An address that may not be fetched, a longer answer, too many redirects, or a failed exchange.
+pub async fn public(url: &str, most: usize, timeout: Duration) -> Result<Answer, Refused> {
+    let exchange = async {
+        let mut url = url::Url::parse(url)
+            .map_err(|_| Refused("The address is not a web address.".into()))?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::USER_AGENT,
+            HeaderValue::from_static(USER_AGENT),
+        );
+        headers.insert(hyper::header::ACCEPT, HeaderValue::from_static("*/*"));
+        headers.insert(
+            hyper::header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+        for _ in 0..=PUBLIC_REDIRECTS {
+            let (host, port) = split(&url)?;
+            let refused = || {
+                Refused(format!(
+                    "{host} does not resolve to an address of the public internet."
+                ))
+            };
+            let addresses: Vec<IpAddr> = match host.parse::<IpAddr>() {
+                Ok(address) => vec![address],
+                Err(_) => tokio::net::lookup_host((host.as_str(), port))
+                    .await
+                    .map_err(|_| refused())?
+                    .map(|address| address.ip())
+                    .collect(),
+            };
+            if addresses.is_empty() || !addresses.iter().all(|address| is_public(*address)) {
+                return Err(refused());
+            }
+            let response = send_with(
+                connector(Pinned(
+                    addresses
+                        .iter()
+                        .map(|address| SocketAddr::new(*address, 0))
+                        .collect(),
+                )),
+                &url,
+                &headers,
+            )
+            .await
+            .map_err(|error| Refused(format!("The address could not be fetched: {error}.")))?;
+            if let Some(next) = redirect(response.status().as_u16(), response.headers(), &url) {
+                url = next;
+                continue;
+            }
+            let encoding = response
+                .headers()
+                .get("content-encoding")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("identity")
+                .trim()
+                .to_lowercase();
+            if !encoding.is_empty() && encoding != "identity" {
+                return Err(Refused(
+                    "The answer is compressed, which was not asked for.".into(),
+                ));
+            }
+            return read(response, &url, Some(most)).await.map_err(Refused);
+        }
+        Err(Refused("The address redirects too many times.".into()))
+    };
+    tokio::time::timeout(timeout, exchange)
+        .await
+        .map_err(|_| Refused(format!("No answer within {} seconds.", timeout.as_secs())))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The addresses `server/tests/test_netguard.py` judges, and the ranges of Python's
+    /// `ipaddress` tables.
+    #[test]
+    fn only_addresses_of_the_public_internet_are_public() {
+        for address in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "198.18.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fc00::1",
+            "fec0::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::a00:1",
+            "2002:a00:1::",
+            "2001:db8::1",
+            "ff02::1",
+            "::127.0.0.1",
+            "2001:0:4136:e378:8000:63bf:f5ff:fffe",
+        ] {
+            assert!(
+                !is_public(address.parse().expect("an address")),
+                "{address}"
+            );
+        }
+        for address in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "2606:4700:4700::1111",
+            "::ffff:8.8.8.8",
+            "192.0.0.9",
+            "2001:4:112::1",
+        ] {
+            assert!(is_public(address.parse().expect("an address")), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_netrc_file_names_the_credential_of_a_host() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("netrc");
+        std::fs::write(
+            &path,
+            "machine store.example login ann password s3cret\ndefault login any password other\n",
+        )
+        .expect("written");
+        let path = path.to_str().expect("a path");
+        let basic = |pair: &str| {
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(pair)
+            )
+        };
+        assert_eq!(
+            netrc_authorization(path, "store.example"),
+            Some(basic("ann:s3cret"))
+        );
+        assert_eq!(
+            netrc_authorization(path, "elsewhere"),
+            Some(basic("any:other"))
+        );
+        assert_eq!(netrc_authorization("/nonexistent", "store.example"), None);
+    }
+}

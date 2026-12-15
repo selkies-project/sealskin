@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::application_keys::{self, Keys};
 use crate::branding::Brand;
+use crate::catalog::Catalog;
 use crate::config_store::Templates;
 use crate::e2ee::{Handshakes, Sessions};
 use crate::keys::ServerKey;
@@ -110,6 +111,8 @@ pub struct App {
     pub brand: RwLock<Brand>,
     /// The application templates.
     pub templates: RwLock<Templates>,
+    /// The app stores, their catalogs, and the installed applications.
+    pub catalog: tokio::sync::RwLock<Catalog>,
 }
 
 impl std::fmt::Debug for App {
@@ -480,6 +483,7 @@ impl App {
                 &settings.node_state_path,
             )),
             brand: RwLock::new(Brand::load(Path::new(&settings.branding_path))),
+            catalog: tokio::sync::RwLock::new(Catalog::load(&settings)),
             templates: RwLock::new(Templates::load(
                 Path::new(&settings.app_templates_path),
                 Path::new(&settings.default_app_templates_path),
@@ -533,10 +537,38 @@ impl App {
         }
     }
 
-    /// The extensions the installed applications open.
-    #[must_use]
-    pub fn installed_extensions(&self) -> Vec<String> {
-        Vec::new()
+    /// What the Python server's start does past its state before it listens: the stores'
+    /// catalogs and autostart scripts fetched, the installed applications read and resolved,
+    /// and their images asked after, which a Docker provider with no engine cannot answer.
+    ///
+    /// # Errors
+    ///
+    /// Installed applications whose images no engine answers for.
+    pub async fn prepare(&self) -> Result<(), StartError> {
+        log::info!("Populating app store cache...");
+        crate::catalog::refresh_store_caches(&self.catalog).await;
+        log::info!("Performing initial population of autostart script cache...");
+        crate::catalog::refresh_autostart_caches(&self.catalog).await;
+        let mut catalog = self.catalog.write().await;
+        catalog.load_installed();
+        log::info!("Populating initial image metadata cache...");
+        if catalog.apps().next().is_some()
+            && crate::docker::is_docker_provider(&self.settings.default_provider)
+        {
+            match crate::docker::engine() {
+                crate::docker::Engine::Unreachable => {
+                    log::error!("Could not connect to Docker daemon.");
+                    return Err(StartError(crate::docker::UNREACHABLE.into()));
+                }
+                crate::docker::Engine::Answering => {
+                    log::warn!(
+                        "The installed applications' images are not asked after: not ported."
+                    );
+                }
+            }
+        }
+        log::info!("Image metadata cache populated.");
+        Ok(())
     }
 
     /// Whether a request came through this node's own proxy, which marks it with the secret.

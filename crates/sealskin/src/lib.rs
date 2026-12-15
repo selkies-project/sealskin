@@ -7,11 +7,15 @@
 //! it to.
 
 pub mod api;
+pub mod app_icons;
 pub mod application_keys;
 pub mod audit;
 pub mod branding;
+pub mod catalog;
 pub mod config_store;
+pub mod docker;
 pub mod e2ee;
+pub mod fetch;
 pub mod form;
 pub mod fsutil;
 pub mod homes;

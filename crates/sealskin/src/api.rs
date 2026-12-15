@@ -155,6 +155,34 @@ pub fn router(app: Shared) -> Router {
             delete(auth::revoke_user_key),
         )
         .route(
+            "/api/admin/apps/stores",
+            get(apps::list_stores).post(apps::add_store),
+        )
+        .route(
+            "/api/admin/apps/stores/{store_name}",
+            put(apps::update_store).delete(apps::delete_store),
+        )
+        .route("/api/admin/apps/available", get(apps::available_apps))
+        .route(
+            "/api/admin/apps/installed",
+            get(apps::list_installed).post(apps::install_app),
+        )
+        .route(
+            "/api/admin/apps/installed/{app_id}",
+            put(apps::replace_app)
+                .patch(apps::patch_app)
+                .delete(apps::delete_app),
+        )
+        .route(
+            "/api/admin/apps/installed/{app_id}/check_update",
+            post(apps::check_update),
+        )
+        .route(
+            "/api/admin/apps/installed/{app_id}/pull_latest",
+            post(apps::pull_latest),
+        )
+        .route("/api/admin/apps/meta", post(apps::create_meta_app))
+        .route(
             "/api/admin/apps/templates",
             get(apps::list_templates).post(apps::save_template),
         )
@@ -189,6 +217,8 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/api/cluster", get(auth::my_cluster))
         .route("/api/branding", get(branding::get_branding))
+        .route("/api/applications", post(applications::list_applications))
+        .route("/api/app_icon/{app_id}", get(applications::app_icon))
         .merge(admin_routes)
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
@@ -211,6 +241,11 @@ pub fn router(app: Shared) -> Router {
             get(ui::opensearch).fallback(ui::ui_static),
         )
         .route("/ui/{*path}", any(ui::ui_static))
+        .route("/api/logos/{name}", get(applications::logo))
+        .route("/app/{app_id}", get(entry::address_slash))
+        .route("/app/{app_id}/", get(entry::address_page))
+        .route("/app/{app_id}/manifest.json", get(entry::manifest))
+        .route("/app/{app_id}/icon.png", get(entry::icon))
         .route("/api/branding/logo", get(branding::logo))
         .route("/api/branding/wallpaper", get(branding::wallpaper))
         .route("/api/auth/config", get(auth::sign_in_config))
@@ -297,12 +332,27 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/users/{}/keys", "GET"),
     ("/api/admin/users/{}/keys/{}", "DELETE"),
     ("/api/cluster", "GET"),
+    ("/api/applications", "POST"),
+    ("/api/app_icon/{}", "GET"),
+    ("/api/logos/{}", "GET"),
+    ("/api/admin/apps/stores", "GET"),
+    ("/api/admin/apps/stores/{}", "PUT"),
+    ("/api/admin/apps/available", "GET"),
+    ("/api/admin/apps/installed", "GET"),
+    ("/api/admin/apps/installed/{}", "PUT"),
+    ("/api/admin/apps/installed/{}/check_update", "POST"),
+    ("/api/admin/apps/installed/{}/pull_latest", "POST"),
+    ("/api/admin/apps/meta", "POST"),
     ("/api/ui/template_schema", "GET"),
     ("/ui/manifest.webmanifest", "GET"),
     ("/ui/opensearch.xml", "GET"),
     ("/", "GET"),
     ("/ui/", "GET"),
     ("/ui/index.html", "GET"),
+    ("/app/{}", "GET"),
+    ("/app/{}/", "GET"),
+    ("/app/{}/manifest.json", "GET"),
+    ("/app/{}/icon.png", "GET"),
     ("/api/branding/logo", "GET"),
     ("/api/branding/wallpaper", "GET"),
     ("/api/branding", "GET"),
@@ -396,10 +446,12 @@ fn forwarded_scheme(request: &Request) -> Option<String> {
 }
 
 mod accounts;
+mod applications;
 mod apps;
 mod auth;
 mod branding;
 mod credentials;
+mod entry;
 mod providers;
 mod ui;
 

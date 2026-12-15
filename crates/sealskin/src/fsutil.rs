@@ -55,6 +55,18 @@ pub fn realpath(path: &Path) -> PathBuf {
     }
 }
 
+/// `fsutil.safe_join`: `parts` joined onto `base` and resolved, none where that leaves `base`.
+#[must_use]
+pub fn safe_join(base: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let mut joined = base.to_path_buf();
+    for part in parts {
+        joined.push(part);
+    }
+    let root = realpath(base);
+    let resolved = realpath(&joined);
+    resolved.starts_with(&root).then_some(resolved)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +81,8 @@ mod tests {
             real.join("missing/x.yml")
         );
         assert_eq!(abspath(Path::new("/a/./b/../c")), PathBuf::from("/a/c"));
+        assert_eq!(safe_join(&real, &["x.yml"]), Some(real.join("x.yml")));
+        assert_eq!(safe_join(&real, &["../x.yml"]), None);
+        assert_eq!(safe_join(&real, &["/etc"]), None);
     }
 }

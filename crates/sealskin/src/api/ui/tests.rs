@@ -489,3 +489,45 @@ fn the_template_schema_is_the_one_python_reads() {
     names.dedup();
     assert_eq!(names.len(), count, "no setting is named twice");
 }
+
+#[tokio::test]
+async fn manifest_opens_what_installed_apps_open() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = served(state.path(), BUILD);
+    let manifest = get(&app, "GET", "/ui/manifest.webmanifest", &[]).await;
+    assert!(!manifest.text().contains("file_handlers"));
+    {
+        let mut catalog = app.catalog.write().await;
+        for (id, extensions) in [
+            ("app-1", json!(["html", "htm", "pdf"])),
+            ("app-2", json!([".PDF", "unknownext", ""])),
+        ] {
+            let Value::Object(record) = json!({
+                "id": id, "source": "Nowhere", "source_app_id": "x", "app_template": "Default", "users": [], "groups": [],
+                "auto_update": true, "home_directories": true, "is_meta_app": false,
+                "overrides": { "name": id, "logo": "", "url": "", "provider": "docker", "provider_config": {
+                    "image": "x", "port": 1, "nvidia_support": false, "dri3_support": false, "type": "app",
+                    "url_support": false, "open_support": false, "extensions": extensions,
+                } },
+            }) else {
+                unreachable!("an object literal")
+            };
+            assert!(catalog.set_record(record).is_some());
+        }
+    }
+    let answer = get(&app, "GET", "/ui/manifest.webmanifest", &[]).await;
+    assert_eq!(answer.header("content-type"), "application/manifest+json");
+    let manifest: Value = serde_json::from_slice(&answer.body).expect("JSON");
+    assert_eq!(
+        manifest["file_handlers"],
+        json!([{ "action": "/", "accept": { "text/html": [".htm", ".html"], "application/pdf": [".pdf"] } }])
+    );
+    assert_eq!(
+        (&manifest["start_url"], &manifest["scope"]),
+        (&json!("/"), &json!("/"))
+    );
+    assert_eq!(
+        manifest["protocol_handlers"],
+        json!([{ "protocol": "web+sealskin", "url": "/?url=%s" }])
+    );
+}

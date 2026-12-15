@@ -2,16 +2,22 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The application templates as an administrator or a template editor keeps them, as the Python
-//! server's `routers/admin.py` answers under `/api/admin/apps/templates`.
+//! The app stores, the installed applications, meta-apps, and the application templates, as the
+//! Python server's `routers/admin.py` answers under `/api/admin/apps`.
+//!
+//! The image operations go through the container engine: with none answering they fail as the
+//! Python server's do; with one, or with a Kubernetes provider, they are not ported yet (501).
 
-use axum::extract::{FromRequestParts, Path, State};
+use std::collections::HashMap;
+
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
-use super::{Document, HttpError, Shared, SignedIn, answer};
+use super::{Admin, Document, HttpError, Shared, SignedIn, answer};
+use crate::catalog::{self, Catalog, StoreError};
 use crate::config_store::{self, Refused, TEMPLATE_LIMITS};
 use crate::form;
 use crate::users::truthy;
@@ -97,4 +103,722 @@ pub(super) async fn delete_template(
     }
     templates.delete(&name).map_err(refused)?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// What Starlette answers for an exception no handler takes: a plain 500.
+pub(super) fn unhandled(what: &str) -> Response {
+    log::error!("{what}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        [(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("text/plain; charset=utf-8"),
+        )],
+        "Internal Server Error",
+    )
+        .into_response()
+}
+
+fn not_ported(what: &str) -> HttpError {
+    HttpError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        &format!("This server does not {what} yet."),
+    )
+}
+
+/// The refusal where the image operations would reach a container engine this server does not
+/// drive yet: a Kubernetes provider, or a Docker engine that answers.
+fn engine_unported(app: &Shared) -> Option<HttpError> {
+    if !crate::docker::is_docker_provider(&app.settings.default_provider) {
+        return Some(not_ported("ask a Kubernetes provider for images"));
+    }
+    (crate::docker::engine() == crate::docker::Engine::Answering)
+        .then(|| not_ported("ask a container engine for images"))
+}
+
+fn validation(why: String) -> HttpError {
+    HttpError::new(StatusCode::UNPROCESSABLE_ENTITY, &why)
+}
+
+fn safe_store_name(name: &str) -> Result<(), HttpError> {
+    if config_store::is_safe_name(name) {
+        Ok(())
+    } else {
+        Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "Invalid app store name.",
+        ))
+    }
+}
+
+fn store_not_found() -> HttpError {
+    HttpError::new(StatusCode::NOT_FOUND, "App store not found.")
+}
+
+/// `GET /api/admin/apps/stores`: the stores, in the order they were added.
+pub(super) async fn list_stores(State(app): State<Shared>, _admin: Admin) -> Response {
+    answer(StatusCode::OK, &app.catalog.read().await.stores())
+}
+
+/// `POST /api/admin/apps/stores`: a store added, unchecked.
+pub(super) async fn add_store(
+    State(app): State<Shared>,
+    _admin: Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let store = form::validate("AppStore", &catalog::store_fields(), &body).map_err(validation)?;
+    let name = store["name"].as_str().unwrap_or_default().to_owned();
+    safe_store_name(&name)?;
+    let mut catalog = app.catalog.write().await;
+    if catalog.store(&name).is_some() {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            &format!("App store with name '{name}' already exists."),
+        ));
+    }
+    catalog.add_store(store.clone());
+    Ok(answer(StatusCode::CREATED, &Value::Object(store)))
+}
+
+/// `PUT /api/admin/apps/stores/{store_name}`: a store pointed at another address, its catalog
+/// fetched from there first; one whose new address fails keeps the old.
+pub(super) async fn update_store(
+    State(app): State<Shared>,
+    Path(name): Path<String>,
+    _admin: Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    safe_store_name(&name)?;
+    let store = app
+        .catalog
+        .read()
+        .await
+        .store(&name)
+        .ok_or_else(store_not_found)?;
+    let mut given = Map::new();
+    given.insert("name".into(), json!(name));
+    given.insert(
+        "url".into(),
+        body.get("url").cloned().unwrap_or(Value::Null),
+    );
+    let url =
+        form::validate("AppStore", &catalog::store_fields(), &given).map_err(validation)?["url"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+    if url.is_empty() {
+        return Err(HttpError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The store needs an address.",
+        ));
+    }
+    if Some(url.as_str()) != store.get("url").and_then(Value::as_str) {
+        Catalog::repoint_store(&app.catalog, &name, &url)
+            .await
+            .map_err(|error| match error {
+                StoreError::Request(why) | StoreError::Status(why) => HttpError::new(
+                    StatusCode::BAD_REQUEST,
+                    &format!("Failed to fetch app store from URL '{url}': {why}"),
+                ),
+                StoreError::Document(why) => HttpError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &format!("Not an app store document: {why}"),
+                ),
+            })?;
+        app.catalog.read().await.persist_stores();
+    }
+    let store = app.catalog.read().await.store(&name).unwrap_or(store);
+    Ok(answer(StatusCode::OK, &Value::Object(store)))
+}
+
+/// `DELETE /api/admin/apps/stores/{store_name}`: a store removed, unless an installed app comes
+/// from it.
+pub(super) async fn delete_store(
+    State(app): State<Shared>,
+    Path(name): Path<String>,
+    _admin: Admin,
+) -> Result<Response, HttpError> {
+    safe_store_name(&name)?;
+    let mut catalog = app.catalog.write().await;
+    if catalog.store(&name).is_none() {
+        return Err(store_not_found());
+    }
+    let installed = catalog.installed_from(&name);
+    if installed > 0 {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            &format!(
+                "{installed} installed app(s) come from this store; remove them, or point the store elsewhere, first."
+            ),
+        ));
+    }
+    catalog.remove_store(&name);
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// A query FastAPI refuses: 422 with its list.
+fn query_refusal(kind: &str, name: &str, message: &str) -> HttpError {
+    HttpError {
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        detail: json!([{ "type": kind, "loc": ["query", name], "msg": message, "input": null }]),
+    }
+}
+
+/// `GET /api/admin/apps/available`: the apps a configured store publishes, from its cache unless
+/// `refresh`; `url`, which older clients send, must be the store's own.
+pub(super) async fn available_apps(
+    State(app): State<Shared>,
+    _admin: Admin,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Response, HttpError> {
+    let name = query
+        .get("store_name")
+        .cloned()
+        .ok_or_else(|| query_refusal("missing", "store_name", "Field required"))?;
+    let refresh = match query.get("refresh").map(|flag| flag.to_lowercase()) {
+        None => false,
+        Some(flag) if ["1", "on", "t", "true", "y", "yes"].contains(&flag.as_str()) => true,
+        Some(flag) if ["0", "off", "f", "false", "n", "no"].contains(&flag.as_str()) => false,
+        Some(_) => {
+            return Err(query_refusal(
+                "bool_parsing",
+                "refresh",
+                "Input should be a valid boolean, unable to interpret input",
+            ));
+        }
+    };
+    safe_store_name(&name)?;
+    let store = app
+        .catalog
+        .read()
+        .await
+        .store(&name)
+        .ok_or_else(store_not_found)?;
+    let url = store
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if query.get("url").is_some_and(|given| *given != url) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "URL does not match the configured app store.",
+        ));
+    }
+    let apps = match Catalog::fetch_store_apps(&app.catalog, &store, refresh).await {
+        Ok(apps) => apps,
+        Err(StoreError::Request(why)) => {
+            return Err(HttpError::new(
+                StatusCode::BAD_REQUEST,
+                &format!("Failed to fetch app store from URL '{url}': {why}"),
+            ));
+        }
+        Err(StoreError::Status(why)) => return Ok(unhandled(&why)),
+        Err(StoreError::Document(why)) => {
+            return Err(HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Failed to parse app store YAML: {why}"),
+            ));
+        }
+    };
+    let mut shown = Vec::new();
+    for entry in apps {
+        match form::validate("AvailableApp", &catalog::available_fields(), &entry) {
+            Ok(entry) => shown.push(Value::Object(entry)),
+            Err(why) => return Ok(unhandled(&why)),
+        }
+    }
+    Ok(answer(StatusCode::OK, &shown))
+}
+
+/// The ids of the browser policies kept.
+fn browser_policy_ids(app: &Shared) -> Vec<String> {
+    match crate::persistence::read_yaml(std::path::Path::new(&app.settings.browser_policies_path)) {
+        Ok(Value::Array(records)) => records
+            .iter()
+            .filter_map(|record| record.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The browser policy an application is to name, `None` for none; 400 for one that does not
+/// exist.
+fn known_browser_policy(app: &Shared, policy: Option<&Value>) -> Result<Value, HttpError> {
+    let Some(policy) = policy.filter(|policy| truthy(Some(policy))) else {
+        return Ok(Value::Null);
+    };
+    let id = config_store::python_str(policy);
+    if !browser_policy_ids(app).contains(&id) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "The browser policy named for this application does not exist.",
+        ));
+    }
+    Ok(json!(id))
+}
+
+/// The ids of the applications a Bakery recipe builds on.
+fn bake_recipes(app: &Shared) -> Vec<String> {
+    let path = std::path::Path::new(&app.settings.bakery_path).join("recipes.yml");
+    match crate::persistence::read_yaml(&path) {
+        Ok(Value::Object(document)) => document
+            .get("recipes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|recipe| {
+                recipe
+                    .get("app_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The names of the applications that keep one from being deleted: the baked applications built
+/// on it, and the meta-apps that run a baked application's image.
+fn held_by(catalog: &Catalog, recipes: &[String], app_id: &str) -> Vec<String> {
+    let baked = recipes.iter().any(|recipe| recipe == app_id);
+    let mut names: Vec<String> = catalog
+        .apps()
+        .filter(|other| {
+            other.get("base_app_id").and_then(Value::as_str) == Some(app_id)
+                && (baked
+                    || recipes
+                        .iter()
+                        .any(|recipe| Some(recipe.as_str()) == other["id"].as_str()))
+        })
+        .map(|other| other["name"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn save_logo(app: &Shared, app_id: &str, logo: &str) -> Result<String, HttpError> {
+    crate::app_icons::save(
+        std::path::Path::new(&app.settings.app_icons_path),
+        app_id,
+        logo,
+    )
+    .map_err(|why| HttpError::new(StatusCode::BAD_REQUEST, &why))
+}
+
+fn not_installed() -> HttpError {
+    HttpError::new(StatusCode::NOT_FOUND, "Installed app not found.")
+}
+
+fn unresolved() -> HttpError {
+    HttpError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Application could not be resolved against its store.",
+    )
+}
+
+/// The pull an installed application's image gets in the background: none with no engine, as
+/// the Python server's fails at once; not ported where an engine answers.
+fn pull_in_background(app: &Shared, image: &str) {
+    match engine_unported(app) {
+        None => log::error!(
+            "Background pull for image '{image}' failed: {}",
+            crate::docker::UNREACHABLE
+        ),
+        Some(_) => log::warn!("Background pull for image '{image}' not made: not ported."),
+    }
+}
+
+/// `GET /api/admin/apps/installed`: the installed applications by name, with their image status.
+pub(super) async fn list_installed(
+    State(app): State<Shared>,
+    _admin: Admin,
+) -> Result<Response, HttpError> {
+    if let Some(refused) = engine_unported(&app) {
+        return Err(refused);
+    }
+    let recipes = bake_recipes(&app);
+    let catalog = app.catalog.read().await;
+    let mut listed: Vec<Map<String, Value>> = catalog
+        .apps()
+        .map(|installed| {
+            let mut shown = installed.clone();
+            let id = installed["id"].as_str().unwrap_or_default();
+            shown.insert("image_sha".into(), Value::Null);
+            shown.insert("last_checked_at".into(), Value::Null);
+            shown.insert(
+                "baked".into(),
+                json!(recipes.iter().any(|recipe| recipe == id)),
+            );
+            shown.insert("held_by".into(), json!(held_by(&catalog, &recipes, id)));
+            shown.insert("pull_status".into(), Value::Null);
+            shown
+        })
+        .collect();
+    listed.sort_by_key(|shown| shown["name"].as_str().unwrap_or_default().to_lowercase());
+    Ok(answer(StatusCode::OK, &listed))
+}
+
+fn blank_scripts(config: &mut Map<String, Value>) {
+    for key in [
+        "custom_autostart_script_b64",
+        "custom_autostart_wayland_script_b64",
+    ] {
+        if config.get(key) == Some(&json!("")) {
+            config.insert(key.into(), Value::Null);
+        }
+    }
+}
+
+/// `POST /api/admin/apps/installed`: an application installed from a store entry.
+pub(super) async fn install_app(
+    State(app): State<Shared>,
+    _admin: Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let mut installed = catalog::installed(body).map_err(validation)?;
+    let id = installed["id"].as_str().unwrap_or_default().to_owned();
+    let mut catalog = app.catalog.write().await;
+    if catalog.record(&id).is_some() {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "App with this ID already exists.",
+        ));
+    }
+    let policy = known_browser_policy(&app, installed.get("browser_policy"))?;
+    installed.insert("browser_policy".into(), policy);
+    let logo = save_logo(&app, &id, installed["logo"].as_str().unwrap_or_default())?;
+    installed.insert("logo".into(), json!(logo));
+    let record = catalog
+        .record_from_app(&installed)
+        .map_err(|why| super::accounts::internal(&why))?;
+    let resolved = catalog.set_record(record);
+    catalog.save_installed();
+    let resolved = resolved.ok_or_else(unresolved)?;
+    pull_in_background(
+        &app,
+        resolved["provider_config"]["image"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    Ok(answer(StatusCode::CREATED, &Value::Object(resolved)))
+}
+
+/// `PUT /api/admin/apps/installed/{app_id}`: an installed application replaced by a whole
+/// definition.
+pub(super) async fn replace_app(
+    State(app): State<Shared>,
+    Path(app_id): Path<String>,
+    _admin: Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let mut installed = catalog::installed(body).map_err(validation)?;
+    let mut catalog = app.catalog.write().await;
+    if catalog.record(&app_id).is_none() {
+        return Err(not_installed());
+    }
+    if installed["id"].as_str() != Some(app_id.as_str()) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "App ID in path does not match body.",
+        ));
+    }
+    let policy = known_browser_policy(&app, installed.get("browser_policy"))?;
+    installed.insert("browser_policy".into(), policy);
+    let logo = save_logo(
+        &app,
+        &app_id,
+        installed["logo"].as_str().unwrap_or_default(),
+    )?;
+    installed.insert("logo".into(), json!(logo));
+    if let Some(Value::Object(config)) = installed.get_mut("provider_config") {
+        blank_scripts(config);
+    }
+    let old_image = catalog
+        .app(&app_id)
+        .map(|old| old["provider_config"]["image"].clone());
+    let record = catalog
+        .record_from_app(&installed)
+        .map_err(|why| super::accounts::internal(&why))?;
+    let resolved = catalog.set_record(record);
+    catalog.save_installed();
+    let resolved = resolved.ok_or_else(unresolved)?;
+    crate::app_icons::forget(
+        std::path::Path::new(&app.settings.app_icons_path),
+        &app_id,
+        resolved["logo"].as_str(),
+    );
+    if old_image.as_ref() != Some(&resolved["provider_config"]["image"]) {
+        pull_in_background(
+            &app,
+            resolved["provider_config"]["image"]
+                .as_str()
+                .unwrap_or_default(),
+        );
+    }
+    Ok(answer(StatusCode::OK, &Value::Object(resolved)))
+}
+
+/// `PATCH /api/admin/apps/installed/{app_id}`: parts of an installed application changed: its
+/// record's fields set, anything else merged into its overrides.
+pub(super) async fn patch_app(
+    State(app): State<Shared>,
+    Path(app_id): Path<String>,
+    _admin: Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let mut catalog = app.catalog.write().await;
+    let held = catalog.record(&app_id).cloned().ok_or_else(not_installed)?;
+    if body.is_empty() {
+        return Err(HttpError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Request body must be a non-empty object.",
+        ));
+    }
+    let mut patch = body;
+    if let Some(logo) = patch.get("logo").cloned() {
+        let saved = match &logo {
+            Value::Null => Value::Null,
+            Value::String(logo) => json!(save_logo(&app, &app_id, logo)?),
+            // A logo that is no text reaches `app_icons.save` in the Python server, which fails on it.
+            _ => return Ok(unhandled("A logo that is no text.")),
+        };
+        patch.insert("logo".into(), saved);
+    }
+    if let Some(Value::Object(config)) = patch.get_mut("provider_config") {
+        blank_scripts(config);
+    }
+    if patch.contains_key("browser_policy") {
+        let policy = known_browser_policy(&app, patch.get("browser_policy"))?;
+        patch.insert("browser_policy".into(), policy);
+    }
+    let old_image = catalog
+        .app(&app_id)
+        .map(|old| old["provider_config"]["image"].clone());
+    let updated = match catalog.apply_partial_update(&held, &patch) {
+        Ok(updated) => updated,
+        Err(why) => return Ok(unhandled(&why)),
+    };
+    let resolved = catalog.set_record(updated);
+    catalog.save_installed();
+    let resolved = resolved.ok_or_else(unresolved)?;
+    crate::app_icons::forget(
+        std::path::Path::new(&app.settings.app_icons_path),
+        &app_id,
+        resolved["logo"].as_str(),
+    );
+    if old_image.as_ref() != Some(&resolved["provider_config"]["image"]) {
+        pull_in_background(
+            &app,
+            resolved["provider_config"]["image"]
+                .as_str()
+                .unwrap_or_default(),
+        );
+    }
+    Ok(answer(StatusCode::OK, &Value::Object(resolved)))
+}
+
+/// `DELETE /api/admin/apps/installed/{app_id}`: an application uninstalled with its uploaded icon
+/// (and a meta-app's home template), unless an application is built on it.
+pub(super) async fn delete_app(
+    State(app): State<Shared>,
+    Path(app_id): Path<String>,
+    _admin: Admin,
+) -> Result<Response, HttpError> {
+    let recipes = bake_recipes(&app);
+    let mut catalog = app.catalog.write().await;
+    let held = catalog.record(&app_id).cloned().ok_or_else(not_installed)?;
+    let holders = held_by(&catalog, &recipes, &app_id);
+    if !holders.is_empty() {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            &format!(
+                "{} are built on this application. Delete them first.",
+                holders.join(", ")
+            ),
+        ));
+    }
+    if recipes.contains(&app_id) {
+        return Err(not_ported("delete a baked application's recipe"));
+    }
+    if truthy(held.get("is_meta_app"))
+        && let Some(template) = held
+            .get("home_template_name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+    {
+        let root = crate::fsutil::realpath(std::path::Path::new(&app.settings.home_templates_path));
+        let name = std::path::Path::new(template)
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .unwrap_or_default();
+        let directory = crate::fsutil::realpath(&root.join(name));
+        if directory == root || !directory.starts_with(&root) {
+            return Err(HttpError::new(
+                StatusCode::BAD_REQUEST,
+                "Invalid home template.",
+            ));
+        }
+        if directory.is_dir() {
+            match std::fs::remove_dir_all(&directory) {
+                Ok(()) => log::info!("Purged home template directory for meta-app {app_id}"),
+                Err(error) => {
+                    log::error!("Failed to purge home template for meta-app {app_id}: {error}")
+                }
+            }
+        }
+    }
+    catalog.remove_record(&app_id);
+    catalog.save_installed();
+    crate::app_icons::forget(
+        std::path::Path::new(&app.settings.app_icons_path),
+        &app_id,
+        None,
+    );
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/admin/apps/installed/{app_id}/check_update`: the local image against its registry.
+pub(super) async fn check_update(
+    State(app): State<Shared>,
+    Path(app_id): Path<String>,
+    _admin: Admin,
+) -> Result<Response, HttpError> {
+    if app.catalog.read().await.app(&app_id).is_none() {
+        return Err(not_installed());
+    }
+    if let Some(refused) = engine_unported(&app) {
+        return Err(refused);
+    }
+    Ok(unhandled(crate::docker::UNREACHABLE))
+}
+
+/// `POST /api/admin/apps/installed/{app_id}/pull_latest`: the latest image pulled.
+pub(super) async fn pull_latest(
+    State(app): State<Shared>,
+    Path(app_id): Path<String>,
+    _admin: Admin,
+) -> Result<Response, HttpError> {
+    if app.catalog.read().await.app(&app_id).is_none() {
+        return Err(not_installed());
+    }
+    if let Some(refused) = engine_unported(&app) {
+        return Err(refused);
+    }
+    log::error!(
+        "Error pulling image for app {app_id}: {}",
+        crate::docker::UNREACHABLE
+    );
+    Err(HttpError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &format!("Failed to pull image: {}", crate::docker::UNREACHABLE),
+    ))
+}
+
+/// `POST /api/admin/apps/meta`: a meta-app, a copy of an installed application with a home
+/// template of its own.
+pub(super) async fn create_meta_app(
+    State(app): State<Shared>,
+    _admin: Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let request = form::validate(
+        "CreateMetaAppRequest",
+        &catalog::meta_request_fields(),
+        &body,
+    )
+    .map_err(validation)?;
+    let base_id = request["base_app_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let recipes = bake_recipes(&app);
+    let mut catalog = app.catalog.write().await;
+    let (Some(base_record), Some(base_app)) = (
+        catalog.record(&base_id).cloned(),
+        catalog.app(&base_id).cloned(),
+    ) else {
+        return Err(HttpError::new(
+            StatusCode::NOT_FOUND,
+            &format!("Base application with ID '{base_id}' not found."),
+        ));
+    };
+    if truthy(base_record.get("is_meta_app")) && !recipes.contains(&base_id) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "A meta-app is made from an installed application or a baked one, not from another meta-app.",
+        ));
+    }
+    if recipes.contains(&base_id) {
+        return Err(not_ported("make a meta-app of a baked application"));
+    }
+    let new_id = catalog::uuid4();
+    let template_name = format!("meta_{new_id}");
+    let failed = |why: String| {
+        log::error!("Error creating meta app: {why}");
+        HttpError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal server error while creating meta app.",
+        )
+    };
+    let template_dir = std::path::Path::new(&app.settings.home_templates_path).join(&template_name);
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(template_dir.join("Desktop/files"))
+            .map_err(|error| failed(error.to_string()))?;
+        std::fs::set_permissions(&template_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|error| failed(error.to_string()))?;
+    }
+    let requested = request["logo"].as_str().unwrap_or_default();
+    let logo = if requested.is_empty() {
+        base_app["logo"].as_str().unwrap_or_default()
+    } else {
+        requested
+    };
+    let logo = save_logo(&app, &new_id, logo)?;
+    let held = base_record
+        .get("overrides")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let Value::Object(changes) = json!({
+        "name": request["name"],
+        "logo": logo,
+        "provider_config": {
+            "custom_autostart_script_b64": request["custom_autostart_script_b64"],
+            "custom_autostart_wayland_script_b64": request["custom_autostart_wayland_script_b64"],
+        },
+    }) else {
+        unreachable!("an object literal")
+    };
+    let Value::Object(record) = json!({
+        "id": new_id,
+        "source": base_record["source"],
+        "source_app_id": base_record["source_app_id"],
+        "app_template": base_record["app_template"],
+        "browser_policy": base_record["browser_policy"],
+        "users": request["users"],
+        "groups": request["groups"],
+        "auto_update": false,
+        "home_directories": base_record["home_directories"],
+        "is_meta_app": true,
+        "base_app_id": base_id,
+        "home_template_name": template_name,
+        "overrides": catalog::deep_merge(&held, &changes),
+    }) else {
+        unreachable!("an object literal")
+    };
+    let resolved = catalog.set_record(record);
+    catalog.save_installed();
+    let resolved = resolved.ok_or_else(|| {
+        HttpError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Meta app could not be resolved.",
+        )
+    })?;
+    Ok(answer(StatusCode::CREATED, &Value::Object(resolved)))
 }

@@ -2,17 +2,21 @@
   "about": "The parity scenarios (tests/parity/scenarios) this server answers: true for every step of one, a number for its leading steps. SEALSKIN_PARITY_SERVER=rust runs these alone and fails on any that differs.",
   "scenarios": {
     "admin-admins.json": true,
+    "admin-apps.json": true,
     "admin-groups.json": true,
+    "admin-stores.json": true,
     "admin-templates.json": true,
     "admin-users.json": true,
     "application-keys-admin.json": true,
     "application-keys.json": true,
+    "applications.json": true,
     "auth-providers.json": true,
     "auth.json": true,
     "branding-pages.json": true,
     "branding.json": true,
+    "entry.json": true,
     "handshake.json": true,
     "homedirs.json": true,
-    "ui.json": 31
+    "ui.json": true
   }
 }

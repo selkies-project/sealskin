@@ -217,6 +217,32 @@ fn renew_root_cookie(app: &App, headers: &HeaderMap, response: &mut Response) {
     }
 }
 
+/// The page that opens an installed application, `/app/<id>/`, with the web app's isolation; a
+/// root sign-in's cookie is handed out again here too.
+pub(super) fn open_page(app: &App, headers: &HeaderMap) -> Result<Response, HttpError> {
+    let page = built_page(app, "open.html", &brand_of(app, headers))?;
+    let mut response = html(StatusCode::OK, page);
+    set(&mut response, header::CACHE_CONTROL, "no-cache");
+    set(&mut response, header::CONTENT_SECURITY_POLICY, WEB_APP_CSP);
+    renew_root_cookie(app, headers, &mut response);
+    Ok(response)
+}
+
+/// The UI's own icon, as a `FileResponse` serves it; none where the UI has none.
+pub(super) fn fallback_icon(app: &App, headers: &HeaderMap) -> Option<Response> {
+    let path = Path::new(&app.settings.ui_path).join("icons/icon128.png");
+    let metadata = std::fs::metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    let mut response = plain_file(&path, &Stats::of(&metadata), StatusCode::OK, headers);
+    set(
+        &mut response,
+        header::CACHE_CONTROL,
+        "public, max-age=86400",
+    );
+    Some(response)
+}
+
 /// `GET /ui/` and `/ui/index.html`: the web app's old address, sent to `/` with its query.
 pub(super) async fn web_app_moved(request: Request) -> Response {
     let query = request
@@ -229,16 +255,15 @@ pub(super) async fn web_app_moved(request: Request) -> Response {
     response
 }
 
-/// The extensions the installed applications open.
-fn installed_extensions(app: &App) -> Vec<String> {
-    app.installed_extensions()
-}
-
 /// `GET /ui/manifest.webmanifest`: the web app as it is installed, shared to, and opens files and
 /// links; the file handlers offer the extensions installed applications open, each under its
 /// media type, an extension with none left out.
 pub(super) async fn manifest(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    let mut extensions: Vec<String> = installed_extensions(&app)
+    let mut extensions: Vec<String> = app
+        .catalog
+        .read()
+        .await
+        .extensions()
         .iter()
         .map(|extension| extension.trim_matches('.').to_lowercase())
         .filter(|extension| !extension.is_empty())
