@@ -27,6 +27,7 @@ use crate::e2ee::{Handshakes, Sessions};
 use crate::keys::ServerKey;
 use crate::persistence;
 use crate::settings::Settings;
+use crate::storage_usage::StorageUsage;
 use crate::users::{self, Directory};
 
 /// The Caddyfile template the Python server writes its Caddyfile from.
@@ -98,6 +99,8 @@ pub struct App {
     pub cpu_model: Option<String>,
     /// The version of this tree.
     pub version: &'static str,
+    /// What each user's storage holds.
+    pub storage_usage: Arc<StorageUsage>,
 }
 
 impl std::fmt::Debug for App {
@@ -462,6 +465,10 @@ impl App {
             gpus,
             cpu_model: cpu_model(),
             version: VERSION.trim(),
+            storage_usage: Arc::new(StorageUsage::new(
+                storage,
+                Path::new(&settings.node_state_path),
+            )),
             settings,
         }))
     }

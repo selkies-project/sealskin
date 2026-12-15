@@ -7,7 +7,7 @@
 //! the settings it gives each user.
 
 use super::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/records")
@@ -116,4 +116,241 @@ fn the_settings_a_user_runs_under_are_the_python_servers() {
             );
         }
     }
+}
+
+/// A directory on files of its own, with the groups and users of the Python server's
+/// `test_policy.py`.
+fn policy(root: &Path) -> Directory {
+    let (keys, groups) = (root.join("keys"), root.join("groups"));
+    let mut directory = Directory::load(&keys, &groups, "").expect("an empty directory");
+    for (name, settings) in [
+        (
+            "staff",
+            json!({"gpu": false, "session_limit": 2, "sso_groups": ["employees"]}),
+        ),
+        (
+            "power",
+            json!({"gpu": true, "session_limit": 5, "public_sharing": true}),
+        ),
+    ] {
+        directory
+            .write_group(name, settings.as_object().expect("an object"))
+            .expect("written");
+    }
+    directory
+}
+
+fn settings_with(extra: &Value) -> Map<String, Value> {
+    let mut settings = default_user_settings();
+    settings.extend(extra.as_object().expect("an object").clone());
+    settings
+}
+
+#[test]
+fn no_group_file_may_take_a_reserved_name_and_the_default_group_stays() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    for name in RESERVED_GROUP_NAMES {
+        assert!(matches!(
+            directory.write_group(name, &Map::new()),
+            Err(Refused::Invalid(_))
+        ));
+    }
+    assert!(matches!(
+        directory.delete_group(DEFAULT_GROUP),
+        Err(Refused::Invalid(_))
+    ));
+    assert!(!directory.groups().contains_key(DEFAULT_GROUP));
+    directory.delete_group("staff").expect("deleted");
+    assert!(matches!(
+        directory.delete_group("staff"),
+        Err(Refused::Invalid(why)) if why == "Group 'staff' not found."
+    ));
+}
+
+#[test]
+fn approving_places_the_user_in_the_groups_named_beside_those_the_record_has() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    let held = settings_with(&json!({"groups": ["power"], "approved": false}));
+    directory
+        .create_user("erin", Some(""), &held)
+        .expect("made");
+    assert!(matches!(
+        directory.approve("erin", &["power".into(), "nobody".into()]),
+        Err(Refused::Invalid(why)) if why == "No group named 'nobody'."
+    ));
+    assert_eq!(
+        directory
+            .get("erin")
+            .expect("erin")
+            .settings
+            .expect("settings")["approved"],
+        json!(false)
+    );
+    directory
+        .approve("erin", &["staff".into(), "power".into()])
+        .expect("approved");
+    let stored = directory
+        .get("erin")
+        .expect("erin")
+        .settings
+        .expect("settings");
+    assert_eq!(
+        (&stored["approved"], &stored["groups"]),
+        (&json!(true), &json!(["power", "staff"]))
+    );
+    assert!(!directory.held("erin", None));
+    assert_eq!(
+        directory.effective_settings("erin", None)["session_limit"],
+        json!(2)
+    );
+    assert!(matches!(
+        directory.approve("nobody", &[]),
+        Err(Refused::Invalid(_))
+    ));
+}
+
+#[test]
+fn updating_a_user_keeps_what_the_server_records_on_them() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    let bound = settings_with(
+        &json!({"auth": {"saml": "saml idp dave"}, "provider_groups": ["employees"]}),
+    );
+    directory
+        .create_user("dave", Some(""), &bound)
+        .expect("made");
+    directory
+        .update_user_settings("dave", &settings_with(&json!({"session_limit": 1})))
+        .expect("updated");
+    let stored = directory
+        .get("dave")
+        .expect("dave")
+        .settings
+        .expect("settings");
+    assert_eq!(stored["auth"], json!({"saml": "saml idp dave"}));
+    assert_eq!(stored["session_limit"], json!(1));
+    assert_eq!(directory.groups_of("dave", None), ["staff"]);
+}
+
+#[test]
+fn names_a_file_cannot_take_are_refused() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    for name in [
+        "alice\n",
+        "al ice",
+        "../x",
+        "",
+        "sealskin_uploads",
+        &"a".repeat(129),
+    ] {
+        assert!(
+            matches!(
+                directory.create_user(name, Some(""), &Map::new()),
+                Err(Refused::Invalid(_))
+            ),
+            "{name:?}"
+        );
+    }
+    let storage = root.path().join("storage");
+    assert!(matches!(
+        create_home_dir(&storage, "alice", "home\n"),
+        Err(Refused::Invalid(_))
+    ));
+    create_home_dir(&storage, "alice", "work").expect("made");
+    assert!(storage.join("alice/work/Desktop/files").is_dir());
+    assert!(matches!(
+        create_home_dir(&storage, "alice", "work"),
+        Err(Refused::Invalid(why)) if why == "Home directory 'work' already exists for user 'alice'."
+    ));
+    assert_eq!(home_dirs(&storage, "alice"), ["work"]);
+    assert!(matches!(
+        delete_home_dir(&storage, "alice", "my.home"),
+        Err(Refused::Invalid(why)) if why == "Invalid home directory name."
+    ));
+    delete_home_dir(&storage, "alice", "work").expect("deleted");
+    assert!(home_dirs(&storage, "alice").is_empty());
+}
+
+#[test]
+fn users_are_listed_in_the_order_they_came_until_a_restart_sorts_them() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    for name in ["carol", "alice", "bob"] {
+        directory
+            .create_user(name, Some(""), &Map::new())
+            .expect("made");
+    }
+    directory
+        .create_admin(
+            "root2",
+            Some("-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----\n"),
+        )
+        .expect("made");
+    let names = |directory: &Directory| -> Vec<String> {
+        directory
+            .plain_users()
+            .map(|user| user.username.clone())
+            .collect()
+    };
+    assert_eq!(names(&directory), ["carol", "alice", "bob"]);
+    directory
+        .delete_user("alice", &root.path().join("storage"))
+        .expect("deleted");
+    assert_eq!(names(&directory), ["carol", "bob"]);
+    let restarted =
+        Directory::load(&root.path().join("keys"), &root.path().join("groups"), "").expect("read");
+    assert_eq!(names(&restarted), ["bob", "carol"]);
+    assert_eq!(
+        restarted
+            .admins()
+            .map(|user| user.username.as_str())
+            .collect::<Vec<_>>(),
+        ["root2"]
+    );
+    assert!(matches!(
+        directory.delete_user("root2", Path::new("/nonexistent")),
+        Err(Refused::Invalid(why)) if why == "Cannot delete an admin user."
+    ));
+}
+
+#[test]
+fn a_body_is_taken_as_the_settings_models_take_it() {
+    let body = json!({"session_cpus": 2, "storage_limit": "3", "active": "yes", "extra": 1});
+    let taken = crate::form::validate(
+        "UserSettings",
+        &user_settings_fields(),
+        body.as_object().expect("an object"),
+    )
+    .expect("valid");
+    let names: Vec<&String> = taken.keys().collect();
+    assert_eq!(names.first().map(|name| name.as_str()), Some("active"));
+    assert_eq!(names.last().map(|name| name.as_str()), Some("approved"));
+    assert_eq!(taken["session_cpus"].to_string(), "2.0");
+    assert_eq!(
+        (&taken["storage_limit"], &taken["active"]),
+        (&json!(3), &json!(true))
+    );
+    assert_eq!(
+        taken["session_hours"],
+        json!(-1),
+        "a default is kept as it is"
+    );
+    let group = crate::form::validate(
+        "GroupSettings",
+        &group_settings_fields(),
+        json!({"allowance_period": "year"})
+            .as_object()
+            .expect("an object"),
+    );
+    assert!(group.is_err());
+    let group = crate::form::validate("GroupSettings", &group_settings_fields(), &Map::new())
+        .expect("valid");
+    assert_eq!(group.len(), 32);
+    assert_eq!(
+        (&group["gpu"], &group["pools"], &group["sso_groups"]),
+        (&Value::Null, &json!([]), &json!([]))
+    );
 }

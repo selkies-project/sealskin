@@ -68,6 +68,18 @@ pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Delete a file; a missing one is not an error.
+///
+/// # Errors
+///
+/// A file that is there and cannot be removed.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// The names of the regular files directly in a directory, those starting with a dot left out,
 /// sorted; none for a directory that does not exist.
 #[must_use]

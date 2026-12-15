@@ -8,11 +8,16 @@
 
 pub mod api;
 pub mod application_keys;
+pub mod audit;
 pub mod e2ee;
+pub mod form;
+pub mod homes;
 pub mod jwt;
 pub mod keys;
 pub mod persistence;
+pub mod quota;
 pub mod server;
 pub mod settings;
+pub mod storage_usage;
 pub mod users;
 pub mod yaml;

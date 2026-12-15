@@ -138,6 +138,21 @@ impl Keys {
         self.keys.get(id)
     }
 
+    /// Take back every key of a user, as when the account goes; how many there were.
+    ///
+    /// # Errors
+    ///
+    /// The records cannot be read or written.
+    pub fn revoke_all(&mut self, username: &str) -> io::Result<usize> {
+        let mut count = 0;
+        self.mutate(|keys| {
+            let before = keys.len();
+            keys.retain(|_, record| record.get("user").and_then(Value::as_str) != Some(username));
+            count = before - keys.len();
+        })?;
+        Ok(count)
+    }
+
     /// Make sure the built-in administrator has a key: the one `given` names (the setting
     /// `root_key`), else one made now, its text written to `root_key_path`.
     ///

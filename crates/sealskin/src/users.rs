@@ -20,12 +20,15 @@
 //! The built-in administrator [`ADMIN`] needs no file: the root key signs them in, and the key
 //! file the first start writes is the same account's.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use indexmap::IndexMap;
 
 use serde_json::{Map, Value, json};
 
+use crate::form::{Field, Kind};
 use crate::{persistence, yaml};
 
 /// The built-in administrator.
@@ -67,6 +70,8 @@ pub const LIMITS: [&str; 9] = [
     "application_key_days",
     "application_key_dormant_hours",
 ];
+/// Keys of a user record the server writes and an administrator's edit keeps.
+pub const RECORD_KEYS: [&str; 4] = ["auth", "provider_groups", "approved", "web_sign_in"];
 /// The settings of the application keys, which bind administrators too.
 pub const APP_KEY_SETTINGS: [&str; 5] = [
     "application_keys",
@@ -118,6 +123,101 @@ pub fn default_user_settings() -> Map<String, Value> {
     };
     defaults
 }
+
+/// What kind of value a setting holds, by name.
+fn setting_kind(name: &str) -> Kind {
+    match name {
+        "group" | "allowance_period" | "proot_catalog" | "collaboration_profile" => Kind::Text,
+        "groups"
+        | "pools"
+        | "pools_denied"
+        | "application_key_clients"
+        | "provider_groups"
+        | "sso_groups" => Kind::Texts,
+        "storage_limit" | "session_limit" | "session_memory_mb" => Kind::Int,
+        name if LIMITS.contains(&name) => Kind::Float,
+        _ => Kind::Bool,
+    }
+}
+
+const PERIOD: &str = "^(day|week|month)$";
+
+/// The fields of the Python server's `UserSettings`: a user's own settings, and the form of
+/// those a request runs under.
+#[must_use]
+pub fn user_settings_fields() -> Vec<Field> {
+    let mut defaults = default_user_settings();
+    defaults.insert("provider_groups".into(), json!([]));
+    defaults.insert("approved".into(), json!(true));
+    SETTING_NAMES
+        .iter()
+        .map(|&name| match defaults.get(name) {
+            Some(Value::Null) | None => Field::optional(name, setting_kind(name)),
+            Some(default) if name == "allowance_period" => {
+                Field::with_default(name, Kind::Text, default.clone()).matching(PERIOD)
+            }
+            Some(default) => Field::with_default(name, setting_kind(name), default.clone()),
+        })
+        .collect()
+}
+
+/// The fields of the Python server's `GroupSettings`: what a group sets, `None` for what it
+/// leaves to others.
+#[must_use]
+pub fn group_settings_fields() -> Vec<Field> {
+    SETTING_NAMES
+        .iter()
+        .copied()
+        .filter(|name| !matches!(*name, "group" | "groups" | "provider_groups" | "approved"))
+        .chain(["sso_groups"])
+        .map(|name| match name {
+            "pools" | "pools_denied" | "sso_groups" => {
+                Field::with_default(name, Kind::Texts, json!([]))
+            }
+            "allowance_period" => Field::optional(name, Kind::Text).matching(PERIOD),
+            name => Field::optional(name, setting_kind(name)),
+        })
+        .collect()
+}
+
+/// Every setting of a user, in the order of [`default_user_settings`], then what the server keeps.
+const SETTING_NAMES: [&str; 35] = [
+    "active",
+    "group",
+    "groups",
+    "admin",
+    "persistent_storage",
+    "public_sharing",
+    "harden_container",
+    "harden_openbox",
+    "edit_templates",
+    "gpu",
+    "gpu_share",
+    "home_migration",
+    "storage_limit",
+    "session_limit",
+    "session_cpus",
+    "session_memory_mb",
+    "session_hours",
+    "session_idle_minutes",
+    "allowance_hours",
+    "allowance_period",
+    "pools",
+    "pools_denied",
+    "proot_catalog",
+    "collaboration_profile",
+    "vpn",
+    "application_keys",
+    "application_key_clients",
+    "application_key_days",
+    "application_key_dormant_hours",
+    "application_key_follow_sign_in",
+    "dashboard_customize",
+    "dashboard_links",
+    "dashboard_feeds",
+    "provider_groups",
+    "approved",
+];
 
 /// Whether Python takes a value for true.
 #[must_use]
@@ -227,13 +327,21 @@ pub struct User {
 }
 
 /// Every user and group, as last read.
+///
+/// A reload keeps the place of a name it read before and puts a new one last, as the Python
+/// server's `dict.update` does, so a listing shows users in the order they came until a restart
+/// sorts them.
 #[derive(Clone, Debug, Default)]
 pub struct Directory {
-    users: HashMap<String, User>,
-    /// Group names to their settings, in the order of their files.
+    users: IndexMap<String, User>,
+    /// Group names to their settings.
     groups: Map<String, Value>,
     /// `sso_admin_group`, its leading `/` dropped.
     admin_group: String,
+    /// `keys_base_path`.
+    keys: PathBuf,
+    /// `groups_base_path`.
+    groups_path: PathBuf,
 }
 
 impl Directory {
@@ -246,7 +354,24 @@ impl Directory {
     ///
     /// A file that exists and cannot be read.
     pub fn load(keys: &Path, groups: &Path, admin_group: &str) -> io::Result<Self> {
-        let mut users = HashMap::new();
+        let mut directory = Self {
+            admin_group: admin_group.trim().trim_start_matches('/').to_owned(),
+            keys: keys.to_path_buf(),
+            groups_path: groups.to_path_buf(),
+            ..Self::default()
+        };
+        directory.reload()?;
+        Ok(directory)
+    }
+
+    /// Read the files again (see [`Directory::load`]).
+    ///
+    /// # Errors
+    ///
+    /// A file that exists and cannot be read.
+    pub fn reload(&mut self) -> io::Result<()> {
+        let (keys, groups) = (self.keys.as_path(), self.groups_path.as_path());
+        let mut users = IndexMap::new();
         let admins = keys.join("admins");
         for username in persistence::list_names(&admins) {
             let key = persistence::read_bytes(&admins.join(&username))?.unwrap_or_default();
@@ -299,11 +424,17 @@ impl Directory {
                 Err(error) => log::error!("Failed to load group {name}: {error}"),
             }
         }
-        Ok(Self {
-            users,
-            groups: group_settings,
-            admin_group: admin_group.trim().trim_start_matches('/').to_owned(),
-        })
+        self.users.retain(|name, _| users.contains_key(name));
+        self.users.extend(users);
+        self.groups
+            .retain(|name, _| group_settings.contains_key(name));
+        self.groups.extend(group_settings);
+        log::info!(
+            "Loaded {} user(s) and {} group(s).",
+            self.users.len(),
+            self.groups.len()
+        );
+        Ok(())
     }
 
     /// A user by name. [`ADMIN`] has one with or without a file: the public key of the key file
@@ -555,6 +686,444 @@ impl Directory {
         effective.insert("pools_denied".into(), json!(denied));
         effective
     }
+}
+
+/// Names a user's storage may not take: the server's own directories beside them start so.
+pub const RESERVED_NAME_PREFIX: &str = "sealskin_";
+/// The longest name a user may have.
+pub const MAX_NAME_LENGTH: usize = 128;
+/// The directory beside a user's homes that holds the files every session of theirs shares.
+pub const SHARED_FILES_DIR: &str = "_sealskin_shared_files";
+
+/// Why a change to the users or their storage was not made: refused as asked (the Python
+/// server's `ValueError`, whose words the API passes on), or failed.
+#[derive(Debug)]
+pub enum Refused {
+    /// The change is not one to make.
+    Invalid(String),
+    /// A file could not be read or written.
+    Failed(io::Error),
+}
+
+impl From<io::Error> for Refused {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+fn invalid<T>(why: impl Into<String>) -> Result<T, Refused> {
+    Err(Refused::Invalid(why.into()))
+}
+
+/// Whether text is a name a file may take: letters, digits, `_`, and `-`.
+#[must_use]
+pub fn is_plain_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// Whether a name is one of the server's own directories under `storage_path`.
+#[must_use]
+pub fn reserved_name(username: &str) -> bool {
+    username.to_lowercase().starts_with(RESERVED_NAME_PREFIX)
+}
+
+/// Refuse a name that is not filesystem safe or that the server keeps for itself.
+///
+/// # Errors
+///
+/// [`Refused::Invalid`] saying which.
+pub fn validate_name(username: &str) -> Result<(), Refused> {
+    if !is_plain_name(username) || username.chars().count() > MAX_NAME_LENGTH {
+        return invalid("Invalid username. Use only letters, numbers, underscore, or hyphen.");
+    }
+    if reserved_name(username) {
+        return invalid(format!(
+            "Usernames starting with '{RESERVED_NAME_PREFIX}' are reserved."
+        ));
+    }
+    Ok(())
+}
+
+/// The last component of a path, as Python's `os.path.basename` takes it.
+fn basename(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// A user's storage directory, none for a name that would leave `storage_path`.
+fn storage_of(storage: &Path, username: &str) -> Option<PathBuf> {
+    (!username.is_empty() && !username.contains('/') && username != "." && username != "..")
+        .then(|| storage.join(username))
+}
+
+/// Remove the storage this node holds for a user, home directories included.
+///
+/// # Errors
+///
+/// The directory could not be removed.
+pub fn delete_storage(storage: &Path, username: &str) -> io::Result<()> {
+    let Some(path) = storage_of(storage, basename(username)) else {
+        return Ok(());
+    };
+    if path.is_dir() {
+        std::fs::remove_dir_all(&path)?;
+        log::info!("Deleted storage for '{username}'.");
+    }
+    Ok(())
+}
+
+/// A user's home directories on this node: the directories in their storage, sorted.
+#[must_use]
+pub fn home_dirs(storage: &Path, username: &str) -> Vec<String> {
+    let Some(path) = storage_of(storage, username).filter(|_| !reserved_name(username)) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&path) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| std::fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Make a home directory for a user, with the `Desktop/files` a session's file manager opens.
+///
+/// # Errors
+///
+/// [`Refused::Invalid`] for a name no directory may take or one that exists.
+pub fn create_home_dir(storage: &Path, username: &str, home: &str) -> Result<(), Refused> {
+    if !is_plain_name(home) {
+        return invalid(
+            "Invalid home directory name. Use only letters, numbers, underscore, or hyphen.",
+        );
+    }
+    let Some(path) = storage_of(storage, username).map(|path| path.join(home)) else {
+        return invalid("Path escapes base directory.");
+    };
+    if path.exists() {
+        return invalid(format!(
+            "Home directory '{home}' already exists for user '{username}'."
+        ));
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o755);
+    builder
+        .create(path.join("Desktop/files"))
+        .inspect_err(|error| {
+            log::error!("Failed to create home directory for {username}: {error}")
+        })?;
+    log::info!("Created home directory '{home}' for user '{username}'.");
+    Ok(())
+}
+
+/// Delete one of a user's home directories.
+///
+/// # Errors
+///
+/// [`Refused::Invalid`] for a name no directory may take or one that is not there.
+pub fn delete_home_dir(storage: &Path, username: &str, home: &str) -> Result<(), Refused> {
+    if !is_plain_name(home) {
+        return invalid("Invalid home directory name.");
+    }
+    let path = storage_of(storage, basename(username)).map(|path| path.join(basename(home)));
+    let Some(path) = path.filter(|path| path.is_dir()) else {
+        return invalid(format!(
+            "Home directory '{home}' not found for user '{username}'."
+        ));
+    };
+    std::fs::remove_dir_all(&path).inspect_err(|error| {
+        log::error!("Failed to delete home directory for {username}: {error}")
+    })?;
+    log::info!("Deleted home directory '{home}' for user '{username}'.");
+    Ok(())
+}
+
+impl Directory {
+    /// The administrators, in the order they came.
+    pub fn admins(&self) -> impl Iterator<Item = &User> {
+        self.users.values().filter(|user| user.is_admin)
+    }
+
+    /// The users who are no administrators of `keys/admins`, in the order they came.
+    pub fn plain_users(&self) -> impl Iterator<Item = &User> {
+        self.users.values().filter(|user| !user.is_admin)
+    }
+
+    /// The groups and their settings, in the order they came.
+    #[must_use]
+    pub const fn groups(&self) -> &Map<String, Value> {
+        &self.groups
+    }
+
+    /// Whether a user signs in as an administrator: one of `keys/admins`, or a user whose last
+    /// sign-in named `sso_admin_group` or placed them in a group that sets `admin`.
+    #[must_use]
+    pub fn administers(&self, username: &str) -> bool {
+        let Some(user) = self.users.get(username) else {
+            return false;
+        };
+        if user.is_admin {
+            return true;
+        }
+        let empty = Map::new();
+        let stored = user.settings.as_ref().unwrap_or(&empty);
+        self.in_admin_group(items(stored.get("provider_groups")))
+            || truthy(self.effective_settings(username, None).get("admin"))
+    }
+
+    fn user_file(&self, username: &str) -> PathBuf {
+        self.keys.join("users").join(basename(username))
+    }
+
+    fn admin_file(&self, username: &str) -> PathBuf {
+        self.keys.join("admins").join(basename(username))
+    }
+
+    /// A new key pair for a user who brings no key: the private half, and the public.
+    fn key_pair(public_key: Option<&str>) -> Result<(Option<String>, String), Refused> {
+        if let Some(public) = public_key {
+            return Ok((None, public.to_owned()));
+        }
+        let (private, public) = crate::keys::generate(aws_lc_rs::rsa::KeySize::Rsa2048)
+            .map_err(|error| Refused::Failed(io::Error::other(error.to_string())))?;
+        Ok((Some(private), public))
+    }
+
+    /// Make a user with a key of theirs, or one made now whose private half is returned.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for a name no user may take or one that is taken.
+    pub fn create_user(
+        &mut self,
+        username: &str,
+        public_key: Option<&str>,
+        settings: &Map<String, Value>,
+    ) -> Result<Option<String>, Refused> {
+        validate_name(username)?;
+        if self.users.contains_key(username) || username == ADMIN {
+            return invalid(format!("User '{username}' already exists."));
+        }
+        let (private, public) = Self::key_pair(public_key)?;
+        self.write_user_file(username, &public, settings)?;
+        self.reload()?;
+        Ok(private)
+    }
+
+    /// Make an administrator, as [`Directory::create_user`] makes a user.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for a name no user may take or one that is taken.
+    pub fn create_admin(
+        &mut self,
+        username: &str,
+        public_key: Option<&str>,
+    ) -> Result<Option<String>, Refused> {
+        validate_name(username)?;
+        if self.users.contains_key(username) || username == ADMIN {
+            return invalid(format!("User or admin '{username}' already exists."));
+        }
+        let (private, public) = Self::key_pair(public_key.filter(|key| !key.is_empty()))?;
+        persistence::write_bytes(&self.admin_file(username), public.trim().as_bytes())?;
+        self.reload()?;
+        Ok(private)
+    }
+
+    fn write_user_file(
+        &self,
+        username: &str,
+        public_key: &str,
+        settings: &Map<String, Value>,
+    ) -> io::Result<()> {
+        let path = self.user_file(username);
+        persistence::write_bytes(&path, render_user_file(public_key, settings).as_bytes())?;
+        log::info!("Wrote user file for '{username}' at {}", path.display());
+        Ok(())
+    }
+
+    /// Delete an administrator and their storage.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for the built-in administrator or one there is not.
+    pub fn delete_admin(&mut self, username: &str, storage: &Path) -> Result<(), Refused> {
+        if username == ADMIN {
+            return invalid(format!(
+                "The built-in administrator '{ADMIN}' cannot be deleted."
+            ));
+        }
+        if !self.get(username).is_some_and(|user| user.is_admin) {
+            return invalid(format!("Admin '{username}' not found."));
+        }
+        delete_storage(storage, username)?;
+        persistence::remove(&self.admin_file(username))?;
+        self.reload()?;
+        log::info!("Deleted admin '{username}'.");
+        Ok(())
+    }
+
+    /// Delete a user and their storage.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for an administrator or a user there is not.
+    pub fn delete_user(&mut self, username: &str, storage: &Path) -> Result<(), Refused> {
+        let Some(user) = self.get(username) else {
+            return invalid(format!("User '{username}' not found."));
+        };
+        if user.is_admin {
+            return invalid("Cannot delete an admin user.");
+        }
+        delete_storage(storage, username)?;
+        persistence::remove(&self.user_file(username))?;
+        self.reload()?;
+        log::info!("Deleted user '{username}'.");
+        Ok(())
+    }
+
+    /// Replace a user's settings, keeping what the server records on the user.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for an administrator or a user there is not.
+    pub fn update_user_settings(
+        &mut self,
+        username: &str,
+        settings: &Map<String, Value>,
+    ) -> Result<(), Refused> {
+        let Some(user) = self.get(username) else {
+            return invalid(format!("User '{username}' not found."));
+        };
+        if user.is_admin {
+            return invalid("Cannot update settings for an admin user.");
+        }
+        let mut merged = settings.clone();
+        for (key, value) in user.settings.iter().flatten() {
+            if RECORD_KEYS.contains(&key.as_str()) {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        self.write_user_file(username, &user.public_key, &merged)?;
+        self.reload()?;
+        Ok(())
+    }
+
+    /// Let a held user in, placed in `groups` beside those the record names.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for a user or a group there is not.
+    pub fn approve(&mut self, username: &str, groups: &[String]) -> Result<User, Refused> {
+        let Some(user) = self.users.get(username).cloned() else {
+            return invalid(format!("User '{username}' not found."));
+        };
+        let unknown: Vec<String> = groups
+            .iter()
+            .filter(|group| !self.groups.contains_key(group.as_str()))
+            .map(|group| python_repr(group))
+            .collect();
+        if !unknown.is_empty() {
+            return invalid(format!("No group named {}.", unknown.join(", ")));
+        }
+        let mut current = user.settings.clone().unwrap_or_default();
+        let named = groups_named(&current);
+        let mut placed = named.clone();
+        placed.extend(
+            groups
+                .iter()
+                .filter(|group| !named.contains(group))
+                .cloned(),
+        );
+        current.insert("groups".into(), json!(placed));
+        if current.get("approved") != Some(&Value::Bool(true)) || placed != named {
+            current.insert("approved".into(), Value::Bool(true));
+            self.write_user_file(username, &user.public_key, &current)?;
+            self.reload()?;
+        }
+        self.users
+            .get(username)
+            .cloned()
+            .ok_or_else(|| Refused::Invalid(format!("User '{username}' not found.")))
+    }
+
+    /// Make or replace a group's file with the settings it sets, those left `None` out.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for a name of [`RESERVED_GROUP_NAMES`].
+    pub fn write_group(
+        &mut self,
+        name: &str,
+        settings: &Map<String, Value>,
+    ) -> Result<(), Refused> {
+        if RESERVED_GROUP_NAMES.contains(&name) {
+            return invalid(format!("'{name}' is not a group a file can hold."));
+        }
+        let set: Map<String, Value> = settings
+            .iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        persistence::write_yaml(&self.groups_path.join(basename(name)), &Value::Object(set))?;
+        log::info!("Wrote group file for '{name}'.");
+        self.reload()?;
+        Ok(())
+    }
+
+    /// Delete a group.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Invalid`] for [`DEFAULT_GROUP`] or a group there is not.
+    pub fn delete_group(&mut self, name: &str) -> Result<(), Refused> {
+        if name == DEFAULT_GROUP {
+            return invalid(format!("'{DEFAULT_GROUP}' is built in."));
+        }
+        if !self.groups.contains_key(name) {
+            return invalid(format!("Group '{name}' not found."));
+        }
+        persistence::remove(&self.groups_path.join(name))?;
+        self.reload()?;
+        log::info!("Deleted group '{name}'.");
+        Ok(())
+    }
+}
+
+/// Text as Python's `repr` writes a `str`: in single quotes, or double where it holds a single
+/// one and no double.
+#[must_use]
+pub fn python_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut written = String::from(quote);
+    for ch in text.chars() {
+        match ch {
+            '\\' => written.push_str("\\\\"),
+            '\n' => written.push_str("\\n"),
+            '\r' => written.push_str("\\r"),
+            '\t' => written.push_str("\\t"),
+            ch if ch == quote => {
+                written.push('\\');
+                written.push(ch);
+            }
+            ch if u32::from(ch) < 0x20 || u32::from(ch) == 0x7f => {
+                written.push_str(&format!("\\x{:02x}", u32::from(ch)));
+            }
+            ch => written.push(ch),
+        }
+    }
+    written.push(quote);
+    written
 }
 
 /// A number as Python's `isinstance(value, int | float)` takes one, a flag included.

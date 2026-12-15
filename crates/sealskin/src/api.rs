@@ -35,7 +35,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -44,6 +44,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 
 use crate::e2ee::{self, Envelope};
+use crate::quota;
 use crate::server::App;
 use crate::users::{self, truthy};
 use crate::{application_keys, jwt};
@@ -111,10 +112,59 @@ const SESSION_REQUIRED: &str = "Secure session required. Encryption key missing 
 
 /// The API's routes.
 pub fn router(app: Shared) -> Router {
+    let admin_routes = Router::new()
+        .route("/api/admin/data", post(accounts::management_data))
+        .route("/api/admin/users", post(accounts::create_user))
+        .route(
+            "/api/admin/users/{username}",
+            put(accounts::update_user).delete(accounts::delete_user),
+        )
+        .route(
+            "/api/admin/users/{username}/approve",
+            post(accounts::approve_user),
+        )
+        .route("/api/admin/admins", post(accounts::create_admin))
+        .route(
+            "/api/admin/admins/{username}",
+            delete(accounts::delete_admin),
+        )
+        .route(
+            "/api/admin/users/{username}/homedirs",
+            get(accounts::user_homes).post(accounts::create_user_home),
+        )
+        .route(
+            "/api/admin/users/{username}/homedirs/{home_name}",
+            delete(accounts::delete_user_home),
+        )
+        .route(
+            "/api/admin/admins/{username}/homedirs",
+            get(accounts::admin_homes).post(accounts::create_admin_home),
+        )
+        .route(
+            "/api/admin/admins/{username}/homedirs/{home_name}",
+            delete(accounts::delete_admin_home),
+        )
+        .route("/api/admin/groups", post(accounts::create_group))
+        .route(
+            "/api/admin/groups/{group_name}",
+            put(accounts::update_group).delete(accounts::delete_group),
+        )
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            accounts::announce_changes,
+        ));
     let sealed_routes = Router::new()
         .route(STATUS_PATH, post(admin_status))
         .route("/api/sessions", get(my_sessions))
-        .route("/api/admin/groups", post(create_group))
+        .route(
+            "/api/homedirs",
+            get(accounts::my_homes).post(accounts::create_my_home),
+        )
+        .route(
+            "/api/homedirs/{home_name}",
+            delete(accounts::delete_my_home),
+        )
+        .merge(admin_routes)
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
@@ -132,15 +182,45 @@ pub fn router(app: Shared) -> Router {
         .layer(middleware::from_fn(as_starlette))
 }
 
-/// The paths of the routes, for the redirect of a path with a slash too many.
-const PATHS: [&str; 6] = [
-    "/api/handshake/initiate",
-    "/api/handshake/exchange",
-    "/api/ui/version",
-    STATUS_PATH,
-    "/api/sessions",
-    "/api/admin/groups",
+/// The paths of the routes, `{}` for a segment a parameter takes, each with the methods of the
+/// route the Python server registers first on it, which Starlette's `allow` names alone.
+const ROUTES: &[(&str, &str)] = &[
+    ("/api/handshake/initiate", "POST"),
+    ("/api/handshake/exchange", "POST"),
+    ("/api/ui/version", "GET"),
+    (STATUS_PATH, "POST"),
+    ("/api/sessions", "GET"),
+    ("/api/homedirs", "GET"),
+    ("/api/homedirs/{}", "DELETE"),
+    ("/api/admin/data", "POST"),
+    ("/api/admin/users", "POST"),
+    ("/api/admin/users/{}", "PUT"),
+    ("/api/admin/users/{}/approve", "POST"),
+    ("/api/admin/users/{}/homedirs", "GET"),
+    ("/api/admin/users/{}/homedirs/{}", "DELETE"),
+    ("/api/admin/admins", "POST"),
+    ("/api/admin/admins/{}", "DELETE"),
+    ("/api/admin/admins/{}/homedirs", "GET"),
+    ("/api/admin/admins/{}/homedirs/{}", "DELETE"),
+    ("/api/admin/groups", "POST"),
+    ("/api/admin/groups/{}", "PUT"),
 ];
+
+/// The first route whose path a request's is, a parameter taking any one segment that is not
+/// empty: the methods Starlette's `allow` names for it.
+fn route_of(path: &str) -> Option<&'static str> {
+    ROUTES.iter().find_map(|(pattern, methods)| {
+        let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
+        loop {
+            match (given.next(), wanted.next()) {
+                (None, None) => return Some(*methods),
+                (Some(segment), Some("{}")) if !segment.is_empty() => {}
+                (Some(segment), Some(expected)) if segment == expected => {}
+                _ => return None,
+            }
+        }
+    })
+}
 
 /// A path nobody serves: 404, or, where the path less its final slash is a route's, a 307 there,
 /// as Starlette's `redirect_slashes` answers.
@@ -148,7 +228,7 @@ async fn not_found(request: Request) -> Response {
     let path = request.uri().path();
     if let Some(stripped) = path
         .strip_suffix('/')
-        .filter(|stripped| PATHS.contains(stripped))
+        .filter(|stripped| route_of(stripped).is_some())
     {
         let host = header_text(request.headers(), "host").unwrap_or_default();
         let query = request
@@ -167,23 +247,23 @@ async fn not_found(request: Request) -> Response {
     HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response()
 }
 
+mod accounts;
+
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
-/// as a method no route takes, and `allow` names the route's methods alone, comma-separated.
+/// as a method no route takes, and `allow` names the methods of the first route on the path alone.
 async fn as_starlette(mut request: Request, next: Next) -> Response {
     if request.method() == Method::HEAD {
         // A method no route serves; hyper still answers the client's `HEAD` with no body.
         *request.method_mut() = Method::OPTIONS;
     }
+    let first = route_of(request.uri().path());
     let mut response = next.run(request).await;
-    if let Some(allow) = header_text(response.headers(), "allow") {
-        let methods: Vec<&str> = allow
-            .split(',')
-            .map(str::trim)
-            .filter(|method| *method != "HEAD")
-            .collect();
-        if let Ok(value) = HeaderValue::from_str(&methods.join(", ")) {
-            response.headers_mut().insert(header::ALLOW, value);
-        }
+    if response.headers().contains_key(header::ALLOW)
+        && let Some(methods) = first
+    {
+        response
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static(methods));
     }
     response
 }
@@ -660,14 +740,29 @@ fn unported(app: &App, headers: &HeaderMap) -> Option<HttpError> {
     None
 }
 
+/// Where the extractor that signs a request in leaves the caller's name for a middleware around
+/// the handler, so a request is authenticated once.
+#[derive(Clone, Default)]
+struct Caller(Arc<Mutex<Option<String>>>);
+
+/// The caller a request's headers sign in, as `security.verify_token` finds it.
+fn signed_in_by(app: &App, headers: &HeaderMap) -> Result<SignedIn, HttpError> {
+    if let Some(refusal) = unported(app, headers) {
+        return Err(refusal);
+    }
+    key_user(app, headers)
+}
+
 impl FromRequestParts<Shared> for SignedIn {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
-        if let Some(refusal) = unported(app, &parts.headers) {
-            return Err(refusal);
+        let user = signed_in_by(app, &parts.headers)?;
+        if let Some(Caller(slot)) = parts.extensions.get::<Caller>() {
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(user.username.clone());
         }
-        let user = key_user(app, &parts.headers)?;
         if user.held && parts.uri.path() != STATUS_PATH {
             return Err(HttpError::new(
                 StatusCode::FORBIDDEN,
@@ -694,15 +789,6 @@ impl FromRequestParts<Shared> for Admin {
         }
         Ok(Self(user))
     }
-}
-
-/// `POST /api/admin/groups`: an administrator's sealed body is taken, and the group it would make
-/// is not, the groups' records being kept by the Python server alone yet.
-async fn create_group(Admin(_): Admin, Document(_): Document) -> HttpError {
-    HttpError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "Groups are not managed by this server yet.",
-    )
 }
 
 /// `POST /api/handshake/initiate`'s and `/exchange`'s most body: a wrapped key and an ML-KEM
@@ -876,57 +962,6 @@ async fn ui_version(State(app): State<Shared>) -> Response {
     )
 }
 
-/// A user's settings in the form every answer gives them, the Python server's `UserSettings`.
-#[derive(Deserialize, Serialize)]
-struct UserSettings {
-    active: bool,
-    group: String,
-    groups: Vec<String>,
-    admin: bool,
-    persistent_storage: bool,
-    public_sharing: bool,
-    harden_container: bool,
-    harden_openbox: bool,
-    edit_templates: bool,
-    gpu: bool,
-    gpu_share: bool,
-    home_migration: bool,
-    storage_limit: i64,
-    session_limit: i64,
-    session_cpus: f64,
-    session_memory_mb: i64,
-    session_hours: f64,
-    session_idle_minutes: f64,
-    allowance_hours: f64,
-    allowance_period: String,
-    pools: Vec<String>,
-    pools_denied: Vec<String>,
-    proot_catalog: Option<String>,
-    collaboration_profile: Option<String>,
-    vpn: bool,
-    application_keys: bool,
-    application_key_clients: Vec<String>,
-    application_key_days: f64,
-    application_key_dormant_hours: f64,
-    application_key_follow_sign_in: bool,
-    dashboard_customize: bool,
-    dashboard_links: bool,
-    dashboard_feeds: bool,
-    provider_groups: Vec<String>,
-    approved: bool,
-}
-
-impl UserSettings {
-    /// The form of `settings`, the defaults filling what they leave out, as the model's defaults fill it.
-    fn of(settings: &Map<String, Value>) -> Result<Self, serde_json::Error> {
-        let mut all = users::default_user_settings();
-        all.insert("provider_groups".into(), json!([]));
-        all.insert("approved".into(), json!(true));
-        all.extend(settings.clone());
-        Self::deserialize(Value::Object(all))
-    }
-}
-
 /// The CPU model and the storage's size and use, as the status reports them.
 fn system_stats(app: &App) -> (Value, Value) {
     match nix::sys::statvfs::statvfs(app.settings.storage_path.as_str()) {
@@ -972,37 +1007,18 @@ async fn admin_status(
     Query(query): Query<StatusQuery>,
     user: SignedIn,
 ) -> Result<Response, HttpError> {
-    let hours = user
-        .effective
-        .get("allowance_hours")
-        .and_then(Value::as_f64)
-        .unwrap_or(-1.0);
-    if !user.is_admin && hours >= 0.0 {
-        // The hours spent come from the cluster's usage records, which this server does not keep yet.
-        return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "Allowances are not served by this server yet.",
-        ));
-    }
-    let settings = UserSettings::of(&user.effective).map_err(|error| {
-        log::error!(
-            "The settings of {} do not fit their form: {error}",
-            user.username
-        );
-        HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
-    })?;
+    let settings = accounts::settings_view(&user.effective)?;
     let storage = query.storage.as_deref().is_some_and(|flag| {
         matches!(
             flag.to_lowercase().as_str(),
             "1" | "true" | "on" | "yes" | "t" | "y"
         )
     });
-    if storage && truthy(user.effective.get("persistent_storage")) {
-        return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "Storage use is not measured by this server yet.",
-        ));
-    }
+    let storage_used = if storage && truthy(user.effective.get("persistent_storage")) {
+        json!(app.storage_usage.used(&user.username).await)
+    } else {
+        Value::Null
+    };
     let gpus = if truthy(user.effective.get("gpu")) {
         json!(app.gpus)
     } else {
@@ -1028,10 +1044,15 @@ async fn admin_status(
             "session_isolation": app.settings.session_isolation,
             "clustered": false,
             "node_id": app.node_id,
-            "allowance": null,
+            "allowance": quota::allowance(
+                std::path::Path::new(&app.settings.cluster_path),
+                &user.username,
+                user.is_admin,
+                &user.effective,
+            ),
             "provider_groups": user.provider_groups,
             "expires": user.expires,
-            "storage_used": null,
+            "storage_used": storage_used,
             "gpus": gpus,
             // This node has no backend to route a session through a VPN profile with.
             "vpns": [],
