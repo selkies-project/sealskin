@@ -104,6 +104,8 @@ export interface Step {
   capture?: Record<string, string>;
   /** Matcher kinds by JSON pointer of the answer's document. */
   mask?: Record<string, string>;
+  /** For a step that reads what background work leaves: how long it may be sent again until its answer holds, and how long the recording waits before it is sent. */
+  settleMs?: number;
   expect?: unknown;
 }
 

@@ -26,6 +26,7 @@ async function observe(scenario: Scenario, origin: Origin): Promise<unknown[]> {
     const observed: unknown[] = [];
     for (const step of scenario.steps) {
       try {
+        if (step.settleMs) await new Promise((resolve) => setTimeout(resolve, step.settleMs));
         const observation = await world.run(step, true);
         observed.push(world.collapse(observation));
         world.keep(step);

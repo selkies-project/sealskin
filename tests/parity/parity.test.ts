@@ -57,8 +57,12 @@ await test('scenarios', { concurrency: CONCURRENCY }, async (suite) => {
           broken = true;
           assert.ok('expect' in step, 'the step has no recording: run record.ts');
           const expected = world.expand(step.expect);
-          const observed = await world.run(step);
-          const found = differences(expected, observed);
+          const deadline = Date.now() + (step.settleMs ?? 0);
+          let found = differences(expected, await world.run(step));
+          while (found.length > 0 && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            found = differences(expected, await world.run(step));
+          }
           assert.equal(found.length, 0, `${found.join('\n')}\n--- server log ---\n${world.server.log().slice(-3000)}`);
           world.keep(step);
           broken = false;

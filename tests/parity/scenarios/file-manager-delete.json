@@ -461,6 +461,7 @@
         "/items/0/size": "number",
         "/items/1/size": "number"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
@@ -495,6 +496,7 @@
         "method": "GET",
         "path": "/api/files/delete_status/${t1}"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
@@ -554,6 +556,7 @@
         "method": "GET",
         "path": "/api/files/list/work?path=/docs"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
@@ -573,6 +576,7 @@
         "method": "GET",
         "path": "/api/files/delete_status/${t2}"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
@@ -630,6 +634,7 @@
         "method": "GET",
         "path": "/api/files/delete_status/${t3}"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
@@ -708,6 +713,7 @@
         "method": "GET",
         "path": "/api/files/delete_status/${t4}"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
@@ -784,6 +790,7 @@
         "method": "GET",
         "path": "/api/files/delete_status/${t5}"
       },
+      "settleMs": 5000,
       "expect": {
         "status": 200,
         "sealed": true,
