@@ -17,6 +17,8 @@ interface EncapsulatedBits {
 
 interface SubtleCrypto {
   encapsulateBits(algorithm: AlgorithmIdentifier, encapsulationKey: CryptoKey): Promise<EncapsulatedBits>;
+  decapsulateBits(algorithm: AlgorithmIdentifier, decapsulationKey: CryptoKey, ciphertext: BufferSource): Promise<ArrayBuffer>;
   generateKey(algorithm: { name: 'ML-KEM-768' }, extractable: boolean, keyUsages: readonly KemKeyUsage[]): Promise<CryptoKeyPair>;
   importKey(format: 'raw-public', keyData: BufferSource, algorithm: AlgorithmIdentifier, extractable: boolean, keyUsages: readonly KemKeyUsage[]): Promise<CryptoKey>;
+  exportKey(format: 'raw-public', key: CryptoKey): Promise<ArrayBuffer>;
 }

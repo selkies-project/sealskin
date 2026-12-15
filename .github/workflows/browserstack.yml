@@ -1,6 +1,6 @@
 name: BrowserStack
 
-# The E2EE handshake's tests (client/test/e2ee.test.mjs) in the real browsers BrowserStack runs, each against its own
+# The E2EE handshake's tests (client/test/e2ee.test.ts) in the real browsers BrowserStack runs, each against its own
 # WebCrypto: nightly, on a change to the handshake or its tests, and on request. The BrowserStack credentials are the
 # organization's, which a fork does not get: the run then says so and skips.
 
@@ -14,7 +14,7 @@ on:
     paths:
       - client/src/lib/e2ee.ts
       - client/src/lib/narrow.ts
-      - client/test/e2ee.test.mjs
+      - client/test/e2ee.test.ts
       - client/test/browserstack/**
       - server/tests/e2ee_v2_vector.json
       - .github/workflows/browserstack.yml
