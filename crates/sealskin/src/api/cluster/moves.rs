@@ -612,14 +612,20 @@ async fn node_for(
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&owner)
                 .map_or(user.is_admin, |found| found.is_admin);
-            let chosen =
-                cluster::choose_node(app, (&owner, is_admin, &user.effective), None, None, None)
-                    .map_err(|(status, detail)| {
-                        HttpError::new(
-                            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
-                            &detail,
-                        )
-                    })?;
+            let chosen = cluster::choose_node(
+                app,
+                (&owner, is_admin, &user.effective),
+                None,
+                None,
+                None,
+                None,
+            )
+            .map_err(|(status, detail)| {
+                HttpError::new(
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+                    &detail,
+                )
+            })?;
             elsewhere(Some(chosen))
         }
     })
@@ -683,33 +689,20 @@ pub(in crate::api) async fn send_on(
         }
         Err(refused) => return refused.into_response(),
     };
-    if document
-        .get("upload_id")
-        .is_some_and(|upload| users::truthy(Some(upload)))
-    {
-        return HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not hand an upload over to another node yet.",
-        )
-        .into_response();
-    }
-    let sent = if matches!(parts.method.as_str(), "POST" | "PUT" | "PATCH") && document.is_object()
-    {
-        crate::audit::python_dumps(&document, false).into_bytes()
+    let document = if matches!(parts.method.as_str(), "POST" | "PUT" | "PATCH") {
+        document
     } else {
-        Vec::new()
+        Value::Null
     };
     let target = parts
         .extensions
         .get::<RawTarget>()
         .map_or_else(|| parts.uri.to_string(), |raw| raw.0.clone());
     let kind = header_text(&parts.headers, "content-type").map(str::to_owned);
-    super::peers::forward(
+    super::peers::send(
         &app,
-        &parts.method,
-        &target,
-        kind.as_deref(),
-        sent,
+        (&parts.method, &target, kind.as_deref()),
+        &document,
         &node_id,
         &user,
     )

@@ -53,16 +53,45 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/api/launch/file_path", post(launch_file_path))
 }
 
-/// `GET /api/launch/progress/{launch_id}`: where a launch the caller named is.
+/// `GET /api/launch/progress/{launch_id}`: where a launch the caller named is, asking the node it
+/// was handed to.
 async fn progress(
     State(app): State<Shared>,
     user: SignedIn,
     Param(launch_id): Param<String>,
 ) -> Result<Response, HttpError> {
-    app.running
+    let mut view = app
+        .running
         .progress(&launch_id, &user.username)
-        .map(|view| answer(StatusCode::OK, &view))
-        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "No such launch."))
+        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "No such launch."))?;
+    if let Some(node_id) = app.running.forwarded_to(&launch_id, &user.username) {
+        use crate::cluster::peer;
+        let call = peer::Call {
+            act: Some(peer::acting(
+                &user.username,
+                &user.provider_groups,
+                user.is_admin,
+                &user.via,
+            )),
+            ..peer::Call::default()
+        };
+        let path = format!("/api/launch/progress/{launch_id}");
+        let timeout = std::time::Duration::from_secs(5);
+        if let Ok(remote) = peer::call(&app, &node_id, "GET", &path, call, timeout).await
+            && remote.status == StatusCode::OK
+            && let Ok(Value::Object(there)) = serde_json::from_slice::<Value>(&remote.body)
+            && let Some(stage) = there.get("stage")
+            && !matches!(stage.as_str(), Some("ready" | "failed"))
+        {
+            view["stage"] = stage.clone();
+            if let (Some(detail), Some(Value::Object(remote))) =
+                (view["detail"].as_object_mut(), there.get("detail"))
+            {
+                detail.extend(remote.clone());
+            }
+        }
+    }
+    Ok(answer(StatusCode::OK, &view))
 }
 
 /// The fields every launch request shares, after its own.
@@ -98,11 +127,14 @@ async fn body_and_user(
     Ok((document, user))
 }
 
-/// A user's launches, held one at a time where the user has limits.
-fn lease(app: &Shared, user: &SignedIn) -> Option<std::sync::Arc<tokio::sync::Mutex<()>>> {
+/// Seconds a launch waits for the user's launch lease another launch holds.
+const LEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `quota.limited`: a user with a session limit or an allowance, whose launches are counted.
+fn limited(app: &Shared, user: &SignedIn) -> bool {
     let effective = &user.effective;
     let limit = effective.get("session_limit").and_then(Value::as_f64);
-    let limited = !user.is_admin
+    !user.is_admin
         && (limit.is_some_and(|limit| limit >= 0.0)
             || !crate::quota::allowance(
                 Path::new(&app.settings.cluster_path),
@@ -110,16 +142,7 @@ fn lease(app: &Shared, user: &SignedIn) -> Option<std::sync::Arc<tokio::sync::Mu
                 user.is_admin,
                 effective,
             )
-            .is_null());
-    limited.then(|| {
-        app.running
-            .leases
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(user.username.clone())
-            .or_default()
-            .clone()
-    })
+            .is_null())
 }
 
 /// Refuse a launch that would take a user past the session limit or the allowance.
@@ -195,13 +218,103 @@ async fn launch_home(app: &Shared, body: &Map<String, Value>, user: &SignedIn) -
     home.filter(|home| !home.is_empty())
 }
 
-/// `routing._place`: a launch checked against the node's standing and the user's limits, and
-/// placed. A launch another node sent on is this node's without a check; one placement sends to
-/// another node, or one with a GPU in a cluster, is not ported (501).
-async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Result<(), HttpError> {
-    if user.forwarded {
-        return Ok(());
+/// `routing._gpu_kinds`: the kinds of GPU a launch can use, and the kind of the device it names.
+/// No kinds where it asks for no GPU, the user may have none, or the application supports none
+/// of those asked for: `auto` asks for any kind the application supports, `auto:<kind>` for that
+/// one, a device for the kind the node it belongs to reports for it. The second value is none
+/// unless the launch names a device, and empty where that device's kind is not known here.
+pub(in crate::api) async fn gpu_kinds(
+    app: &Shared,
+    body: &Map<String, Value>,
+    user: &SignedIn,
+) -> (Vec<String>, Option<String>) {
+    let selected = body
+        .get("selected_gpu")
+        .map_or_else(String::new, spec::python_str);
+    if selected.is_empty()
+        || !truthy(body.get("selected_gpu"))
+        || !truthy(user.effective.get("gpu"))
+    {
+        return (Vec::new(), None);
     }
+    let app_id = body.get("application_id").map_or_else(String::new, |id| {
+        if truthy(Some(id)) {
+            spec::python_str(id)
+        } else {
+            String::new()
+        }
+    });
+    let installed = app
+        .catalog
+        .read()
+        .await
+        .apps()
+        .find(|installed| installed.get("id").and_then(Value::as_str) == Some(app_id.as_str()))
+        .cloned();
+    let supported: Vec<String> = GPU_KINDS
+        .iter()
+        .filter(|(kind, _)| {
+            installed
+                .as_ref()
+                .is_none_or(|installed| spec::supports_gpu(installed, kind))
+        })
+        .map(|(kind, _)| (*kind).to_owned())
+        .collect();
+    if selected == "auto" {
+        return (supported, None);
+    }
+    if let Some(kind) = selected.strip_prefix("auto:") {
+        return (
+            supported
+                .into_iter()
+                .filter(|known| known == kind)
+                .collect(),
+            None,
+        );
+    }
+    let holder = body
+        .get("node")
+        .filter(|node| truthy(Some(node)))
+        .map_or_else(|| app.cluster.node_id.clone(), spec::python_str);
+    let kind = crate::cluster::status_of(app, &holder)
+        .and_then(|status| status.get("gpus").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .find(|gpu| gpu.get("device").map(spec::python_str).as_deref() == Some(selected.as_str()))
+        .map_or_else(String::new, |gpu| {
+            gpu.get("type")
+                .filter(|kind| truthy(Some(kind)))
+                .map_or_else(String::new, spec::python_str)
+        });
+    let kinds = if kind.is_empty() {
+        supported
+    } else {
+        supported
+            .into_iter()
+            .filter(|known| *known == kind)
+            .collect()
+    };
+    (kinds, Some(kind))
+}
+
+/// Whether a node lists GPUs and gives the kind of none, as a node that knows no `auto:<kind>`
+/// does. A node without GPUs tells nothing either way, and keeps the kind asked for, so that it
+/// refuses the launch rather than starting it with no GPU.
+fn of_earlier_version(app: &Shared, node_id: &str) -> bool {
+    let gpus = crate::cluster::status_of(app, node_id)
+        .and_then(|status| status.get("gpus").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    !gpus.is_empty() && !gpus.iter().any(|gpu| truthy(gpu.get("type")))
+}
+
+/// `routing._place`: a launch checked against the node's standing and the user's limits, and
+/// placed: none where this node runs it, else the node it is sent to and the body sent there, its
+/// GPU asked for as a kind (`auto:<kind>`) where the device it named is not that node's.
+pub(in crate::api) async fn place(
+    app: &Shared,
+    user: &SignedIn,
+    body: &Map<String, Value>,
+) -> Result<Option<(String, Map<String, Value>)>, HttpError> {
     if !app.cluster.is_approved(None) {
         return Err(HttpError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -228,12 +341,14 @@ async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Resu
                 "This node runs no sessions.",
             ));
         }
-        return Ok(());
+        return Ok(None);
     }
-    let given = |name: &str| optional(body, name).filter(|value| !value.is_empty());
-    if given("selected_gpu").is_some() && truthy(user.effective.get("gpu")) {
-        return Err(not_ported("Launches with a GPU on a cluster"));
-    }
+    let given = |name: &str| {
+        body.get(name)
+            .filter(|value| truthy(Some(value)))
+            .map(spec::python_str)
+    };
+    let (kinds, device_kind) = gpu_kinds(app, body, user).await;
     let home = launch_home(app, body, user).await;
     let chosen = crate::cluster::choose_node(
         app,
@@ -241,6 +356,7 @@ async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Resu
         home.as_deref(),
         given("pool").as_deref(),
         given("node").as_deref(),
+        (!kinds.is_empty()).then_some(kinds.as_slice()),
     )
     .map_err(|(status, detail)| {
         HttpError::new(
@@ -248,41 +364,131 @@ async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Resu
             &detail,
         )
     })?;
-    if chosen != app.cluster.node_id {
-        return Err(not_ported("Launches placed on another node"));
+    if chosen == app.cluster.node_id {
+        return Ok(None);
     }
-    Ok(())
+    let mut sent = body.clone();
+    if let Some(kind) = device_kind
+        && body.get("node") != Some(&json!(chosen))
+    {
+        let asked = if kind.is_empty() {
+            "auto".to_owned()
+        } else {
+            format!("auto:{kind}")
+        };
+        sent.insert("selected_gpu".into(), json!(asked));
+    }
+    if sent
+        .get("selected_gpu")
+        .and_then(Value::as_str)
+        .is_some_and(|gpu| gpu.starts_with("auto:"))
+        && of_earlier_version(app, &chosen)
+    {
+        // A node of an earlier version refuses `auto:<kind>` for a device it does not have.
+        sent.insert("selected_gpu".into(), json!("auto"));
+    }
+    Ok(Some((chosen, sent)))
+}
+
+/// A launch another node answered: its answer, the launch recorded as it ended there.
+fn forwarded_answer(app: &Shared, followed: Option<&str>, response: &Response, body: &[u8]) {
+    let result = serde_json::from_slice::<Value>(if body.is_empty() { b"{}" } else { body })
+        .ok()
+        .and_then(|document| document.as_object().cloned())
+        .unwrap_or_default();
+    let status = response.status().as_u16();
+    if status < 300 {
+        app.running.finish(followed, result, "");
+    } else {
+        let reason = result
+            .get("detail")
+            .filter(|detail| truthy(Some(detail)))
+            .map_or_else(|| format!("The node answered {status}."), spec::python_str);
+        app.running.finish(followed, Map::new(), &reason);
+    }
 }
 
 /// A launch route's run: `place_launch` around the handler, the launch followed for its
-/// progress and however it ends recorded there.
+/// progress and however it ends, here or on the node it was sent to, recorded there. A user with
+/// limits holds their launch lease throughout, so two launches of theirs, on any nodes, are
+/// checked one after the other; a launch another node sent on is this node's without a check.
 async fn placed<F, Fut>(app: Shared, request: Request, handler: F) -> Result<Response, HttpError>
 where
     F: FnOnce(Shared, Map<String, Value>, SignedIn, Option<String>) -> Fut,
     Fut: std::future::Future<Output = Result<Value, HttpError>>,
 {
+    let method = request.method().clone();
+    let target = request
+        .extensions()
+        .get::<super::super::RawTarget>()
+        .map_or_else(|| request.uri().to_string(), |raw| raw.0.clone());
+    let kind = super::super::header_text(request.headers(), "content-type").map(str::to_owned);
     let (body, user) = body_and_user(&app, request).await?;
     let followed = app.running.begin(body.get("launch_id"), &user.username);
-    let held = lease(&app, &user);
-    let _turn = match &held {
-        Some(lease) => Some(lease.lock().await),
-        None => None,
+    let fail = |refused: HttpError| {
+        let detail = refused
+            .detail
+            .as_str()
+            .map_or_else(|| refused.detail.to_string(), str::to_owned);
+        app.running.finish(followed.as_deref(), Map::new(), &detail);
+        refused
     };
-    let outcome = match place(&app, &user, &body).await {
-        Ok(()) => handler(app.clone(), body, user, followed.clone()).await,
+    let lease = if user.forwarded || !limited(&app, &user) {
+        None
+    } else {
+        let held = crate::cluster::lease::take(&app, "launch", &user.username, LEASE_WAIT).await;
+        Some(held.map_err(|(status, detail)| {
+            fail(HttpError::new(
+                StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT),
+                &detail,
+            ))
+        })?)
+    };
+    let placement = if user.forwarded {
+        Ok(None)
+    } else {
+        place(&app, &user, &body).await
+    };
+    let outcome = match placement {
+        Ok(None) => handler(app.clone(), body, user, followed.clone())
+            .await
+            .map(|result| answer(StatusCode::OK, &result)),
+        Ok(Some((node_id, sent))) => {
+            let name = app
+                .cluster
+                .node(&node_id)
+                .and_then(|node| node.get("name").map(spec::python_str))
+                .unwrap_or_else(|| node_id.clone());
+            app.running.forwarded(followed.as_deref(), &node_id, &name);
+            let sent = Value::Object(sent);
+            match super::super::cluster::send(
+                &app,
+                (&method, &target, kind.as_deref()),
+                &sent,
+                &node_id,
+                &user,
+            )
+            .await
+            {
+                Ok(response) => {
+                    let (parts, body) = response.into_parts();
+                    let body = axum::body::to_bytes(body, usize::MAX)
+                        .await
+                        .unwrap_or_default();
+                    let response =
+                        Response::from_parts(parts, axum::body::Body::from(body.clone()));
+                    forwarded_answer(&app, followed.as_deref(), &response, &body);
+                    Ok(response)
+                }
+                Err(refused) => Err(refused),
+            }
+        }
         Err(refused) => Err(refused),
     };
-    match outcome {
-        Ok(result) => Ok(answer(StatusCode::OK, &result)),
-        Err(refused) => {
-            let detail = refused
-                .detail
-                .as_str()
-                .map_or_else(|| refused.detail.to_string(), str::to_owned);
-            app.running.finish(followed.as_deref(), Map::new(), &detail);
-            Err(refused)
-        }
+    if let Some(lease) = lease {
+        lease.release().await;
     }
+    outcome.map_err(fail)
 }
 
 /// What [`launch_application`] takes.

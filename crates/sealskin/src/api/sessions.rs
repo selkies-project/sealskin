@@ -33,6 +33,8 @@ mod uploads;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(super) use launch::{gpu_kinds, place};
 pub(super) use pages::token_matches;
 pub(super) use shares::forget_owner;
 pub(super) use uploads::reassemble;

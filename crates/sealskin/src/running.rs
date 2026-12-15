@@ -60,6 +60,7 @@ struct Run {
     updated: f64,
     result: Map<String, Value>,
     error: String,
+    forwarded_to: Option<String>,
 }
 
 /// A public share as the Python server's `PublicShareMetadata` keeps it.
@@ -154,7 +155,7 @@ pub struct Running {
     pub images: Mutex<HashMap<String, Map<String, Value>>>,
     /// The images being pulled in the background.
     pub pulling: Mutex<std::collections::HashSet<String>>,
-    /// Users whose launches are counted, each held through their launch.
+    /// The lock of each cluster-wide lease this node takes, by the lease's key.
     pub leases: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -186,6 +187,7 @@ impl Running {
                 updated: now,
                 result: Map::new(),
                 error: String::new(),
+                forwarded_to: None,
             },
         );
         Some(launch_id.to_owned())
@@ -207,6 +209,25 @@ impl Running {
             .map(|(name, value)| ((*name).to_owned(), json!(value)))
             .collect();
         run.updated = now();
+    }
+
+    /// Note that a launch was handed to another node, which the page asks where it is.
+    pub fn forwarded(&self, launch_id: Option<&str>, node_id: &str, node_name: &str) {
+        self.step(launch_id, "forwarding", &[("node", node_name)]);
+        let mut runs = held(&self.runs);
+        if let Some(run) = launch_id.and_then(|id| runs.get_mut(id))
+            && run.stage == "forwarding"
+        {
+            run.forwarded_to = Some(node_id.to_owned());
+        }
+    }
+
+    /// The node a launch the user started was handed to, while it waits on that node.
+    pub fn forwarded_to(&self, launch_id: &str, username: &str) -> Option<String> {
+        held(&self.runs)
+            .get(launch_id)
+            .filter(|run| run.user == username && run.stage == "forwarding")
+            .and_then(|run| run.forwarded_to.clone())
     }
 
     /// End a launch with its answer, or the reason it failed where `error` says one; a launch

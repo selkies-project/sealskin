@@ -75,6 +75,19 @@ pub struct Gpu {
     pub model: Option<String>,
 }
 
+impl Gpu {
+    /// The kind of GPU a session asks for by `auto:<kind>`: `nvidia` for NVIDIA's driver, `dri3`
+    /// for any other.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        if self.driver == "nvidia" {
+            "nvidia"
+        } else {
+            "dri3"
+        }
+    }
+}
+
 /// Everything the server holds while it runs.
 pub struct App {
     /// The settings, the cluster's written ones laid over the environment's.

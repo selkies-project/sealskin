@@ -6,6 +6,7 @@
 //! `test_cluster.py`, `test_store.py`, and `test_peer_pq_certificate.py` hold them.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -1053,7 +1054,7 @@ async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
     status(&app, &charlie, Vec::new());
     let plain = effective(json!({}));
     let alice = ("alice", false, &plain);
-    let choose = |user, home, pool, node| cluster::choose_node(&app, user, home, pool, node);
+    let choose = |user, home, pool, node| cluster::choose_node(&app, user, home, pool, node, None);
     assert_eq!(
         choose(alice, None, None, None),
         Ok("east".to_owned()),
@@ -1144,4 +1145,380 @@ async fn a_request_another_node_sent_on_is_verified_once_and_answered_here() {
     let (status, _, answer) = call_full(&app, "GET", path, &on_peer(&app, token), "").await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(answer.to_string().contains("saves"), "{answer}");
+}
+
+fn released(app: &Shared, key: &str) -> bool {
+    crate::store::get(app, key)
+        .expect("read")
+        .is_some_and(|(data, _)| {
+            let held = crate::yaml::parse(&String::from_utf8_lossy(&data)).expect("YAML");
+            held["expires"].as_f64().expect("a time") <= cluster::now()
+        })
+}
+
+fn lease_of(node: &str, expires: f64) -> Vec<u8> {
+    crate::yaml::dump(&json!({ "node": node, "expires": expires }), true).into_bytes()
+}
+
+#[tokio::test]
+async fn a_launch_lease_is_held_in_the_store_and_taken_over_when_it_expired() {
+    use cluster::lease;
+    use std::time::Duration;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    other_node(&app, "bravo", &["runtime"], true);
+    let key = lease::key_of("launch", "alice");
+    let mine = |app: &Shared| {
+        let (data, _) = crate::store::get(app, &key).expect("read").expect("held");
+        String::from_utf8_lossy(&data).contains("node: east")
+    };
+    let wait = Duration::from_millis(600);
+    let held = lease::take(&app, "launch", "alice", wait)
+        .await
+        .expect("taken");
+    assert!(mine(&app));
+    held.release().await;
+    assert!(released(&app, &key), "given back, it is written expired");
+    let path = crate::store::path_for(&app.settings, &key).expect("a shared object");
+    std::fs::write(&path, lease_of("bravo", cluster::now() + 60.0)).expect("written");
+    let refused = lease::take(&app, "launch", "alice", wait)
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(refused.0, 409);
+    std::fs::write(&path, lease_of("bravo", cluster::now() - 1.0)).expect("written");
+    let held = lease::take(&app, "launch", "alice", wait)
+        .await
+        .expect("taken over");
+    assert!(mine(&app));
+    held.release().await;
+    assert!(released(&app, &key));
+    let held = lease::take(&app, "launch", "alice", wait)
+        .await
+        .expect("an expired lease is taken again");
+    assert!(mine(&app));
+    // Another node takes it over meanwhile, as it would one it read as expired.
+    let (_, tag) = crate::store::get(&app, &key).expect("read").expect("held");
+    crate::store::put(
+        &app,
+        &key,
+        &lease_of("bravo", cluster::now() + 60.0),
+        Some(&tag),
+        false,
+    )
+    .expect("taken over");
+    held.release().await;
+    assert!(
+        !mine(&app) && !released(&app, &key),
+        "giving it back leaves the other node's lease"
+    );
+}
+
+#[tokio::test]
+async fn a_lease_held_past_its_time_is_renewed_and_not_taken_over() {
+    use cluster::lease;
+    use std::time::Duration;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    other_node(&app, "bravo", &["runtime"], true);
+    let key = lease::key_of("launch", "alice");
+    let held = lease::take_for(&app, "launch", "alice", Duration::from_secs(15), 0.6)
+        .await
+        .expect("taken");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (data, _) = crate::store::get(&app, &key).expect("read").expect("held");
+    let record = crate::yaml::parse(&String::from_utf8_lossy(&data)).expect("YAML");
+    assert_eq!(record["node"], json!("east"));
+    assert!(
+        record["expires"].as_f64().expect("a time") > cluster::now(),
+        "renewed while held"
+    );
+    assert!(matches!(
+        lease::take_object(&app, &key, 0.6),
+        Err(crate::store::Failed::Conflict)
+    ));
+    held.release().await;
+    assert!(released(&app, &key), "given back after the renewals");
+}
+
+const NVIDIA: (&str, &str) = ("/dev/dri/renderD129", "nvidia");
+const IGPU: (&str, &str) = ("/dev/dri/renderD128", "i915");
+
+fn gpu((device, driver): (&str, &str)) -> crate::server::Gpu {
+    crate::server::Gpu {
+        device: device.into(),
+        driver: driver.into(),
+        model: None,
+    }
+}
+
+fn gpu_status((device, driver): (&str, &str)) -> Value {
+    let kind = if driver == "nvidia" { "nvidia" } else { "dri3" };
+    json!({ "device": device, "driver": driver, "type": kind })
+}
+
+/// A server whose node offers `gpus`.
+fn start_with_gpus(state: &Path, gpus: Vec<crate::server::Gpu>) -> Shared {
+    let mut app = start(state);
+    Arc::get_mut(&mut app).expect("held once").gpus = gpus;
+    app
+}
+
+/// What another node last told this one, with its GPUs.
+fn status_with_gpus(app: &Shared, node_id: &str, sessions: Vec<Value>, gpus: Vec<Value>) {
+    status(app, node_id, sessions);
+    let mut peers = app.cluster.peers();
+    let told = peers.get_mut(node_id).expect("heard");
+    if let Some(status) = told.status.as_mut() {
+        status["gpus"] = json!(gpus);
+    }
+}
+
+#[tokio::test]
+async fn a_node_tells_the_others_the_kind_of_each_gpu_and_the_device_of_each_session() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with_gpus(state.path(), vec![gpu(IGPU), gpu(NVIDIA)]);
+    app.sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            "s1".into(),
+            json!({ "username": "alice", "gpu_config": { "device": NVIDIA.0, "driver": "nvidia", "type": "nvidia", "index": 0 } }),
+        );
+    let told = cluster::local_status(&app);
+    let gpus: Vec<(&str, &str, &str)> = told["gpus"]
+        .as_array()
+        .expect("listed")
+        .iter()
+        .map(|gpu| {
+            (
+                gpu["device"].as_str().unwrap_or_default(),
+                gpu["type"].as_str().unwrap_or_default(),
+                gpu["driver"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        gpus,
+        [(IGPU.0, "dri3", IGPU.1), (NVIDIA.0, "nvidia", "nvidia")]
+    );
+    assert_eq!(told["sessions"][0]["gpu_device"], json!(NVIDIA.0));
+}
+
+#[tokio::test]
+async fn a_gpu_session_of_a_kind_goes_to_a_node_with_a_free_gpu_of_that_kind() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with_gpus(state.path(), vec![gpu(IGPU)]);
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status_with_gpus(
+        &app,
+        &bravo,
+        Vec::new(),
+        vec![gpu_status(IGPU), gpu_status(NVIDIA)],
+    );
+    let plain = effective(json!({}));
+    let alone = effective(json!({ "gpu_share": false }));
+    let kinds = |kinds: &[&str]| {
+        kinds
+            .iter()
+            .map(|kind| (*kind).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let choose = |effective, wanted: &[String]| {
+        cluster::choose_node(
+            &app,
+            ("alice", false, effective),
+            None,
+            None,
+            None,
+            Some(wanted),
+        )
+    };
+    // The node signed in at wins a tie, unless the kind asked for is not there.
+    assert_eq!(choose(&plain, &[]), Ok("east".to_owned()));
+    assert_eq!(choose(&plain, &kinds(&["dri3"])), Ok("east".to_owned()));
+    assert_eq!(choose(&plain, &kinds(&["nvidia"])), Ok(bravo.clone()));
+    let session = |exclusive: bool| {
+        vec![
+            json!({ "session_id": "g", "username": "y", "gpu": true, "gpu_device": NVIDIA.0, "gpu_exclusive": exclusive }),
+        ]
+    };
+    status_with_gpus(
+        &app,
+        &bravo,
+        session(true),
+        vec![gpu_status(IGPU), gpu_status(NVIDIA)],
+    );
+    let (refused, detail) = choose(&plain, &kinds(&["nvidia"])).expect_err("taken");
+    assert_eq!(refused, 503);
+    assert_eq!(
+        detail,
+        "No node open to this account has a free NVIDIA GPU."
+    );
+    // A GPU in shared use takes another shared session, but not one that wants it alone.
+    status_with_gpus(
+        &app,
+        &bravo,
+        session(false),
+        vec![gpu_status(IGPU), gpu_status(NVIDIA)],
+    );
+    assert_eq!(choose(&plain, &kinds(&["nvidia"])), Ok(bravo));
+    assert!(choose(&alone, &kinds(&["nvidia"])).is_err());
+    assert_eq!(choose(&alone, &kinds(&["dri3"])), Ok("east".to_owned()));
+}
+
+/// A signed-in user with GPUs, through the web as Python's tests sign in.
+fn launching(extra: Value) -> crate::api::SignedIn {
+    let mut settings = effective(json!({ "gpu": true }));
+    if let Value::Object(extra) = extra {
+        settings.extend(extra);
+    }
+    crate::api::SignedIn {
+        username: "alice".into(),
+        is_admin: false,
+        held: false,
+        effective: settings,
+        groups: Vec::new(),
+        provider_groups: Vec::new(),
+        via: "oidc".into(),
+        expires: None,
+        sid: None,
+        key_id: None,
+        forwarded: false,
+    }
+}
+
+async fn install(app: &Shared, nvidia: bool) {
+    let Value::Object(record) = json!({
+        "id": "app-1", "source": "Nowhere", "source_app_id": "x", "app_template": "Default", "users": [], "groups": [],
+        "auto_update": true, "home_directories": true, "is_meta_app": false,
+        "overrides": { "name": "App", "logo": "", "url": "", "provider": "docker", "provider_config": {
+            "image": "x", "port": 1, "nvidia_support": nvidia, "dri3_support": true, "type": "app",
+            "url_support": false, "open_support": false, "extensions": [],
+        } },
+    }) else {
+        unreachable!("an object literal")
+    };
+    assert!(app.catalog.write().await.set_record(record).is_some());
+}
+
+/// Where `_place` sends a launch of `app-1` with `body`: the node and the GPU asked of it, none
+/// where this node runs it.
+async fn placed(app: &Shared, body: Value) -> Option<(String, Value)> {
+    let Value::Object(mut body) = body else {
+        unreachable!("an object literal")
+    };
+    body.insert("application_id".into(), json!("app-1"));
+    super::super::sessions::place(app, &launching(json!({})), &body)
+        .await
+        .expect("placed")
+        .map(|(node, sent)| (node, sent.get("selected_gpu").cloned().unwrap_or_default()))
+}
+
+#[tokio::test]
+async fn a_forwarded_launch_keeps_the_kind_or_the_device_of_the_gpu_it_asks_for() {
+    let state = tempfile::tempdir().expect("a directory");
+    let local = ("/dev/dri/renderD130", "nvidia");
+    let app = start_with_gpus(state.path(), vec![gpu(IGPU)]);
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status_with_gpus(
+        &app,
+        &bravo,
+        Vec::new(),
+        vec![gpu_status(IGPU), gpu_status(NVIDIA)],
+    );
+    install(&app, true).await;
+    assert_eq!(
+        placed(&app, json!({ "selected_gpu": "auto:nvidia" })).await,
+        Some((bravo.clone(), json!("auto:nvidia")))
+    );
+    assert_eq!(
+        placed(&app, json!({ "selected_gpu": "auto:dri3" })).await,
+        None
+    );
+    // A device of the node named stays that device.
+    for device in [NVIDIA.0, IGPU.0] {
+        assert_eq!(
+            placed(&app, json!({ "selected_gpu": device, "node": bravo })).await,
+            Some((bravo.clone(), json!(device)))
+        );
+    }
+    // This node's NVIDIA GPU, held alone here, sends the launch on for an NVIDIA GPU there.
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with_gpus(state.path(), vec![gpu(local)]);
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status_with_gpus(
+        &app,
+        &bravo,
+        Vec::new(),
+        vec![gpu_status(IGPU), gpu_status(NVIDIA)],
+    );
+    install(&app, true).await;
+    assert_eq!(placed(&app, json!({ "selected_gpu": local.0 })).await, None);
+    app.sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            "held".into(),
+            json!({ "username": "y", "gpu_config": gpu_status(local), "gpu_exclusive": true }),
+        );
+    assert_eq!(
+        placed(&app, json!({ "selected_gpu": local.0 })).await,
+        Some((bravo, json!("auto:nvidia")))
+    );
+    // An app without NVIDIA support asks for no NVIDIA GPU at all.
+    install(&app, false).await;
+    let kinds = |body: Value| {
+        let Value::Object(body) = body else {
+            unreachable!("an object literal")
+        };
+        let app = &app;
+        async move { super::super::sessions::gpu_kinds(app, &body, &launching(json!({}))).await }
+    };
+    assert_eq!(
+        kinds(json!({ "application_id": "app-1", "selected_gpu": "auto:nvidia" })).await,
+        (Vec::new(), None)
+    );
+    assert_eq!(
+        kinds(json!({ "application_id": "app-1", "selected_gpu": "auto" })).await,
+        (vec!["dri3".to_owned()], None)
+    );
+    let Value::Object(auto) = json!({ "application_id": "app-1", "selected_gpu": "auto" }) else {
+        unreachable!("an object literal")
+    };
+    assert_eq!(
+        super::super::sessions::gpu_kinds(&app, &auto, &launching(json!({ "gpu": false }))).await,
+        (Vec::new(), None)
+    );
+}
+
+#[tokio::test]
+async fn a_launch_forwarded_to_a_node_of_the_earlier_version_asks_it_for_any_gpu() {
+    let state = tempfile::tempdir().expect("a directory");
+    let local = ("/dev/dri/renderD130", "nvidia");
+    let app = start_with_gpus(state.path(), vec![gpu(local)]);
+    app.sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            "held".into(),
+            json!({ "username": "y", "gpu_config": gpu_status(local), "gpu_exclusive": true }),
+        );
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    // A node of the earlier version names its GPUs without their kind.
+    status_with_gpus(
+        &app,
+        &bravo,
+        Vec::new(),
+        vec![json!({ "device": "/dev/dri/renderD128", "name": "renderD128" })],
+    );
+    install(&app, true).await;
+    assert_eq!(
+        placed(&app, json!({ "selected_gpu": "auto:nvidia" })).await,
+        Some((bravo.clone(), json!("auto")))
+    );
+    assert_eq!(
+        placed(&app, json!({ "selected_gpu": local.0 })).await,
+        Some((bravo, json!("auto")))
+    );
 }

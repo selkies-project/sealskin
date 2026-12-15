@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::cluster::hex;
+use crate::server::App;
 use crate::settings::Settings;
 
 /// Key prefixes (or whole keys) of the shared objects, and the setting naming where each is kept.
@@ -92,6 +93,31 @@ fn tag_of(data: &[u8]) -> String {
 
 fn read(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
+}
+
+/// An object of the store this node keeps the shared records in: its bytes and entity tag, none
+/// where it does not exist.
+///
+/// # Errors
+///
+/// The store could not be read.
+pub fn get(app: &App, key: &str) -> Result<Option<(Vec<u8>, String)>, Failed> {
+    Ok(app.files.get(&app.settings, key))
+}
+
+/// Write an object of the store this node keeps the shared records in: its new tag.
+///
+/// # Errors
+///
+/// [`Failed::Conflict`] where the condition does not hold.
+pub fn put(
+    app: &App,
+    key: &str,
+    data: &[u8],
+    if_match: Option<&str>,
+    if_absent: bool,
+) -> Result<String, Failed> {
+    app.files.put(&app.settings, key, data, if_match, if_absent)
 }
 
 /// This node's files as a store of objects.

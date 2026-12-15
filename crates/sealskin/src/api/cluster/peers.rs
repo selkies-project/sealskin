@@ -451,6 +451,90 @@ pub(super) async fn drop_home(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// Move the chunks of an upload this node received to the node that will use them; nothing where
+/// there is no such upload here.
+///
+/// # Errors
+///
+/// 400 for an upload id that is none, 503 where the node does not take them.
+pub(in crate::api) async fn push_upload(
+    app: &Shared,
+    node_id: &str,
+    username: &str,
+    upload_id: &str,
+) -> Result<(), HttpError> {
+    let directory = super::super::sessions::upload_path(app, username, upload_id)?;
+    let Ok(entries) = std::fs::read_dir(&directory) else {
+        return Ok(());
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    for name in names {
+        let content =
+            std::fs::read(directory.join(&name)).map_err(|error| super::failed(&error))?;
+        let call = peer::Call {
+            content: Some(content),
+            ..peer::Call::default()
+        };
+        let path = format!("/peer/upload/{username}/{upload_id}/{name}");
+        let answer = peer::call(app, node_id, "PUT", &path, call, Duration::from_secs(300))
+            .await
+            .map_err(|error| {
+                HttpError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    &format!("The node the upload is for did not take it: {error}"),
+                )
+            })?;
+        if answer.status.as_u16() >= 300 {
+            let text: String = String::from_utf8_lossy(&answer.body)
+                .chars()
+                .take(200)
+                .collect();
+            return Err(HttpError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &format!(
+                    "The node the upload is for refused it: {} {text}",
+                    answer.status.as_u16()
+                ),
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+    Ok(())
+}
+
+/// Send a user's request to the node it concerns, with the upload its body names, and answer with
+/// that node's answer.
+///
+/// # Errors
+///
+/// As [`push_upload`] and [`forward`].
+pub(in crate::api) async fn send(
+    app: &Shared,
+    request: (&Method, &str, Option<&str>),
+    document: &Value,
+    node_id: &str,
+    user: &SignedIn,
+) -> Result<Response, HttpError> {
+    let (method, target, content_type) = request;
+    if let Some(upload) = document
+        .get("upload_id")
+        .filter(|upload| users::truthy(Some(upload)))
+    {
+        let upload = crate::yaml::python_str(upload);
+        push_upload(app, node_id, &user.username, &upload).await?;
+    }
+    let sent = if document.is_object() {
+        crate::audit::python_dumps(document, false).into_bytes()
+    } else {
+        Vec::new()
+    };
+    forward(app, method, target, content_type, sent, node_id, user).await
+}
+
 /// Send a user's request to the node it concerns and answer with that node's answer.
 ///
 /// # Errors

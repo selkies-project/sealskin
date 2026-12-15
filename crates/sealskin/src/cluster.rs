@@ -25,6 +25,7 @@ use crate::server::App;
 use crate::{audit, homes, persistence, users};
 
 pub mod certificates;
+pub mod lease;
 pub mod peer;
 
 /// Name every peer certificate is issued for, since nodes are dialed by address.
@@ -734,7 +735,7 @@ pub fn local_status(app: &App) -> Value {
     let gpus: Vec<Value> = app
         .gpus
         .iter()
-        .map(|gpu| json!({ "device": gpu.device, "name": gpu.model, "driver": gpu.driver, "type": null }))
+        .map(|gpu| json!({ "device": gpu.device, "name": gpu.model, "driver": gpu.driver, "type": gpu.kind() }))
         .collect();
     json!({
         "id": app.node_id,
@@ -838,9 +839,67 @@ pub fn node_view(app: &App, node_id: &str, record: &Map<String, Value>) -> Value
 /// Why no node was chosen for a session: the status and the words of the refusal.
 pub type Unplaced = (u16, String);
 
-/// The node a new session of a user starts on, the GPU aside: the node a named home directory is
-/// on, else the answering runtime node of a pool open to the user with room for the session and
-/// the least load per CPU, this one on a tie.
+/// Whether a node's status leaves room for one more GPU session on a GPU of one of `kinds`, any
+/// where `kinds` is empty: a GPU no session holds alone, and for an `exclusive` session one no
+/// session uses. A status that gives no kind of its GPUs or no device of its sessions, as a node of
+/// an earlier version sends, has its GPUs taken as of any kind and its GPU sessions counted
+/// against all of them.
+fn gpu_room(status: &Value, exclusive: bool, kinds: &[String]) -> bool {
+    let listed = |name: &str| {
+        status
+            .get(name)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let gpus: Vec<Value> = listed("gpus")
+        .into_iter()
+        .filter(|gpu| {
+            let kind = gpu.get("type");
+            kinds.is_empty()
+                || !users::truthy(kind)
+                || kind
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kinds.iter().any(|k| k == kind))
+        })
+        .collect();
+    if gpus.is_empty() {
+        return false;
+    }
+    let running: Vec<Value> = listed("sessions")
+        .into_iter()
+        .filter(|session| users::truthy(session.get("gpu")))
+        .collect();
+    let slots = status.get("gpu_slots").and_then(Value::as_u64).unwrap_or(0);
+    if slots > 0 && running.len() as u64 >= slots {
+        return false;
+    }
+    let alone_flag = |session: &Value| users::truthy(session.get("gpu_exclusive"));
+    if running
+        .iter()
+        .any(|session| !users::truthy(session.get("gpu_device")))
+    {
+        let held_alone = running.iter().filter(|session| alone_flag(session)).count();
+        return if exclusive {
+            running.len() < gpus.len()
+        } else {
+            held_alone < gpus.len()
+        };
+    }
+    let device = |value: &Value| value.get("gpu_device").map(crate::yaml::python_str);
+    gpus.iter().any(|gpu| {
+        let name = gpu.get("device").map(crate::yaml::python_str);
+        let using = running.iter().filter(|session| device(session) == name);
+        let mut using = using.peekable();
+        let used = using.peek().is_some();
+        !using.any(alone_flag) && !(exclusive && used)
+    })
+}
+
+/// The node a new session of a user starts on: the node a named home directory is on, else the
+/// answering runtime node of a pool open to the user with room for the session, and where `gpu`
+/// names the kinds of GPU it can use (any where it names none) a free GPU of one of them, with the
+/// least load per CPU, this one on a tie.
 ///
 /// # Errors
 ///
@@ -852,6 +911,7 @@ pub fn choose_node(
     home_name: Option<&str>,
     pool: Option<&str>,
     node: Option<&str>,
+    gpu: Option<&[String]>,
 ) -> Result<String, Unplaced> {
     let (username, is_admin, effective) = user;
     let cluster = &app.cluster;
@@ -885,7 +945,11 @@ pub fn choose_node(
     {
         return Err((403, format!("Pool '{pool}' is not open to this account.")));
     }
+    let exclusive = !effective
+        .get("gpu_share")
+        .is_none_or(|share| users::truthy(Some(share)));
     let mut candidates: Vec<(f64, u8, String)> = Vec::new();
+    let mut short_of_gpu = false;
     for node_id in members(app, Some("runtime"), true) {
         if node.is_some_and(|node| node != node_id)
             || pool.is_some_and(|pool| cluster.pool_of(&node_id) != pool)
@@ -911,6 +975,12 @@ pub fn choose_node(
         if most > 0 && running as u64 >= most {
             continue;
         }
+        if let Some(kinds) = gpu
+            && !gpu_room(&status, exclusive, kinds)
+        {
+            short_of_gpu = true;
+            continue;
+        }
         let cpus = status
             .get("cpus")
             .and_then(Value::as_f64)
@@ -927,6 +997,25 @@ pub fn choose_node(
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
         .map(|(_, _, node_id)| node_id)
         .ok_or_else(|| {
+            if short_of_gpu {
+                let mut kinds: Vec<&String> = gpu.unwrap_or_default().iter().collect();
+                kinds.sort();
+                let named = kinds
+                    .iter()
+                    .map(|kind| {
+                        crate::launch::GPU_KINDS
+                            .iter()
+                            .find(|(id, _)| id == kind)
+                            .map_or(kind.as_str(), |(_, name)| name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                let named = if named.is_empty() { named } else { named + " " };
+                return (
+                    503,
+                    format!("No node open to this account has a free {named}GPU."),
+                );
+            }
             (
                 503,
                 "No node open to this account has room for the session.".to_owned(),

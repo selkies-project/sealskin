@@ -30,7 +30,7 @@ mod peers;
 mod rooms;
 
 pub(super) use moves::{Asked as Sent, home_elsewhere, send_on};
-pub(super) use peers::gather;
+pub(super) use peers::{gather, send};
 pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
 mod tests;
