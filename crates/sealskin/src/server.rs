@@ -831,6 +831,7 @@ impl App {
                 .await
                 .map_err(|error| StartError(error.to_string()))?;
         }
+        self.check_gpu_settings();
         log::info!("Populating app store cache...");
         crate::catalog::refresh_store_caches(&self.catalog).await;
         log::info!("Performing initial population of autostart script cache...");
@@ -852,6 +853,58 @@ impl App {
         }
         log::info!("Image metadata cache populated.");
         Ok(())
+    }
+
+    /// Warn of GPU settings that leave the node offering other GPUs than they mean to, as
+    /// `check_gpu_settings` does once the GPUs are found: a `node_gpu_prefer` that names no kind,
+    /// and devices `node_gpus` names that no GPU of this node is.
+    fn check_gpu_settings(&self) {
+        let prefer = self.settings.node_gpu_prefer.trim();
+        let kinds = crate::launch::GPU_KINDS.map(|(id, _)| id);
+        if !prefer.is_empty() && !kinds.contains(&prefer.to_lowercase().as_str()) {
+            log::warn!(
+                "SEALSKIN_NODE_GPU_PREFER is '{}', which is not a kind of GPU ({}): no kind is preferred.",
+                self.settings.node_gpu_prefer,
+                kinds.join(" or ")
+            );
+        }
+        let offered: Vec<String> = self
+            .gpus
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|gpu| {
+                gpu.offered
+                    .as_ref()
+                    .and_then(|offered| offered.get("device"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(&gpu.device)
+                    .to_owned()
+            })
+            .collect();
+        let mut unknown: Vec<&str> = self
+            .settings
+            .node_gpus
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !offered.iter().any(|device| device == name))
+            .collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+        if !unknown.is_empty() {
+            let mut offered = offered.clone();
+            offered.sort();
+            offered.dedup();
+            log::warn!(
+                "SEALSKIN_NODE_GPUS names {}, which no GPU of this node is; it offers {}. A device is named by its path, such as `/dev/dri/renderD128`, or on Kubernetes by its option's name.",
+                unknown.join(", "),
+                if offered.is_empty() {
+                    "no GPU".to_owned()
+                } else {
+                    offered.join(", ")
+                }
+            );
+        }
     }
 
     /// What the engine shows of the server's own container, which a Docker provider maps its
