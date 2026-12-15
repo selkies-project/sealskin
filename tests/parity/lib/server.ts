@@ -21,12 +21,15 @@
  *
  * `SEALSKIN_TEST_SERVER` names the executable to start; without it the
  * Python server of this tree runs under `SEALSKIN_TEST_PYTHON`, else
- * `python3`. `SEALSKIN_PARITY_KEEP_STATE` leaves every state directory, the
- * server's log in it, where the run made it.
+ * `python3`. `SEALSKIN_PARITY_SERVER=rust` builds the Rust server of this
+ * tree (`crates/sealskin`, Cargo's `iterate` profile, under
+ * `CARGO_TARGET_DIR` where it is set) and starts that, held to the scenarios
+ * it declares (`declared`). `SEALSKIN_PARITY_KEEP_STATE` leaves every state
+ * directory, the server's log in it, where the run made it.
  * @module
  */
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -35,7 +38,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { fields, numberOr, stringOr } from '../../../client/src/lib/narrow.ts';
+import { fields, isRecord, numberOr, stringOr } from '../../../client/src/lib/narrow.ts';
 
 /** The repository this harness runs from. */
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -147,9 +150,44 @@ function onPath(name: string): string | undefined {
   return undefined;
 }
 
+/** Whether the run holds the Rust server of this tree to the scenarios it declares. */
+export const RUST = process.env.SEALSKIN_PARITY_SERVER === 'rust';
+
+/** Where Cargo builds the Rust server. */
+const RUST_BINARY = path.join(process.env.CARGO_TARGET_DIR ?? path.join(REPO, 'target'), 'iterate', 'sealskin');
+
+/** Build the Rust server, once per run; a build that fails fails the run with Cargo's account. */
+export function buildRust(): void {
+  execFileSync('cargo', ['build', '--locked', '--profile', 'iterate', '-p', 'sealskin'], { cwd: REPO, stdio: 'inherit' });
+}
+
+/**
+ * What the server under test implements, by scenario file: how many of its
+ * leading steps, `Infinity` for all. The Python server implements every step
+ * of every scenario; the Rust server what `crates/sealskin/parity.json`
+ * declares.
+ * @param names The scenario files.
+ * @returns The steps each runs, for the scenarios it runs.
+ * @throws Error For a declaration that is not one, or that names a scenario there is not.
+ */
+export function declared(names: readonly string[]): Map<string, number> {
+  if (!RUST) return new Map(names.map((name) => [name, Infinity]));
+  const file: unknown = JSON.parse(fs.readFileSync(path.join(REPO, 'crates/sealskin/parity.json'), 'utf8'));
+  const scenarios = isRecord(file) ? file.scenarios : undefined;
+  if (!isRecord(scenarios)) throw new Error('crates/sealskin/parity.json names no scenarios.');
+  const steps = new Map<string, number>();
+  for (const [name, value] of Object.entries(scenarios)) {
+    if (!names.includes(name)) throw new Error(`crates/sealskin/parity.json declares ${name}, which is no scenario.`);
+    if (value === true) steps.set(name, Infinity);
+    else if (typeof value === 'number' && Number.isInteger(value) && value > 0) steps.set(name, value);
+    else throw new Error(`crates/sealskin/parity.json declares ${name} with ${JSON.stringify(value)}: true, or a count of leading steps.`);
+  }
+  return steps;
+}
+
 /** The command that starts the server under test, and the directory it runs in. */
 function command(state: string): { argv: string[]; cwd: string } {
-  const configured = process.env.SEALSKIN_TEST_SERVER;
+  const configured = process.env.SEALSKIN_TEST_SERVER ?? (RUST ? RUST_BINARY : undefined);
   if (configured) return { argv: [configured], cwd: state };
   const python = process.env.SEALSKIN_TEST_PYTHON ?? onPath('python3');
   if (!python) throw new Error('No python3 on PATH: set SEALSKIN_TEST_PYTHON, or SEALSKIN_TEST_SERVER to the server to test.');

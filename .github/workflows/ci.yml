@@ -186,6 +186,11 @@ jobs:
         working-directory: client
         run: npm run parity
 
+      # The Rust server, built with the runner's rustup toolchain, held to the scenarios it declares
+      - name: Parity scenarios of the Rust server
+        working-directory: client
+        run: npm run parity:rust
+
   rust:
     name: Rust server build, lint and tests
     runs-on: ubuntu-latest

@@ -132,7 +132,11 @@ npm run parity:record -- shares       # record them again from the server under 
 It needs Node 26, whose WebCrypto has the ML-KEM-768 the hybrid handshake
 uses, and the server's Python (`SEALSKIN_TEST_PYTHON`, else `python3` on the
 `PATH`); `SEALSKIN_TEST_SERVER` names another executable to hold to the
-recordings in place of this tree's server.
+recordings in place of this tree's server. `npm run parity:rust` builds the
+Rust server of `crates/sealskin` and holds it to the scenarios it declares in
+`crates/sealskin/parity.json`, each whole or its leading steps, the rest
+skipped; a declared step that differs fails the run, so a step is declared in
+the commit that makes it pass.
 
 A scenario is a JSON file under `tests/parity/scenarios`: ordered steps, each
 a request and the answer recorded for it, with `${name}` for a value an
