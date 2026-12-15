@@ -11,11 +11,12 @@
 //! where no engine answers, as docker-py's does.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use hyper::Method;
 use serde_json::{Map, Value, json};
 
-use crate::docker::{self, Client, escaped};
+use crate::docker::{self, Client, escaped, query};
 
 /// The label that marks an instance as this server's.
 pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
@@ -129,7 +130,14 @@ pub async fn stop(instance_id: &str) -> Result<(), Error> {
                 short_id(&container)
             );
             match client
-                .call(Method::DELETE, &format!("/containers/{id}?v=True"), None)
+                .call(
+                    Method::DELETE,
+                    &format!(
+                        "/containers/{id}?{}",
+                        query(&[("v", "True"), ("link", "False"), ("force", "False")])
+                    ),
+                    None,
+                )
                 .await
             {
                 Err(failure) if failure.status != Some(hyper::StatusCode::CONFLICT) => {
@@ -147,7 +155,11 @@ pub async fn stop(instance_id: &str) -> Result<(), Error> {
             match client
                 .call(
                     Method::DELETE,
-                    &format!("/containers/{}?v=True&force=True", escaped(instance_id)),
+                    &format!(
+                        "/containers/{}?{}",
+                        escaped(instance_id),
+                        query(&[("v", "True"), ("link", "False"), ("force", "True")])
+                    ),
                     None,
                 )
                 .await
@@ -188,8 +200,14 @@ pub async fn managed_instances(instance: &str) -> Result<HashMap<String, f64>, E
         .call(
             Method::GET,
             &format!(
-                "/containers/json?all=1&filters={}",
-                escaped(&filters.to_string())
+                "/containers/json?{}",
+                query(&[
+                    ("limit", "-1"),
+                    ("all", "1"),
+                    ("size", "0"),
+                    ("trunc_cmd", "0"),
+                    ("filters", &crate::audit::python_json(&filters)),
+                ])
             ),
             None,
         )
@@ -308,6 +326,7 @@ pub async fn open_url(instance_id: &str, url: &str) -> Result<bool, Error> {
                 Method::POST,
                 &format!("/containers/{}/exec", escaped(instance_id)),
                 Some(&json!({
+                    "Container": instance_id,
                     "AttachStdin": false,
                     "AttachStdout": true,
                     "AttachStderr": true,
@@ -649,9 +668,10 @@ pub fn create_body(options: &Map<String, Value>) -> Result<(Option<String>, Valu
     {
         host.insert("Ulimits".into(), Value::Array(ulimits.clone()));
     }
-    body.insert("AttachStderr".into(), json!(true));
+    let attached = !crate::users::truthy(get("detach"));
+    body.insert("AttachStderr".into(), json!(attached));
     body.insert("AttachStdin".into(), json!(false));
-    body.insert("AttachStdout".into(), json!(true));
+    body.insert("AttachStdout".into(), json!(attached));
     if let Some(entrypoint) = get("entrypoint") {
         body.insert("Entrypoint".into(), entrypoint.clone());
     }
@@ -878,9 +898,8 @@ pub async fn pull(
         .raw_with(
             Method::POST,
             &format!(
-                "/images/create?tag={}&fromImage={}",
-                escaped(tag),
-                escaped(repository)
+                "/images/create?{}",
+                query(&[("tag", tag), ("fromImage", repository)])
             ),
             None,
             &headers,
@@ -1153,7 +1172,7 @@ async fn run_container(
     })?;
     let path = name.map_or_else(
         || "/containers/create".to_owned(),
-        |name| format!("/containers/create?name={}", escaped(&name)),
+        |name| format!("/containers/create?{}", query(&[("name", &name)])),
     );
     let created = match client.call(Method::POST, &path, Some(&body)).await {
         Err(failure) if failure.not_found() => {
@@ -1203,7 +1222,11 @@ async fn remove_unstarted(client: &Client, name: &str, session_id: &str) {
     if let Err(failure) = client
         .call(
             Method::DELETE,
-            &format!("/containers/{}?v=True", escaped(id)),
+            &format!(
+                "/containers/{}?{}",
+                escaped(id),
+                query(&[("v", "True"), ("link", "False"), ("force", "False")])
+            ),
             None,
         )
         .await
@@ -1419,4 +1442,231 @@ async fn wait_for_stream(session_id: &str, base_url: &str, auth_header: &[(&str,
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     log::warn!("[{session_id}] The stream route still answers 404; opening the session as it is.");
+}
+
+/// The id, short id, and digests of a local image, none where the engine has no such image.
+///
+/// # Errors
+///
+/// No engine: docker-py's client raises before it asks.
+pub async fn local_image_info(image: &str, image_mirrors: &str) -> Result<Option<Value>, Error> {
+    let client = client().await?;
+    let reference = crate::registries::mirror(image, image_mirrors);
+    match client
+        .call(
+            Method::GET,
+            &format!("/images/{}/json", escaped(&reference)),
+            None,
+        )
+        .await
+    {
+        Ok(found) => {
+            let id = found["Id"].as_str().unwrap_or_default().to_owned();
+            let short: String = if id.starts_with("sha256:") {
+                id.chars().take(19).collect()
+            } else {
+                id.chars().take(12).collect()
+            };
+            Ok(Some(json!({
+                "id": id,
+                "short_id": short.rsplit(':').next().unwrap_or_default(),
+                "digests": found["RepoDigests"].as_array().cloned().unwrap_or_default(),
+            })))
+        }
+        Err(failure) if failure.not_found() => Ok(None),
+        Err(failure) => {
+            log::error!("Docker API error getting local image info for '{image}': {failure}");
+            Ok(None)
+        }
+    }
+}
+
+/// The digest the registry serves for an image now, none where it cannot be told.
+///
+/// # Errors
+///
+/// No engine.
+pub async fn remote_image_digest(
+    image: &str,
+    image_mirrors: &str,
+    registry_auth_path: &str,
+) -> Result<Option<String>, Error> {
+    use base64::Engine as _;
+    let client = client().await?;
+    let reference = crate::registries::mirror(image, image_mirrors);
+    let headers: Vec<(&str, String)> =
+        crate::registries::docker_auth(&reference, registry_auth_path)
+            .map(|(username, password)| {
+                let auth = json!({ "username": username, "password": password }).to_string();
+                vec![(
+                    "X-Registry-Auth",
+                    base64::engine::general_purpose::URL_SAFE.encode(auth),
+                )]
+            })
+            .unwrap_or_default();
+    let answered = client
+        .raw_with(
+            Method::GET,
+            &format!("/distribution/{}/json", escaped(&reference)),
+            None,
+            &headers,
+            std::time::Duration::from_secs(60),
+        )
+        .await;
+    match answered {
+        Ok(bytes) => Ok(serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|found| found["Descriptor"]["digest"].as_str().map(str::to_owned))),
+        Err(failure) if failure.not_found() => {
+            log::warn!("Image '{image}' not found in remote registry.");
+            Ok(None)
+        }
+        Err(failure) => {
+            log::error!("Docker API error inspecting remote image '{image}': {failure}");
+            Ok(None)
+        }
+    }
+}
+
+/// The prefix of the VPN gateways' networks, which are no way out for the server.
+const VPN_NETWORK_PREFIX: &str = "sealskin-vpn-";
+/// The files Docker and Podman place at a container's root.
+const CONTAINER_MARKERS: [&str; 2] = ["/.dockerenv", "/run/.containerenv"];
+
+/// The id of the container this process runs in, as its mounts show it; empty on a host.
+fn own_id() -> String {
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let pattern = regex::Regex::new(r"/(?:overlay-)?containers/([0-9a-f]{64})/").ok();
+    pattern
+        .and_then(|pattern| pattern.captures(&mounts).map(|found| found[1].to_owned()))
+        .unwrap_or_default()
+}
+
+fn taken(name: &str) -> String {
+    format!(
+        "Docker runs another container, '{name}', under this server's name. A server's name is its identity: its sessions, its records, and its place in a cluster go by it. Stop that container, or give this server a name of its own (its container's name and host name, or SEALSKIN_NODE_NAME)."
+    )
+}
+
+fn name_of(container: &Value) -> String {
+    container["Name"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches('/')
+        .to_owned()
+}
+
+/// The server's own container: the one whose host name is this process's, by that name or
+/// `sealskin`; none on a host.
+async fn own_container(
+    client: &Client,
+    node_name: &str,
+) -> Result<Option<Value>, Result<String, Error>> {
+    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let hostname = hostname.trim();
+    let own = own_id();
+    for candidate in [hostname, "sealskin"] {
+        let Some(found) = inspect(client, candidate).await.map_err(Err)? else {
+            continue;
+        };
+        let id = found["Id"].as_str().unwrap_or_default();
+        if found["Config"]["Hostname"] == hostname || id.starts_with(hostname) {
+            let running = status_of(&found) == "running";
+            let marked = CONTAINER_MARKERS
+                .iter()
+                .any(|marker| Path::new(marker).exists());
+            if (!own.is_empty() && id != own) || (own.is_empty() && !marked && running) {
+                return Err(Ok(taken(&name_of(&found))));
+            }
+            return Ok(Some(found));
+        }
+    }
+    if !node_name.is_empty()
+        && let Some(named) = inspect(client, node_name).await.map_err(Err)?
+        && status_of(&named) == "running"
+        && named["Id"].as_str() != Some(own.as_str())
+    {
+        return Err(Ok(taken(&name_of(&named))));
+    }
+    Ok(None)
+}
+
+/// What the engine shows of the server's own container: its mounts, network, and name, as
+/// `inspect_self_container` reads them; the host's defaults on a host.
+///
+/// # Errors
+///
+/// Another container runs under this server's name, which stops the start.
+pub async fn inspect_self(node_name: &str) -> Result<crate::running::Host, String> {
+    let mut host = crate::running::Host::on_host();
+    if !Path::new("/var/run/docker.sock").exists() {
+        log::info!("Docker socket not found. Assuming running on host.");
+        return Ok(host);
+    }
+    let found = match client().await {
+        Ok(client) => own_container(&client, node_name).await,
+        Err(error) => Err(Err(error)),
+    };
+    let container = match found {
+        Ok(Some(container)) => container,
+        Ok(None) => {
+            log::warn!(
+                "Could not find this server's own container by host name '{}' or the name 'sealskin'. Path remapping will be disabled.",
+                host.instance_name
+            );
+            return Ok(host);
+        }
+        Err(Ok(taken)) => {
+            log::error!("{taken}");
+            return Err(taken);
+        }
+        Err(Err(error)) => {
+            log::warn!("Could not inspect self in Docker. Path mapping disabled. Error: {error}");
+            return Ok(host);
+        }
+    };
+    host.instance_name = name_of(&container);
+    log::info!(
+        "Found self-container '{}'. Inspecting mounts.",
+        host.instance_name
+    );
+    for mount in container["Mounts"].as_array().into_iter().flatten() {
+        if let (Some(source), Some(destination)) =
+            (mount["Source"].as_str(), mount["Destination"].as_str())
+            && !source.is_empty()
+            && !destination.is_empty()
+        {
+            host.path_prefix_map
+                .retain(|(prefix, _)| prefix != destination);
+            host.path_prefix_map
+                .push((destination.to_owned(), source.to_owned()));
+        }
+    }
+    if host.path_prefix_map.is_empty() {
+        log::warn!("Could not find any usable mount points on the current container.");
+    }
+    let networks = container["NetworkSettings"]["Networks"].as_object();
+    let first = networks
+        .into_iter()
+        .flatten()
+        .find(|(name, _)| !name.starts_with(VPN_NETWORK_PREFIX));
+    match first {
+        Some((name, network)) => {
+            host.network = Some(name.clone());
+            if let Some(gateway) = network["Gateway"]
+                .as_str()
+                .filter(|gateway| !gateway.is_empty())
+            {
+                gateway.clone_into(&mut host.address);
+            }
+            log::info!("Discovered self-container network: {name}");
+        }
+        None => log::error!(
+            "This server's container is on no network (network mode '{}'), so it cannot reach the sessions it starts. Run it on a network of its own, such as one made with `podman network create sealskin` and joined with `--network sealskin`.",
+            container["HostConfig"]["NetworkMode"]
+                .as_str()
+                .unwrap_or_default()
+        ),
+    }
+    Ok(host)
 }

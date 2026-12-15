@@ -581,22 +581,43 @@ impl App {
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
         log::info!("Populating initial image metadata cache...");
-        if catalog.apps().next().is_some()
-            && crate::docker::is_docker_provider(&self.settings.default_provider)
-        {
-            match crate::docker::engine() {
-                crate::docker::Engine::Unreachable => {
-                    log::error!("Could not connect to Docker daemon.");
-                    return Err(StartError(crate::docker::UNREACHABLE.into()));
-                }
-                crate::docker::Engine::Answering => {
-                    log::warn!(
-                        "The installed applications' images are not asked after: not ported."
-                    );
+        if crate::docker::is_docker_provider(&self.settings.default_provider) {
+            let mut images: Vec<String> = catalog
+                .apps()
+                .filter_map(|app| app["provider_config"]["image"].as_str().map(str::to_owned))
+                .collect();
+            images.sort();
+            images.dedup();
+            for image in images {
+                match crate::provider::local_image_info(&image, &self.settings.image_mirrors).await
+                {
+                    Ok(info) => self.running.record_image(&image, info.as_ref()),
+                    Err(error) => return Err(StartError(error.to_string())),
                 }
             }
         }
         log::info!("Image metadata cache populated.");
+        Ok(())
+    }
+
+    /// What the engine shows of the server's own container, which a Docker provider maps its
+    /// sessions' paths and network by.
+    ///
+    /// # Errors
+    ///
+    /// Another container runs under this server's name.
+    pub async fn inspect_self(&self) -> Result<(), StartError> {
+        if !crate::docker::is_docker_provider(&self.settings.default_provider) {
+            return Ok(());
+        }
+        let host = crate::provider::inspect_self(&self.settings.node_name)
+            .await
+            .map_err(StartError)?;
+        *self
+            .running
+            .host
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = host;
         Ok(())
     }
 

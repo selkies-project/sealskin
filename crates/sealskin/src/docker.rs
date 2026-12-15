@@ -19,15 +19,6 @@ use serde_json::Value;
 /// What the Python server's Docker client raises where no engine answers.
 pub const UNREACHABLE: &str = "Failed to connect to Docker daemon.";
 
-/// The engine the server would use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Engine {
-    /// Nothing answers.
-    Unreachable,
-    /// An engine answers, or one is named in a way this server does not ping.
-    Answering,
-}
-
 /// Whether the Docker provider is the one the server runs sessions with: `docker`, or `auto`
 /// outside a Kubernetes pod.
 #[must_use]
@@ -36,52 +27,6 @@ pub fn is_docker_provider(default_provider: &str) -> bool {
         "docker" => true,
         "auto" => std::env::var_os("KUBERNETES_SERVICE_HOST").is_none(),
         _ => false,
-    }
-}
-
-fn ping(mut stream: impl std::io::Read + std::io::Write) -> bool {
-    if stream
-        .write_all(b"GET /_ping HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n")
-        .is_err()
-    {
-        return false;
-    }
-    let mut answer = [0u8; 12];
-    stream.read_exact(&mut answer).is_ok()
-        && answer.starts_with(b"HTTP/1.")
-        && &answer[9..12] == b"200"
-}
-
-/// Ping the engine `DOCKER_HOST` names.
-#[must_use]
-pub fn engine() -> Engine {
-    let host =
-        std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".into());
-    let timeout = Some(Duration::from_secs(5));
-    let tls = std::env::var("DOCKER_TLS_VERIFY").is_ok_and(|verify| !verify.is_empty());
-    let answered = if tls {
-        // An engine over TLS is not pinged here.
-        true
-    } else if let Some(path) = host.strip_prefix("unix://") {
-        std::os::unix::net::UnixStream::connect(path).is_ok_and(|stream| {
-            let _ = stream.set_read_timeout(timeout);
-            ping(stream)
-        })
-    } else if let Some(address) = host
-        .strip_prefix("tcp://")
-        .or_else(|| host.strip_prefix("http://"))
-    {
-        std::net::TcpStream::connect(address).is_ok_and(|stream| {
-            let _ = stream.set_read_timeout(timeout);
-            ping(stream)
-        })
-    } else {
-        true
-    };
-    if answered {
-        Engine::Answering
-    } else {
-        Engine::Unreachable
     }
 }
 
@@ -330,8 +275,65 @@ where
     Ok((status, bytes))
 }
 
-/// A path segment or query value escaped for the Engine API's URLs.
+/// A value placed in a path of the Engine API as docker-py places it (`quote` keeping `/` and
+/// `:`).
 #[must_use]
 pub fn escaped(text: &str) -> String {
-    percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string()
+    percent_encoding::utf8_percent_encode(text, PATH_KEPT).to_string()
+}
+
+/// A query as docker-py's requests writes its parameters (`urlencode`: `+` for a space).
+#[must_use]
+pub fn query(pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .map(|(name, value)| {
+            let quoted = |text: &str| {
+                percent_encoding::utf8_percent_encode(text, QUERY_KEPT)
+                    .to_string()
+                    .replace("%20", "+")
+            };
+            format!("{}={}", quoted(name), quoted(value))
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+const QUERY_KEPT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'-')
+    .remove(b'~');
+const PATH_KEPT: &percent_encoding::AsciiSet = &QUERY_KEPT.remove(b'/').remove(b':');
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_and_queries_are_written_as_docker_py_writes_them() {
+        assert_eq!(
+            escaped("linuxserver/chromium:latest"),
+            "linuxserver/chromium:latest"
+        );
+        assert_eq!(escaped("ssc4-py"), "ssc4-py");
+        assert_eq!(escaped("a b#c"), "a%20b%23c");
+        let filters = crate::audit::python_json(&serde_json::json!({
+            "label": ["app.kubernetes.io/managed-by=sealskin", "app.kubernetes.io/instance=nvidia"]
+        }));
+        assert_eq!(
+            query(&[
+                ("limit", "-1"),
+                ("all", "1"),
+                ("size", "0"),
+                ("trunc_cmd", "0"),
+                ("filters", &filters)
+            ]),
+            "limit=-1&all=1&size=0&trunc_cmd=0&filters=%7B%22label%22%3A+%5B%22app.kubernetes.io%2Fmanaged-by%3Dsealskin%22%2C+%22app.kubernetes.io%2Finstance%3Dnvidia%22%5D%7D"
+        );
+        assert_eq!(
+            query(&[("name", "sealskin-e6df2bf6-f67788")]),
+            "name=sealskin-e6df2bf6-f67788"
+        );
+    }
 }

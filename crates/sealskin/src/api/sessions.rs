@@ -213,9 +213,100 @@ pub(in crate::api) fn html_escape(text: &str) -> String {
         .replace('\'', "&#x27;")
 }
 
-/// Start the jobs of sessions and shares: expired shares removed every
-/// `share_cleanup_interval_seconds`.
+/// Seconds between two passes of [`reconcile_sessions`].
+const RECONCILE_SECONDS: u64 = 30;
+
+/// Stop sessions whose instance ended and remove instances no session references, as
+/// `reconcile_sessions` does: an instance of another app in a room is dropped from its session
+/// when it ends, a backend that cannot be asked skips the pass, and an unreferenced instance is
+/// left alone for [`crate::provider::ORPHAN_GRACE`], while a launch may still own it.
+pub(super) async fn reconcile_sessions(app: &Shared) {
+    let instance_name = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .instance_name
+        .clone();
+    let mut referenced = std::collections::HashSet::new();
+    let mut changed = false;
+    let pass = async {
+        let owned = crate::provider::managed_instances(&instance_name).await?;
+        let snapshot = app
+            .sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for (session_id, data) in &snapshot {
+            let instance = data["instance_id"].as_str().unwrap_or_default().to_owned();
+            let registry: Vec<(String, String)> = data["container_registry"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(app_id, entry)| {
+                    (
+                        app_id.clone(),
+                        entry["instance_id"].as_str().unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect();
+            referenced.extend(registry.iter().map(|(_, id)| id.clone()));
+            referenced.insert(instance.clone());
+            if instance.is_empty() || !crate::provider::is_running(&instance).await? {
+                log::info!("[{session_id}] Session instance ended; stopping the session.");
+                stop_session(app, session_id).await;
+                continue;
+            }
+            for (app_id, entry) in registry {
+                if entry != instance && !crate::provider::is_running(&entry).await? {
+                    log::info!("[{session_id}] Instance of app {app_id} ended.");
+                    if let Some(Value::Object(registry)) = app
+                        .sessions
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .get_mut(session_id)
+                        .and_then(|data| data.get_mut("container_registry"))
+                    {
+                        registry.shift_remove(&app_id);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        Ok::<_, crate::provider::Error>(owned)
+    }
+    .await;
+    let owned = match pass {
+        Ok(owned) => owned,
+        Err(error) => {
+            log::warn!("Could not reconcile sessions with the backend: {error}");
+            return;
+        }
+    };
+    if changed {
+        save_sessions(app).await;
+    }
+    let cutoff = crate::running::now() - crate::provider::ORPHAN_GRACE;
+    for (instance, created) in owned {
+        if !referenced.contains(&instance) && created < cutoff {
+            log::info!("Removing instance {instance}, which no session references.");
+            if let Err(error) = crate::provider::stop(&instance).await {
+                log::error!("Could not remove instance {instance}: {error}");
+            }
+        }
+    }
+}
+
+/// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], and
+/// expired shares removed every `share_cleanup_interval_seconds`.
 pub(super) fn start_jobs(app: &Shared) {
+    let reconciled = app.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(RECONCILE_SECONDS)).await;
+            reconcile_sessions(&reconciled).await;
+        }
+    });
     let shares = app.clone();
     tokio::spawn(async move {
         let seconds = u64::try_from(shares.settings.share_cleanup_interval_seconds).unwrap_or(600);

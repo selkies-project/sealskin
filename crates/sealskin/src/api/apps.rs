@@ -126,14 +126,11 @@ fn not_ported(what: &str) -> HttpError {
     )
 }
 
-/// The refusal where the image operations would reach a container engine this server does not
-/// drive yet: a Kubernetes provider, or a Docker engine that answers.
+/// The refusal where the image operations would reach a Kubernetes provider, which this server
+/// does not drive yet.
 fn engine_unported(app: &Shared) -> Option<HttpError> {
-    if !crate::docker::is_docker_provider(&app.settings.default_provider) {
-        return Some(not_ported("ask a Kubernetes provider for images"));
-    }
-    (crate::docker::engine() == crate::docker::Engine::Answering)
-        .then(|| not_ported("ask a container engine for images"))
+    (!crate::docker::is_docker_provider(&app.settings.default_provider))
+        .then(|| not_ported("ask a Kubernetes provider for images"))
 }
 
 fn validation(why: String) -> HttpError {
@@ -407,16 +404,61 @@ fn unresolved() -> HttpError {
     )
 }
 
-/// The pull an installed application's image gets in the background: none with no engine, as
-/// the Python server's fails at once; not ported where an engine answers.
+/// The pull an installed application's image gets in the background, its image status
+/// refreshed after (`docker_utils.pull_and_cache_image`).
 fn pull_in_background(app: &Shared, image: &str) {
-    match engine_unported(app) {
-        None => log::error!(
-            "Background pull for image '{image}' failed: {}",
-            crate::docker::UNREACHABLE
-        ),
-        Some(_) => log::warn!("Background pull for image '{image}' not made: not ported."),
+    if engine_unported(app).is_some() {
+        log::warn!("Background pull for image '{image}' not made: not ported.");
+        return;
     }
+    let newly = app
+        .running
+        .pulling
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(image.to_owned());
+    if !newly {
+        log::info!("Pull for image '{image}' is already in progress.");
+        return;
+    }
+    let (app, image) = (app.clone(), image.to_owned());
+    tokio::spawn(async move {
+        log::info!("Starting background pull for image '{image}'...");
+        match pull_and_record(&app, &image).await {
+            Ok(_) => {
+                if let Some(entry) = app
+                    .running
+                    .images
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get_mut(&image)
+                {
+                    entry.insert("last_checked_at".into(), json!(crate::running::now()));
+                }
+                log::info!("Background pull for '{image}' completed successfully.");
+            }
+            Err(error) => log::error!("Background pull for image '{image}' failed: {error}"),
+        }
+        app.running
+            .pulling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&image);
+    });
+}
+
+/// Pull an image through its mirror and record what its local copy is now.
+async fn pull_and_record(app: &Shared, image: &str) -> Result<Option<Value>, String> {
+    let client = crate::docker::client().await?;
+    let reference = crate::registries::mirror(image, &app.settings.image_mirrors);
+    crate::provider::pull(&client, &reference, &app.settings.registry_auth_path)
+        .await
+        .map_err(|failure| failure.to_string())?;
+    let info = crate::provider::local_image_info(image, &app.settings.image_mirrors)
+        .await
+        .map_err(|error| error.to_string())?;
+    app.running.record_image(image, info.as_ref());
+    Ok(info)
 }
 
 /// `GET /api/admin/apps/installed`: the installed applications by name, with their image status.
@@ -429,19 +471,48 @@ pub(super) async fn list_installed(
     }
     let recipes = bake_recipes(&app);
     let catalog = app.catalog.read().await;
+    let images = app
+        .running
+        .images
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let pulling = app
+        .running
+        .pulling
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
     let mut listed: Vec<Map<String, Value>> = catalog
         .apps()
         .map(|installed| {
             let mut shown = installed.clone();
             let id = installed["id"].as_str().unwrap_or_default();
-            shown.insert("image_sha".into(), Value::Null);
-            shown.insert("last_checked_at".into(), Value::Null);
+            let image = installed["provider_config"]["image"]
+                .as_str()
+                .unwrap_or_default();
+            let metadata = images.get(image);
+            let field = |name: &str| {
+                metadata
+                    .and_then(|metadata| metadata.get(name))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            shown.insert("image_sha".into(), field("sha"));
+            shown.insert("last_checked_at".into(), field("last_checked_at"));
             shown.insert(
                 "baked".into(),
                 json!(recipes.iter().any(|recipe| recipe == id)),
             );
             shown.insert("held_by".into(), json!(held_by(&catalog, &recipes, id)));
-            shown.insert("pull_status".into(), Value::Null);
+            shown.insert(
+                "pull_status".into(),
+                if pulling.contains(image) {
+                    json!("pulling")
+                } else {
+                    Value::Null
+                },
+            );
             shown
         })
         .collect();
@@ -674,35 +745,105 @@ pub(super) async fn check_update(
     Path(app_id): Path<String>,
     _admin: Admin,
 ) -> Result<Response, HttpError> {
-    if app.catalog.read().await.app(&app_id).is_none() {
-        return Err(not_installed());
-    }
+    let installed = app
+        .catalog
+        .read()
+        .await
+        .app(&app_id)
+        .cloned()
+        .ok_or_else(not_installed)?;
     if let Some(refused) = engine_unported(&app) {
         return Err(refused);
     }
-    Ok(unhandled(crate::docker::UNREACHABLE))
+    let image = installed["provider_config"]["image"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let settings = &app.settings;
+    let local = match crate::provider::local_image_info(&image, &settings.image_mirrors).await {
+        Ok(local) => local,
+        Err(error) => return Ok(unhandled(&error.to_string())),
+    };
+    let remote = match crate::provider::remote_image_digest(
+        &image,
+        &settings.image_mirrors,
+        &settings.registry_auth_path,
+    )
+    .await
+    {
+        Ok(remote) => remote,
+        Err(error) => return Ok(unhandled(&error.to_string())),
+    };
+    let Some(remote) = remote else {
+        return Err(HttpError::new(
+            StatusCode::BAD_GATEWAY,
+            &format!("Could not retrieve update information for {image} from its registry."),
+        ));
+    };
+    let digests: Vec<String> = local
+        .as_ref()
+        .and_then(|local| local["digests"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|digest| digest.as_str().map(str::to_owned))
+        .collect();
+    Ok(answer(
+        StatusCode::OK,
+        &json!({
+            "current_sha": local.as_ref().map_or(Value::Null, |local| local["short_id"].clone()),
+            "update_available": !digests.iter().any(|digest| digest.contains(&remote)),
+        }),
+    ))
 }
 
-/// `POST /api/admin/apps/installed/{app_id}/pull_latest`: the latest image pulled.
+/// `POST /api/admin/apps/installed/{app_id}/pull_latest`: the latest image pulled, its autostart
+/// scripts fetched again.
 pub(super) async fn pull_latest(
     State(app): State<Shared>,
     Path(app_id): Path<String>,
     _admin: Admin,
 ) -> Result<Response, HttpError> {
-    if app.catalog.read().await.app(&app_id).is_none() {
-        return Err(not_installed());
-    }
+    let installed = app
+        .catalog
+        .read()
+        .await
+        .app(&app_id)
+        .cloned()
+        .ok_or_else(not_installed)?;
     if let Some(refused) = engine_unported(&app) {
         return Err(refused);
     }
-    log::error!(
-        "Error pulling image for app {app_id}: {}",
-        crate::docker::UNREACHABLE
-    );
-    Err(HttpError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        &format!("Failed to pull image: {}", crate::docker::UNREACHABLE),
-    ))
+    let image = installed["provider_config"]["image"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let pulled = async {
+        let client = crate::docker::client().await?;
+        let reference = crate::registries::mirror(&image, &app.settings.image_mirrors);
+        crate::provider::pull(&client, &reference, &app.settings.registry_auth_path)
+            .await
+            .map_err(|failure| failure.to_string())?;
+        catalog::refresh_autostart_for_app(&app.catalog, &installed).await;
+        let info = crate::provider::local_image_info(&image, &app.settings.image_mirrors)
+            .await
+            .map_err(|error| error.to_string())?;
+        app.running.record_image(&image, info.as_ref());
+        Ok::<_, String>(info)
+    }
+    .await;
+    match pulled {
+        Ok(info) => Ok(answer(
+            StatusCode::OK,
+            &json!({ "status": "success", "new_sha": info.map_or(Value::Null, |info| info["short_id"].clone()) }),
+        )),
+        Err(error) => {
+            log::error!("Error pulling image for app {app_id}: {error}");
+            Err(HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Failed to pull image: {error}"),
+            ))
+        }
+    }
 }
 
 /// `POST /api/admin/apps/meta`: a meta-app, a copy of an installed application with a home

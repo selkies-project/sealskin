@@ -90,7 +90,16 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     let port = u16::try_from(settings.api_port)?;
     let app = App::start(settings)?;
     let caddy = app.run_caddy();
-    if let Err(error) = app.prepare().await {
+    let prepared = match app.inspect_self().await {
+        Ok(()) => {
+            if sealskin::docker::is_docker_provider(&app.settings.default_provider) {
+                sealskin::api::reconcile_sessions(&app).await;
+            }
+            app.prepare().await
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = prepared {
         stop_caddy(caddy.as_ref());
         log::error!("Application startup failed. Exiting.");
         return Err(Box::new(StartupFailed(error.0)));

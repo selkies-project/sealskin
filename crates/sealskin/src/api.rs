@@ -300,6 +300,11 @@ pub fn start_jobs(app: &Shared) {
     sessions::start_jobs(app);
 }
 
+/// The sessions reconciled with the backend, as the start does it before it listens.
+pub async fn reconcile_sessions(app: &Shared) {
+    sessions::reconcile_sessions(app).await;
+}
+
 /// The paths of the routes, `{}` for a segment a parameter takes, each with the methods of the
 /// route the Python server registers first on it, which Starlette's `allow` names alone.
 const ROUTES: &[(&str, &str)] = &[

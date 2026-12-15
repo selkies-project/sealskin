@@ -66,7 +66,6 @@ def request_of(options: dict) -> dict:
 
     client._post = post
     kwargs = dict(options)
-    kwargs.pop("detach", None)
     if kwargs.pop("remove", False):
         kwargs["auto_remove"] = True
     for key, kind in (("ulimits", docker.types.Ulimit), ("device_requests", docker.types.DeviceRequest)):
@@ -76,6 +75,7 @@ def request_of(options: dict) -> dict:
             kwargs[key] = [kind(**{names[name]: value for name, value in item.items()}) for item in kwargs[key]]
     kwargs["version"] = VERSION
     kwargs.setdefault("command", None)
+    kwargs.setdefault("detach", False)
     client.create_container(**_create_container_args(kwargs))
     return seen
 

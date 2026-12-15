@@ -145,6 +145,11 @@ pub struct Running {
     pub saving: tokio::sync::Mutex<()>,
     /// The engine's view of the server.
     pub host: std::sync::RwLock<Host>,
+    /// What this node knows of each application image: `id`, `sha`, `digests`, and
+    /// `last_checked_at`.
+    pub images: Mutex<HashMap<String, Map<String, Value>>>,
+    /// The images being pulled in the background.
+    pub pulling: Mutex<std::collections::HashSet<String>>,
     /// Users whose launches are counted, each held through their launch.
     pub leases: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -306,6 +311,26 @@ impl Running {
         record.insert("password_hash".into(), json!(password_hash));
         record.insert("expiry_timestamp".into(), json!(expiry));
         record
+    }
+}
+
+impl Running {
+    /// Record what an image's local copy is, as `record_image_metadata` keeps it.
+    pub fn record_image(&self, image: &str, info: Option<&Value>) {
+        let mut images = held(&self.images);
+        let entry = images.entry(image.to_owned()).or_default();
+        match info {
+            Some(info) => {
+                entry.insert("id".into(), info["id"].clone());
+                entry.insert("sha".into(), info["short_id"].clone());
+                entry.insert("digests".into(), info["digests"].clone());
+            }
+            None => {
+                entry.insert("id".into(), Value::Null);
+                entry.insert("sha".into(), Value::Null);
+                entry.insert("digests".into(), json!([]));
+            }
+        }
     }
 }
 

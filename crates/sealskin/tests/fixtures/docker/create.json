@@ -35,8 +35,8 @@
    "OpenStdin": false,
    "StdinOnce": false,
    "AttachStdin": false,
-   "AttachStdout": true,
-   "AttachStderr": true,
+   "AttachStdout": false,
+   "AttachStderr": false,
    "Env": [
     "SUBFOLDER=/x/",
     "TZ=Etc/UTC",
@@ -142,8 +142,8 @@
    "OpenStdin": false,
    "StdinOnce": false,
    "AttachStdin": false,
-   "AttachStdout": true,
-   "AttachStderr": true,
+   "AttachStdout": false,
+   "AttachStderr": false,
    "Env": [
     "A=1"
    ],
@@ -264,8 +264,8 @@
    "OpenStdin": false,
    "StdinOnce": false,
    "AttachStdin": false,
-   "AttachStdout": true,
-   "AttachStderr": true,
+   "AttachStdout": false,
+   "AttachStderr": false,
    "Image": "img:1",
    "Volumes": {
     "/b": {}
