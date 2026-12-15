@@ -315,6 +315,7 @@ pub fn router(app: Shared) -> Router {
 /// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
 pub fn start_jobs(app: &Shared) {
     sessions::start_jobs(app);
+    crate::prootapps::sync::reconcile(app);
     let baked = app.clone();
     tokio::spawn(async move {
         crate::bakery::builds::reconcile(&baked).await;
@@ -425,9 +426,10 @@ async fn catch_up(app: &Shared) -> bool {
     true
 }
 
-/// What the shutdown leaves done once the server stopped listening: this node's usage counted
-/// and written.
+/// What the shutdown leaves done once the server stopped listening: the catalogs' syncs stopped,
+/// this node's usage counted and written.
 pub async fn shut_down(app: &Shared) {
+    crate::prootapps::sync::stop(app);
     sessions::shut_down(app).await;
 }
 

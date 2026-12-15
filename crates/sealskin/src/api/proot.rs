@@ -84,8 +84,9 @@ fn kept(
     // The answer is the state before the sync the change starts.
     let answered = shown(app, &catalog)?;
     app.proot
-        .put(catalog)
+        .put(catalog.clone())
         .map_err(|error| super::accounts::internal(&error.to_string()))?;
+    prootapps::sync::start(app, &catalog);
     Ok(answer(status, &answered))
 }
 

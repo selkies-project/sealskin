@@ -14,8 +14,11 @@
 //!
 //! Every node keeps its own copy of a catalog's content under `proot_apps_path/<id>` and the
 //! state of that copy in `node_state_path/proot-apps/<id>.yml`; a catalog that is no longer a
-//! record loses both. Fetching the packages into the copy is not ported: a catalog's copy stays
-//! as this node last synced it, `pending` before its first sync.
+//! record loses both. The copy follows the record ([`sync`]): a node syncs a catalog whenever the
+//! record's `revision` is newer than its copy, and the update job syncs every catalog that asks
+//! for it.
+
+pub mod sync;
 
 use std::collections::HashMap;
 use std::io;
@@ -246,6 +249,16 @@ pub enum Fetch {
     Unreadable(String),
 }
 
+impl std::fmt::Display for Fetch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(why) | Self::Failed(why) | Self::Unreadable(why) => {
+                formatter.write_str(why)
+            }
+        }
+    }
+}
+
 /// The apps a remote publishes as the API lists them, the icons served by this node.
 #[must_use]
 pub fn remote_apps(remote: &Remote, apps: &[Map<String, Value>]) -> Vec<Value> {
@@ -329,11 +342,12 @@ pub struct Proot {
     catalogs: RwLock<Map<String, Value>>,
     status: Mutex<HashMap<String, Map<String, Value>>>,
     remotes: Mutex<HashMap<String, Fetched>>,
+    syncs: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    locks: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Proot {
-    /// The record at `path`, each entry that validates; the copies of catalogs it does not hold
-    /// are removed.
+    /// The record at `path`, each entry that validates.
     #[must_use]
     pub fn load(settings: &crate::settings::Settings) -> Self {
         let path = PathBuf::from(&settings.proot_catalogs_path);
@@ -357,7 +371,7 @@ impl Proot {
                 }
             }
         }
-        let proot = Self {
+        Self {
             path,
             apps_path: PathBuf::from(&settings.proot_apps_path),
             state_path: Path::new(&settings.node_state_path).join("proot-apps"),
@@ -365,27 +379,39 @@ impl Proot {
             catalogs: RwLock::new(catalogs),
             status: Mutex::default(),
             remotes: Mutex::default(),
-        };
-        let folders = std::fs::read_dir(&proot.apps_path)
+            syncs: Mutex::default(),
+            locks: Mutex::default(),
+        }
+    }
+
+    /// The catalogs whose copy on this node is older than their record or missing, after the
+    /// copies of catalogs that are no longer records are removed.
+    #[must_use]
+    pub fn stale(&self) -> Vec<Map<String, Value>> {
+        let folders = std::fs::read_dir(&self.apps_path)
             .into_iter()
             .flatten()
             .flatten();
         for folder in folders {
             let name = folder.file_name().to_string_lossy().into_owned();
-            if folder.path().is_dir() && !proot.contains(&name) {
-                proot.discard(&name);
+            if folder.path().is_dir() && !self.contains(&name) {
+                self.discard(&name);
             }
         }
-        for catalog in proot.all() {
-            let id = catalog["id"].as_str().unwrap_or_default();
-            let synced = proot.status_of(id)["synced_revision"].as_i64().unwrap_or(0);
-            if synced < catalog["revision"].as_i64().unwrap_or(1)
-                || !proot.apps_path.join(id).is_dir()
-            {
-                proot.start_sync(&catalog);
-            }
-        }
-        proot
+        self.all()
+            .into_iter()
+            .filter(|catalog| {
+                let id = catalog["id"].as_str().unwrap_or_default();
+                let synced = self.status_of(id)["synced_revision"].as_i64().unwrap_or(0);
+                synced < catalog["revision"].as_i64().unwrap_or(1)
+                    || self.folder(id).is_none_or(|folder| !folder.is_dir())
+            })
+            .collect()
+    }
+
+    /// This node's folder of a catalog's content.
+    fn folder(&self, catalog_id: &str) -> Option<PathBuf> {
+        crate::fsutil::safe_join(&self.apps_path, &[catalog_id])
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Map<String, Value>> {
@@ -477,6 +503,16 @@ impl Proot {
             .clone()
     }
 
+    /// Keep the state of a catalog's copy while the catalog is a record.
+    fn set_status(&self, catalog_id: &str, state: &Map<String, Value>) {
+        if self.contains(catalog_id) {
+            self.status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(catalog_id.to_owned(), state.clone());
+        }
+    }
+
     /// A catalog with the state of this node's copy, as `ProotCatalogStatus` answers.
     ///
     /// # Errors
@@ -495,21 +531,18 @@ impl Proot {
         persistence::write_yaml(&self.path, &Value::Array(records))
     }
 
-    /// Keep a catalog, new or changed, and have this node's copy follow it.
+    /// Keep a catalog, new or changed; [`sync::start`] has this node's copy follow it.
     ///
     /// # Errors
     ///
     /// The record could not be written; nothing changed.
     pub fn put(&self, catalog: Map<String, Value>) -> io::Result<()> {
         let id = catalog["id"].as_str().unwrap_or_default().to_owned();
-        {
-            let mut kept = self.write();
-            let mut changed = kept.clone();
-            changed.insert(id, Value::Object(catalog.clone()));
-            self.save(&changed)?;
-            *kept = changed;
-        }
-        self.start_sync(&catalog);
+        let mut kept = self.write();
+        let mut changed = kept.clone();
+        changed.insert(id, Value::Object(catalog));
+        self.save(&changed)?;
+        *kept = changed;
         Ok(())
     }
 
@@ -530,13 +563,22 @@ impl Proot {
         Ok(())
     }
 
-    /// Remove this node's copy and state of a catalog that is no longer a record.
+    /// Remove this node's copy and state of a catalog that is no longer a record, its sync
+    /// stopped.
     fn discard(&self, catalog_id: &str) {
+        if let Some(running) = self
+            .syncs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(catalog_id)
+        {
+            running.abort();
+        }
         self.status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(catalog_id);
-        if let Some(folder) = crate::fsutil::safe_join(&self.apps_path, &[catalog_id])
+        if let Some(folder) = self.folder(catalog_id)
             && folder.is_dir()
             && let Err(error) = std::fs::remove_dir_all(&folder)
         {
@@ -562,7 +604,7 @@ impl Proot {
             .get("proot_catalog")
             .and_then(Value::as_str)
             .filter(|catalog_id| !catalog_id.is_empty() && self.contains(catalog_id))?;
-        let path = crate::fsutil::safe_join(&self.apps_path, &[catalog_id])?;
+        let path = self.folder(catalog_id)?;
         let images = path.join("metadata").join("img");
         if let Err(error) = std::fs::DirBuilder::new()
             .recursive(true)
@@ -572,14 +614,6 @@ impl Proot {
             log::warn!("Could not make {}: {error}", images.display());
         }
         Some(path)
-    }
-
-    /// Bring this node's copy of a catalog to its record.
-    fn start_sync(&self, catalog: &Map<String, Value>) {
-        log::warn!(
-            "PRoot Apps catalog '{}' is not synced: fetching packages is not ported.",
-            python_str(&catalog["name"])
-        );
     }
 
     /// The apps a remote publishes, from memory unless stale or `refresh`.

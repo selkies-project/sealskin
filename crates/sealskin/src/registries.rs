@@ -16,6 +16,8 @@
 //! sends the credential for its registry ([`pull_header`]) and a build every credential
 //! ([`build_header`]), each encoded as the SDK encodes them.
 
+pub mod distribution;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 

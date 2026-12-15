@@ -72,20 +72,28 @@ impl Answer {
     ///
     /// An answer of 400 or more.
     pub fn error_for_status(&self) -> Result<(), String> {
-        let kind = match self.status {
-            400..=499 => "Client error",
-            500..=599 => "Server error",
-            _ => return Ok(()),
-        };
-        let reason = hyper::StatusCode::from_u16(self.status)
-            .ok()
-            .and_then(|status| status.canonical_reason())
-            .unwrap_or_default();
-        Err(format!(
-            "{kind} '{} {reason}' for url '{}'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/{}",
-            self.status, self.url, self.status
-        ))
+        error_for_status(self.status, &self.url)
     }
+}
+
+/// httpx's `raise_for_status`: the account of a 4xx or 5xx answer from `url`.
+///
+/// # Errors
+///
+/// A status of 400 or more.
+pub fn error_for_status(status: u16, url: &str) -> Result<(), String> {
+    let kind = match status {
+        400..=499 => "Client error",
+        500..=599 => "Server error",
+        _ => return Ok(()),
+    };
+    let reason = hyper::StatusCode::from_u16(status)
+        .ok()
+        .and_then(|status| status.canonical_reason())
+        .unwrap_or_default();
+    Err(format!(
+        "{kind} '{status} {reason}' for url '{url}'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/{status}"
+    ))
 }
 
 /// Resolves every name to the addresses already checked for it.

@@ -33,6 +33,20 @@ pub fn unported(app: &App) -> Option<&'static str> {
     crate::docker::unported(&app.settings.default_provider)
 }
 
+/// Every registry credential this node holds, as the Python server's `registry_auths` gathers
+/// them: a Kubernetes provider's pull secrets under the node's credentials file, the file's alone
+/// on Docker.
+pub async fn registry_auths(app: &App) -> crate::registries::Auths {
+    match kube(app) {
+        Some(Ok(kube)) => crate::kubernetes::images::registry_auths(app, kube).await,
+        Some(Err(error)) => {
+            log::warn!("The backend's registry credentials were not read: {error}");
+            crate::registries::registry_auths(HashMap::new(), &app.settings.registry_auth_path)
+        }
+        None => crate::registries::registry_auths(HashMap::new(), &app.settings.registry_auth_path),
+    }
+}
+
 /// Stop and remove an instance; a missing one is not an error.
 ///
 /// # Errors

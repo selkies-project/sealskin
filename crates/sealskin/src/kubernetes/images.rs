@@ -18,10 +18,13 @@ use serde_json::{Map, Value, json};
 use super::pods::{container_state, pull_policy};
 use super::{Auths, Kube, KubeError, instance_name};
 use crate::provider::{INSTANCE_LABEL, MANAGED_BY_LABEL};
+use crate::registries::distribution::{self, ask};
 use crate::server::App;
 
 /// Seconds the session template's pull secrets are kept before they are read again.
 const PULL_SECRET_SECONDS: u64 = 60;
+/// How long a registry may take to answer, as the Python provider's client waits.
+const REGISTRY_TIMEOUT: Duration = Duration::from_secs(15);
 /// The deadline an export pod runs under, in seconds.
 const EXPORT_DEADLINE: i64 = 900;
 /// The kinds of manifest a registry is asked for.
@@ -172,106 +175,6 @@ pub async fn registry_auths(app: &App, kube: &Kube) -> Auths {
     crate::registries::registry_auths(secrets, &app.settings.registry_auth_path)
 }
 
-/// A registry's answer: its status, headers, and body.
-pub(crate) struct Answer {
-    pub status: u16,
-    headers: hyper::HeaderMap,
-    body: Vec<u8>,
-}
-
-/// One request to a registry, following its redirects as httpx's client does: a credential is not
-/// sent on to another origin.
-pub(crate) async fn ask(
-    method: &Method,
-    url: &str,
-    headers: &[(&str, String)],
-) -> Result<Answer, String> {
-    use http_body_util::{BodyExt as _, Empty};
-    let connector =
-        crate::fetch::connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
-    let client: hyper_util::client::legacy::Client<_, Empty<axum::body::Bytes>> =
-        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
-            .build(connector);
-    let mut current = url::Url::parse(url).map_err(|error| error.to_string())?;
-    let mut sent = headers.to_vec();
-    for _ in 0..20 {
-        let mut request = hyper::Request::builder()
-            .method(method.clone())
-            .uri(current.as_str());
-        for (name, value) in &sent {
-            request = request.header(*name, value);
-        }
-        let request = request
-            .body(Empty::new())
-            .map_err(|error| error.to_string())?;
-        let response = tokio::time::timeout(Duration::from_secs(15), client.request(request))
-            .await
-            .map_err(|_| "ReadTimeout".to_owned())?
-            .map_err(|error| crate::fetch::describe(&error))?;
-        let status = response.status().as_u16();
-        let headers = response.headers().clone();
-        if matches!(status, 301 | 302 | 303 | 307 | 308)
-            && let Some(next) = headers
-                .get("location")
-                .and_then(|location| location.to_str().ok())
-                .and_then(|location| current.join(location).ok())
-        {
-            if next.origin() != current.origin() {
-                sent.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
-            }
-            current = next;
-            continue;
-        }
-        let body = tokio::time::timeout(Duration::from_secs(15), response.into_body().collect())
-            .await
-            .map_err(|_| "ReadTimeout".to_owned())?
-            .map_err(|error| crate::fetch::describe(&error))?
-            .to_bytes()
-            .to_vec();
-        return Ok(Answer {
-            status,
-            headers,
-            body,
-        });
-    }
-    Err("Exceeded maximum allowed redirects.".into())
-}
-
-/// The scheme and parameters of a response's `WWW-Authenticate`, empty without one.
-fn challenge(headers: &hyper::HeaderMap) -> (String, Vec<(String, String)>) {
-    static PARAMETER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r#"(\w+)="([^"]*)""#).expect("a pattern"));
-    let text = headers
-        .get("www-authenticate")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .trim();
-    let (scheme, rest) = text.split_once(' ').unwrap_or((text, ""));
-    let mut params: Vec<(String, String)> = Vec::new();
-    for found in PARAMETER.captures_iter(rest) {
-        let (name, value) = (found[1].to_owned(), found[2].to_owned());
-        match params.iter_mut().find(|(kept, _)| *kept == name) {
-            Some(kept) => kept.1 = value,
-            None => params.push((name, value)),
-        }
-    }
-    (scheme.to_lowercase(), params)
-}
-
-fn basic((username, password): &(String, String)) -> String {
-    format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
-    )
-}
-
-fn status_error(answer: &Answer, url: &str) -> Result<(), String> {
-    if answer.status >= 400 {
-        return Err(format!("Client error '{}' for url '{url}'", answer.status));
-    }
-    Ok(())
-}
-
 /// The digest the image's reference, or its mirror's, points to now; none where the registry
 /// refuses or cannot be asked.
 pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<String> {
@@ -285,44 +188,15 @@ pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<Stri
     let url = format!("https://{registry}/v2/{repository}/manifests/{tag}");
     let asked = async {
         let mut headers = vec![("Accept", MANIFEST_TYPES.join(", "))];
-        let mut answer = ask(&Method::HEAD, &url, &headers).await?;
+        let mut answer = ask(&Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
         if answer.status == 401 {
-            let (scheme, params) = challenge(&answer.headers);
-            let realm = params
-                .iter()
-                .find(|(name, _)| name == "realm")
-                .map(|(_, value)| value.clone());
-            match (scheme.as_str(), realm, &found) {
-                ("bearer", Some(realm), _) => {
-                    let pairs: Vec<(&str, &str)> = params
-                        .iter()
-                        .filter(|(name, _)| name == "service" || name == "scope")
-                        .map(|(name, value)| (name.as_str(), value.as_str()))
-                        .collect();
-                    let mut token_url = realm.clone();
-                    if !pairs.is_empty() {
-                        token_url.push(if realm.contains('?') { '&' } else { '?' });
-                        token_url.push_str(&crate::docker::query(&pairs));
-                    }
-                    let credential: Vec<(&str, String)> = found
-                        .iter()
-                        .map(|found| ("Authorization", basic(found)))
-                        .collect();
-                    let token = ask(&Method::GET, &token_url, &credential).await?;
-                    status_error(&token, &token_url)?;
-                    let body: Value =
-                        serde_json::from_slice(&token.body).map_err(|error| error.to_string())?;
-                    let value = body["token"]
-                        .as_str()
-                        .filter(|token| !token.is_empty())
-                        .or_else(|| body["access_token"].as_str())
-                        .unwrap_or("None");
-                    headers.push(("Authorization", format!("Bearer {value}")));
-                }
-                ("basic", _, Some(found)) => headers.push(("Authorization", basic(found))),
-                _ => return Ok(None),
-            }
-            answer = ask(&Method::HEAD, &url, &headers).await?;
+            let Some(authorization) =
+                distribution::authorize(&answer.headers, found.as_ref(), REGISTRY_TIMEOUT).await?
+            else {
+                return Ok(None);
+            };
+            headers.push(("Authorization", authorization));
+            answer = ask(&Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
         }
         if answer.status != 200 {
             log::warn!("Registry answered {} for image '{image}'.", answer.status);
@@ -336,8 +210,8 @@ pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<Stri
         {
             return Ok(Some(digest.to_owned()));
         }
-        let manifest = ask(&Method::GET, &url, &headers).await?;
-        status_error(&manifest, &url)?;
+        let manifest = ask(&Method::GET, &url, &headers, REGISTRY_TIMEOUT).await?;
+        crate::fetch::error_for_status(manifest.status, &url)?;
         Ok::<_, String>(Some(
             manifest
                 .headers

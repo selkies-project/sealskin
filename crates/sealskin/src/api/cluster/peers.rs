@@ -280,6 +280,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
     if hit("proot_catalogs.yml") {
         log::info!("PRoot Apps catalogs changed; reloading.");
         app.proot.reload(settings);
+        crate::prootapps::sync::reconcile(app);
     }
     if hit("browser_policies.yml") {
         log::info!("Browser policies changed; reloading.");
