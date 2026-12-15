@@ -259,6 +259,15 @@ export interface WidgetAnswer {
   error?: string;
 }
 
+/**
+ * What the server read for a widget, out of the answer of a call.
+ * @param value The call's answer.
+ * @returns The answer narrowed, or null where it is no object.
+ */
+export function widgetAnswer(value: unknown): WidgetAnswer | null {
+  return isRecord(value) ? { ok: Boolean(value.ok), data: value.data, error: stringOr(value.error) } : null;
+}
+
 /** What a widget is drawn with. */
 export interface WidgetContext {
   t: Translator;

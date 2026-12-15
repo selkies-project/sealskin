@@ -54,6 +54,15 @@ export function listOf(value: unknown): unknown[] {
 }
 
 /**
+ * A value as a list of objects to read fields from.
+ * @param value Anything.
+ * @returns The entries of `value` that are objects, in a fresh list; none where it is no array.
+ */
+export function recordsOf(value: unknown): Fields[] {
+  return listOf(value).filter(isRecord);
+}
+
+/**
  * The message a caught value carries, where it carries one.
  * @param err The value a `catch` received.
  * @returns Its `message` when that is a string, else undefined.
