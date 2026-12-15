@@ -10,7 +10,7 @@
  */
 
 import type { Translator } from './i18n.ts';
-import { fields, isTag } from './narrow.ts';
+import { fields, isTag, stringOr } from './narrow.ts';
 
 /** What a stage says of itself. */
 export interface StageDetail {
@@ -18,6 +18,16 @@ export interface StageDetail {
   node?: string;
   /** The image a node is pulling. */
   image?: string;
+}
+
+/**
+ * What a stage says of itself, out of the progress the server answers.
+ * @param value The progress's `detail`.
+ * @returns The node and the image, each where it is a string.
+ */
+export function stageDetail(value: unknown): StageDetail {
+  const detail = fields(value);
+  return { node: stringOr(detail.node), image: stringOr(detail.image) };
 }
 
 /** The drawing of one launch. */

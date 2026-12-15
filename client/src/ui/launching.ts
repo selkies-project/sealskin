@@ -13,10 +13,13 @@
  * suffix is ever taken from this page's address, where a link made
  * elsewhere could name an image to load or a host to send the session, and
  * the access token its URL carries, to.
+ * @module
  */
 
-import { loadTranslator } from '../lib/i18n.ts';
-import { createLaunchView } from '../lib/launch-view.ts';
+import { byId as $ } from '../lib/elements.ts';
+import { loadTranslator, type Translator } from '../lib/i18n.ts';
+import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
+import { fields, isRecord, stringOr, type Fields } from '../lib/narrow.ts';
 import { probeSessionOrigin } from '../lib/session-origin.ts';
 
 const POLL_MS = 600;
@@ -30,24 +33,29 @@ const SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const params = new URLSearchParams(location.search);
 const id = params.get('id') || '';
-const $ = (name) => document.getElementById(name);
 const started = Date.now();
 
-let t = (key) => key;
-let view = null;
+/** Where sessions open: under a suffix on origins of their own, or on this one. */
+interface SessionOrigin {
+  suffix?: unknown;
+  shared?: boolean;
+}
+
+let t: Translator = (key) => key;
+let view: LaunchView;
 // Where sessions open: `{suffix}` for their own origins, `{shared: true}` for this one, null until known.
-let origin = null;
+let origin: SessionOrigin | null = null;
 let logoShown = false;
-let ownProbe = null;
+let ownProbe: Promise<SessionOrigin | null> | null = null;
 // When the launch request last showed life: this page loading, an upload chunk, the request leaving.
 let lastSign = Date.now();
 
-function fail(message) {
+function fail(message: string): void {
   view.fail(message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : message);
 }
 
 /** Where sessions open: as the web app said, or as the server says when no word comes. */
-async function sessionOrigin() {
+async function sessionOrigin(): Promise<SessionOrigin | null> {
   if (origin) return origin;
   await new Promise((resolve) => setTimeout(resolve, SUFFIX_WAIT_MS));
   if (origin) return origin;
@@ -56,16 +64,16 @@ async function sessionOrigin() {
       const response = await fetch('/api/admin/status', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
-      const status = response.ok ? await response.json() : {};
+      const status = fields(response.ok ? await response.json() : {});
       if (!status.session_isolation) return { shared: true };
-      const suffix = await probeSessionOrigin(location.hostname, location.port || '443', status.session_domain || '');
+      const suffix = await probeSessionOrigin(location.hostname, location.port || '443', stringOr(status.session_domain) || '');
       return suffix ? { suffix } : null;
     })().catch(() => null);
   }
   return origin || ownProbe;
 }
 
-async function enter(progress) {
+async function enter(progress: Fields): Promise<void> {
   view.show('ready');
   const found = await sessionOrigin();
   if (!found) {
@@ -73,15 +81,16 @@ async function enter(progress) {
     return;
   }
   // The session opens at the path the server names: on this origin, or on the session's own, `<id>.<suffix>`.
-  let home = null;
-  let target = null;
+  const sessionId = String(progress.session_id);
+  let home: URL | null = null;
+  let target: URL | null = null;
   try {
     const port = location.port ? `:${location.port}` : '';
     if (found.shared) home = new URL(location.href);
-    else if (SESSION_ID.test(progress.session_id)) home = new URL(`https://${progress.session_id}.${found.suffix}${port}`);
-    if (home) target = new URL(progress.session_url, home);
+    else if (SESSION_ID.test(sessionId)) home = new URL(`https://${sessionId}.${found.suffix}${port}`);
+    if (home) target = new URL(String(progress.session_url), home);
   } catch (e) { /* no address to go to */ }
-  if (!target || target.origin !== home.origin || !(found.shared || home.hostname.startsWith(`${progress.session_id.toLowerCase()}.`))) {
+  if (!home || !target || target.origin !== home.origin || !(found.shared || home.hostname.startsWith(`${sessionId.toLowerCase()}.`))) {
     fail(t('web.launch.failed'));
     return;
   }
@@ -89,7 +98,7 @@ async function enter(progress) {
   location.replace(target.href);
 }
 
-async function poll() {
+async function poll(): Promise<void> {
   if (view.done()) return;
   let wait = Date.now() - started > SLOW_AFTER_MS ? POLL_SLOW_MS : POLL_MS;
   try {
@@ -101,11 +110,11 @@ async function poll() {
       // A request held up on the way still shows up here for a while; one the server never sees has been lost.
       if (Date.now() - lastSign > UNSEEN_MS) fail(t('web.launch.unseen'));
     } else if (response.ok) {
-      const progress = await response.json();
+      const progress = fields(await response.json());
       lastSign = Date.now();
-      if (progress.stage === 'failed') fail(progress.error || t('web.launch.failed'));
+      if (progress.stage === 'failed') fail(stringOr(progress.error) || t('web.launch.failed'));
       else if (progress.stage === 'ready') await enter(progress);
-      else view.show(progress.stage, progress.detail || {});
+      else view.show(stringOr(progress.stage) ?? '', stageDetail(progress.detail));
     }
   } catch (e) {
     wait = POLL_SLOW_MS;
@@ -113,7 +122,7 @@ async function poll() {
   if (!view.done()) setTimeout(poll, wait);
 }
 
-async function start() {
+async function start(): Promise<void> {
   t = await loadTranslator(navigator.language);
   view = createLaunchView(t, $);
   const app = params.get('app') || 'SealSkin';
@@ -133,8 +142,9 @@ async function start() {
     return;
   }
   const channel = new BroadcastChannel(`sealskin-launch-${id}`);
-  channel.onmessage = ({ data }) => {
-    if (!data) return;
+  channel.onmessage = (event: MessageEvent<unknown>) => {
+    const { data } = event;
+    if (!isRecord(data)) return;
     if (typeof data.logo === 'string' && !logoShown) {
       logoShown = true;
       view.showLogo(data.logo).catch(() => {});
@@ -144,17 +154,17 @@ async function start() {
     if (data.uploading) {
       lastSign = Date.now();
       const stage = view.stage();
-      if (stage === null || stage === 'uploading' || stage === 'requesting') view.show('uploading', {}, t('web.launch.uploading', data.uploading));
+      if (stage === null || stage === 'uploading' || stage === 'requesting') view.show('uploading', {}, t('web.launch.uploading', fields(data.uploading)));
     }
     if (data.posted) {
       lastSign = Date.now();
       if (view.stage() === 'uploading') view.show('requesting');
     }
-    if (data.error) fail(data.error);
+    if (data.error) fail(String(data.error));
   };
   channel.postMessage({ hello: true });
   view.show('requesting');
-  poll();
+  void poll();
 }
 
-start();
+void start();
