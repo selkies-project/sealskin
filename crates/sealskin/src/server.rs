@@ -474,7 +474,10 @@ impl App {
             make_directory(&directory, 0o755).map_err(failed(&directory.to_string_lossy()))?;
         }
         write_admin_key_file(&settings, &key.public_pem())?;
-        let written = crate::cluster::settings_overrides(Path::new(&settings.cluster_path));
+        let written = crate::cluster::settings_overrides(
+            Path::new(&settings.cluster_path),
+            &settings.store_key,
+        );
         let directory = Directory::load(
             keys_base,
             Path::new(&settings.groups_base_path),

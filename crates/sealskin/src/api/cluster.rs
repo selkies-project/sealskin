@@ -469,13 +469,14 @@ async fn write_settings(
             ));
         }
         if SECRET_SETTINGS.contains(&name.as_str()) {
-            if !app.settings.store_key.is_empty() {
-                return Err(HttpError::new(
-                    StatusCode::NOT_IMPLEMENTED,
-                    "This server does not seal settings under the cluster's key yet.",
-                ));
-            }
-            current.insert(name.clone(), json!(crate::yaml::python_str(value)));
+            let text = crate::yaml::python_str(value);
+            let store_key = &app.settings.store_key;
+            let sealed = if crate::filecrypt::enabled(store_key) {
+                Value::Object(crate::filecrypt::wrap(store_key, text.as_bytes()))
+            } else {
+                json!(text)
+            };
+            current.insert(name.clone(), sealed);
         } else {
             current.insert(name.clone(), value.clone());
         }

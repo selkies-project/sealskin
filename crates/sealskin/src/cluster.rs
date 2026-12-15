@@ -449,14 +449,23 @@ fn former_records(
 }
 
 /// The written settings with a secret this node cannot open left out.
-fn opened_settings(written: Map<String, Value>) -> Map<String, Value> {
+fn opened_settings(written: Map<String, Value>, store_key: &str) -> Map<String, Value> {
     let mut opened = written;
     for name in crate::settings::SECRET_SETTINGS {
-        if opened.get(*name).is_some_and(Value::is_object) {
-            log::error!(
-                "The cluster setting '{name}' is sealed under the cluster's key, which this server does not open yet. This node runs on its own value."
-            );
-            opened.remove(*name);
+        let Some(Value::Object(sealed)) = opened.get(*name) else {
+            continue;
+        };
+        let what = format!("The cluster setting '{name}'");
+        match crate::filecrypt::unwrap(store_key, sealed, &what)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        {
+            Ok(text) => {
+                opened.insert((*name).to_owned(), json!(text));
+            }
+            Err(why) => {
+                log::error!("{why} This node runs on its own value.");
+                opened.remove(*name);
+            }
         }
     }
     opened
@@ -471,10 +480,10 @@ pub fn written_settings(cluster_path: &Path) -> Map<String, Value> {
     }
 }
 
-/// The written settings a node runs on: the secrets it can open.
+/// The written settings a node runs on: the secrets it can open with `store_key`.
 #[must_use]
-pub fn settings_overrides(cluster_path: &Path) -> Map<String, Value> {
-    opened_settings(written_settings(cluster_path))
+pub fn settings_overrides(cluster_path: &Path, store_key: &str) -> Map<String, Value> {
+    opened_settings(written_settings(cluster_path), store_key)
 }
 
 /// Read the cluster's records, lay its settings over this node's, put this node's own record back
@@ -482,8 +491,10 @@ pub fn settings_overrides(cluster_path: &Path) -> Map<String, Value> {
 pub fn apply_registry(app: &App) {
     let cluster = &app.cluster;
     cluster.reload();
-    app.settings
-        .apply_overrides(&settings_overrides(&cluster.cluster_path));
+    app.settings.apply_overrides(&settings_overrides(
+        &cluster.cluster_path,
+        &app.settings.store_key,
+    ));
     let key = json!(app.key.public_pem());
     let own = cluster.node(&cluster.node_id);
     if own

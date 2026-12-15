@@ -113,3 +113,21 @@ fn a_trust_bundle_kept_from_the_last_run_survives_the_node_taking_up_a_certifica
     );
     assert_eq!(taken.trusted().trim(), taken.own().trim());
 }
+
+#[test]
+fn a_secret_setting_sealed_under_the_cluster_key_is_opened_only_with_it() {
+    let state = tempfile::tempdir().expect("a directory");
+    let name = crate::settings::SECRET_SETTINGS[0];
+    let sealed = crate::filecrypt::wrap("the-store-key", b"secret value");
+    let written = serde_json::json!({ name: sealed, "session_idle_timeout": 5 });
+    crate::persistence::write_yaml(&state.path().join("settings.yml"), &written).expect("written");
+    let opened = super::settings_overrides(state.path(), "the-store-key");
+    assert_eq!(opened.get(name), Some(&serde_json::json!("secret value")));
+    let elsewhere = super::settings_overrides(state.path(), "another-key");
+    assert!(elsewhere.get(name).is_none() && elsewhere.contains_key("session_idle_timeout"));
+    assert!(
+        super::settings_overrides(state.path(), "")
+            .get(name)
+            .is_none()
+    );
+}
