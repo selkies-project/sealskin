@@ -2280,27 +2280,61 @@ function bindSignInEvents(): void {
 // --- BRANDING ---
 
 /** The picture limits of `app.branding`, in bytes. */
-const BRAND_LIMITS = { logo: 1_000_000, wallpaper: 8_000_000 };
+const BRAND_LIMITS: Record<string, number> = { logo: 1_000_000, wallpaper: 8_000_000 };
 const BRAND_DEFAULT_ACCENT = '#8b7cf6';
 const BRAND_PROJECT_URL = 'https://github.com/selkies-project/sealskin';
-/** The brand as saved, and the draft being edited: the record's fields and, per picture, a data URL to upload, `null` to remove, or `undefined` to keep. */
-let brandSaved = null;
-let brandDraft = null;
 
-const brandField = (id) => document.getElementById(id);
+/** A link the home page shows beside the applications. */
+type BrandLink = Fields & { name: string; url: string; icon: string; open: string };
+
+/** A brand in the form: the record's fields and, per picture, a data URL to upload, `null` to remove, or `undefined` to keep. */
+type BrandDraft = Fields & {
+  hosts: unknown[];
+  groups: unknown[];
+  name: string;
+  logo_link: string;
+  accent: string;
+  wallpaper_fit: string;
+  wallpaper_blur: number;
+  wallpaper_dim: number;
+  wallpaper_forced: boolean;
+  links: BrandLink[];
+  /** The companion apps' links, each `client`, `url`, and `enabled`. */
+  apps: Fields[];
+  pictures: Record<string, string | null | undefined>;
+};
+
+/** A brand as saved, with its draft. */
+interface Brand {
+  saved: Fields;
+  draft: BrandDraft;
+}
+
+/** The brand as saved, and the draft being edited. */
+let brandSaved: Fields | null = null;
+let brandDraft: BrandDraft | null = null;
+
+/**
+ * The brand in the form.
+ * @returns Its saved view and its draft.
+ * @throws Error Before the brands are read.
+ */
+function brandShown(): Brand {
+  if (!brandSaved || !brandDraft) throw new Error('The brands have not been read.');
+  return { saved: brandSaved, draft: brandDraft };
+}
 
 /**
  * The accent palette the stylesheets take from one color, as `app.branding.accent_css` derives it
  * on the server; the mock paints it before the brand is saved.
- *
- * @param {string} accent `#rrggbb`
- * @returns {object} CSS variables.
+ * @param accent `#rrggbb`
+ * @returns CSS variables.
  */
-function accentVars(accent) {
+function accentVars(accent: string): Record<string, string | undefined> {
   const rgb = [1, 3, 5].map((at) => parseInt(accent.slice(at, at + 2), 16));
-  const hex = (channels) => `#${channels.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`;
-  const mix = (other, amount) => hex(rgb.map((c, i) => c + (other[i] - c) * amount));
-  const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const hex = (channels: number[]): string => `#${channels.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`;
+  const mix = (other: number[], amount: number): string => hex(rgb.map((c, i) => c + (other[i] - c) * amount));
+  const linear = (c: number): number => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const light = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]) > 0.45;
   const white = [255, 255, 255];
   return {
@@ -2318,96 +2352,127 @@ function accentVars(accent) {
   };
 }
 
-/** The address a draft picture shows at: the pending upload, the saved picture, or nothing. */
-function brandPicture(kind) {
-  const pending = brandDraft.pictures[kind];
+/**
+ * The address a draft picture shows at: the pending upload, the saved picture, or nothing.
+ * @param kind `logo` or `wallpaper`.
+ * @returns The address, or empty.
+ */
+function brandPicture(kind: string): string {
+  const { saved, draft } = brandShown();
+  const pending = draft.pictures[kind];
   if (pending === null) return '';
   if (pending) return pending;
-  return brandSaved[kind] ? apiUrl(brandSaved[kind].url) : '';
+  const url = stringOr(fields(saved[kind]).url);
+  return saved[kind] && url !== undefined ? apiUrl(url) : '';
 }
 
 /** Every brand as saved, the brand itself first and then its variants, each with the draft being edited. */
-let brandAll = [];
+let brandAll: Brand[] = [];
 let brandAt = 0;
 
-/** A draft of a brand from its saved view: the record's fields, and no pictures pending. */
-function brandDraftOf(saved) {
+/**
+ * A draft of a brand from its saved view: the record's fields, and no pictures pending.
+ * @param saved The brand as the server shows it.
+ * @returns The draft.
+ */
+function brandDraftOf(saved: Fields): BrandDraft {
   const record = { ...saved };
   ['logo', 'wallpaper', 'is_default', 'variants'].forEach((key) => delete record[key]);
-  return { ...record, hosts: [...(record.hosts || [])], groups: [...(record.groups || [])], links: record.links.map((link) => ({ ...link })), apps: (record.apps || []).map((app) => ({ ...app })), pictures: {} };
+  const text = (value: unknown): string => stringOr(value) ?? '';
+  return {
+    ...record,
+    hosts: [...listOf(record.hosts)],
+    groups: [...listOf(record.groups)],
+    name: text(record.name),
+    logo_link: text(record.logo_link),
+    accent: text(record.accent),
+    wallpaper_fit: text(record.wallpaper_fit),
+    wallpaper_blur: Number(record.wallpaper_blur),
+    wallpaper_dim: Number(record.wallpaper_dim),
+    wallpaper_forced: Boolean(record.wallpaper_forced),
+    links: recordsOf(record.links).map((link) => ({ ...link, name: text(link.name), url: text(link.url), icon: text(link.icon), open: text(link.open) })),
+    apps: recordsOf(record.apps).map((app) => ({ ...app })),
+    pictures: {},
+  };
 }
 
-/** Show one of the brands in the form: the brand itself, or a variant for certain host names or groups. */
-function showBrand(at) {
+/**
+ * Show one of the brands in the form: the brand itself, or a variant for certain host names or groups.
+ * @param at Its place in `brandAll`.
+ */
+function showBrand(at: number): void {
   brandAt = Math.min(Math.max(0, at), brandAll.length - 1);
-  ({ saved: brandSaved, draft: brandDraft } = brandAll[brandAt]);
+  const { saved, draft } = brandAll[brandAt];
+  brandSaved = saved;
+  brandDraft = draft;
   const variant = brandAt > 0;
-  brandField('brand-which').innerHTML = brandAll.map((brand, index) => `<option value="${index}"${index === brandAt ? ' selected' : ''}>${escapeHtml(index ? (brand.draft.label || brand.draft.name) : t('options.branding.everyone'))}</option>`).join('');
-  document.querySelectorAll('.brand-variant-only').forEach((field) => { field.hidden = !variant; });
-  brandField('brand-remove').hidden = !variant;
+  $('brand-which').innerHTML = brandAll.map((brand, index) => `<option value="${index}"${index === brandAt ? ' selected' : ''}>${escapeHtml(index ? (brand.draft.label || brand.draft.name) : t('options.branding.everyone'))}</option>`).join('');
+  queryAll(document, '.brand-variant-only').forEach((field) => { field.hidden = !variant; });
+  $('brand-remove').hidden = !variant;
   // The companion apps' links are the deployment's, whichever brand a page wears.
-  brandField('brand-apps-block').hidden = variant;
-  brandField('brand-label').value = brandDraft.label || '';
-  brandField('brand-hosts').value = (brandDraft.hosts || []).join(', ');
-  brandField('brand-groups').value = (brandDraft.groups || []).join(', ');
-  brandField('brand-name').value = brandDraft.name;
-  brandField('brand-logo-link').value = brandDraft.logo_link;
+  $('brand-apps-block').hidden = variant;
+  $('brand-label', 'input').value = inputText(draft.label || '');
+  $('brand-hosts', 'input').value = draft.hosts.join(', ');
+  $('brand-groups', 'input').value = draft.groups.join(', ');
+  $('brand-name', 'input').value = draft.name;
+  $('brand-logo-link', 'input').value = draft.logo_link;
   renderBrandApps();
-  brandField('brand-wallpaper-fit').value = brandDraft.wallpaper_fit;
-  brandField('brand-wallpaper-blur').value = brandDraft.wallpaper_blur;
-  brandField('brand-wallpaper-dim').value = brandDraft.wallpaper_dim;
-  brandField('brand-wallpaper-forced').checked = brandDraft.wallpaper_forced;
+  $('brand-wallpaper-fit', 'select').value = draft.wallpaper_fit;
+  $('brand-wallpaper-blur', 'input').value = String(draft.wallpaper_blur);
+  $('brand-wallpaper-dim', 'input').value = String(draft.wallpaper_dim);
+  $('brand-wallpaper-forced', 'input').checked = draft.wallpaper_forced;
   showAccentControls();
   renderBrandLinks();
   renderBrandingPreview();
 }
 
-async function loadBranding() {
+async function loadBranding(): Promise<void> {
   let saved;
   try {
     saved = await secureFetch('/api/admin/branding', { method: 'GET' });
   } catch (error) {
-    displayStatus(t('options.branding.saveFailed', { error: error.message }), true);
+    displayStatus(t('options.branding.saveFailed', { error: messageOf(error) }), true);
     return;
   }
-  brandAll = saved.map((brand) => ({ saved: brand, draft: brandDraftOf(brand) }));
+  brandAll = recordsOf(saved).map((brand) => ({ saved: brand, draft: brandDraftOf(brand) }));
   showBrand(brandAt);
 }
 
 /** Start a brand for certain host names or groups from the brand itself, whose pictures stand in until it has its own. */
-function addBrand() {
+function addBrand(): void {
   const { saved, draft } = brandAll[0];
   const id = `b${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(36)).join('').slice(0, 10)}`;
   brandAll.push({ saved: { ...saved }, draft: { ...brandDraftOf({ ...saved, ...draft, links: draft.links }), id, label: t('options.branding.newBrand'), hosts: [], groups: [], pictures: {} } });
   showBrand(brandAll.length - 1);
 }
 
-function showAccentControls() {
-  const accent = brandDraft.accent || '';
-  brandField('brand-accent').value = accent || BRAND_DEFAULT_ACCENT;
-  brandField('brand-accent-text').value = accent;
-  brandField('brand-accent-clear').hidden = !accent;
+function showAccentControls(): void {
+  const accent = brandShown().draft.accent || '';
+  $('brand-accent', 'input').value = accent || BRAND_DEFAULT_ACCENT;
+  $('brand-accent-text', 'input').value = accent;
+  $('brand-accent-clear').hidden = !accent;
 }
 
 /** Draw the links table from the draft; what is typed goes back into the draft on input. */
 /** The companion apps' links: one row per app, with its address and whether it is shown. */
-function renderBrandApps() {
-  const tbody = document.querySelector('#brand-apps-table tbody');
-  tbody.innerHTML = brandDraft.apps.map((app, at) => `
+function renderBrandApps(): void {
+  const tbody = query(document, '#brand-apps-table tbody');
+  tbody.innerHTML = brandShown().draft.apps.map((app, at) => `
       <tr data-app="${at}">
-        <td><span class="brand-app-name">${escapeHtml(t(`options.users.clients.${app.client}`))}</span></td>
+        <td><span class="brand-app-name">${escapeHtml(t(`options.users.clients.${String(app.client)}`))}</span></td>
         <td><input type="url" data-field="url" maxlength="2000" value="${escapeHtml(app.url)}" placeholder="https://"></td>
         <td class="actions-cell"><input type="checkbox" data-field="enabled"${app.enabled ? ' checked' : ''} aria-label="${escapeHtml(t('options.branding.appShow'))}"></td>
       </tr>`).join('');
 }
 
-function renderBrandLinks() {
-  const tbody = document.querySelector('#brand-links-table tbody');
-  if (!brandDraft.links.length) {
+function renderBrandLinks(): void {
+  const tbody = query(document, '#brand-links-table tbody');
+  const { links } = brandShown().draft;
+  if (!links.length) {
     tbody.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(t('options.branding.noLinks'))}</td></tr>`;
     return;
   }
-  tbody.innerHTML = brandDraft.links.map((link, at) => `
+  tbody.innerHTML = links.map((link, at) => `
     <tr data-at="${at}">
         <td><input type="text" data-field="name" maxlength="60" value="${escapeHtml(link.name)}" placeholder="${escapeHtml(t('options.branding.linkName'))}"></td>
         <td><input type="url" data-field="url" maxlength="2000" value="${escapeHtml(link.url)}" placeholder="https://"></td>
@@ -2418,61 +2483,71 @@ function renderBrandLinks() {
         </select></td>
         <td class="actions-cell">
             <button type="button" class="secondary" data-move="-1" title="${escapeHtml(t('web.home.moveEarlier'))}"${at === 0 ? ' disabled' : ''}><i class="fas fa-arrow-up"></i></button>
-            <button type="button" class="secondary" data-move="1" title="${escapeHtml(t('web.home.moveLater'))}"${at === brandDraft.links.length - 1 ? ' disabled' : ''}><i class="fas fa-arrow-down"></i></button>
+            <button type="button" class="secondary" data-move="1" title="${escapeHtml(t('web.home.moveLater'))}"${at === links.length - 1 ? ' disabled' : ''}><i class="fas fa-arrow-down"></i></button>
             <button type="button" class="danger" data-remove title="${escapeHtml(t('common.delete'))}"><i class="fas fa-trash"></i></button>
         </td>
     </tr>`).join('');
 }
 
-/** A tile of the mock, for an application or a link. */
-function mockTile(name, picture) {
+/**
+ * A tile of the mock, for an application or a link.
+ * @param name What the tile says.
+ * @param picture The tile's picture, as markup.
+ * @returns The tile's markup.
+ */
+function mockTile(name: unknown, picture: string): string {
   return `<div class="mock-tile">${picture}<span class="name">${escapeHtml(name)}</span></div>`;
 }
 
 /** Paint the mock from the draft: title and favicon, rail logo, accent, wallpaper, links, and the customize button. */
-function renderBrandingPreview() {
-  if (!brandDraft) return;
-  const mock = brandField('brand-mock');
+function renderBrandingPreview(): void {
+  if (!brandSaved || !brandDraft) return;
+  const saved = brandSaved;
+  const draft = brandDraft;
+  const mock = $('brand-mock');
   const logo = brandPicture('logo') || 'icons/icon128.png';
   const wallpaper = brandPicture('wallpaper');
-  const name = brandDraft.name.trim() || 'SealSkin';
-  brandField('mock-title').textContent = name;
-  brandField('mock-favicon').src = logo;
-  brandField('mock-logo').src = logo;
-  brandField('brand-logo-preview').src = logo;
-  brandField('brand-wallpaper-preview').style.backgroundImage = wallpaper ? `url("${wallpaper}")` : '';
-  document.querySelector('[data-clear="logo"]').hidden = !brandPicture('logo');
-  document.querySelector('[data-clear="wallpaper"]').hidden = !wallpaper;
-  document.querySelectorAll('[data-wallpaper-only]').forEach((field) => { field.hidden = !wallpaper; });
-  brandField('brand-wallpaper-blur-value').value = `${brandDraft.wallpaper_blur}px`;
-  brandField('brand-wallpaper-dim-value').value = `${brandDraft.wallpaper_dim}%`;
+  const name = draft.name.trim() || 'SealSkin';
+  $('mock-title').textContent = name;
+  $('mock-favicon', 'img').src = logo;
+  $('mock-logo', 'img').src = logo;
+  $('brand-logo-preview', 'img').src = logo;
+  $('brand-wallpaper-preview').style.backgroundImage = wallpaper ? `url("${wallpaper}")` : '';
+  query(document, '[data-clear="logo"]').hidden = !brandPicture('logo');
+  query(document, '[data-clear="wallpaper"]').hidden = !wallpaper;
+  queryAll(document, '[data-wallpaper-only]').forEach((field) => { field.hidden = !wallpaper; });
+  $('brand-wallpaper-blur-value', 'output').value = `${draft.wallpaper_blur}px`;
+  $('brand-wallpaper-dim-value', 'output').value = `${draft.wallpaper_dim}%`;
 
-  const vars = brandDraft.accent ? accentVars(brandDraft.accent) : {};
+  const vars = draft.accent ? accentVars(draft.accent) : {};
   ['--accent-primary', '--accent-primary-hover', '--accent-text', '--accent-text-strong', '--accent-contrast', '--accent-soft', '--accent-border', '--accent-glow', '--accent-gradient', '--brand-from', '--brand-to']
-    .forEach((variable) => { if (vars[variable]) mock.style.setProperty(variable, vars[variable]); else mock.style.removeProperty(variable); });
+    .forEach((variable) => {
+      const value = vars[variable];
+      if (value) mock.style.setProperty(variable, value); else mock.style.removeProperty(variable);
+    });
 
-  const backdrop = brandField('mock-backdrop');
-  backdrop.className = `mock-backdrop${wallpaper ? ` picture fit-${brandDraft.wallpaper_fit}` : ''}`;
+  const backdrop = $('mock-backdrop');
+  backdrop.className = `mock-backdrop${wallpaper ? ` picture fit-${draft.wallpaper_fit}` : ''}`;
   backdrop.style.backgroundImage = wallpaper ? `url("${wallpaper}")` : '';
-  backdrop.style.setProperty('--bg-blur', `${wallpaper ? brandDraft.wallpaper_blur : 0}px`);
-  backdrop.style.setProperty('--bg-dim', String(wallpaper ? brandDraft.wallpaper_dim / 100 : 0));
-  backdrop.parentElement.classList.toggle('has-picture', Boolean(wallpaper));
-  brandField('mock-customize').hidden = Boolean(wallpaper && brandDraft.wallpaper_forced);
+  backdrop.style.setProperty('--bg-blur', `${wallpaper ? draft.wallpaper_blur : 0}px`);
+  backdrop.style.setProperty('--bg-dim', String(wallpaper ? draft.wallpaper_dim / 100 : 0));
+  backdrop.parentElement?.classList.toggle('has-picture', Boolean(wallpaper));
+  $('mock-customize').hidden = Boolean(wallpaper && draft.wallpaper_forced);
 
-  const links = brandDraft.links.filter((link) => link.name.trim());
-  brandField('mock-links-section').hidden = links.length === 0;
-  brandField('mock-links').innerHTML = links.map((link) => {
+  const links = draft.links.filter((link) => link.name.trim());
+  $('mock-links-section').hidden = links.length === 0;
+  $('mock-links').innerHTML = links.map((link) => {
     const icon = link.icon.trim();
     // A web address is shown through the server's copy, which exists once the link is saved; nothing loads from elsewhere.
-    const saved = icon.startsWith('https://') ? (brandSaved.links || []).find((known) => known.icon === icon && known.image) : null;
-    const picture = saved
-      ? `<img src="${escapeHtml(apiUrl(saved.image))}" alt="">`
+    const known = icon.startsWith('https://') ? recordsOf(saved.links).find((other) => other.icon === icon && other.image) : null;
+    const picture = known
+      ? `<img src="${escapeHtml(apiUrl(known.image))}" alt="">`
       : `<i class="${escapeHtml(icon && !icon.startsWith('https://') ? (icon.includes(' ') ? icon : `fas ${icon}`) : 'fas fa-link')}"></i>`;
     return mockTile(link.name, picture);
   }).join('');
 
-  const apps = (adminData.installedApps || []).slice(0, 8);
-  const tiles = brandField('mock-apps');
+  const apps = adminData.installedApps.slice(0, 8);
+  const tiles = $('mock-apps');
   tiles.innerHTML = apps.length
     ? apps.map((app) => mockTile(app.name, `<img data-logo-src="${escapeHtml(app.logo || '')}" src="${escapeHtml(logo)}" alt="">`)).join('')
     : Array.from({ length: 6 }, () => `<div class="mock-tile bone"><img src="${escapeHtml(logo)}" alt=""><span class="name"></span></div>`).join('');
@@ -2482,18 +2557,18 @@ function renderBrandingPreview() {
 /**
  * A picked picture as a data URL small enough for its kind: as it is when
  * it fits, otherwise scaled down and re-encoded as JPEG until it does.
- *
- * @param {File} file
- * @param {string} kind
- * @returns {Promise<string>}
+ * @param file The picture.
+ * @param kind `logo` or `wallpaper`.
+ * @returns The data URL.
+ * @throws Error Where the file is no picture, or no size of it fits.
  */
-async function brandPictureData(file, kind) {
+async function brandPictureData(file: File, kind: string): Promise<string> {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error(t('options.branding.notAPicture'));
   const limit = BRAND_LIMITS[kind];
-  const asDataUrl = (blob) => new Promise((resolve, reject) => {
+  const asDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('The picture could not be read.'));
     reader.readAsDataURL(blob);
   });
   if (file.size <= limit) return asDataUrl(file);
@@ -2503,7 +2578,7 @@ async function brandPictureData(file, kind) {
     const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     for (const quality of [0.85, 0.7]) {
       const data = canvas.toDataURL('image/jpeg', quality);
       // A data URL carries four characters for every three bytes.
@@ -2517,36 +2592,48 @@ async function brandPictureData(file, kind) {
   throw new Error(t('options.branding.pictureTooLarge'));
 }
 
-async function saveBranding() {
-  const button = brandField('branding-save-btn');
+async function saveBranding(): Promise<void> {
+  const button = $('branding-save-btn', 'button');
   button.disabled = true;
   try {
     // The record is the brand itself with its variants; each brand's pictures go up after it, under the brand's id.
-    const clean = ({ pictures, ...record }) => ({
-      ...record,
-      name: record.name.trim() || 'SealSkin',
-      links: record.links.filter((link) => link.name.trim() && link.url.trim()).map((link) => ({ ...link, name: link.name.trim(), url: link.url.trim(), icon: link.icon.trim() })),
-    });
+    const clean = (draft: BrandDraft): Fields => {
+      const record: Fields = { ...draft };
+      delete record.pictures;
+      return {
+        ...record,
+        name: draft.name.trim() || 'SealSkin',
+        links: draft.links.filter((link) => link.name.trim() && link.url.trim()).map((link) => ({ ...link, name: link.name.trim(), url: link.url.trim(), icon: link.icon.trim() })),
+      };
+    };
     const [own, ...variants] = brandAll.map((brand) => clean(brand.draft));
     ['id', 'label', 'hosts', 'groups'].forEach((key) => delete own[key]);
-    const record = { ...own, variants: variants.map(({ apps, ...variant }) => ({ ...variant, label: (variant.label || '').trim() || variant.name })) };
+    const record = {
+      ...own,
+      variants: variants.map((variant) => {
+        const copy = { ...variant };
+        delete copy.apps;
+        return { ...copy, label: String(variant.label || '').trim() || variant.name };
+      }),
+    };
     await secureFetch('/api/admin/branding', { method: 'PUT', body: JSON.stringify(record) });
     for (const [index, { draft }] of brandAll.entries()) {
-      const which = index ? `?brand=${encodeURIComponent(draft.id)}` : '';
+      const which = index ? `?brand=${encodeURIComponent(String(draft.id))}` : '';
       for (const kind of Object.keys(BRAND_LIMITS)) {
-        if (draft.pictures[kind] === null) await secureFetch(`/api/admin/branding/${kind}${which}`, { method: 'DELETE' });
-        else if (draft.pictures[kind]) await secureFetch(`/api/admin/branding/${kind}${which}`, { method: 'POST', body: JSON.stringify({ data: draft.pictures[kind].split(',')[1] }) });
+        const picture = draft.pictures[kind];
+        if (picture === null) await secureFetch(`/api/admin/branding/${kind}${which}`, { method: 'DELETE' });
+        else if (picture) await secureFetch(`/api/admin/branding/${kind}${which}`, { method: 'POST', body: JSON.stringify({ data: picture.split(',')[1] }) });
       }
     }
     displayStatus(t('options.branding.saved'));
     await loadBranding();
   } catch (error) {
-    displayStatus(t('options.branding.saveFailed', { error: error.message }), true);
+    displayStatus(t('options.branding.saveFailed', { error: messageOf(error) }), true);
   }
   button.disabled = false;
 }
 
-async function resetBranding() {
+async function resetBranding(): Promise<void> {
   const reset = await confirmDialog(t, {
     title: t('options.branding.reset'),
     message: t('options.branding.resetConfirm'),
@@ -2560,128 +2647,138 @@ async function resetBranding() {
     brandAt = 0;
     await loadBranding();
   } catch (error) {
-    displayStatus(t('options.branding.saveFailed', { error: error.message }), true);
+    displayStatus(t('options.branding.saveFailed', { error: messageOf(error) }), true);
   }
 }
 
-function bindBrandingEvents() {
-  const form = brandField('branding-form');
+function bindBrandingEvents(): void {
+  const form = $('branding-form', 'form');
+  const which = $('brand-which', 'select');
+  const accentInput = $('brand-accent', 'input');
+  const accentText = $('brand-accent-text', 'input');
   form.addEventListener('submit', (event) => event.preventDefault());
-  brandField('branding-save-btn').addEventListener('click', saveBranding);
-  brandField('branding-reset-btn').addEventListener('click', resetBranding);
-  brandField('brand-which').addEventListener('change', (event) => showBrand(Number(event.target.value)));
-  brandField('brand-add').addEventListener('click', addBrand);
-  brandField('brand-remove').addEventListener('click', () => {
+  $('branding-save-btn').addEventListener('click', saveBranding);
+  $('branding-reset-btn').addEventListener('click', resetBranding);
+  which.addEventListener('change', () => showBrand(Number(which.value)));
+  $('brand-add').addEventListener('click', addBrand);
+  $('brand-remove').addEventListener('click', () => {
     if (brandAt > 0) brandAll.splice(brandAt, 1);
     showBrand(brandAt - 1);
   });
 
   // Every field repaints the mock as it changes.
-  const take = () => {
-    brandDraft.name = brandField('brand-name').value;
+  const take = (): void => {
+    const { draft } = brandShown();
+    draft.name = $('brand-name', 'input').value;
     if (brandAt > 0) {
-      const names = (id) => brandField(id).value.split(',').map((name) => name.trim()).filter(Boolean);
-      Object.assign(brandDraft, { label: brandField('brand-label').value, hosts: names('brand-hosts'), groups: names('brand-groups') });
+      const names = (id: string): string[] => $(id, 'input').value.split(',').map((name) => name.trim()).filter(Boolean);
+      Object.assign(draft, { label: $('brand-label', 'input').value, hosts: names('brand-hosts'), groups: names('brand-groups') });
     }
-    brandDraft.logo_link = brandField('brand-logo-link').value.trim();
-    brandDraft.wallpaper_fit = brandField('brand-wallpaper-fit').value;
-    brandDraft.wallpaper_blur = Number(brandField('brand-wallpaper-blur').value);
-    brandDraft.wallpaper_dim = Number(brandField('brand-wallpaper-dim').value);
-    brandDraft.wallpaper_forced = brandField('brand-wallpaper-forced').checked;
+    draft.logo_link = $('brand-logo-link', 'input').value.trim();
+    draft.wallpaper_fit = $('brand-wallpaper-fit', 'select').value;
+    draft.wallpaper_blur = Number($('brand-wallpaper-blur', 'input').value);
+    draft.wallpaper_dim = Number($('brand-wallpaper-dim', 'input').value);
+    draft.wallpaper_forced = $('brand-wallpaper-forced', 'input').checked;
     renderBrandingPreview();
   };
   form.addEventListener('input', (event) => {
-    if (event.target.closest('#brand-apps-table')) {
-      const app = brandDraft.apps[Number(event.target.closest('tr[data-app]').dataset.app)];
-      if (app && event.target.dataset.field === 'url') app.url = event.target.value.trim();
+    const { target } = event;
+    const { draft } = brandShown();
+    if (closestTo(event, '#brand-apps-table')) {
+      const app = draft.apps[Number(closestTo(event, 'tr[data-app]')?.dataset.app)];
+      if (app && isControl(target) && target.dataset.field === 'url') app.url = target.value.trim();
       return;
     }
-    if (event.target.closest('#brand-links-table')) {
-      const row = event.target.closest('tr[data-at]');
-      const link = brandDraft.links[Number(row.dataset.at)];
-      if (link && event.target.dataset.field) link[event.target.dataset.field] = event.target.value;
+    if (closestTo(event, '#brand-links-table')) {
+      const link = draft.links[Number(closestTo(event, 'tr[data-at]')?.dataset.at)];
+      if (link && isControl(target) && target.dataset.field) link[target.dataset.field] = target.value;
       renderBrandingPreview();
       return;
     }
-    if (event.target.id === 'brand-accent') {
-      brandDraft.accent = event.target.value.toLowerCase();
+    if (target === accentInput) {
+      draft.accent = accentInput.value.toLowerCase();
       showAccentControls();
-    } else if (event.target.id === 'brand-accent-text') {
-      const typed = event.target.value.trim().toLowerCase();
-      if (/^#[0-9a-f]{6}$/.test(typed)) brandDraft.accent = typed;
-      else if (!typed) brandDraft.accent = '';
+    } else if (target === accentText) {
+      const typed = accentText.value.trim().toLowerCase();
+      if (/^#[0-9a-f]{6}$/.test(typed)) draft.accent = typed;
+      else if (!typed) draft.accent = '';
       else return;
-      brandField('brand-accent').value = brandDraft.accent || BRAND_DEFAULT_ACCENT;
-      brandField('brand-accent-clear').hidden = !brandDraft.accent;
+      accentInput.value = draft.accent || BRAND_DEFAULT_ACCENT;
+      $('brand-accent-clear').hidden = !draft.accent;
     }
     take();
   });
   form.addEventListener('change', (event) => {
-    if (event.target.closest('#brand-apps-table')) {
-      const app = brandDraft.apps[Number(event.target.closest('tr[data-app]').dataset.app)];
-      if (app && event.target.dataset.field === 'enabled') app.enabled = event.target.checked;
+    const { target } = event;
+    const { draft } = brandShown();
+    if (closestTo(event, '#brand-apps-table')) {
+      const app = draft.apps[Number(closestTo(event, 'tr[data-app]')?.dataset.app)];
+      if (app && isTag(target, 'input') && target.dataset.field === 'enabled') app.enabled = target.checked;
       return;
     }
-    if (event.target.closest('#brand-links-table select')) {
-      const row = event.target.closest('tr[data-at]');
-      brandDraft.links[Number(row.dataset.at)].open = event.target.value;
+    if (closestTo(event, '#brand-links-table select')) {
+      draft.links[Number(closestTo(event, 'tr[data-at]')?.dataset.at)].open = isControl(target) ? target.value : '';
       renderBrandingPreview();
       return;
     }
-    if (event.target.type === 'file' || event.target.id === 'brand-which') return;
+    if ((isTag(target, 'input') && target.type === 'file') || target === which) return;
     take();
   });
-  brandField('brand-accent-clear').addEventListener('click', () => {
-    brandDraft.accent = '';
+  $('brand-accent-clear').addEventListener('click', () => {
+    brandShown().draft.accent = '';
     showAccentControls();
     renderBrandingPreview();
   });
-  brandField('brand-logo-link').placeholder = BRAND_PROJECT_URL;
+  $('brand-logo-link', 'input').placeholder = BRAND_PROJECT_URL;
 
-  form.addEventListener('click', async (event) => {
-    const pick = event.target.closest('button[data-pick]');
+  form.addEventListener('click', (event) => {
+    const pick = closestTo(event, 'button[data-pick]');
     if (pick) {
-      brandField(`brand-${pick.dataset.pick}-file`).click();
+      $(`brand-${String(pick.dataset.pick)}-file`).click();
       return;
     }
-    const clear = event.target.closest('button[data-clear]');
+    const clear = closestTo(event, 'button[data-clear]');
     if (clear) {
-      brandDraft.pictures[clear.dataset.clear] = brandSaved[clear.dataset.clear] ? null : undefined;
+      const { saved, draft } = brandShown();
+      const kind = clear.dataset.clear ?? '';
+      draft.pictures[kind] = saved[kind] ? null : undefined;
       renderBrandingPreview();
       return;
     }
-    const row = event.target.closest('tr[data-at]');
+    const row = closestTo(event, 'tr[data-at]');
     if (!row) return;
+    const { draft } = brandShown();
     const at = Number(row.dataset.at);
-    const move = event.target.closest('button[data-move]');
+    const move = closestTo(event, 'button[data-move]');
     if (move) {
       const to = at + Number(move.dataset.move);
-      if (to < 0 || to >= brandDraft.links.length) return;
-      [brandDraft.links[at], brandDraft.links[to]] = [brandDraft.links[to], brandDraft.links[at]];
-    } else if (event.target.closest('button[data-remove]')) {
-      brandDraft.links.splice(at, 1);
+      if (to < 0 || to >= draft.links.length) return;
+      [draft.links[at], draft.links[to]] = [draft.links[to], draft.links[at]];
+    } else if (closestTo(event, 'button[data-remove]')) {
+      draft.links.splice(at, 1);
     } else {
       return;
     }
     renderBrandLinks();
     renderBrandingPreview();
   });
-  brandField('brand-add-link').addEventListener('click', () => {
-    brandDraft.links.push({ name: '', url: '', icon: '', open: 'tab' });
+  $('brand-add-link').addEventListener('click', () => {
+    brandShown().draft.links.push({ name: '', url: '', icon: '', open: 'tab' });
     renderBrandLinks();
-    const rows = document.querySelectorAll('#brand-links-table tbody tr');
-    rows[rows.length - 1].querySelector('input').focus();
+    const rows = queryAll(document, '#brand-links-table tbody tr');
+    rows[rows.length - 1].querySelector('input')?.focus();
   });
   Object.keys(BRAND_LIMITS).forEach((kind) => {
-    brandField(`brand-${kind}-file`).addEventListener('change', async (event) => {
-      const [file] = event.target.files;
-      event.target.value = '';
+    const input = $(`brand-${kind}-file`, 'input');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.value = '';
       if (!file) return;
       try {
-        brandDraft.pictures[kind] = await brandPictureData(file, kind);
+        brandShown().draft.pictures[kind] = await brandPictureData(file, kind);
         renderBrandingPreview();
       } catch (error) {
-        displayStatus(error.message, true);
+        displayStatus(String(messageOf(error)), true);
       }
     });
   });
@@ -2695,15 +2792,18 @@ const AUDIT_EXPORT_PAGE = 5000;
 const AUDIT_SEARCH_DELAY_MS = 300;
 let auditOffset = 0;
 
-const utcDay = (daysAgo = 0) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
-const auditDetails = (entry, separator) => Object.entries(entry)
+const utcDay = (daysAgo = 0): string => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
+const auditDetails = (entry: Fields, separator: string): string => Object.entries(entry)
   .filter(([key, value]) => !AUDIT_COLUMNS.includes(key) && value !== null && value !== '')
-  .map(([key, value]) => `${key}=${typeof value === 'object' ? JSON.stringify(value) : value}`)
+  .map(([key, value]) => `${key}=${typeof value === 'object' ? JSON.stringify(value) : String(value)}`)
   .join(separator);
 
-/** The search and range of the audit controls as query parameters, and a name for the range. */
-function auditQuery() {
-  const range = document.getElementById('audit-range').value || 'today';
+/**
+ * The search and range of the audit controls as query parameters, and a name for the range.
+ * @returns The parameters, and the range's name for a file.
+ */
+function auditQuery(): { query: URLSearchParams; label: string } {
+  const range = $('audit-range', 'select').value || 'today';
   const query = new URLSearchParams();
   let label = utcDay();
   if (range.startsWith('day:')) {
@@ -2714,15 +2814,15 @@ function auditQuery() {
     query.set('since', utcDay(days - 1));
     label = `last-${days}-days`;
   }
-  const words = document.getElementById('audit-search').value.trim();
+  const words = $('audit-search', 'input').value.trim();
   if (words) query.set('q', words);
   return { query, label };
 }
 
-function renderAuditRanges(days) {
-  const select = document.getElementById('audit-range');
+function renderAuditRanges(days: unknown): void {
+  const select = $('audit-range', 'select');
   const current = select.value || 'today';
-  const listed = [...new Set([...(days || []), ...(current.startsWith('day:') ? [current.slice(4)] : [])])].sort().reverse();
+  const listed = [...new Set([...listOf(days), ...(current.startsWith('day:') ? [current.slice(4)] : [])])].map(String).sort().reverse();
   select.innerHTML = `
         <option value="today">${escapeHtml(t('options.audit.today'))}</option>
         <option value="last:7">${escapeHtml(t('options.audit.last7'))}</option>
@@ -2731,11 +2831,11 @@ function renderAuditRanges(days) {
   select.value = current;
 }
 
-async function refreshAudit() {
-  const tbody = document.querySelector('#audit-table tbody');
-  const pager = document.getElementById('audit-pagination');
-  const limit = Number(document.getElementById('audit-page-size').value);
-  const message = (text) => {
+async function refreshAudit(): Promise<void> {
+  const tbody = query(document, '#audit-table tbody');
+  const pager = $('audit-pagination');
+  const limit = Number($('audit-page-size', 'select').value);
+  const message = (text: string): HTMLTableRowElement => {
     const row = document.createElement('tr');
     const cell = row.insertCell();
     row.className = 'empty-row';
@@ -2744,21 +2844,23 @@ async function refreshAudit() {
     cell.textContent = text;
     return row;
   };
-  const { query } = auditQuery();
-  query.set('offset', auditOffset);
-  query.set('limit', limit);
+  const { query: search } = auditQuery();
+  search.set('offset', String(auditOffset));
+  search.set('limit', String(limit));
   try {
-    const { total, events, days } = await secureFetch(`/api/admin/cluster/audit?${query}`, { method: 'GET' });
-    renderAuditRanges(days);
-    if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).catch(() => null);
-    const nodeNames = new Map(((clusterData && clusterData.nodes) || []).map((node) => [node.id, nodeLabel(node)]));
+    const answer = fields(await secureFetch(`/api/admin/cluster/audit?${search.toString()}`, { method: 'GET' }));
+    const events = recordsOf(answer.events);
+    const total = Number(answer.total);
+    renderAuditRanges(answer.days);
+    if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).then(adminClusterOf, () => null);
+    const nodeNames = new Map((clusterData?.nodes ?? []).map((node) => [node.id, nodeLabel(node)]));
     if (!events.length) tbody.replaceChildren(message(t('options.audit.none')));
     else tbody.innerHTML = events.map((entry) => {
-      const at = new Date(entry.time);
+      const at = new Date(String(entry.time));
       return `
             <tr>
                 <td title="${escapeHtml(entry.time)}">${escapeHtml(Number.isNaN(at.getTime()) ? entry.time : at.toLocaleString())}</td>
-                <td>${escapeHtml(nodeNames.get(entry.node) || entry.node || '')}</td>
+                <td>${escapeHtml(nodeNames.get(String(entry.node)) || entry.node || '')}</td>
                 <td>${escapeHtml(entry.event)}</td>
                 <td>${escapeHtml(entry.user || '')}</td>
                 <td class="audit-details">${escapeHtml(auditDetails(entry, ' '))}</td>
@@ -2769,30 +2871,35 @@ async function refreshAudit() {
         <span class="page-info">${escapeHtml(t('options.audit.shown', { from: total ? auditOffset + 1 : 0, to: auditOffset + events.length, total }))}</span>
         <button class="secondary" data-page="next" ${auditOffset + events.length >= total ? 'disabled' : ''}>${t('common.next')} &raquo;</button>`;
   } catch (error) {
-    tbody.replaceChildren(message(error.message));
+    tbody.replaceChildren(message(String(messageOf(error))));
     pager.innerHTML = '';
   }
 }
 
 // A cell a spreadsheet would run as a formula is kept as text.
-const csvCell = (value) => {
+const csvCell = (value: unknown): string => {
   const text = String(value ?? '');
   return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
 };
 
-/** Download every event of the current search and range, a page at a time, as CSV or JSON. */
-async function exportAudit(format, button) {
-  const { query, label } = auditQuery();
+/**
+ * Download every event of the current search and range, a page at a time, as CSV or JSON.
+ * @param format `csv` or `json`.
+ * @param button The button that asked, held while the events are read.
+ */
+async function exportAudit(format: string, button: HTMLButtonElement): Promise<void> {
+  const { query: search, label } = auditQuery();
   button.disabled = true;
   try {
-    const all = [];
+    const all: Fields[] = [];
     for (let total = Infinity; all.length < total;) {
-      query.set('offset', all.length);
-      query.set('limit', AUDIT_EXPORT_PAGE);
-      const page = await secureFetch(`/api/admin/cluster/audit?${query}`, { method: 'GET' });
-      total = page.total;
-      if (!page.events.length) break;
-      all.push(...page.events);
+      search.set('offset', String(all.length));
+      search.set('limit', String(AUDIT_EXPORT_PAGE));
+      const page = fields(await secureFetch(`/api/admin/cluster/audit?${search.toString()}`, { method: 'GET' }));
+      const events = recordsOf(page.events);
+      total = Number(page.total);
+      if (!events.length) break;
+      all.push(...events);
     }
     const text = format === 'json'
       ? JSON.stringify(all, null, 2)
@@ -2805,32 +2912,32 @@ async function exportAudit(format, button) {
     else downloadBlob(blob, filename);
     displayStatus(t('options.audit.exported', { count: all.length }));
   } catch (error) {
-    displayStatus(error.message, true);
+    displayStatus(String(messageOf(error)), true);
   }
   button.disabled = false;
 }
 
-function bindAuditEvents() {
-  const reload = () => {
+function bindAuditEvents(): void {
+  const reload = (): void => {
     auditOffset = 0;
-    refreshAudit();
+    void refreshAudit();
   };
-  let timer = null;
-  document.getElementById('audit-search').addEventListener('input', () => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  $('audit-search').addEventListener('input', () => {
     clearTimeout(timer);
     timer = setTimeout(reload, AUDIT_SEARCH_DELAY_MS);
   });
-  document.getElementById('audit-range').addEventListener('change', reload);
-  document.getElementById('audit-page-size').addEventListener('change', reload);
-  document.getElementById('audit-refresh').addEventListener('click', refreshAudit);
-  document.getElementById('audit-pagination').addEventListener('click', (e) => {
-    const button = e.target.closest('button[data-page]');
+  $('audit-range').addEventListener('change', reload);
+  $('audit-page-size').addEventListener('change', reload);
+  $('audit-refresh').addEventListener('click', refreshAudit);
+  $('audit-pagination').addEventListener('click', (e) => {
+    const button = closestTo(e, 'button[data-page]');
     if (!button) return;
-    const size = Number(document.getElementById('audit-page-size').value);
+    const size = Number($('audit-page-size', 'select').value);
     auditOffset = Math.max(0, auditOffset + (button.dataset.page === 'next' ? size : -size));
-    refreshAudit();
+    void refreshAudit();
   });
-  document.querySelectorAll('.audit-export').forEach((button) => button.addEventListener('click', () => exportAudit(button.dataset.format, button)));
+  queryAll(document, '.audit-export', 'button').forEach((button) => button.addEventListener('click', () => exportAudit(String(button.dataset.format), button)));
 }
 
 // --- TABLES ---
