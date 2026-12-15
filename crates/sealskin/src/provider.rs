@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use hyper::Method;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::docker::{self, Client, escaped};
 
@@ -27,6 +27,19 @@ pub const SESSION_LABEL: &str = "sealskin.app/session";
 const ENDED_STATES: [&str; 3] = ["exited", "dead", "removing"];
 /// Seconds an unreferenced instance may belong to a launch still in progress.
 pub const ORPHAN_GRACE: f64 = 120.0;
+
+/// `host:port`, an IPv6 address in brackets.
+#[must_use]
+pub fn host_port(ip: &str, port: &Value) -> String {
+    let port = port
+        .as_str()
+        .map_or_else(|| port.to_string(), str::to_owned);
+    if ip.contains(':') {
+        format!("[{ip}]:{port}")
+    } else {
+        format!("{ip}:{port}")
+    }
+}
 
 /// Why a provider operation failed: the engine's refusal, or the client's failure to reach it.
 #[derive(Debug)]
@@ -341,6 +354,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bind_mounts_are_read_as_a_list_or_a_mapping() {
+        assert_eq!(
+            Value::Object(bind_volumes(Some(&json!([
+                "/srv:/srv:ro",
+                "/data:/mnt",
+                "bad"
+            ])))),
+            json!({ "/srv": { "bind": "/srv", "mode": "ro" }, "/data": { "bind": "/mnt", "mode": "rw" } })
+        );
+        let mapping = json!({ "/a": { "bind": "/b", "mode": "rw" } });
+        assert_eq!(Value::Object(bind_volumes(Some(&mapping))), mapping);
+        assert!(bind_volumes(None).is_empty());
+    }
+
+    #[test]
+    fn a_container_on_the_hosts_network_answers_at_the_hosts_address() {
+        let host = json!({ "HostConfig": { "NetworkMode": "host" }, "NetworkSettings": { "Networks": {} } });
+        assert_eq!(container_ip(&host, "10.0.0.1").as_deref(), Some("10.0.0.1"));
+        let bridged = json!({ "NetworkSettings": { "Networks": { "other": { "IPAddress": "" }, "sealskin": { "IPAddress": "172.18.0.5" } } } });
+        assert_eq!(
+            container_ip(&bridged, "10.0.0.1").as_deref(),
+            Some("172.18.0.5")
+        );
+        let none = json!({ "NetworkSettings": { "Networks": {} } });
+        assert_eq!(container_ip(&none, "10.0.0.1"), None);
+    }
+
+    #[test]
+    fn a_container_is_created_as_docker_py_creates_it() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/docker/create.json"))
+                .expect("the fixture");
+        for case in cases.as_array().expect("cases") {
+            let options = case["options"].as_object().expect("options");
+            let (name, body) = create_body(options).expect("created");
+            assert_eq!(json!(name), case["params"]["name"], "{options:?}");
+            assert_eq!(body, case["body"], "{options:?}");
+        }
+        assert_eq!(parse_bytes(&json!("1.5g")), Ok(1_610_612_736));
+        assert_eq!(parse_bytes(&json!("64MB")), Ok(67_108_864));
+        assert_eq!(parse_bytes(&json!("100")), Ok(100));
+        assert!(parse_bytes(&json!("1x")).is_err());
+    }
+
+    #[test]
     fn an_engine_time_is_read_as_python_reads_it() {
         assert_eq!(epoch("1970-01-01T00:00:01Z"), Some(1.0));
         assert_eq!(
@@ -350,4 +408,1015 @@ mod tests {
         assert_eq!(epoch("2023-11-14T23:13:20+01:00"), Some(1_700_000_000.0));
         assert_eq!(epoch("nonsense"), None);
     }
+}
+
+/// docker-py's `parse_bytes`: a size such as `1g` or `512m`, or a count of bytes.
+///
+/// # Errors
+///
+/// A size without a unit it knows.
+pub fn parse_bytes(value: &Value) -> Result<i64, String> {
+    if let Some(number) = value.as_i64() {
+        return Ok(number);
+    }
+    if let Some(number) = value.as_f64() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "docker-py passes the float on"
+        )]
+        return Ok(number as i64);
+    }
+    let mut text = value.as_str().unwrap_or_default().to_owned();
+    if text.is_empty() {
+        return Ok(0);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() >= 2
+        && chars[chars.len() - 2].is_alphabetic()
+        && chars[chars.len() - 1].is_alphabetic()
+        && matches!(chars[chars.len() - 1], 'b' | 'B')
+    {
+        text.pop();
+    }
+    let suffix = text.chars().last().unwrap_or('b').to_ascii_lowercase();
+    let (digits, unit) = if suffix.is_ascii_digit() {
+        (text.as_str(), 1_i64)
+    } else {
+        let unit = match suffix {
+            'b' => 1,
+            'k' => 1024,
+            'm' => 1024 * 1024,
+            'g' => 1024 * 1024 * 1024,
+            _ => {
+                return Err(format!(
+                    "The specified value for memory ({text}) should specify the units. The postfix should be one of the `b` `k` `m` `g` characters"
+                ));
+            }
+        };
+        (&text[..text.len() - suffix.len_utf8()], unit)
+    };
+    let number: f64 = digits.trim().parse().map_err(|_| {
+        format!("Failed converting the string value for memory ({digits}) to an integer.")
+    })?;
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "docker-py's int(float * unit)"
+    )]
+    Ok((number * unit as f64) as i64)
+}
+
+/// The Engine API's create request for docker-py's `containers.run` options: the `name` it
+/// takes in the query and the body, as docker-py's `create_container` writes them.
+///
+/// # Errors
+///
+/// An option docker-py refuses.
+pub fn create_body(options: &Map<String, Value>) -> Result<(Option<String>, Value), String> {
+    let mut host = Map::new();
+    let mut body = Map::new();
+    let get = |name: &str| options.get(name).filter(|value| !value.is_null());
+    let texts = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                item.as_str()
+                    .map_or_else(|| item.to_string(), str::to_owned)
+            })
+            .collect()
+    };
+    if crate::users::truthy(get("remove")) {
+        host.insert("AutoRemove".into(), json!(true));
+    }
+    if let Some(volumes) = get("volumes")
+        .and_then(Value::as_object)
+        .filter(|volumes| !volumes.is_empty())
+    {
+        let mut binds = Vec::new();
+        let mut targets = Map::new();
+        for (source, bind) in volumes {
+            let (target, mode) = match bind {
+                Value::Object(bind) => (
+                    bind.get("bind")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    bind.get("mode")
+                        .and_then(Value::as_str)
+                        .unwrap_or("rw")
+                        .to_owned(),
+                ),
+                other => (
+                    other.as_str().unwrap_or_default().to_owned(),
+                    "rw".to_owned(),
+                ),
+            };
+            binds.push(json!(format!("{source}:{target}:{mode}")));
+            targets.insert(target, json!({}));
+        }
+        host.insert("Binds".into(), Value::Array(binds));
+        body.insert("Volumes".into(), Value::Object(targets));
+    }
+    for (option, field) in [
+        ("cap_add", "CapAdd"),
+        ("cap_drop", "CapDrop"),
+        ("security_opt", "SecurityOpt"),
+        ("dns", "Dns"),
+        ("group_add", "GroupAdd"),
+    ] {
+        if let Some(value) =
+            get(option).filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
+        {
+            host.insert(
+                field.into(),
+                Value::Array(texts(value).into_iter().map(Value::String).collect()),
+            );
+        }
+    }
+    if let Some(value) = get("cpu_shares") {
+        host.insert("CpuShares".into(), value.clone());
+    }
+    if let Some(requests) = get("device_requests")
+        .and_then(Value::as_array)
+        .filter(|requests| !requests.is_empty())
+    {
+        let requests: Vec<Value> = requests
+            .iter()
+            .map(|request| {
+                json!({
+                    "Driver": request.get("Driver").cloned().unwrap_or(json!("")),
+                    "Count": request.get("Count").cloned().unwrap_or(json!(0)),
+                    "DeviceIDs": request.get("DeviceIDs").cloned().unwrap_or(json!([])),
+                    "Capabilities": request.get("Capabilities").cloned().unwrap_or(json!([])),
+                    "Options": request.get("Options").cloned().unwrap_or(json!({})),
+                })
+            })
+            .collect();
+        host.insert("DeviceRequests".into(), Value::Array(requests));
+    }
+    if let Some(devices) = get("devices")
+        .and_then(Value::as_array)
+        .filter(|devices| !devices.is_empty())
+    {
+        let parsed: Vec<Value> = devices
+            .iter()
+            .map(|device| match device {
+                Value::String(text) => {
+                    let parts: Vec<&str> = text.split(':').collect();
+                    json!({
+                        "PathOnHost": parts[0],
+                        "PathInContainer": parts.get(1).unwrap_or(&parts[0]),
+                        "CgroupPermissions": parts.get(2).unwrap_or(&"rwm"),
+                    })
+                }
+                other => other.clone(),
+            })
+            .collect();
+        host.insert("Devices".into(), Value::Array(parsed));
+    }
+    if let Some(hosts) = get("extra_hosts")
+        .and_then(Value::as_object)
+        .filter(|hosts| !hosts.is_empty())
+    {
+        let mut pairs: Vec<(&String, &Value)> = hosts.iter().collect();
+        pairs.sort_by(|a, b| a.0.cmp(b.0));
+        let listed: Vec<Value> = pairs
+            .into_iter()
+            .map(|(name, address)| {
+                json!(format!(
+                    "{name}:{}",
+                    address
+                        .as_str()
+                        .map_or_else(|| address.to_string(), str::to_owned)
+                ))
+            })
+            .collect();
+        host.insert("ExtraHosts".into(), Value::Array(listed));
+    }
+    if let Some(mode) = get("ipc_mode") {
+        host.insert("IpcMode".into(), mode.clone());
+    }
+    if let Some(memory) = get("mem_limit") {
+        host.insert("Memory".into(), json!(parse_bytes(memory)?));
+    }
+    if let Some(cpus) = get("nano_cpus") {
+        host.insert("NanoCpus".into(), cpus.clone());
+    }
+    match (get("network_mode"), get("network")) {
+        (Some(mode), _) => {
+            host.insert("NetworkMode".into(), mode.clone());
+        }
+        (None, Some(network)) => {
+            host.insert("NetworkMode".into(), network.clone());
+            body.insert(
+                "NetworkingConfig".into(),
+                json!({ network.as_str().unwrap_or_default(): null }),
+            );
+        }
+        (None, None) => {
+            host.insert("NetworkMode".into(), json!("default"));
+        }
+    }
+    if let Some(mode) = get("pid_mode") {
+        host.insert("PidMode".into(), mode.clone());
+    }
+    if crate::users::truthy(get("privileged")) {
+        host.insert("Privileged".into(), json!(true));
+    }
+    if let Some(runtime) = get("runtime") {
+        host.insert("Runtime".into(), runtime.clone());
+    }
+    if let Some(size) = get("shm_size") {
+        host.insert("ShmSize".into(), json!(parse_bytes(size)?));
+    }
+    if let Some(sysctls) = get("sysctls")
+        .and_then(Value::as_object)
+        .filter(|sysctls| !sysctls.is_empty())
+    {
+        host.insert("Sysctls".into(), Value::Object(sysctls.clone()));
+    }
+    if let Some(tmpfs) = get("tmpfs")
+        .and_then(Value::as_object)
+        .filter(|tmpfs| !tmpfs.is_empty())
+    {
+        host.insert("Tmpfs".into(), Value::Object(tmpfs.clone()));
+    }
+    if let Some(ulimits) = get("ulimits")
+        .and_then(Value::as_array)
+        .filter(|ulimits| !ulimits.is_empty())
+    {
+        host.insert("Ulimits".into(), Value::Array(ulimits.clone()));
+    }
+    body.insert("AttachStderr".into(), json!(true));
+    body.insert("AttachStdin".into(), json!(false));
+    body.insert("AttachStdout".into(), json!(true));
+    if let Some(entrypoint) = get("entrypoint") {
+        body.insert("Entrypoint".into(), entrypoint.clone());
+    }
+    if let Some(command) = get("command") {
+        body.insert("Cmd".into(), command.clone());
+    }
+    if let Some(environment) = get("environment")
+        .and_then(Value::as_object)
+        .filter(|environment| !environment.is_empty())
+    {
+        let listed: Vec<Value> = environment
+            .iter()
+            .map(|(name, value)| match value {
+                Value::Null => json!(name),
+                Value::String(text) => json!(format!("{name}={text}")),
+                other => json!(format!("{name}={}", crate::launch::python_str(other))),
+            })
+            .collect();
+        body.insert("Env".into(), Value::Array(listed));
+    }
+    body.insert("HostConfig".into(), Value::Object(host));
+    body.insert("Image".into(), get("image").cloned().unwrap_or(Value::Null));
+    if let Some(labels) = get("labels") {
+        body.insert("Labels".into(), labels.clone());
+    }
+    body.insert(
+        "NetworkDisabled".into(),
+        json!(crate::users::truthy(get("network_disabled"))),
+    );
+    body.insert("OpenStdin".into(), json!(false));
+    body.insert("StdinOnce".into(), json!(false));
+    body.insert("Tty".into(), json!(false));
+    let name = get("name").and_then(Value::as_str).map(str::to_owned);
+    Ok((name, Value::Object(body)))
+}
+
+/// Why a launch failed: a refusal the client is told as it is, or a failure it is told is an
+/// internal error.
+#[derive(Debug)]
+pub enum LaunchError {
+    /// An `HTTPException` of the provider's.
+    Refused(hyper::StatusCode, String),
+    /// Anything else: the engine's refusal, or no engine.
+    Failed(String),
+}
+
+impl From<Error> for LaunchError {
+    fn from(error: Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+impl From<docker::Failure> for LaunchError {
+    fn from(failure: docker::Failure) -> Self {
+        Self::Failed(failure.to_string())
+    }
+}
+
+/// Notes a stage a launch reached, with what it shows of it.
+pub type Step = dyn Fn(&str, &[(&str, &str)]) + Send + Sync;
+
+/// Where a launched instance answers.
+#[derive(Clone, Debug)]
+pub struct Instance {
+    /// The container's id.
+    pub instance_id: String,
+    /// Its address.
+    pub ip: String,
+    /// The port its web endpoint serves.
+    pub port: Value,
+}
+
+/// A room's control plane, seeded with its first tokens once the instance answers.
+pub struct Room {
+    /// The token the control plane takes from this server.
+    pub master_token: String,
+    /// The token table it starts with.
+    pub initial_tokens: Value,
+}
+
+/// What a launch takes besides its spec.
+pub struct Launch<'a> {
+    /// The session.
+    pub session_id: &'a str,
+    /// The environment, volumes, GPU, and application.
+    pub spec: &'a crate::launch::LaunchSpec,
+    /// The network the instance joins.
+    pub network: Option<String>,
+    /// The room, for a collaboration session.
+    pub room: Option<Room>,
+    /// The engine's view of the server.
+    pub host: crate::running::Host,
+    /// `image_mirrors`.
+    pub image_mirrors: &'a str,
+    /// `registry_auth_path`.
+    pub registry_auth_path: &'a str,
+    /// Notes a stage the launch reached.
+    pub step: &'a Step,
+}
+
+/// Seconds an instance's web endpoint gets to answer once it runs.
+const READY_SECONDS: u64 = 60;
+/// Seconds the stream route may still answer 404 once the page answers.
+const STREAM_GRACE_SECONDS: u64 = 15;
+
+/// The labels that mark an instance as this server's.
+fn instance_labels(instance_name: &str, session_id: &str) -> Map<String, Value> {
+    let mut labels = Map::new();
+    labels.insert(MANAGED_BY_LABEL.into(), json!("sealskin"));
+    labels.insert(INSTANCE_LABEL.into(), json!(instance_name));
+    labels.insert(SESSION_LABEL.into(), json!(session_id));
+    labels
+}
+
+/// Docker bind mounts, a `volumes` dict or `host:path[:mode]` list, as a dict.
+fn bind_volumes(mounts: Option<&Value>) -> Map<String, Value> {
+    match mounts {
+        Some(Value::Object(mounts)) => mounts.clone(),
+        Some(Value::Array(mounts)) => {
+            let mut found = Map::new();
+            for mount in mounts {
+                let text = crate::launch::python_str(mount);
+                let (host, rest) = text.split_once(':').unwrap_or((&text, ""));
+                let (bind, mode) = rest.split_once(':').unwrap_or((rest, ""));
+                if !host.is_empty() && !bind.is_empty() {
+                    let mode = if mode.is_empty() { "rw" } else { mode };
+                    found.insert(host.to_owned(), json!({ "bind": bind, "mode": mode }));
+                }
+            }
+            found
+        }
+        _ => Map::new(),
+    }
+}
+
+/// Whether something accepts a TCP connection within a second.
+async fn answers(host: &str, port: &Value) -> bool {
+    let address = host_port(host, port);
+    matches!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            tokio::net::TcpStream::connect(address)
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+static HOST_PORT_LOCKS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Run the application's container and wait until it answers HTTP; a session on the host's
+/// network serves its port on the host, so launches on one port run one at a time and one whose
+/// port answers already is refused.
+///
+/// # Errors
+///
+/// 409 for a port taken on the host; the engine's refusals as `Docker error: ...` (500); 504 for
+/// an instance that never answers; no engine.
+pub async fn launch(launch: Launch<'_>) -> Result<Instance, LaunchError> {
+    let config = &launch.spec.app_config["provider_config"];
+    let overrides = config["docker_overrides"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let network = overrides
+        .get("network_mode")
+        .filter(|mode| crate::users::truthy(Some(mode)))
+        .or_else(|| overrides.get("network"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| launch.network.clone());
+    if network.as_deref() != Some("host") {
+        return run(launch).await;
+    }
+    let port = config["port"].clone();
+    let lock = HOST_PORT_LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(port.to_string())
+        .or_default()
+        .clone();
+    let _turn = lock.lock().await;
+    if answers(&launch.host.address, &port).await {
+        return Err(LaunchError::Refused(
+            hyper::StatusCode::CONFLICT,
+            format!(
+                "Port {} is already in use on this host. Another session on the host's network may be using it.",
+                crate::launch::python_str(&port)
+            ),
+        ));
+    }
+    run(launch).await
+}
+
+/// Pull an image through its mirror with the node's credential for it.
+///
+/// # Errors
+///
+/// The engine's refusal.
+pub async fn pull(
+    client: &Client,
+    reference: &str,
+    registry_auth_path: &str,
+) -> Result<(), docker::Failure> {
+    log::info!("Pulling latest image for '{reference}'...");
+    let (repository, tag) = match reference.rsplit_once(':') {
+        Some((repository, tag)) if !tag.contains('/') => (repository, tag),
+        _ => (reference, "latest"),
+    };
+    let headers: Vec<(&str, String)> =
+        crate::registries::docker_auth(reference, registry_auth_path)
+            .map(|(username, password)| {
+                use base64::Engine as _;
+                let auth = json!({ "username": username, "password": password }).to_string();
+                vec![(
+                    "X-Registry-Auth",
+                    base64::engine::general_purpose::URL_SAFE.encode(auth),
+                )]
+            })
+            .unwrap_or_default();
+    let pulled = client
+        .raw_with(
+            Method::POST,
+            &format!(
+                "/images/create?tag={}&fromImage={}",
+                escaped(tag),
+                escaped(repository)
+            ),
+            None,
+            &headers,
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .and(Ok(()));
+    let image = if tag.starts_with("sha256:") {
+        format!("{repository}@{tag}")
+    } else {
+        format!("{repository}:{tag}")
+    };
+    let pulled = match pulled {
+        Ok(()) => client
+            .call(
+                Method::GET,
+                &format!("/images/{}/json", escaped(&image)),
+                None,
+            )
+            .await
+            .map(|_| ()),
+        Err(failure) => Err(failure),
+    };
+    match &pulled {
+        Ok(()) => log::info!("Successfully pulled '{reference}'."),
+        Err(failure) => log::error!("Failed to pull image '{reference}': {failure}"),
+    }
+    pulled
+}
+
+/// Whether the engine is Podman, which serves Docker's API with GPUs of its own.
+async fn engine_is_podman(client: &Client) -> bool {
+    static PODMAN: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    *PODMAN
+        .get_or_init(|| async {
+            client
+                .call(Method::GET, "/version", None)
+                .await
+                .ok()
+                .and_then(|version| version["Components"].as_array().cloned())
+                .is_some_and(|components| {
+                    components.iter().any(|component| {
+                        component["Name"]
+                            .as_str()
+                            .is_some_and(|name| name.to_lowercase().contains("podman"))
+                    })
+                })
+        })
+        .await
+}
+
+/// The address a container answers at; the host's on the host's network.
+fn container_ip(container: &Value, host_address: &str) -> Option<String> {
+    if container["HostConfig"]["NetworkMode"] == "host" {
+        return Some(host_address.to_owned());
+    }
+    let networks = container["NetworkSettings"]["Networks"].as_object()?;
+    if networks.is_empty() {
+        return None;
+    }
+    if let Some(bridge) = networks.get("bridge") {
+        return bridge["IPAddress"].as_str().map(str::to_owned);
+    }
+    networks
+        .values()
+        .find_map(|network| network["IPAddress"].as_str().filter(|ip| !ip.is_empty()))
+        .map(str::to_owned)
+}
+
+async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
+    let Launch {
+        session_id,
+        spec,
+        network,
+        room,
+        host,
+        image_mirrors,
+        registry_auth_path,
+        step,
+    } = launch;
+    let config = &spec.app_config["provider_config"];
+    let image =
+        crate::registries::mirror(config["image"].as_str().unwrap_or_default(), image_mirrors);
+    let client = client().await?;
+    match client
+        .call(
+            Method::GET,
+            &format!("/images/{}/json", escaped(&image)),
+            None,
+        )
+        .await
+    {
+        Ok(_) => {}
+        Err(failure) if failure.not_found() => {
+            log::info!("[{session_id}] Image '{image}' not found locally, pulling...");
+            step("image", &[("image", &image)]);
+            pull(&client, &image, registry_auth_path).await?;
+        }
+        Err(failure) => return Err(failure.into()),
+    }
+    let mut overrides = config["docker_overrides"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let bind_mounts = bind_volumes(overrides.shift_remove("volumes").as_ref());
+    let mut suffix = [0u8; 3];
+    let _ = aws_lc_rs::rand::fill(&mut suffix);
+    let mut options = Map::new();
+    options.insert("image".into(), json!(image));
+    options.insert(
+        "name".into(),
+        json!(format!(
+            "sealskin-{}-{}",
+            session_id.chars().take(8).collect::<String>(),
+            suffix
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        )),
+    );
+    options.insert("detach".into(), json!(true));
+    options.insert("shm_size".into(), json!("1g"));
+    options.insert("environment".into(), Value::Object(spec.env.clone()));
+    options.insert("devices".into(), json!([]));
+    options.insert("remove".into(), json!(true));
+    options.insert("network".into(), json!(network));
+    for (key, value) in overrides {
+        options.insert(key, value);
+    }
+    if options
+        .get("network_mode")
+        .is_some_and(|mode| crate::users::truthy(Some(mode)))
+    {
+        options.shift_remove("network");
+    }
+    let mut labels = options
+        .get("labels")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    labels.extend(instance_labels(&host.instance_name, session_id));
+    options.insert("labels".into(), Value::Object(labels));
+    let mut volumes = Map::new();
+    for (path, bind) in &spec.volumes {
+        volumes.insert(host.translate(path), bind.clone());
+    }
+    volumes.extend(bind_mounts);
+    options.insert("volumes".into(), Value::Object(volumes));
+    let mut devices: Vec<Value> = options["devices"].as_array().cloned().unwrap_or_default();
+    let mut modeset = false;
+    if let Some(gpu) = &spec.gpu_config {
+        let kind = gpu["type"].as_str().unwrap_or_default();
+        let index = gpu["index"].clone();
+        if kind == "nvidia" && engine_is_podman(&client).await {
+            // Podman gives no GPU for the runtime and an index; its GPUs are CDI devices.
+            options.insert(
+                "device_requests".into(),
+                json!([{ "Driver": "cdi", "DeviceIDs": [format!("nvidia.com/gpu={}", crate::launch::python_str(&index))] }]),
+            );
+            log::info!(
+                "[{session_id}] Configuring container with Nvidia GPU index {index} through CDI"
+            );
+        } else if kind == "nvidia" {
+            options.insert("runtime".into(), json!("nvidia"));
+            options.insert(
+                "device_requests".into(),
+                json!([{ "DeviceIDs": [crate::launch::python_str(&index)], "Capabilities": [["compute", "video", "graphics", "utility", "gpu", "display"]] }]),
+            );
+            devices.push(json!("/dev/nvidia-modeset:/dev/nvidia-modeset"));
+            modeset = true;
+            log::info!("[{session_id}] Configuring container with Nvidia GPU index {index}");
+        } else if kind == "dri3" {
+            let device = gpu["device"].as_str().unwrap_or_default();
+            devices.push(json!(format!("{device}:{device}")));
+            log::info!("[{session_id}] Configuring container with DRI3 device {device}");
+        }
+    }
+    options.insert("devices".into(), Value::Array(devices));
+    step("starting", &[]);
+    let name = options["name"].as_str().unwrap_or_default().to_owned();
+    let mut started = run_container(&client, &options, registry_auth_path).await;
+    if modeset
+        && let Err(failure) = &started
+        && failure.status.is_some()
+        && failure
+            .message
+            .to_lowercase()
+            .contains("/dev/nvidia-modeset")
+        && failure
+            .message
+            .to_lowercase()
+            .contains("no such file or directory")
+    {
+        if let Some(Value::Array(devices)) = options.get_mut("devices") {
+            devices.retain(|device| device != "/dev/nvidia-modeset:/dev/nvidia-modeset");
+        }
+        started = run_container(&client, &options, registry_auth_path).await;
+    }
+    let container_id = match started {
+        Ok(id) => id,
+        Err(failure) if failure.status.is_none() => return Err(failure.into()),
+        Err(failure) => {
+            log::error!("[{session_id}] Docker API error on launch: {failure}");
+            if failure.not_found() && failure.message.contains("image") {
+                return Err(LaunchError::Refused(
+                    hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Application image '{image}' not found on host."),
+                ));
+            }
+            remove_unstarted(&client, &name, session_id).await;
+            let lowered = failure.message.to_lowercase();
+            let detail = if lowered.contains("unresolvable cdi devices") {
+                "No CDI spec on this host names the NVIDIA GPU. Generate one with `nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`.".to_owned()
+            } else if failure.message.contains("could not select device driver")
+                || failure.message.contains("nvidia-container-runtime")
+            {
+                "Nvidia runtime error on host. Is nvidia-container-toolkit installed and configured?".to_owned()
+            } else {
+                format!("Docker error: {}", failure.message)
+            };
+            return Err(LaunchError::Refused(
+                hyper::StatusCode::INTERNAL_SERVER_ERROR,
+                detail,
+            ));
+        }
+    };
+    log::info!(
+        "[{session_id}] Launched container {} from image {image}.",
+        container_id.chars().take(12).collect::<String>()
+    );
+    let port = config["port"].clone();
+    let ready = wait_until_ready(
+        &client,
+        &container_id,
+        &host.address,
+        &port,
+        &spec.env,
+        room.as_ref(),
+        session_id,
+        step,
+    )
+    .await;
+    match ready {
+        Ok(ip) => Ok(Instance {
+            instance_id: container_id,
+            ip,
+            port,
+        }),
+        Err(refused) => {
+            if let Err(error) = stop(&container_id).await {
+                log::error!(
+                    "[{session_id}] Could not remove the instance that never answered: {error}"
+                );
+            }
+            Err(refused)
+        }
+    }
+}
+
+/// docker-py's `containers.run(detach=True)`: create, pulling the image first where the engine
+/// has none, inspect, start; the container's id.
+async fn run_container(
+    client: &Client,
+    options: &Map<String, Value>,
+    registry_auth_path: &str,
+) -> Result<String, docker::Failure> {
+    let (name, body) = create_body(options).map_err(|why| docker::Failure {
+        status: None,
+        message: why,
+    })?;
+    let path = name.map_or_else(
+        || "/containers/create".to_owned(),
+        |name| format!("/containers/create?name={}", escaped(&name)),
+    );
+    let created = match client.call(Method::POST, &path, Some(&body)).await {
+        Err(failure) if failure.not_found() => {
+            let image = options["image"].as_str().unwrap_or_default();
+            pull(client, image, registry_auth_path).await?;
+            client.call(Method::POST, &path, Some(&body)).await?
+        }
+        other => other?,
+    };
+    let id = created["Id"].as_str().unwrap_or_default().to_owned();
+    client
+        .call(
+            Method::GET,
+            &format!("/containers/{}/json", escaped(&id)),
+            None,
+        )
+        .await?;
+    client
+        .call(
+            Method::POST,
+            &format!("/containers/{}/start", escaped(&id)),
+            None,
+        )
+        .await?;
+    Ok(id)
+}
+
+/// Remove the container a launch created under `name` and could not start, where it never ran
+/// and carries the session's label.
+async fn remove_unstarted(client: &Client, name: &str, session_id: &str) {
+    let Ok(container) = client
+        .call(
+            Method::GET,
+            &format!("/containers/{}/json", escaped(name)),
+            None,
+        )
+        .await
+    else {
+        return;
+    };
+    if status_of(&container) != "created"
+        || container["Config"]["Labels"][SESSION_LABEL] != session_id
+    {
+        return;
+    }
+    let id = container["Id"].as_str().unwrap_or_default();
+    if let Err(failure) = client
+        .call(
+            Method::DELETE,
+            &format!("/containers/{}?v=True", escaped(id)),
+            None,
+        )
+        .await
+    {
+        log::warn!("Could not remove the unstarted container '{name}': {failure}");
+    }
+}
+
+/// `POST` a JSON document to a plain HTTP address; its status.
+async fn post_json(
+    url: &str,
+    headers: &[(&str, String)],
+    body: &Value,
+    timeout: std::time::Duration,
+) -> Result<u16, String> {
+    let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
+    let address = format!(
+        "{}:{}",
+        parsed.host_str().unwrap_or_default(),
+        parsed.port_or_known_default().unwrap_or(80)
+    );
+    let target = match parsed.query() {
+        Some(query) => format!("{}?{query}", parsed.path()),
+        None => parsed.path().to_owned(),
+    };
+    let exchange = async {
+        let stream = tokio::net::TcpStream::connect(&address)
+            .await
+            .map_err(|error| error.to_string())?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+                .await
+                .map_err(|error| error.to_string())?;
+        tokio::spawn(connection);
+        let mut request = hyper::Request::builder()
+            .method(Method::POST)
+            .uri(target)
+            .header("host", &address)
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        let request = request
+            .body(http_body_util::Full::new(axum::body::Bytes::from(
+                body.to_string(),
+            )))
+            .map_err(|error| error.to_string())?;
+        let answer = sender
+            .send_request(request)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(answer.status().as_u16())
+    };
+    tokio::time::timeout(timeout, exchange)
+        .await
+        .map_err(|_| "timed out".to_owned())?
+}
+
+/// Poll the instance's web endpoint until it answers, then let its stream route come up, or seed
+/// a room's tokens; the instance's address.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the readiness check's inputs, as the Python server passes them"
+)]
+async fn wait_until_ready(
+    client: &Client,
+    container_id: &str,
+    host_address: &str,
+    port: &Value,
+    env: &Map<String, Value>,
+    room: Option<&Room>,
+    session_id: &str,
+    step: &Step,
+) -> Result<String, LaunchError> {
+    use base64::Engine as _;
+    step("waiting", &[]);
+    let text = |name: &str| env.get(name).and_then(Value::as_str);
+    let auth = match (text("CUSTOM_USER"), text("PASSWORD")) {
+        (Some(user), Some(password)) => Some(format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"))
+        )),
+        _ => None,
+    };
+    let auth_header: Vec<(&str, String)> = auth
+        .iter()
+        .map(|auth| ("Authorization", auth.clone()))
+        .collect();
+    let subfolder = text("SUBFOLDER").unwrap_or("/");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(READY_SECONDS);
+    let mut passed = false;
+    while tokio::time::Instant::now() < deadline {
+        let container = client
+            .call(
+                Method::GET,
+                &format!("/containers/{}/json", escaped(container_id)),
+                None,
+            )
+            .await;
+        let ip = match container {
+            Ok(container) => container_ip(&container, host_address).filter(|ip| !ip.is_empty()),
+            Err(failure) => {
+                log::warn!("[{session_id}] Error during readiness check: {failure}");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        let Some(ip) = ip else {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            continue;
+        };
+        let address = host_port(&ip, port);
+        if !passed {
+            let url = format!("http://{address}{subfolder}");
+            match crate::fetch::get(
+                &url,
+                true,
+                std::time::Duration::from_secs(2),
+                "",
+                &auth_header,
+                None,
+            )
+            .await
+            {
+                Ok(answer) if answer.status == 200 => {
+                    log::info!("[{session_id}] Basic health check passed for {url}");
+                    passed = true;
+                    if room.is_none() {
+                        wait_for_stream(session_id, &url, &auth_header).await;
+                        return Ok(ip);
+                    }
+                }
+                Ok(_) => {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    continue;
+                }
+                Err(_) => log::debug!("[{session_id}] Health check pending..."),
+            }
+        }
+        if passed && let Some(room) = room {
+            log::info!("[{session_id}] Performing collaboration health check...");
+            let mut stacked = vec![(
+                "Selkies-Authorization",
+                format!("Bearer {}", room.master_token),
+            )];
+            stacked.extend(auth_header.iter().cloned());
+            let targets = [
+                (
+                    format!(
+                        "http://{address}{}/api/tokens",
+                        subfolder.trim_end_matches('/')
+                    ),
+                    stacked,
+                ),
+                (
+                    format!("http://{}/tokens", host_port(&ip, &json!(8083))),
+                    vec![("Authorization", format!("Bearer {}", room.master_token))],
+                ),
+            ];
+            for (url, headers) in &targets {
+                match post_json(
+                    url,
+                    headers,
+                    &room.initial_tokens,
+                    std::time::Duration::from_secs(5),
+                )
+                .await
+                {
+                    Ok(200) => {
+                        log::info!(
+                            "[{session_id}] Collaboration health check passed. Initial tokens set."
+                        );
+                        return Ok(ip);
+                    }
+                    Ok(status) => log::warn!(
+                        "[{session_id}] Collaboration health check failed with status {status} at {url}"
+                    ),
+                    Err(error) => log::debug!(
+                        "[{session_id}] Collaboration control plane not reachable at {url}: {error}"
+                    ),
+                }
+            }
+            log::warn!("[{session_id}] Collaboration health check failed on all endpoints.");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    log::error!("[{session_id}] Instance failed to become ready in time.");
+    Err(LaunchError::Refused(
+        hyper::StatusCode::GATEWAY_TIMEOUT,
+        "Container failed to become ready in time.".into(),
+    ))
+}
+
+/// Wait until the session's stream route answers anything but 404, as its page already does.
+async fn wait_for_stream(session_id: &str, base_url: &str, auth_header: &[(&str, String)]) {
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(STREAM_GRACE_SECONDS);
+    let url = format!("{}/api/websockets", base_url.trim_end_matches('/'));
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(answer) = crate::fetch::get(
+            &url,
+            false,
+            std::time::Duration::from_secs(2),
+            "",
+            auth_header,
+            None,
+        )
+        .await
+            && answer.status != 404
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    log::warn!("[{session_id}] The stream route still answers 404; opening the session as it is.");
 }

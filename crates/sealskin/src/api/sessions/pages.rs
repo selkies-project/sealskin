@@ -21,8 +21,8 @@ use serde_json::{Map, Value};
 
 use super::super::credentials::cookie;
 use super::super::{HttpError, Shared, header_text};
-use super::own::host_port;
 use super::save_sessions;
+use crate::provider::host_port;
 use crate::running::is_uuid;
 
 /// What a web sign-in's session answers, with session isolation, anywhere but its own origin.

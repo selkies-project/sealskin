@@ -27,6 +27,8 @@
     "file-manager.json": true,
     "handshake.json": true,
     "homedirs.json": true,
+    "launch-files.json": true,
+    "launch.json": true,
     "session-pages.json": true,
     "sessions.json": true,
     "shares-password.json": true,

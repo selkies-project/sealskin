@@ -74,6 +74,53 @@ fn share_fields() -> Vec<Field> {
     ]
 }
 
+/// What the server knows of the engine's view of itself (`docker_utils.inspect_self_container`).
+#[derive(Clone, Debug, Default)]
+pub struct Host {
+    /// Paths inside the server's container to the engine host's paths they mount.
+    pub path_prefix_map: Vec<(String, String)>,
+    /// The network the server's container is on, which sessions join.
+    pub network: Option<String>,
+    /// The host's address as the server reaches it: where a session on the host's network
+    /// answers.
+    pub address: String,
+    /// The name that labels this server's instances: its container's, else its host name.
+    pub instance_name: String,
+}
+
+impl Host {
+    /// A server on a host of its own, outside any container.
+    #[must_use]
+    pub fn on_host() -> Self {
+        let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        Self {
+            path_prefix_map: Vec::new(),
+            network: None,
+            address: "127.0.0.1".into(),
+            instance_name: name.trim().to_owned(),
+        }
+    }
+
+    /// A path inside the server's container as the engine host has it.
+    #[must_use]
+    pub fn translate(&self, internal: &str) -> String {
+        if internal.is_empty() {
+            return internal.to_owned();
+        }
+        let mut prefixes: Vec<&(String, String)> = self.path_prefix_map.iter().collect();
+        prefixes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+        for (prefix, host) in prefixes {
+            if internal == prefix {
+                return host.clone();
+            }
+            if let Some(rest) = internal.strip_prefix(&format!("{prefix}/")) {
+                return format!("{}/{rest}", host.trim_end_matches('/'));
+            }
+        }
+        internal.to_owned()
+    }
+}
+
 /// The chunks being written of each upload's directory: the writer's ticket, the chunk, its size.
 pub type Writing = HashMap<PathBuf, Vec<(u64, String, u64)>>;
 
@@ -96,6 +143,10 @@ pub struct Running {
     pub screenshots: tokio::sync::Mutex<HashMap<String, (f64, Option<Value>)>>,
     /// Held while the sessions' records are written.
     pub saving: tokio::sync::Mutex<()>,
+    /// The engine's view of the server.
+    pub host: std::sync::RwLock<Host>,
+    /// Users whose launches are counted, each held through their launch.
+    pub leases: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Running {

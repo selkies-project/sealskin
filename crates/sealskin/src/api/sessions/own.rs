@@ -27,6 +27,7 @@ use super::super::{Document, HttpError, Shared, SignedIn, answer};
 use super::uploads::{place, reassemble, size_of};
 use super::{ephemeral_base, model, stop_session, text};
 use crate::form::{Field, Kind};
+use crate::provider::host_port;
 use crate::{audit, fsutil};
 
 /// Width of a thumbnail in pixels.
@@ -107,18 +108,6 @@ fn credentials(session: &Map<String, Value>) -> (Vec<(&'static str, String)>, St
         }
     }
     (headers, query)
-}
-
-/// `host:port`, an IPv6 address in brackets.
-pub(in crate::api) fn host_port(ip: &str, port: &Value) -> String {
-    let port = port
-        .as_str()
-        .map_or_else(|| port.to_string(), str::to_owned);
-    if ip.contains(':') {
-        format!("[{ip}]:{port}")
-    } else {
-        format!("{ip}:{port}")
-    }
 }
 
 /// A PNG scaled to [`WIDTH`] across as a JPEG data URI, with its size.

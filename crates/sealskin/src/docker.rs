@@ -206,12 +206,28 @@ impl Client {
         body: Option<&Value>,
         timeout: Duration,
     ) -> Result<Bytes, Failure> {
+        self.raw_with(method, path, body, &[], timeout).await
+    }
+
+    /// A call under the API version with headers of the caller's; its answer's bytes.
+    ///
+    /// # Errors
+    ///
+    /// The engine's refusal, or no answer.
+    pub async fn raw_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        headers: &[(&str, String)],
+        timeout: Duration,
+    ) -> Result<Bytes, Failure> {
         let target = if self.version.is_empty() {
             path.to_owned()
         } else {
             format!("/v{}{path}", self.version)
         };
-        tokio::time::timeout(timeout, self.send(method, &target, body))
+        tokio::time::timeout(timeout, self.send(method, &target, body, headers))
             .await
             .map_err(|_| Failure::unreachable("the engine took too long to answer"))?
     }
@@ -239,6 +255,7 @@ impl Client {
         method: Method,
         target: &str,
         body: Option<&Value>,
+        headers: &[(&str, String)],
     ) -> Result<Bytes, Failure> {
         let payload = body.map(|body| body.to_string()).unwrap_or_default();
         let mut request = Request::builder()
@@ -247,6 +264,9 @@ impl Client {
             .header("host", "localhost");
         if body.is_some() {
             request = request.header("content-type", "application/json");
+        }
+        for (name, value) in headers {
+            request = request.header(*name, value);
         }
         let request = request
             .body(Full::new(Bytes::from(payload)))

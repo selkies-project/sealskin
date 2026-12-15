@@ -468,6 +468,10 @@ impl App {
         };
         log::info!("Loaded {} session(s) from disk.", sessions.len());
         let running = crate::running::Running::default();
+        *running
+            .host
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = crate::running::Host::on_host();
         running.load_shares(Path::new(&settings.public_shares_metadata_path));
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
         let node_name = if settings.node_name.is_empty() {

@@ -2,18 +2,46 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Launches and their progress.
+//! Launches and their progress, as the Python server's `routers/launch.py` and
+//! `launch.launch_application` run them.
+//!
+//! A launch is checked against the user's limits (`routing.place_launch`, followed for its
+//! progress where the request names it), then its home and shared files are settled, its GPU
+//! chosen, its spec built ([`crate::launch`]), and the Docker provider starts its container
+//! ([`crate::provider::launch`]). What fails past the checks is told as an internal error, and the
+//! cleanroom storage the launch made goes with it.
+//!
+//! Answered 501, after the refusals the Python server makes first: a VPN profile that exists, a
+//! collaboration profile that does, a Bakery recipe, a PRoot Apps catalog, a browser policy that
+//! exists, files synced through the cluster's store (`files_sync` on), and a web sign-in's launch
+//! that needs this node's copy of the application's web client (no `session_isolation`).
+
+use std::path::{Path, PathBuf};
 
 use axum::Router;
-use axum::extract::{Path as Param, State};
+use axum::extract::{FromRequest, FromRequestParts, Path as Param, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
+use serde_json::{Map, Value, json};
 
-use super::super::{HttpError, Shared, SignedIn, answer};
+use super::super::{Document, HttpError, Shared, SignedIn, answer};
+use super::{check_storage, ephemeral_base, model, save_sessions, text};
+use crate::form::{Field, Kind};
+use crate::launch::{self as spec, GPU_KINDS};
+use crate::users::truthy;
+use crate::{fsutil, homes, provider, users};
+
+/// What an internal failure of a launch is told as.
+const INTERNAL: &str = "An internal error occurred during application launch.";
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route("/api/launch/progress/{launch_id}", get(progress))
+    Router::new()
+        .route("/api/launch/progress/{launch_id}", get(progress))
+        .route("/api/launch/simple", post(launch_simple))
+        .route("/api/launch/url", post(launch_url))
+        .route("/api/launch/file", post(launch_file))
+        .route("/api/launch/file_path", post(launch_file_path))
 }
 
 /// `GET /api/launch/progress/{launch_id}`: where a launch the caller named is.
@@ -26,4 +54,1171 @@ async fn progress(
         .progress(&launch_id, &user.username)
         .map(|view| answer(StatusCode::OK, &view))
         .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "No such launch."))
+}
+
+/// The fields every launch request shares, after its own.
+fn common_fields(room: bool) -> Vec<Field> {
+    let mut fields = vec![
+        Field::optional("home_name", Kind::Text),
+        Field::optional("language", Kind::Text),
+        Field::optional("timezone", Kind::Text),
+        Field::optional("selected_gpu", Kind::Text),
+    ];
+    if room {
+        fields.push(Field::with_default(
+            "launch_in_room_mode",
+            Kind::Bool,
+            json!(false),
+        ));
+    }
+    fields.push(Field::with_default("wayland_mode", Kind::Bool, json!(true)));
+    fields.push(Field::optional("vpn", Kind::Text));
+    fields.push(Field::optional("vpn_endpoint", Kind::Text));
+    fields
+}
+
+/// The request's body, then its caller, as `place_launch`'s dependencies take them.
+async fn body_and_user(
+    app: &Shared,
+    request: Request,
+) -> Result<(Map<String, Value>, SignedIn), HttpError> {
+    let (mut parts, body) = request.into_parts();
+    let Document(document) =
+        Document::from_request(Request::from_parts(parts.clone(), body), app).await?;
+    let user = SignedIn::from_request_parts(&mut parts, app).await?;
+    Ok((document, user))
+}
+
+/// A user's launches, held one at a time where the user has limits.
+fn lease(app: &Shared, user: &SignedIn) -> Option<std::sync::Arc<tokio::sync::Mutex<()>>> {
+    let effective = &user.effective;
+    let limit = effective.get("session_limit").and_then(Value::as_f64);
+    let limited = !user.is_admin
+        && (limit.is_some_and(|limit| limit >= 0.0)
+            || !crate::quota::allowance(
+                Path::new(&app.settings.cluster_path),
+                &user.username,
+                user.is_admin,
+                effective,
+            )
+            .is_null());
+    limited.then(|| {
+        app.running
+            .leases
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(user.username.clone())
+            .or_default()
+            .clone()
+    })
+}
+
+/// Refuse a launch that would take a user past the session limit or the allowance.
+fn check_launch(app: &Shared, user: &SignedIn) -> Result<(), HttpError> {
+    if user.is_admin {
+        return Ok(());
+    }
+    let effective = &user.effective;
+    if let Some(limit) = effective
+        .get("session_limit")
+        .filter(|limit| limit.as_f64().is_some_and(|limit| limit >= 0.0))
+    {
+        let running = app
+            .sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|session| {
+                session.get("username").and_then(Value::as_str) == Some(&user.username)
+                    && !truthy(session.get("lab"))
+            })
+            .count();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "Python compares the count with the setting"
+        )]
+        if running as f64 >= limit.as_f64().unwrap_or_default() {
+            return Err(HttpError::new(
+                StatusCode::FORBIDDEN,
+                &format!(
+                    "Session limit reached: {running} of {} session(s) are running. Stop one to start another.",
+                    spec::python_str(limit)
+                ),
+            ));
+        }
+    }
+    let spent = crate::quota::allowance(
+        Path::new(&app.settings.cluster_path),
+        &user.username,
+        user.is_admin,
+        effective,
+    );
+    if let (Some(used), Some(hours)) = (spent["used"].as_f64(), spent["hours"].as_f64())
+        && used >= hours
+    {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            &format!(
+                "The allowance of {} hour(s) per {} is spent.",
+                spec::python_str(&spent["hours"]),
+                spent["period"].as_str().unwrap_or_default()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// A launch route's run: `place_launch` around the handler, the launch followed for its
+/// progress and however it ends recorded there.
+async fn placed<F, Fut>(app: Shared, request: Request, handler: F) -> Result<Response, HttpError>
+where
+    F: FnOnce(Shared, Map<String, Value>, SignedIn, Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, HttpError>>,
+{
+    let (body, user) = body_and_user(&app, request).await?;
+    let followed = app.running.begin(body.get("launch_id"), &user.username);
+    let held = lease(&app, &user);
+    let _turn = match &held {
+        Some(lease) => Some(lease.lock().await),
+        None => None,
+    };
+    let outcome = match check_launch(&app, &user) {
+        Ok(()) => handler(app.clone(), body, user, followed.clone()).await,
+        Err(refused) => Err(refused),
+    };
+    match outcome {
+        Ok(result) => Ok(answer(StatusCode::OK, &result)),
+        Err(refused) => {
+            let detail = refused
+                .detail
+                .as_str()
+                .map_or_else(|| refused.detail.to_string(), str::to_owned);
+            app.running.finish(followed.as_deref(), Map::new(), &detail);
+            Err(refused)
+        }
+    }
+}
+
+/// What [`launch_application`] takes.
+#[derive(Default)]
+pub(super) struct LaunchRequest {
+    pub application_id: String,
+    pub home_name: Option<String>,
+    pub env: spec::Env,
+    pub language: Option<String>,
+    pub selected_gpu: Option<String>,
+    pub file: Option<(Vec<u8>, String, bool)>,
+    pub forced_rw_mount: Option<PathBuf>,
+    pub room: bool,
+    pub wayland: bool,
+    pub timezone: Option<String>,
+    pub vpn: Option<String>,
+}
+
+fn optional(taken: &Map<String, Value>, name: &str) -> Option<String> {
+    taken.get(name).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A launch request's shared fields.
+fn request_of(taken: &Map<String, Value>) -> LaunchRequest {
+    LaunchRequest {
+        application_id: text(taken, "application_id").to_owned(),
+        home_name: optional(taken, "home_name"),
+        language: optional(taken, "language"),
+        selected_gpu: optional(taken, "selected_gpu"),
+        room: truthy(taken.get("launch_in_room_mode")),
+        wayland: taken
+            .get("wayland_mode")
+            .is_none_or(|mode| truthy(Some(mode))),
+        timezone: optional(taken, "timezone"),
+        vpn: optional(taken, "vpn").filter(|vpn| !vpn.is_empty()),
+        ..LaunchRequest::default()
+    }
+}
+
+/// `POST /api/launch/simple`: an application with no context.
+async fn launch_simple(State(app): State<Shared>, request: Request) -> Result<Response, HttpError> {
+    placed(app, request, |app, body, user, followed| async move {
+        let mut fields = vec![Field::required("application_id", Kind::Text)];
+        fields.extend(common_fields(true));
+        let taken = model("LaunchRequestSimple", &fields, &body)?;
+        launch_application(&app, request_of(&taken), &user, followed.as_deref()).await
+    })
+    .await
+}
+
+/// `POST /api/launch/url`: an application that opens an address.
+async fn launch_url(State(app): State<Shared>, request: Request) -> Result<Response, HttpError> {
+    placed(app, request, |app, body, user, followed| async move {
+        let mut fields = vec![
+            Field::required("url", Kind::Text)
+                .length(0, 8192)
+                .matching(super::own::URL_PATTERN),
+            Field::required("application_id", Kind::Text),
+        ];
+        fields.extend(common_fields(true));
+        let taken = model("LaunchRequestURL", &fields, &body)?;
+        let mut launch = request_of(&taken);
+        launch
+            .env
+            .insert("SEALSKIN_URL".into(), json!(text(&taken, "url")));
+        launch_application(&app, launch, &user, followed.as_deref()).await
+    })
+    .await
+}
+
+/// `POST /api/launch/file`: an application with an uploaded file.
+async fn launch_file(State(app): State<Shared>, request: Request) -> Result<Response, HttpError> {
+    placed(app, request, |app, body, user, followed| async move {
+        let mut fields = vec![
+            Field::required("application_id", Kind::Text),
+            Field::required("filename", Kind::Text),
+            Field::required("upload_id", Kind::Text),
+            Field::required("total_chunks", Kind::Int),
+            Field::with_default("open_file_on_launch", Kind::Bool, json!(true)),
+        ];
+        fields.extend(common_fields(true));
+        let taken = model("LaunchRequestFile", &fields, &body)?;
+        let total = taken["total_chunks"].as_i64().unwrap_or_default();
+        let reassembled =
+            super::uploads::reassemble(&app, &user.username, text(&taken, "upload_id"), total)
+                .await?;
+        let bytes = std::fs::read(&reassembled);
+        let _ = std::fs::remove_file(&reassembled);
+        let bytes = bytes.map_err(|error| super::super::accounts::internal(&error.to_string()))?;
+        let mut launch = request_of(&taken);
+        launch.file = Some((
+            bytes,
+            fsutil::basename(text(&taken, "filename")).to_owned(),
+            truthy(taken.get("open_file_on_launch")),
+        ));
+        launch_application(&app, launch, &user, followed.as_deref()).await
+    })
+    .await
+}
+
+/// `POST /api/launch/file_path`: an application with a file of the user's shared files.
+async fn launch_file_path(
+    State(app): State<Shared>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    placed(app, request, |app, body, user, followed| async move {
+        if !truthy(user.effective.get("persistent_storage")) {
+            return Err(HttpError::new(
+                StatusCode::FORBIDDEN,
+                "Persistent storage is disabled for this account.",
+            ));
+        }
+        let mut fields = vec![
+            Field::required("application_id", Kind::Text),
+            Field::optional("home_name", Kind::Text),
+            Field::required("filename", Kind::Text),
+        ];
+        fields.extend(
+            common_fields(false)
+                .into_iter()
+                .filter(|field| field.name != "home_name"),
+        );
+        let taken = model("LaunchRequestFilePath", &fields, &body)?;
+        if optional(&taken, "home_name").is_some_and(|home| home.to_lowercase() == "cleanroom") {
+            return Err(HttpError::new(
+                StatusCode::BAD_REQUEST,
+                "Cannot open a server-side file in 'Cleanroom' mode.",
+            ));
+        }
+        let safe = fsutil::basename(text(&taken, "filename")).to_owned();
+        let invalid = || HttpError::new(StatusCode::BAD_REQUEST, "Invalid file name.");
+        let shared = fsutil::safe_join(
+            Path::new(&app.settings.storage_path),
+            &[&user.username, users::SHARED_FILES_DIR],
+        )
+        .ok_or_else(invalid)?;
+        let file = fsutil::safe_join(&shared, &[&safe]).ok_or_else(invalid)?;
+        if !file.exists() {
+            app.running.step(followed.as_deref(), "files", &[]);
+            if app.settings.files_sync.eq_ignore_ascii_case("on") {
+                return Err(not_ported("Files synced through the cluster's store"));
+            }
+        }
+        if !file.exists() {
+            return Err(HttpError::new(
+                StatusCode::NOT_FOUND,
+                &format!("File '{safe}' not found."),
+            ));
+        }
+        let mut launch = request_of(&taken);
+        launch.env.insert(
+            "SEALSKIN_FILE".into(),
+            json!(format!(
+                "{}/Desktop/files/{safe}",
+                app.settings.container_config_path.trim_end_matches('/')
+            )),
+        );
+        launch_application(&app, launch, &user, followed.as_deref()).await
+    })
+    .await
+}
+
+fn not_ported(what: &str) -> HttpError {
+    HttpError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        &format!("{what} are not ported to this server yet."),
+    )
+}
+
+/// The ids of the records of a list a file keeps.
+fn record_ids(path: &str) -> Vec<String> {
+    crate::persistence::read_yaml(Path::new(path))
+        .ok()
+        .and_then(|records| records.as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|record| record.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
+/// The rules a user's rooms run under: every feature on where no profile governs them.
+fn rules_for(app: &Shared, effective: &Map<String, Value>) -> Result<Value, HttpError> {
+    let named: Vec<String> = effective
+        .get("collaboration_profiles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect();
+    let kept = record_ids(&app.settings.collaboration_profiles_path);
+    if named.iter().any(|id| !kept.contains(id)) {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "A collaboration profile assigned to this account no longer exists; ask an administrator.",
+        ));
+    }
+    if !named.is_empty() {
+        return Err(not_ported("Rooms under collaboration profiles"));
+    }
+    Ok(json!({
+        "chat": true, "webcams": true, "microphones": true, "app_switcher": true, "gamepads": true,
+        "input_handoff": true, "participant_invites": true, "readonly_invites": true,
+        "participants_share": true, "resolution": "follow", "max_viewers": -1,
+    }))
+}
+
+/// Python's `sanitize_for_filename`: lower-case letters, digits, and dashes, at most 50.
+fn sanitize_for_filename(name: &str) -> String {
+    let lowered = name.to_lowercase();
+    let mut slug = String::new();
+    let mut in_run = false;
+    for ch in lowered.trim().chars() {
+        if ch.is_whitespace() || ch == '_' {
+            if !in_run {
+                slug.push('-');
+            }
+            in_run = true;
+        } else {
+            in_run = false;
+            if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' {
+                slug.push(ch);
+            }
+        }
+    }
+    let slug: String = slug.chars().take(50).collect();
+    if slug.is_empty() {
+        "unnamed".into()
+    } else {
+        slug
+    }
+}
+
+/// `shutil.copytree` with links kept as links; what cannot be copied is logged and left out.
+fn copytree(source: &Path, target: &Path) {
+    let copied = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(target)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            let (from, to) = (entry.path(), target.join(entry.file_name()));
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                std::os::unix::fs::symlink(std::fs::read_link(&from)?, &to)?;
+            } else if kind.is_dir() {
+                copytree(&from, &to);
+            } else {
+                std::fs::copy(&from, &to)?;
+            }
+        }
+        std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())
+    })();
+    if let Err(error) = copied {
+        log::warn!(
+            "Ignored errors during directory copy from {} to {}: {error}",
+            source.display(),
+            target.display()
+        );
+    }
+}
+
+fn new_ephemeral_dir(app: &Shared, suffix: &str) -> PathBuf {
+    let path = ephemeral_base(app).join(format!("{}{suffix}", crate::catalog::uuid4()));
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+    let _ = builder.create(&path);
+    path
+}
+
+/// The home and shared files of a new session.
+async fn resolve_storage(
+    app: &Shared,
+    installed: &Map<String, Value>,
+    session_id: &str,
+    username: &str,
+    effective: &Map<String, Value>,
+    home_name: Option<&str>,
+    forced: Option<&Path>,
+) -> Result<(PathBuf, Option<PathBuf>), HttpError> {
+    let persistent_allowed = truthy(effective.get("persistent_storage"));
+    if let Some(forced) = forced {
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+        let _ = builder.create(forced);
+        return Ok((forced.to_path_buf(), None));
+    }
+    let storage = Path::new(&app.settings.storage_path);
+    let name = installed["name"].as_str().unwrap_or_default();
+    if truthy(installed.get("is_meta_app")) {
+        let template_name = installed["home_template_name"].as_str().unwrap_or_default();
+        let template = fsutil::safe_join(
+            Path::new(&app.settings.home_templates_path),
+            &[template_name],
+        );
+        if let Some(template) = template.as_ref().filter(|template| !template.is_dir()) {
+            ensure_template(app, installed, template);
+        }
+        let Some(template) =
+            template.filter(|template| !template_name.is_empty() && template.is_dir())
+        else {
+            return Err(HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Home directory template for meta app '{name}' not found on server."),
+            ));
+        };
+        let persistent =
+            persistent_allowed && home_name.is_none_or(|home| home.to_lowercase() != "cleanroom");
+        if persistent {
+            let invalid = || HttpError::new(StatusCode::BAD_REQUEST, "Invalid user storage path.");
+            let home = fsutil::safe_join(
+                storage,
+                &[username, &format!("auto-{}", sanitize_for_filename(name))],
+            )
+            .ok_or_else(invalid)?;
+            let shared = fsutil::safe_join(storage, &[username, users::SHARED_FILES_DIR])
+                .ok_or_else(invalid)?;
+            if !home.exists() {
+                log::info!(
+                    "[{session_id}] First launch for meta-app. Copying template '{template_name}' for user '{username}'."
+                );
+                let (from, to) = (template.clone(), home.clone());
+                let _ = tokio::task::spawn_blocking(move || copytree(&from, &to)).await;
+                app.storage_usage.changed(&home);
+            }
+            return Ok((home, Some(shared)));
+        }
+        let home = ephemeral_base(app).join(crate::catalog::uuid4());
+        log::info!(
+            "[{session_id}] Launching meta-app in cleanroom mode. Copying template '{template_name}' to ephemeral storage."
+        );
+        let to = home.clone();
+        let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
+        return Ok((home, Some(new_ephemeral_dir(app, "_shared"))));
+    }
+    let persistent = persistent_allowed && truthy(installed.get("home_directories"));
+    let home_name = if persistent {
+        home_name
+    } else {
+        Some("cleanroom")
+    };
+    if let Some(home_name) =
+        home_name.filter(|home| !home.is_empty() && home.to_lowercase() != "cleanroom")
+    {
+        let missing = || {
+            HttpError::new(
+                StatusCode::NOT_FOUND,
+                &format!("Home directory '{home_name}' not found."),
+            )
+        };
+        if !users::is_plain_name(home_name) || home_name == users::SHARED_FILES_DIR {
+            return Err(missing());
+        }
+        let own = fsutil::safe_join(storage, &[username]).ok_or_else(missing)?;
+        let home = fsutil::safe_join(&own, &[home_name]).ok_or_else(missing)?;
+        let shared = fsutil::safe_join(&own, &[users::SHARED_FILES_DIR]).ok_or_else(missing)?;
+        if !home.is_dir() {
+            return Err(missing());
+        }
+        return Ok((home, Some(shared)));
+    }
+    Ok((
+        new_ephemeral_dir(app, ""),
+        Some(new_ephemeral_dir(app, "_shared")),
+    ))
+}
+
+/// A baked application's home template made where it has none: the empty one it was made with.
+fn ensure_template(app: &Shared, installed: &Map<String, Value>, template: &Path) {
+    let recipes =
+        crate::persistence::read_yaml(&Path::new(&app.settings.bakery_path).join("recipes.yml"))
+            .unwrap_or(Value::Null);
+    let baked = recipes["recipes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|recipe| recipe["app_id"] == installed["id"]);
+    if baked {
+        let _ = std::fs::create_dir_all(template.join("Desktop/files"));
+        let _ = std::fs::set_permissions(
+            template,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        );
+    }
+}
+
+/// The GPUs this node offers, typed as the Docker provider types them.
+fn available_gpus(app: &Shared) -> Vec<Value> {
+    let mut nvidia = 0;
+    app.gpus
+        .iter()
+        .map(|gpu| {
+            let mut found = json!({ "device": gpu.device, "driver": gpu.driver });
+            if let Some(model) = &gpu.model {
+                found["model"] = json!(model);
+            }
+            if gpu.driver == "nvidia" {
+                found["type"] = json!("nvidia");
+                found["index"] = json!(nvidia);
+                nvidia += 1;
+            } else {
+                found["type"] = json!("dri3");
+            }
+            found
+        })
+        .collect()
+}
+
+/// The GPU of a launch: a device of this node, `auto`, or `auto:<kind>`, the one of the kind the
+/// node prefers with the fewest sessions on it.
+fn validate_gpu(
+    app: &Shared,
+    selected: Option<&str>,
+    effective: &Map<String, Value>,
+    installed: &Map<String, Value>,
+) -> Result<Option<Value>, HttpError> {
+    let Some(selected) = selected.filter(|selected| !selected.is_empty()) else {
+        return Ok(None);
+    };
+    if !truthy(effective.get("gpu")) {
+        return Ok(None);
+    }
+    let mut using: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut alone = std::collections::HashSet::new();
+    for data in app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+    {
+        if let Some(device) = data["gpu_config"]["device"]
+            .as_str()
+            .filter(|device| !device.is_empty())
+        {
+            *using.entry(device.to_owned()).or_default() += 1;
+            if truthy(data.get("gpu_exclusive")) {
+                alone.insert(device.to_owned());
+            }
+        }
+    }
+    let slots = app.settings.node_gpu_slots;
+    if slots != 0 && using.values().sum::<i64>() >= slots {
+        return Err(HttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Every GPU slot of this node is taken.",
+        ));
+    }
+    let exclusive = !effective
+        .get("gpu_share")
+        .is_none_or(|share| truthy(Some(share)));
+    let free = |gpu: &Value| {
+        let device = gpu["device"].as_str().unwrap_or_default();
+        !alone.contains(device) && !(exclusive && using.get(device).is_some_and(|count| *count > 0))
+    };
+    let kind_name = |kind: &str| {
+        GPU_KINDS
+            .iter()
+            .find(|(id, _)| *id == kind)
+            .map_or(kind, |(_, name)| *name)
+            .to_owned()
+    };
+    let app_name = installed["name"].as_str().unwrap_or_default();
+    let gpus = available_gpus(app);
+    if let Some(kind) = selected
+        .strip_prefix("auto")
+        .filter(|rest| rest.is_empty() || rest.starts_with(':'))
+    {
+        let kind = kind.trim_start_matches(':');
+        if !kind.is_empty() && !GPU_KINDS.iter().any(|(id, _)| *id == kind) {
+            return Err(HttpError::new(
+                StatusCode::BAD_REQUEST,
+                &format!("Unknown kind of GPU '{kind}'."),
+            ));
+        }
+        if !kind.is_empty() && !spec::supports_gpu(installed, kind) {
+            return Err(HttpError::new(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "App '{app_name}' does not support {} GPUs.",
+                    kind_name(kind)
+                ),
+            ));
+        }
+        let supported: Vec<&Value> = gpus
+            .iter()
+            .filter(|gpu| {
+                let gpu_kind = gpu["type"].as_str().unwrap_or_default();
+                if kind.is_empty() {
+                    spec::supports_gpu(installed, gpu_kind)
+                } else {
+                    gpu_kind == kind
+                }
+            })
+            .collect();
+        if supported.is_empty() {
+            if !kind.is_empty() {
+                return Err(HttpError::new(
+                    StatusCode::BAD_REQUEST,
+                    &format!("This node has no {} GPU.", kind_name(kind)),
+                ));
+            }
+            return Ok(None);
+        }
+        let preferred = app.settings.node_gpu_prefer.trim().to_lowercase();
+        let mut candidates: Vec<&Value> = supported.into_iter().filter(|gpu| free(gpu)).collect();
+        candidates.sort_by_key(|gpu| {
+            (
+                gpu["type"].as_str() != Some(preferred.as_str())
+                    || !GPU_KINDS.iter().any(|(id, _)| *id == preferred),
+                using
+                    .get(gpu["device"].as_str().unwrap_or_default())
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        });
+        return candidates
+            .first()
+            .map(|gpu| Some((*gpu).clone()))
+            .ok_or_else(|| {
+                HttpError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Every GPU of this node is taken.",
+                )
+            });
+    }
+    let gpu = gpus
+        .iter()
+        .find(|gpu| gpu["device"] == selected)
+        .ok_or_else(|| {
+            HttpError::new(
+                StatusCode::BAD_REQUEST,
+                &format!("Selected GPU '{selected}' is not available."),
+            )
+        })?;
+    if !free(gpu) {
+        return Err(HttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "That GPU is taken; pick another or try later.",
+        ));
+    }
+    let kind = gpu["type"].as_str().unwrap_or_default();
+    if !spec::supports_gpu(installed, kind) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "App '{app_name}' does not support {} GPUs.",
+                kind_name(kind)
+            ),
+        ));
+    }
+    Ok(Some(gpu.clone()))
+}
+
+/// The path a new session opens at: its room with a controller token, else itself.
+fn session_url_for(session_id: &str, access_token: &str, controller: Option<&str>) -> String {
+    match controller {
+        Some(controller) => {
+            format!("/room/{session_id}?access_token={access_token}&token={controller}")
+        }
+        None => format!("/{session_id}/?access_token={access_token}"),
+    }
+}
+
+/// The cached autostart script of an application's store, for the session's flavour.
+async fn autostart_cache(
+    app: &Shared,
+    installed: &Map<String, Value>,
+    wayland: bool,
+) -> Option<PathBuf> {
+    let source = installed["source"].as_str().unwrap_or_default();
+    let store = app.catalog.read().await.store(source)?;
+    let store_name = store
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let source_app_id = installed["source_app_id"].as_str().unwrap_or_default();
+    let suffix = if wayland { "-wayland" } else { "" };
+    let cache = fsutil::safe_join(
+        Path::new(&app.settings.autostart_cache_path),
+        &[&store_name, &format!("{source_app_id}{suffix}")],
+    );
+    if cache.is_none() {
+        log::error!(
+            "Refusing autostart cache path for unsafe name {store_name:?}/{source_app_id:?}"
+        );
+    }
+    cache
+}
+
+/// Start a new session for a user on this node: `{"session_url", "session_id"}`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one launch, as the Python server runs it"
+)]
+pub(super) async fn launch_application(
+    app: &Shared,
+    request: LaunchRequest,
+    user: &SignedIn,
+    followed: Option<&str>,
+) -> Result<Value, HttpError> {
+    let LaunchRequest {
+        application_id,
+        home_name,
+        env,
+        language,
+        selected_gpu,
+        file,
+        forced_rw_mount,
+        room,
+        wayland,
+        timezone,
+        vpn,
+    } = request;
+    let username = user.username.as_str();
+    let effective = &user.effective;
+    let installed = app
+        .catalog
+        .read()
+        .await
+        .app(&application_id)
+        .cloned()
+        .ok_or_else(|| {
+            HttpError::new(
+                StatusCode::NOT_FOUND,
+                &format!("Application with ID '{application_id}' not found."),
+            )
+        })?;
+    if !user.is_admin
+        && !super::super::applications::user_can_access(&installed, username, &user.groups)
+    {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "This application is not open to this account.",
+        ));
+    }
+    if let Some(vpn) = &vpn {
+        if !truthy(effective.get("vpn")) {
+            return Err(HttpError::new(
+                StatusCode::FORBIDDEN,
+                "VPNs are not open to this account.",
+            ));
+        }
+        let profiles = crate::persistence::read_yaml(Path::new(&app.settings.vpn_profiles_path))
+            .unwrap_or(Value::Null);
+        let known = profiles["profiles"][vpn.as_str()]["kind"]
+            .as_str()
+            .is_some_and(|kind| matches!(kind, "wireguard" | "openvpn" | "tailscale"));
+        if !known {
+            return Err(HttpError::new(
+                StatusCode::NOT_FOUND,
+                "That VPN profile is gone.",
+            ));
+        }
+        return Err(not_ported("Sessions through a VPN"));
+    }
+    let native = user.via != "key";
+    let session_id = crate::catalog::uuid4();
+    let access_token = crate::application_keys::token_urlsafe(32);
+    let (rules, master, controller, viewer) = if room {
+        let rules = rules_for(app, effective)?;
+        (
+            Some(rules),
+            Some(crate::application_keys::token_urlsafe(32)),
+            Some(crate::application_keys::token_urlsafe(16)),
+            Some(crate::application_keys::token_urlsafe(16)),
+        )
+    } else {
+        (None, None, None, None)
+    };
+    let custom_user = crate::catalog::uuid4();
+    let password = crate::catalog::uuid4();
+    let timezone = spec::resolve_timezone(&[timezone.as_deref()]);
+    app.running.step(followed, "storage", &[]);
+    let (home, shared) = resolve_storage(
+        app,
+        &installed,
+        &session_id,
+        username,
+        effective,
+        home_name.as_deref(),
+        forced_rw_mount.as_deref(),
+    )
+    .await?;
+    let gpu = validate_gpu(app, selected_gpu.as_deref(), effective, &installed)?;
+    let ephemeral = ephemeral_base(app);
+    let under_ephemeral = |path: &Path| path.starts_with(&ephemeral) && path != ephemeral;
+    let persistent = !under_ephemeral(&home) && forced_rw_mount.is_none();
+    if persistent {
+        check_storage(app, user).await?;
+        if app.settings.files_sync.eq_ignore_ascii_case("on") {
+            log::warn!(
+                "[{session_id}] Shared files are not synced through the cluster's store: not ported."
+            );
+        }
+    }
+    let recipes =
+        crate::persistence::read_yaml(&Path::new(&app.settings.bakery_path).join("recipes.yml"))
+            .unwrap_or(Value::Null);
+    let baked = recipes["recipes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|recipe| {
+            recipe["app_id"] == installed["id"]
+                && recipe
+                    .get("enabled")
+                    .is_none_or(|enabled| truthy(Some(enabled)))
+        });
+    if baked {
+        return Err(not_ported("Baked images"));
+    }
+    let proot = effective
+        .get("proot_catalog")
+        .and_then(Value::as_str)
+        .filter(|catalog| {
+            !catalog.is_empty()
+                && record_ids(&app.settings.proot_catalogs_path)
+                    .iter()
+                    .any(|id| id == catalog)
+        });
+    if proot.is_some() {
+        return Err(not_ported("PRoot Apps catalogs"));
+    }
+    if let Some(policy) = installed
+        .get("browser_policy")
+        .and_then(Value::as_str)
+        .filter(|policy| !policy.is_empty())
+    {
+        if !record_ids(&app.settings.browser_policies_path)
+            .iter()
+            .any(|id| id == policy)
+        {
+            return Err(HttpError::new(
+                StatusCode::CONFLICT,
+                &format!(
+                    "The browser policy of '{}' is not on this node; assign the application one that exists.",
+                    installed["name"].as_str().unwrap_or_default()
+                ),
+            ));
+        }
+        return Err(not_ported("Browser policies"));
+    }
+    let template_name = installed["app_template"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let template = {
+        let templates = app
+            .templates
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        templates
+            .names()
+            .any(|name| *name == template_name)
+            .then(|| templates.get(&template_name))
+    };
+    let cache = autostart_cache(app, &installed, wayland).await;
+    let mut built = spec::build_launch_spec(spec::SpecRequest {
+        app: &installed,
+        template: template.as_ref(),
+        session_id: &session_id,
+        base_env: spec::session_base_env(
+            &app.settings,
+            &session_id,
+            &custom_user,
+            &password,
+            master.as_deref(),
+            &timezone,
+        ),
+        extra_env: env,
+        language: language.as_deref(),
+        wayland,
+        gpu_config: gpu.clone(),
+        home: Some(&home),
+        shared: shared.as_deref(),
+        forced_env: spec::hardening_env(effective),
+        container_config_path: &app.settings.container_config_path,
+        autostart_cache: cache.as_deref(),
+    });
+    if let Some(Value::Object(config)) = built.app_config.get_mut("provider_config")
+        && let Some(Value::Object(overrides)) = config.get_mut("docker_overrides")
+    {
+        spec::cap_resources(overrides, effective);
+    }
+    let mut launch_context = built.launch_context.clone();
+    if let (Some((bytes, filename, open)), Some(shared)) = (&file, &shared)
+        && !filename.is_empty()
+    {
+        // The user's sessions write this folder: the file is made in it by name, past any link.
+        let placed = (|| -> Result<String, fsutil::Refusal> {
+            let dir_fd = fsutil::open_directory_within(shared, shared)?;
+            let (fd, actual) = fsutil::create_exclusive(&dir_fd, filename, 0o644)?;
+            let mut out = std::fs::File::from(fd);
+            std::io::Write::write_all(&mut out, bytes)?;
+            nix::sys::stat::fchmod(&out, nix::sys::stat::Mode::from_bits_truncate(0o644))?;
+            Ok(actual)
+        })()
+        .map_err(|error| {
+            log::error!("[{session_id}] Could not place the launch's file: {error:?}");
+            super::super::accounts::internal(&format!("{error:?}"))
+        })?;
+        app.storage_usage.stored(shared, bytes.len() as u64);
+        if *open {
+            built.env.insert(
+                "SEALSKIN_FILE".into(),
+                json!(format!(
+                    "{}/Desktop/files/{placed}",
+                    app.settings.container_config_path.trim_end_matches('/')
+                )),
+            );
+            launch_context = json!({ "type": "file", "value": filename });
+        }
+    }
+    let followed_owned = followed.map(str::to_owned);
+    let running = app.clone();
+    let step = move |stage: &str, detail: &[(&str, &str)]| {
+        running
+            .running
+            .step(followed_owned.as_deref(), stage, detail)
+    };
+    let host = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let launched = provider::launch(provider::Launch {
+        session_id: &session_id,
+        spec: &built,
+        network: host.network.clone(),
+        room: master.as_ref().map(|master| provider::Room {
+            master_token: master.clone(),
+            initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null } }),
+        }),
+        host,
+        image_mirrors: &app.settings.image_mirrors,
+        registry_auth_path: &app.settings.registry_auth_path,
+        step: &step,
+    })
+    .await;
+    let instance = match launched {
+        Ok(instance) => instance,
+        Err(failure) => {
+            for path in [Some(home.as_path()), shared.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if under_ephemeral(path) {
+                    let _ = std::fs::remove_dir_all(path);
+                }
+            }
+            let (status, detail) = match failure {
+                provider::LaunchError::Refused(status, detail) => (status, detail),
+                provider::LaunchError::Failed(why) => {
+                    log::error!(
+                        "[{session_id}] Unhandled exception during launch for app '{application_id}': {why}"
+                    );
+                    (StatusCode::INTERNAL_SERVER_ERROR, INTERNAL.to_owned())
+                }
+            };
+            app.running.finish(followed, Map::new(), &detail);
+            return Err(HttpError::new(status, &detail));
+        }
+    };
+    if native && !app.settings.session_isolation {
+        if let Err(error) = provider::stop(&instance.instance_id).await {
+            log::error!(
+                "Could not remove the instance of a refused launch {}: {error}",
+                instance.instance_id
+            );
+        }
+        return Err(not_ported("Copies of an application's web client"));
+    }
+    app.running.step(followed, "client", &[]);
+    let now = crate::running::now();
+    let home_text = home.to_string_lossy().into_owned();
+    let mut session = json!({
+        "instance_id": instance.instance_id,
+        "ip": instance.ip,
+        "port": instance.port,
+        "created_at": now,
+        "access_token": access_token,
+        "provider_app_id": application_id,
+        "username": username,
+        "app_name": installed["name"],
+        "app_logo": installed["logo"],
+        "host_mount_path": home_text,
+        "shared_files_path": shared.as_ref().map(|shared| shared.to_string_lossy().into_owned()),
+        "launch_context": launch_context,
+        "custom_user": custom_user,
+        "password": password,
+        "gpu_config": gpu,
+        "gpu_exclusive": gpu.is_some() && !effective.get("gpu_share").is_none_or(|share| truthy(Some(share))),
+        "native": native,
+        "lab": forced_rw_mount.is_some() && native,
+        "web_root": null,
+        "home_name": home_name.clone().unwrap_or_default(),
+        "language": language.clone().unwrap_or_default(),
+        "selected_gpu": selected_gpu.clone().unwrap_or_default(),
+        "provider_groups": user.provider_groups,
+        "wayland_mode": wayland,
+        "timezone": timezone,
+        "vpn": null,
+        "container_registry": {
+            application_id.clone(): {
+                "instance_id": instance.instance_id,
+                "ip": instance.ip,
+                "port": instance.port,
+                "app_id": application_id,
+                "created_at": now,
+                "template_limits": built.limits,
+            }
+        },
+    });
+    if native && app.settings.session_isolation {
+        session["own_origin"] = json!(true);
+    }
+    if room {
+        session["is_collaboration"] = json!(true);
+        session["master_token"] = json!(master);
+        session["controller_token"] = json!(controller);
+        session["viewer_token"] = json!(viewer);
+        session["viewers"] = json!([]);
+        session["collaboration_rules"] = rules.unwrap_or(Value::Null);
+    }
+    app.sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(session_id.clone(), session);
+    save_sessions(app).await;
+    if persistent {
+        let cluster = Path::new(&app.settings.cluster_path);
+        let home_dir = home
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if homes::node_of_home(cluster, username, &home_dir).is_none()
+            && let Err(error) = homes::record_home(cluster, username, &home_dir, Some(&app.node_id))
+        {
+            log::error!("Could not record the home '{home_dir}' of '{username}': {error}");
+        }
+    }
+    let url = session_url_for(&session_id, &access_token, controller.as_deref());
+    let mut result = Map::new();
+    result.insert("session_url".into(), json!(url));
+    result.insert("session_id".into(), json!(session_id));
+    app.running.finish(followed, result, "");
+    crate::audit::record(
+        &app.settings.node_state_path,
+        "launch",
+        username,
+        &[
+            ("session", json!(session_id)),
+            ("app", installed["name"].clone()),
+            (
+                "gpu",
+                if gpu.is_some() {
+                    json!(true)
+                } else {
+                    Value::Null
+                },
+            ),
+            ("room", if room { json!(true) } else { Value::Null }),
+        ],
+    );
+    log::info!(
+        "[{session_id}] Session ready for {username}. Proxying to {}:{}",
+        instance.ip,
+        instance.port
+    );
+    Ok(json!({
+        "session_url": session_url_for(&session_id, &access_token, if room { controller.as_deref() } else { None }),
+        "session_id": session_id,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_takes_web_ftp_and_magnet_addresses_alone() {
+        let take = |url: &str| {
+            let body = json!({ "url": url, "application_id": "firefox" })
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            crate::form::validate(
+                "LaunchRequestURL",
+                &[Field::required("url", Kind::Text)
+                    .length(0, 8192)
+                    .matching(super::super::own::URL_PATTERN)],
+                &body,
+            )
+            .is_ok()
+        };
+        for refused in [
+            "--renderer-cmd-prefix=/bin/sh",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://a b",
+            "",
+            "https://ok.example/\n--flag",
+        ] {
+            assert!(!take(refused), "{refused}");
+        }
+        for taken in [
+            "https://example.org/a?b=c#d",
+            "http://10.0.0.1:8080/",
+            "ftp://example.org/file",
+            "magnet:?xt=urn:btih:abc",
+        ] {
+            assert!(take(taken), "{taken}");
+        }
+    }
+
+    #[test]
+    fn names_become_directory_names_as_python_makes_them() {
+        assert_eq!(
+            sanitize_for_filename(" Firefox  Kiosk_2 "),
+            "firefox-kiosk-2"
+        );
+        assert_eq!(sanitize_for_filename("Ünïcode!"), "ncode");
+        assert_eq!(sanitize_for_filename("!!!"), "unnamed");
+        assert_eq!(sanitize_for_filename(&"a".repeat(80)).len(), 50);
+    }
 }

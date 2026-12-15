@@ -38,6 +38,10 @@ pub(super) use shares::forget_owner;
 /// The paths of the routes, `{}` for a segment a parameter takes and `{uuid}` for one a UUID
 /// does, each with the methods of the first route the Python server registers on it.
 pub(super) const ROUTES: &[(&str, &str)] = &[
+    ("/api/launch/simple", "POST"),
+    ("/api/launch/url", "POST"),
+    ("/api/launch/file", "POST"),
+    ("/api/launch/file_path", "POST"),
     ("/api/launch/progress/{}", "GET"),
     ("/api/admin/lab", "GET"),
     ("/api/admin/launch/meta_customize", "POST"),

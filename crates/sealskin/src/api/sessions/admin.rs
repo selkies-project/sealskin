@@ -217,16 +217,27 @@ async fn meta_customize(
                 crate::users::truthy(installed.get("is_meta_app"))
                     && crate::users::truthy(installed.get("home_template_name"))
             });
-        if meta.is_none() {
+        let Some(meta) = meta else {
             return Err(HttpError::new(
                 StatusCode::BAD_REQUEST,
                 "This endpoint is only for customizing meta applications.",
             ));
-        }
-        Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not launch sessions yet.",
-        ))
+        };
+        let template = Path::new(&app.settings.home_templates_path)
+            .join(meta["home_template_name"].as_str().unwrap_or_default());
+        let optional = |name: &str| taken.get(name).and_then(Value::as_str).map(str::to_owned);
+        let request = super::launch::LaunchRequest {
+            application_id: app_id.to_owned(),
+            language: optional("language"),
+            selected_gpu: optional("selected_gpu"),
+            forced_rw_mount: Some(template),
+            wayland: crate::users::truthy(taken.get("wayland_mode")),
+            timezone: optional("timezone"),
+            ..super::launch::LaunchRequest::default()
+        };
+        super::launch::launch_application(&app, request, &user, followed.as_deref())
+            .await
+            .map(|result| answer(StatusCode::OK, &result))
     }
     .await;
     if let Err(refused) = &answered {
