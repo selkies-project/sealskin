@@ -7,7 +7,7 @@
  * @module
  */
 
-import { bridge, request, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
+import { bridge, request, type FetchOptions, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch, fetchSchema, openPage } from '../lib/api.ts';
 import { byId as $, closestTo, control, findById, inputText, query, queryAll, textOf, type Control } from '../lib/elements.ts';
 import { postLaunch } from '../lib/launch-answer.ts';
@@ -257,8 +257,7 @@ const WEBRTC_TRIGGERS = ['SELKIES_STUN_HOST', 'SELKIES_TURN_HOST', 'SELKIES_TURN
  * @returns The control, or null before the form is built.
  */
 function templateControl(name: string): Control | null {
-  const el = document.getElementById(`template-form-${name}`);
-  return isTag(el, 'input') || isTag(el, 'select') || isTag(el, 'textarea') ? el : null;
+  return controlById(`template-form-${name}`);
 }
 
 /**
@@ -1409,26 +1408,89 @@ function bindWebLabEvents(): void {
 
 // --- CLUSTER ---
 
-const nodeLabel = (node) => node.name || node.id;
+/** A node a home directory may move to: one of the administrator's overview, or of the user's cluster. */
+interface PickableNode {
+  id: unknown;
+  name?: unknown;
+  pool?: unknown;
+  alive?: unknown;
+}
+
+/** A node of the cluster as the administrator's overview lists it, read field by field but for what the page reckons with. */
+type AdminNode = Fields & { id: string; pool: string; gpus: unknown[]; roles: unknown[] };
+
+/** How the cluster signs people in: the ways switched on, the addresses to register, and the proxies trusted. */
+type SignInState = Fields & { enabled: Fields; urls: Fields };
+
+/** The administrator's overview of the cluster (`/api/admin/cluster`). */
+interface AdminCluster {
+  nodes: AdminNode[];
+  pools: Record<string, Fields>;
+  store: Fields;
+  /** Each shared setting's value, a secret's empty. */
+  settings: Fields;
+  /** The settings written for the cluster rather than taken from each node's environment. */
+  written_settings: string[];
+  secret_set: Fields;
+  public_url: unknown;
+  kubernetes: unknown;
+  session_domain: unknown;
+  session_isolation: unknown;
+  signin: SignInState | null;
+}
+
+/**
+ * The administrator's overview of the cluster, field by field.
+ * @param value The answer.
+ * @returns The overview.
+ */
+function adminClusterOf(value: unknown): AdminCluster {
+  const data = fields(value);
+  const { signin } = data;
+  return {
+    nodes: recordsOf(data.nodes).map((node) => ({ ...node, id: String(node.id), pool: String(node.pool), gpus: listOf(node.gpus), roles: listOf(node.roles) })),
+    pools: Object.fromEntries(Object.entries(fields(data.pools)).map(([name, pool]) => [name, fields(pool)])),
+    store: fields(data.store),
+    settings: fields(data.settings),
+    written_settings: listOf(data.written_settings).map(String),
+    secret_set: fields(data.secret_set),
+    public_url: data.public_url,
+    kubernetes: data.kubernetes,
+    session_domain: data.session_domain,
+    session_isolation: data.session_isolation,
+    signin: isRecord(signin) ? { ...signin, enabled: fields(signin.enabled), urls: fields(signin.urls) } : null,
+  };
+}
+
+/**
+ * The cluster as last read, which every view of it draws.
+ * @returns The overview.
+ * @throws Error Before it has been read.
+ */
+function theCluster(): AdminCluster {
+  if (!clusterData) throw new Error('The cluster has not been read.');
+  return clusterData;
+}
+
+const nodeLabel = (node: PickableNode): string => String(node.name || node.id);
 
 /**
  * Ask which node to move a home directory to.
- *
- * @param {string} title
- * @param {Array<object>} nodes Nodes to offer, as the cluster endpoints list them.
- * @returns {Promise<string>} The chosen node's id; never settles when the dialog is closed.
+ * @param title The dialog's title.
+ * @param nodes Nodes to offer, as the cluster endpoints list them.
+ * @returns The chosen node's id; never settles when the dialog is closed.
  */
-function pickNode(title, nodes) {
-  const modal = document.getElementById('node-pick-modal');
-  const select = document.getElementById('node-pick-select');
-  document.getElementById('node-pick-title').textContent = title;
+function pickNode(title: string, nodes: PickableNode[]): Promise<string> {
+  const modal = $('node-pick-modal');
+  const select = $('node-pick-select', 'select');
+  $('node-pick-title').textContent = title;
   select.innerHTML = nodes.map((node) => {
     const offline = node.alive === false ? ` (${t('options.cluster.offline')})` : '';
-    return `<option value="${escapeHtml(node.id)}">${escapeHtml(`${nodeLabel(node)} · ${node.pool}${offline}`)}</option>`;
+    return `<option value="${escapeHtml(node.id)}">${escapeHtml(`${nodeLabel(node)} · ${String(node.pool)}${offline}`)}</option>`;
   }).join('');
   modal.style.display = 'block';
   return new Promise((resolve) => {
-    document.getElementById('node-pick-form').onsubmit = (event) => {
+    $('node-pick-form', 'form').onsubmit = (event) => {
       event.preventDefault();
       modal.style.display = 'none';
       resolve(select.value);
@@ -1438,13 +1500,12 @@ function pickNode(title, nodes) {
 
 /**
  * Move a home directory to a node the user picks.
- *
- * @param {string} url The move endpoint of the home.
- * @param {string} homeName
- * @param {Array<object>} nodes Nodes to offer.
- * @param {function} reload Called once the move ends, either way.
+ * @param url The move endpoint of the home.
+ * @param homeName The home directory.
+ * @param nodes Nodes to offer.
+ * @param reload Called once the move ends, either way.
  */
-async function moveHome(url, homeName, nodes, reload) {
+async function moveHome(url: string, homeName: string, nodes: PickableNode[], reload: () => Promise<void>): Promise<void> {
   if (!nodes.length) {
     displayStatus(t('options.home.noOtherNode'), true);
     return;
@@ -1455,30 +1516,31 @@ async function moveHome(url, homeName, nodes, reload) {
     await secureFetch(url, { method: 'POST', body: JSON.stringify({ node }) }, { timeout: 0 });
     displayStatus(t('options.status.homedirMoved', { homeName }));
   } catch (error) {
-    displayStatus(t('options.status.homedirMoveFailed', { error: error.message }), true);
+    displayStatus(t('options.status.homedirMoveFailed', { error: messageOf(error) }), true);
   }
   await reload();
 }
 
-function renderClusterNodes() {
-  const tbody = document.querySelector('#cluster-nodes-table tbody');
-  const pools = Object.keys(clusterData.pools).sort();
-  tbody.innerHTML = clusterData.nodes.map((node) => {
+function renderClusterNodes(): void {
+  const data = theCluster();
+  const tbody = query(document, '#cluster-nodes-table tbody');
+  const pools = Object.keys(data.pools).sort();
+  tbody.innerHTML = data.nodes.map((node) => {
     const id = escapeHtml(node.id);
     let state = node.alive ? t('options.cluster.online') : t('options.cluster.offline');
     if (!node.approved) state = node.pending ? t('options.cluster.waiting') : t('options.cluster.suspended');
-    const notes = [];
-    if (!node.alive && node.last_seen) notes.push(t('options.cluster.lastSeen', { when: timeAgo(node.last_seen, t) }));
+    const notes: unknown[] = [];
+    if (!node.alive && node.last_seen) notes.push(t('options.cluster.lastSeen', { when: timeAgo(Number(node.last_seen), t) }));
     if (node.alive && !node.store_reachable) notes.push(t('options.cluster.storeUnreachableNode'));
     if (!node.alive && node.error) notes.push(node.error);
-    if (node.roles && node.roles.length) notes.push(node.roles.join(', '));
+    if (node.roles.length) notes.push(node.roles.join(', '));
     const load = typeof node.load === 'number' ? node.load.toFixed(2) : t('common.na');
     const capacity = [];
     if (node.cpus) capacity.push(t('options.cluster.cpus', { count: node.cpus }));
     if (node.gpus.length) capacity.push(t('options.cluster.gpus', { count: node.gpus.length }));
-    const sessions = `${node.sessions}${node.max_sessions > 0 ? ` / ${node.max_sessions}` : ''}`;
+    const sessions = `${String(node.sessions)}${Number(node.max_sessions) > 0 ? ` / ${String(node.max_sessions)}` : ''}`;
     const gpuSessions = node.gpus.length || node.gpu_sessions
-      ? `<small>${escapeHtml(t('options.cluster.gpuSessions', { used: node.gpu_sessions, slots: node.gpu_slots > 0 ? node.gpu_slots : '∞' }))}</small>`
+      ? `<small>${escapeHtml(t('options.cluster.gpuSessions', { used: node.gpu_sessions, slots: Number(node.gpu_slots) > 0 ? node.gpu_slots : '∞' }))}</small>`
       : '';
     const approve = node.approved
       ? (node.self ? '' : `<button class="warning" data-action="suspend" data-node="${id}">${t('options.cluster.suspend')}</button>`)
@@ -1508,12 +1570,13 @@ function renderClusterNodes() {
   }).join('');
 }
 
-function renderClusterPools() {
-  const tbody = document.querySelector('#cluster-pools-table tbody');
-  const names = Object.keys(clusterData.pools).sort();
+function renderClusterPools(): void {
+  const data = theCluster();
+  const tbody = query(document, '#cluster-pools-table tbody');
+  const names = Object.keys(data.pools).sort();
   tbody.innerHTML = names.map((name) => {
-    const pool = clusterData.pools[name];
-    const nodes = clusterData.nodes.filter((node) => node.pool === name).length;
+    const pool = data.pools[name];
+    const nodes = data.nodes.filter((node) => node.pool === name).length;
     const cost = pool.gpu_cost === undefined || pool.gpu_cost === null
       ? String(pool.cost)
       : t('options.cluster.poolCostWithGpu', { cost: pool.cost, gpuCost: pool.gpu_cost });
@@ -1533,59 +1596,63 @@ function renderClusterPools() {
             </tr>`;
   }).join('');
 
-  const joinPool = document.getElementById('cluster-join-pool');
+  const joinPool = $('cluster-join-pool', 'select');
   const chosen = joinPool.value;
   joinPool.innerHTML = names.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
   if (names.includes(chosen)) joinPool.value = chosen;
 }
 
-/** Put a pool into the pool form to edit, or clear the form for a new one. */
-function editPool(name) {
-  const pool = name ? clusterData.pools[name] : { cost: 1 };
-  const nameInput = document.getElementById('cluster-pool-name');
+/**
+ * Put a pool into the pool form to edit, or clear the form for a new one.
+ * @param name The pool, or null for a new one.
+ */
+function editPool(name: string | null): void {
+  const pool: Fields = name ? theCluster().pools[name] : { cost: 1 };
+  const nameInput = $('cluster-pool-name', 'input');
   nameInput.value = name || '';
   nameInput.readOnly = Boolean(name);
-  document.getElementById('cluster-pool-form-title').textContent = name ? t('options.cluster.poolEdit', { name }) : t('options.cluster.poolNew');
-  document.getElementById('cluster-pool-description').value = pool.description || '';
-  document.getElementById('cluster-pool-domain').value = pool.domain || '';
-  document.getElementById('cluster-pool-cost').value = pool.cost;
-  document.getElementById('cluster-pool-gpu-cost').value = pool.gpu_cost ?? '';
-  document.getElementById('cluster-pool-users').value = (pool.users || []).join(', ');
-  document.getElementById('cluster-pool-groups').value = (pool.groups || []).join(', ');
-  document.getElementById('cluster-pool-restricted').checked = Boolean(pool.restricted);
-  document.getElementById('cluster-pool-stop').checked = Boolean(pool.stop_when_spent);
+  $('cluster-pool-form-title').textContent = name ? t('options.cluster.poolEdit', { name }) : t('options.cluster.poolNew');
+  $('cluster-pool-description', 'input').value = inputText(pool.description || '');
+  $('cluster-pool-domain', 'input').value = inputText(pool.domain || '');
+  $('cluster-pool-cost', 'input').value = inputText(pool.cost);
+  $('cluster-pool-gpu-cost', 'input').value = inputText(pool.gpu_cost ?? '');
+  $('cluster-pool-users', 'input').value = listOf(pool.users).join(', ');
+  $('cluster-pool-groups', 'input').value = listOf(pool.groups).join(', ');
+  $('cluster-pool-restricted', 'input').checked = Boolean(pool.restricted);
+  $('cluster-pool-stop', 'input').checked = Boolean(pool.stop_when_spent);
 }
 
-function renderClusterStore() {
-  const { store } = clusterData;
-  document.getElementById('cluster-store-kind').textContent = tOr(t, `options.cluster.storeKinds.${store.kind}`, store.kind);
-  document.getElementById('cluster-store-detail').textContent = store.detail || '';
-  document.getElementById('cluster-store-detail-row').style.display = store.detail ? 'block' : 'none';
-  document.getElementById('cluster-store-reachable').textContent = t(store.reachable ? 'options.cluster.reachable' : 'options.cluster.unreachable');
-  document.getElementById('cluster-public-url').textContent = clusterData.public_url || t('common.na');
-  document.getElementById('cluster-session-domain').textContent = !clusterData.session_isolation ? t('options.cluster.sessionDomainOff')
-    : clusterData.session_domain || t('options.cluster.sessionDomainUnset');
+function renderClusterStore(): void {
+  const data = theCluster();
+  const { store } = data;
+  $('cluster-store-kind').textContent = tOr(t, `options.cluster.storeKinds.${String(store.kind)}`, String(store.kind));
+  $('cluster-store-detail').textContent = textOf(store.detail || '');
+  $('cluster-store-detail-row').style.display = store.detail ? 'block' : 'none';
+  $('cluster-store-reachable').textContent = t(store.reachable ? 'options.cluster.reachable' : 'options.cluster.unreachable');
+  $('cluster-public-url').textContent = textOf(data.public_url || t('common.na'));
+  $('cluster-session-domain').textContent = !data.session_isolation ? t('options.cluster.sessionDomainOff')
+    : textOf(data.session_domain || t('options.cluster.sessionDomainUnset'));
 }
 
-async function refreshClusterUsage() {
-  const tbody = document.querySelector('#cluster-usage-table tbody');
-  const period = document.getElementById('cluster-usage-period').value;
+async function refreshClusterUsage(): Promise<void> {
+  const tbody = query(document, '#cluster-usage-table tbody');
+  const period = $('cluster-usage-period', 'select').value;
   try {
-    const { hours } = await secureFetch(`/api/admin/cluster/usage?period=${period}`, { method: 'GET' });
-    const rows = Object.entries(hours).sort((a, b) => b[1] - a[1]);
+    const { hours } = fields(await secureFetch(`/api/admin/cluster/usage?period=${period}`, { method: 'GET' }));
+    const rows = Object.entries(fields(hours)).sort((a, b) => Number(b[1]) - Number(a[1]));
     tbody.innerHTML = rows.length
       ? rows.map(([username, used]) => `<tr><td>${escapeHtml(username)}</td><td>${escapeHtml(used)}</td></tr>`).join('')
       : `<tr class="empty-row"><td colspan="2" style="text-align:center; padding: 2rem;">${t('options.cluster.usageNone')}</td></tr>`;
   } catch (error) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="2" style="text-align:center; padding: 2rem;">${escapeHtml(error.message)}</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="2" style="text-align:center; padding: 2rem;">${escapeHtml(messageOf(error))}</td></tr>`;
   }
 }
 
-async function refreshCluster() {
+async function refreshCluster(): Promise<void> {
   try {
-    clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' });
+    clusterData = adminClusterOf(await secureFetch('/api/admin/cluster', { method: 'GET' }));
   } catch (error) {
-    displayStatus(t('options.status.clusterLoadFailed', { error: error.message }), true);
+    displayStatus(t('options.status.clusterLoadFailed', { error: messageOf(error) }), true);
     return;
   }
   renderClusterNodes();
@@ -1596,71 +1663,77 @@ async function refreshCluster() {
   await refreshClusterUsage();
 }
 
-/** Run a cluster write, then show the cluster as it is now, which is also what a conflict asks for. */
-async function clusterWrite(url, options, done) {
+/**
+ * Run a cluster write, then show the cluster as it is now, which is also what a conflict asks for.
+ * @param url The endpoint.
+ * @param options The request.
+ * @param done What to say once it is written.
+ * @returns The server's answer, or null where the write failed.
+ */
+async function clusterWrite(url: string, options: FetchOptions, done: string): Promise<unknown> {
   try {
     const result = await secureFetch(url, options);
     displayStatus(done);
     await refreshCluster();
     return result;
   } catch (error) {
-    displayStatus(t('options.status.clusterWriteFailed', { error: error.message }), true);
-    if (error.status === 409) await refreshCluster();
+    displayStatus(t('options.status.clusterWriteFailed', { error: messageOf(error) }), true);
+    if (isRecord(error) && error.status === 409) await refreshCluster();
     return null;
   }
 }
 
-function bindClusterEvents() {
-  document.getElementById('cluster-refresh-btn').addEventListener('click', refreshCluster);
+function bindClusterEvents(): void {
+  $('cluster-refresh-btn').addEventListener('click', refreshCluster);
 
-  const nodes = document.querySelector('#cluster-nodes-table tbody');
+  const nodes = query(document, '#cluster-nodes-table tbody');
   nodes.addEventListener('change', (e) => {
-    const select = e.target.closest('select[data-node]');
+    const select = closestTo(e, 'select[data-node]', 'select');
     if (!select) return;
-    clusterWrite(`/api/admin/cluster/nodes/${select.dataset.node}`, { method: 'PUT', body: JSON.stringify({ pool: select.value }) }, t('options.status.nodeUpdated'));
+    void clusterWrite(`/api/admin/cluster/nodes/${String(select.dataset.node)}`, { method: 'PUT', body: JSON.stringify({ pool: select.value }) }, t('options.status.nodeUpdated'));
   });
   nodes.addEventListener('click', async (e) => {
-    const button = e.target.closest('button[data-action]');
+    const button = closestTo(e, 'button[data-action]');
     if (!button) return;
-    const url = `/api/admin/cluster/nodes/${button.dataset.node}`;
-    const node = clusterData.nodes.find((n) => n.id === button.dataset.node);
+    const url = `/api/admin/cluster/nodes/${String(button.dataset.node)}`;
+    const node = theCluster().nodes.find((n) => n.id === button.dataset.node);
     const { action } = button.dataset;
     if (action === 'remove') {
       const remove = await confirmDialog(t, {
         title: t('options.cluster.removeTitle'),
-        message: t('options.cluster.confirmRemove', { name: nodeLabel(node) }),
+        message: t('options.cluster.confirmRemove', { name: node && nodeLabel(node) }),
         confirm: t('common.remove'),
         danger: true,
       });
-      if (remove) clusterWrite(url, { method: 'DELETE' }, t('options.status.nodeRemoved'));
+      if (remove) void clusterWrite(url, { method: 'DELETE' }, t('options.status.nodeRemoved'));
     } else {
-      clusterWrite(url, { method: 'PUT', body: JSON.stringify({ approved: action === 'approve' }) }, t('options.status.nodeUpdated'));
+      void clusterWrite(url, { method: 'PUT', body: JSON.stringify({ approved: action === 'approve' }) }, t('options.status.nodeUpdated'));
     }
   });
 
-  document.getElementById('cluster-join-form').addEventListener('submit', async (e) => {
+  $('cluster-join-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const pool = document.getElementById('cluster-join-pool').value;
+    const pool = $('cluster-join-pool', 'select').value;
     try {
-      const issued = await secureFetch('/api/admin/cluster/join_codes', { method: 'POST', body: JSON.stringify(pool ? { pool } : {}) });
-      document.getElementById('cluster-join-env').value = `SEALSKIN_JOIN_URL=${issued.join_url}\nSEALSKIN_JOIN_CODE=${issued.code}`;
-      document.getElementById('cluster-join-expires').textContent = t('options.cluster.joinExpires', { when: formatDate(issued.expires) });
-      document.getElementById('cluster-join-result').style.display = 'block';
+      const issued = fields(await secureFetch('/api/admin/cluster/join_codes', { method: 'POST', body: JSON.stringify(pool ? { pool } : {}) }));
+      $('cluster-join-env', 'textarea').value = `SEALSKIN_JOIN_URL=${String(issued.join_url)}\nSEALSKIN_JOIN_CODE=${String(issued.code)}`;
+      $('cluster-join-expires').textContent = t('options.cluster.joinExpires', { when: formatDate(Number(issued.expires)) });
+      $('cluster-join-result').style.display = 'block';
     } catch (error) {
-      document.getElementById('cluster-join-result').style.display = 'none';
-      displayStatus(error.message, true);
+      $('cluster-join-result').style.display = 'none';
+      displayStatus(String(messageOf(error)), true);
     }
   });
-  document.getElementById('cluster-join-copy').addEventListener('click', () => navigator.clipboard.writeText(document.getElementById('cluster-join-env').value)
+  $('cluster-join-copy').addEventListener('click', () => navigator.clipboard.writeText($('cluster-join-env', 'textarea').value)
     .then(() => displayStatus(t('options.status.copySuccess')), () => displayStatus(t('options.status.copyFailed'), true)));
 
-  document.querySelector('#cluster-pools-table tbody').addEventListener('click', async (e) => {
-    const button = e.target.closest('button[data-pool]');
+  query(document, '#cluster-pools-table tbody').addEventListener('click', async (e) => {
+    const button = closestTo(e, 'button[data-pool]');
     if (!button) return;
-    const name = button.dataset.pool;
+    const name = button.dataset.pool ?? '';
     if (button.classList.contains('warning')) {
       editPool(name);
-      document.getElementById('cluster-pool-form').scrollIntoView({ block: 'nearest' });
+      $('cluster-pool-form').scrollIntoView({ block: 'nearest' });
       return;
     }
     const remove = await confirmDialog(t, {
@@ -1669,43 +1742,44 @@ function bindClusterEvents() {
       confirm: t('common.delete'),
       danger: true,
     });
-    if (remove) clusterWrite(`/api/admin/cluster/pools/${encodeURIComponent(name)}`, { method: 'DELETE' }, t('options.status.poolDeleted', { name }));
+    if (remove) void clusterWrite(`/api/admin/cluster/pools/${encodeURIComponent(name)}`, { method: 'DELETE' }, t('options.status.poolDeleted', { name }));
   });
-  document.getElementById('cluster-pool-reset').addEventListener('click', () => editPool(null));
-  document.getElementById('cluster-pool-form').addEventListener('submit', async (e) => {
+  $('cluster-pool-reset').addEventListener('click', () => editPool(null));
+  $('cluster-pool-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = document.getElementById('cluster-pool-name').value.trim();
-    const number = (id) => parseFloat(document.getElementById(id).value);
+    const name = $('cluster-pool-name', 'input').value.trim();
+    const number = (id: string): number => parseFloat($(id, 'input').value);
     const gpuCost = number('cluster-pool-gpu-cost');
     const body = {
-      description: document.getElementById('cluster-pool-description').value.trim(),
-      domain: document.getElementById('cluster-pool-domain').value.trim(),
-      restricted: document.getElementById('cluster-pool-restricted').checked,
-      users: splitList(document.getElementById('cluster-pool-users').value),
-      groups: splitList(document.getElementById('cluster-pool-groups').value),
+      description: $('cluster-pool-description', 'input').value.trim(),
+      domain: $('cluster-pool-domain', 'input').value.trim(),
+      restricted: $('cluster-pool-restricted', 'input').checked,
+      users: splitList($('cluster-pool-users', 'input').value),
+      groups: splitList($('cluster-pool-groups', 'input').value),
       cost: Number.isFinite(number('cluster-pool-cost')) ? number('cluster-pool-cost') : 1,
       gpu_cost: Number.isFinite(gpuCost) ? gpuCost : null,
-      stop_when_spent: document.getElementById('cluster-pool-stop').checked,
+      stop_when_spent: $('cluster-pool-stop', 'input').checked,
     };
     const saved = await clusterWrite(`/api/admin/cluster/pools/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }, t('options.status.poolSaved', { name }));
     if (saved) editPool(null);
   });
 
-  document.getElementById('cluster-settings-form').addEventListener('submit', (e) => {
+  const settingsForm = $('cluster-settings-form');
+  settingsForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const body = changedSettings(e.target.dataset.settings.split(','));
+    const body = changedSettings((settingsForm.dataset.settings ?? '').split(','));
     if (!Object.keys(body).length) {
       displayStatus(t('options.status.nothingChanged'));
       return;
     }
-    clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved'));
+    void clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved'));
   });
 
-  document.getElementById('cluster-usage-period').addEventListener('change', refreshClusterUsage);
+  $('cluster-usage-period').addEventListener('change', refreshClusterUsage);
 }
 
 // The settings an administrator may write for every node, and the control each takes.
-const CLUSTER_SETTINGS = {
+const CLUSTER_SETTINGS: Record<string, string | undefined> = {
   oidc_issuer: 'text',
   oidc_client_id: 'text',
   oidc_client_secret: 'secret',
@@ -1731,13 +1805,13 @@ const CLUSTER_SETTINGS = {
   kubernetes_gpu_options: 'yaml',
 };
 // The YAML a setting's empty box shows: what the setting holds, not a value of its own.
-const YAML_EXAMPLES = {
+const YAML_EXAMPLES: Record<string, string | undefined> = {
   kubernetes_session_overlay: 'spec:\n  runtimeClassName: gvisor\n  nodeSelector:\n    pool: desktops\n  containers:\n  - name: app\n    resources:\n      requests: {cpu: "1", memory: 2Gi}\n      limits: {cpu: "2", memory: 4Gi}',
   kubernetes_gpu_options: '- name: l40s\n  driver: nvidia\n  template:\n    spec:\n      nodeSelector:\n        nvidia.com/gpu.product: NVIDIA-L40S\n      containers:\n      - name: app\n        resources:\n          limits: {nvidia.com/gpu: 1}',
 };
 const KUBERNETES_SETTINGS = Object.keys(CLUSTER_SETTINGS).filter((name) => name.startsWith('kubernetes_'));
 // What the web app's Sign In section shows, card by card; the other shells keep one form in the Cluster section.
-const SIGNIN_CARDS = {
+const SIGNIN_CARDS: Record<string, string[] | undefined> = {
   oidc: ['oidc_issuer', 'oidc_client_id', 'oidc_client_secret', 'oidc_scopes'],
   saml: ['saml_metadata_url', 'saml_username_attribute', 'saml_groups_attribute'],
   proxy: ['proxy_auth_user_header', 'proxy_auth_groups_header', 'proxy_auth_logout_url'],
@@ -1746,7 +1820,7 @@ const SIGNIN_CARDS = {
   who: ['sso_username_claim', 'sso_groups_claim', 'sso_admin_group', 'sso_max_age_seconds', 'web_session_seconds', 'sso_create_users', 'sso_hold_new_users', 'sso_force_login'],
 };
 // Issuer URL shapes of common OpenID Connect providers; a preset fills the hints and stores nothing.
-const OIDC_PRESETS = {
+const OIDC_PRESETS: Record<string, string | undefined> = {
   authelia: 'https://<host>',
   authentik: 'https://<host>/application/o/<slug>/',
   keycloak: 'https://<host>/realms/<realm>',
@@ -1759,20 +1833,44 @@ const OIDC_PRESETS = {
 };
 
 // The card whose save is being shown: its controls take the saved values, not what was typed.
-let savedSignInCard = null;
+let savedSignInCard: string | null = null;
 
-const hoursOf = (secondsValue) => String(Math.round((Number(secondsValue) / 3600) * 100) / 100);
+const hoursOf = (secondsValue: unknown): string => String(Math.round((Number(secondsValue) / 3600) * 100) / 100);
 // A setting's value as its control shows it.
-const shownSetting = (name) => {
-  const value = clusterData.settings[name];
+const shownSetting = (name: string): string => {
+  const value = theCluster().settings[name];
   return CLUSTER_SETTINGS[name] === 'hours' ? hoursOf(value) : String(value ?? '');
 };
 
-/** The row of one cluster setting, saying whether its value is written for the cluster or a node's own. */
-function settingField(name) {
+/**
+ * Whether a value is a control of a form: an input, a select, or a text area.
+ * @param value Anything.
+ * @returns True for one of the three.
+ */
+function isControl(value: unknown): value is Control {
+  return isTag(value, 'input') || isTag(value, 'select') || isTag(value, 'textarea');
+}
+
+/**
+ * A control of the page by its id.
+ * @param id The id.
+ * @returns The control, or null where the page holds none of that id.
+ */
+function controlById(id: string): Control | null {
+  const el = document.getElementById(id);
+  return isControl(el) ? el : null;
+}
+
+/**
+ * The row of one cluster setting, saying whether its value is written for the cluster or a node's own.
+ * @param name The setting.
+ * @returns The row's markup.
+ */
+function settingField(name: string): string {
+  const data = theCluster();
   const kind = CLUSTER_SETTINGS[name];
   const id = `cluster-setting-${name}`;
-  const written = clusterData.written_settings.includes(name);
+  const written = data.written_settings.includes(name);
   const hint = t(written ? 'options.cluster.settingWritten' : 'options.cluster.settingFromEnvironment');
   let control;
   if (kind === 'bool' || kind === 'sync' || kind === 'provider') {
@@ -1781,15 +1879,15 @@ function settingField(name) {
       : kind === 'provider'
         ? [['', t('options.signin.autoNone')], ['oidc', t('options.signin.autoOidc')], ['saml', t('options.signin.autoSaml')]]
         : ['auto', 'on', 'off'].map((choice) => [choice, choice]);
-    const current = written ? String(clusterData.settings[name]) : '';
+    const current = written ? String(data.settings[name]) : '';
     // The provider choice has no empty value of its own: the empty option is the nodes' environment, as everywhere.
-    const inherited = kind === 'provider' && !clusterData.settings[name] ? t('options.signin.autoNone') : String(clusterData.settings[name]);
+    const inherited = kind === 'provider' && !data.settings[name] ? t('options.signin.autoNone') : String(data.settings[name]);
     control = `<select id="${id}">
                 <option value="">${escapeHtml(t('options.cluster.settingInherit', { value: inherited }))}</option>
                 ${choices.filter(([choice]) => choice !== '').map(([choice, label]) => `<option value="${choice}"${choice === current ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}
             </select>`;
   } else if (kind === 'secret') {
-    const set = clusterData.secret_set[name];
+    const set = data.secret_set[name];
     control = `<input type="text" id="${id}" class="masked" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${escapeHtml(t(set ? 'options.cluster.secretSet' : 'options.cluster.secretUnset'))}">
             ${written ? `<label class="field-aside"><input type="checkbox" id="${id}-clear"> <span>${escapeHtml(t('options.cluster.secretClear'))}</span></label>` : ''}`;
   } else if (kind === 'yaml') {
@@ -1802,22 +1900,27 @@ function settingField(name) {
   return fieldHtml({ id, label: t(`options.cluster.settings.${name}`), description: hint, control, kind: rowKind });
 }
 
-/** @returns {object} What the controls of `names` change; an empty string hands a setting back to the nodes. */
-function changedSettings(names) {
-  const written = new Set(clusterData.written_settings);
-  const body = {};
+/**
+ * What the controls of some settings change.
+ * @param names The settings.
+ * @returns Each changed setting's new value; an empty string hands a setting back to the nodes.
+ */
+function changedSettings(names: string[]): Fields {
+  const data = theCluster();
+  const written = new Set(data.written_settings);
+  const body: Fields = {};
   names.forEach((name) => {
     const kind = CLUSTER_SETTINGS[name];
-    const input = document.getElementById(`cluster-setting-${name}`);
+    const input = controlById(`cluster-setting-${name}`);
     if (!input) return;
     // YAML is compared and written as typed: trimming would rewrite a value whose last line ends in a newline.
     const value = kind === 'yaml' ? input.value : input.value.trim();
     if (kind === 'secret') {
-      const clear = document.getElementById(`cluster-setting-${name}-clear`);
+      const clear = findById(`cluster-setting-${name}-clear`, 'input');
       if (value) body[name] = value;
       else if (clear && clear.checked) body[name] = '';
     } else if (kind === 'bool' || kind === 'sync' || kind === 'provider') {
-      const current = written.has(name) ? String(clusterData.settings[name]) : '';
+      const current = written.has(name) ? String(data.settings[name]) : '';
       if (value !== current) body[name] = kind === 'bool' && value ? value === 'true' : value;
     } else if (value !== shownSetting(name)) {
       body[name] = kind === 'hours' && value ? Math.round(Number(value) * 3600) : value;
@@ -1826,28 +1929,36 @@ function changedSettings(names) {
   return body;
 }
 
-function renderClusterSettings() {
+function renderClusterSettings(): void {
+  const data = theCluster();
   // The web app has a section for signing in; elsewhere every setting stays here.
   const names = (info.shell === 'web' ? ['files_sync', ...KUBERNETES_SETTINGS] : Object.keys(CLUSTER_SETTINGS))
-    .filter((name) => clusterData.kubernetes || !KUBERNETES_SETTINGS.includes(name));
-  document.getElementById('cluster-settings-form').dataset.settings = names.join(',');
-  document.getElementById('cluster-settings-fields').innerHTML = names.map(settingField).join('');
-  markClampedDescriptions(document.getElementById('cluster-settings-fields'));
+    .filter((name) => data.kubernetes || !KUBERNETES_SETTINGS.includes(name));
+  $('cluster-settings-form').dataset.settings = names.join(',');
+  $('cluster-settings-fields').innerHTML = names.map(settingField).join('');
+  markClampedDescriptions($('cluster-settings-fields'));
+}
+
+/** A proxy's identity provider: its headers and logout page. */
+interface ProxyPreset {
+  user: string;
+  groups: string;
+  logout: string;
 }
 
 // The headers and logout page of the proxies' identity providers; a preset fills the fields and stores nothing until saved.
-const PROXY_PRESETS = {
+const PROXY_PRESETS: Record<string, ProxyPreset | undefined> = {
   authelia: { user: 'Remote-User', groups: 'Remote-Groups', logout: 'https://<auth host>/logout' },
   authentik: { user: 'X-authentik-username', groups: 'X-authentik-groups', logout: 'https://<this host>/outpost.goauthentik.io/sign_out' },
   tinyauth: { user: 'Remote-User', groups: 'Remote-Groups', logout: 'https://<tinyauth host>/logout' },
   oauth2proxy: { user: 'X-Auth-Request-Preferred-Username', groups: 'X-Auth-Request-Groups', logout: 'https://<this host>/oauth2/sign_out' },
 };
 
-function signInPill(state) {
+function signInPill(state: string): string {
   return `<span class="pill ${state}">${escapeHtml(t(`options.signin.pill.${state}`))}</span>`;
 }
 
-function copyRows(rows) {
+function copyRows(rows: [string, unknown][]): string {
   return `<div class="copy-rows">${rows.filter(([, value]) => value).map(([label, value]) => `
             <div class="copy-row">
                 <span>${escapeHtml(t(label))}</span>
@@ -1856,7 +1967,7 @@ function copyRows(rows) {
             </div>`).join('')}</div>`;
 }
 
-function signInCard(kind, title, state, body, test) {
+function signInCard(kind: string, title: string, state: string, body: string, test: boolean): string {
   return `
     <form class="card signin-card" data-card="${kind}">
         <div class="card-header"><h3>${escapeHtml(t(title))}</h3>${signInPill(state)}</div>
@@ -1869,33 +1980,48 @@ function signInCard(kind, title, state, body, test) {
     </form>`;
 }
 
-/** What the node's check of the reverse proxy found, as the line under the proxy card's fields. */
-function proxyCheckLine(check) {
+/**
+ * What the node's check of the reverse proxy found, as the line under the proxy card's fields.
+ * @param value The check, as the server reports it.
+ * @returns The line's markup; none where the check is off or absent.
+ */
+function proxyCheckLine(value: unknown): string {
+  const check = isRecord(value) ? value : null;
   if (!check || check.state === 'off') return '';
   if (check.unchecked) return `<p class="status-message error">${escapeHtml(t('options.signin.proxyCheck.unchecked'))}</p>`;
   if (check.state === 'guarded') return `<div class="signin-ok"><p><i class="fas fa-check-circle"></i> ${escapeHtml(t('options.signin.proxyCheck.guarded'))}</p></div>`;
-  return `<p class="status-message error">${escapeHtml(t(`options.signin.proxyCheck.${check.state}`))} ${escapeHtml(check.detail || '')}</p>`;
+  return `<p class="status-message error">${escapeHtml(t(`options.signin.proxyCheck.${String(check.state)}`))} ${escapeHtml(check.detail || '')}</p>`;
 }
 
-/** The proxy card's pill: active only while the proxy's header is believed. */
-function proxyState(signin, settings) {
+/**
+ * The proxy card's pill: active only while the proxy's header is believed.
+ * @param signin How the cluster signs people in.
+ * @param settings The shared settings.
+ * @returns `active`, `off`, or `none`.
+ */
+function proxyState(signin: SignInState, settings: Fields): string {
   if (!settings.proxy_auth_user_header) return 'none';
-  const check = signin.proxy_check || {};
+  const check = fields(signin.proxy_check);
   return signin.trusted_proxies && (check.unchecked || check.state === 'guarded') ? 'active' : 'off';
 }
 
 /** Draw the Sign In section: one card per way of signing in, each saved on its own. */
-function renderSignIn() {
-  const container = document.getElementById('signin-cards');
-  const { signin = { enabled: {}, urls: {}, trusted_proxies: '' }, settings } = clusterData;
+function renderSignIn(): void {
+  const container = $('signin-cards');
+  const data = theCluster();
+  const signin: SignInState = data.signin ?? { enabled: {}, urls: {}, trusted_proxies: '' };
+  const { settings } = data;
   const { enabled, urls } = signin;
   // What is typed into a card and not saved survives another card's save.
-  const typed = new Map([...container.querySelectorAll('input[id], select[id]')]
-    .filter((control) => !control.classList.contains('masked') && control.closest('.signin-card').dataset.card !== savedSignInCard)
-    .map((control) => [control.id, control.type === 'checkbox' ? control.checked : control.value]));
-  const fields = (kind) => `<div class="field-list single">${SIGNIN_CARDS[kind].map(settingField).join('')}</div>`;
-  const stateOf = (kind, configured) => (enabled[kind] ? 'active' : configured ? 'off' : 'none');
-  const sentence = (key) => `<p class="description">${escapeHtml(t(key))}</p>`;
+  const typed = new Map(queryAll(container, 'input[id], select[id]').filter(isControl)
+    .filter((control) => {
+      const card = control.closest('.signin-card');
+      return !control.classList.contains('masked') && card instanceof HTMLElement && card.dataset.card !== savedSignInCard;
+    })
+    .map((control): [string, string | boolean] => [control.id, isTag(control, 'input') && control.type === 'checkbox' ? control.checked : control.value]));
+  const fieldList = (kind: string): string => `<div class="field-list single">${(SIGNIN_CARDS[kind] ?? []).map(settingField).join('')}</div>`;
+  const stateOf = (kind: string, configured: unknown): string => (enabled[kind] ? 'active' : configured ? 'off' : 'none');
+  const sentence = (key: string): string => `<p class="description">${escapeHtml(t(key))}</p>`;
 
   const presets = Object.keys(OIDC_PRESETS).map((preset) => `<option value="${preset}">${escapeHtml(t(`options.signin.presets.${preset}.name`))}</option>`).join('');
   const oidc = `
@@ -1905,11 +2031,11 @@ function renderSignIn() {
                 <div class="field-control"><select id="signin-oidc-preset"><option value="">${escapeHtml(t('options.signin.providerChoose'))}</option>${presets}</select></div>
             </div>
         </div>
-        ${fields('oidc')}
+        ${fieldList('oidc')}
         <h5 class="field-group">${escapeHtml(t('options.signin.register'))}</h5>
         ${copyRows([['options.signin.oidcRedirect', urls.oidc_redirect], ['options.signin.oidcBackchannel', urls.oidc_backchannel_logout], ['options.signin.oidcFrontchannel', urls.oidc_frontchannel_logout]])}`;
   const saml = `
-        ${fields('saml')}
+        ${fieldList('saml')}
         <h5 class="field-group">${escapeHtml(t('options.signin.register'))}</h5>
         ${copyRows([['options.signin.samlEntity', urls.saml_entity_id], ['options.signin.samlAcs', urls.saml_acs], ['options.signin.samlSlo', urls.saml_slo]])}
         ${urls.saml_entity_id ? `<p><a href="${escapeHtml(urls.saml_entity_id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('options.signin.samlMetadata'))}</a></p>` : ''}`;
@@ -1923,12 +2049,12 @@ function renderSignIn() {
                 <div class="field-control"><select id="signin-proxy-preset"><option value="">${escapeHtml(t('options.signin.proxyPresetChoose'))}</option>${proxyPresets}</select></div>
             </div>
         </div>
-        ${fields('proxy')}
+        ${fieldList('proxy')}
         <p><span>${escapeHtml(t('options.signin.trustedProxies'))}</span> <code>${escapeHtml(signin.trusted_proxies || t('common.none'))}</code></p>
         ${sentence('options.signin.trustedProxiesHelp')}
         ${untrusted ? `<p class="status-message error">${escapeHtml(t('options.signin.noTrustedProxy'))}</p>` : proxyCheckLine(signin.proxy_check)}`;
-  const who = `${sentence('options.signin.whoHelp')}${fields('who')}`;
-  const landing = `${sentence('options.signin.landingHelp')}${fields('landing')}`;
+  const who = `${sentence('options.signin.whoHelp')}${fieldList('who')}`;
+  const landing = `${sentence('options.signin.landingHelp')}${fieldList('landing')}`;
   // With the token off and no provider group of administrators, nobody can administer; warn rather than refuse.
   const rootOff = enabled.root === false;
   const root = sentence(rootOff ? 'options.signin.rootOff' : 'options.signin.rootHelp')
@@ -1946,35 +2072,40 @@ function renderSignIn() {
         <div class="button-group"><button type="submit" class="primary"><i class="fas fa-save"></i> ${escapeHtml(t('common.save'))}</button></div>
     </form>`,
     signInCard('root', 'options.signin.rootTitle', rootOff ? 'off' : 'active', root, false),
-    signInCard('key', 'options.signin.keyTitle', enabled.key ? 'active' : 'off', sentence(enabled.key ? 'options.signin.keyOn' : 'options.signin.keyOff') + fields('key'), false),
+    signInCard('key', 'options.signin.keyTitle', enabled.key ? 'active' : 'off', sentence(enabled.key ? 'options.signin.keyOn' : 'options.signin.keyOff') + fieldList('key'), false),
   ].join('');
 
   typed.forEach((value, id) => {
-    const control = document.getElementById(id);
+    const control = controlById(id);
     if (!control) return;
-    if (control.type === 'checkbox') control.checked = value;
-    else control.value = value;
+    if (isTag(control, 'input') && control.type === 'checkbox') control.checked = value === true;
+    else control.value = String(value);
   });
   applyOidcPreset();
-  testSessionNames();
+  void testSessionNames();
   markClampedDescriptions(container);
 }
 
-/** How browsers reach the server, as the server and this browser each see it: what a reverse proxy has to get right. */
-function reachCard(signin) {
-  const arrival = signin.arrival || {};
-  const row = (label, value, note = '', bad = false) => `
+/**
+ * How browsers reach the server, as the server and this browser each see it: what a reverse proxy has to get right.
+ * @param signin How the cluster signs people in, with how this request arrived.
+ * @returns The card's markup.
+ */
+function reachCard(signin: SignInState): string {
+  const data = theCluster();
+  const arrival = fields(signin.arrival);
+  const row = (label: string, value: unknown, note = '', bad = false): string => `
         <div class="copy-row">
             <span>${escapeHtml(t(label))}</span>
             <code>${escapeHtml(value || t('common.none'))}</code>
         </div>${note ? `<p class="description${bad ? ' reach-bad' : ''}">${escapeHtml(note)}</p>` : ''}`;
-  const publicUrl = clusterData.public_url || '';
-  const elsewhere = info.shell === 'web' && publicUrl && publicUrl.replace(/\/$/, '') !== location.origin;
+  const publicUrl = String(data.public_url || '');
+  const elsewhere = info.shell === 'web' && Boolean(publicUrl) && publicUrl.replace(/\/$/, '') !== location.origin;
   // Without isolation a session is a path of the web app, and no name has to answer for it.
-  const shared = !clusterData.session_isolation;
+  const shared = !data.session_isolation;
   const sessionRows = shared
     ? row('options.signin.reach.sessionNames', `${(publicUrl || location.origin).replace(/\/$/, '')}/<session id>/`, t('options.signin.reach.sessionNamesShared'))
-    : `${row('options.signin.reach.sessionDomain', clusterData.session_domain || t('options.cluster.sessionDomainUnset'))}
+    : `${row('options.signin.reach.sessionDomain', data.session_domain || t('options.cluster.sessionDomainUnset'))}
             <div class="copy-row">
                 <span>${escapeHtml(t('options.signin.reach.sessionNames'))}</span>
                 <code id="reach-session-names">${escapeHtml(t('options.signin.testing'))}</code>
@@ -1999,16 +2130,17 @@ function reachCard(signin) {
 }
 
 /** With session isolation, ask a made-up session name for its answer, as a launch does, and say in the card whether one came. */
-async function testSessionNames() {
-  const target = document.getElementById('reach-session-names');
+async function testSessionNames(): Promise<void> {
+  const target = findById('reach-session-names');
   if (!target || info.shell !== 'web') {
-    if (target) target.closest('.copy-row').hidden = true;
+    const row = target?.closest('.copy-row');
+    if (row instanceof HTMLElement) row.hidden = true;
     return;
   }
-  const named = clusterData.session_domain || '';
+  const named = String(theCluster().session_domain || '');
   const found = await reachableSessionOrigin(location.hostname, location.port || '443', named);
-  const note = document.getElementById('reach-session-note');
-  if (!document.body.contains(target)) return;
+  const note = findById('reach-session-note');
+  if (!document.body.contains(target) || !note) return;
   if (found) {
     target.textContent = `<session id>.${found}${location.port ? `:${location.port}` : ''}`;
     if (named && named !== found) {
@@ -2025,24 +2157,28 @@ async function testSessionNames() {
   note.hidden = false;
 }
 
-function applyProxyPreset() {
-  const preset = PROXY_PRESETS[document.getElementById('signin-proxy-preset').value];
+function applyProxyPreset(): void {
+  const preset = PROXY_PRESETS[$('signin-proxy-preset', 'select').value];
   if (!preset) return;
-  document.getElementById('cluster-setting-proxy_auth_user_header').value = preset.user;
-  document.getElementById('cluster-setting-proxy_auth_groups_header').value = preset.groups;
-  document.getElementById('cluster-setting-proxy_auth_logout_url').placeholder = preset.logout;
+  $('cluster-setting-proxy_auth_user_header', 'input').value = preset.user;
+  $('cluster-setting-proxy_auth_groups_header', 'input').value = preset.groups;
+  $('cluster-setting-proxy_auth_logout_url', 'input').placeholder = preset.logout;
 }
 
-function applyOidcPreset() {
-  const preset = document.getElementById('signin-oidc-preset').value;
-  const issuer = document.getElementById('cluster-setting-oidc_issuer');
+function applyOidcPreset(): void {
+  const preset = $('signin-oidc-preset', 'select').value;
+  const issuer = $('cluster-setting-oidc_issuer', 'input');
   issuer.placeholder = OIDC_PRESETS[preset] || '';
-  document.getElementById('signin-oidc-hint').textContent = t(preset ? `options.signin.presets.${preset}.hint` : 'options.signin.providerHelp');
+  $('signin-oidc-hint').textContent = t(preset ? `options.signin.presets.${preset}.hint` : 'options.signin.providerHelp');
 }
 
-/** Write a card's changed settings; the saved card then shows what the cluster holds. */
-async function saveSignInCard(kind) {
-  const body = changedSettings(SIGNIN_CARDS[kind]);
+/**
+ * Write a card's changed settings; the saved card then shows what the cluster holds.
+ * @param kind The card.
+ * @returns Whether nothing was left unsaved.
+ */
+async function saveSignInCard(kind: string): Promise<boolean> {
+  const body = changedSettings(SIGNIN_CARDS[kind] ?? []);
   if (!Object.keys(body).length) return true;
   savedSignInCard = kind;
   const saved = await clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved'));
@@ -2050,23 +2186,27 @@ async function saveSignInCard(kind) {
   return Boolean(saved);
 }
 
-/** Test the saved settings of a provider, saving the card first when it was changed. */
-async function testSignIn(kind) {
+/**
+ * Test the saved settings of a provider, saving the card first when it was changed.
+ * @param kind The card: `oidc`, `saml`, or `proxy`.
+ */
+async function testSignIn(kind: string): Promise<void> {
   if (!(await saveSignInCard(kind))) return;
-  const result = () => document.getElementById(`signin-result-${kind}`);
+  const result = (): HTMLElement => $(`signin-result-${kind}`);
   result().innerHTML = `<p class="description"><span class="spinner-small" style="display: inline-block;"></span> ${escapeHtml(t('options.signin.testing'))}</p>`;
-  let answer;
+  let answer: Fields;
   try {
     // The server counts, in its test, the forged headers that reach it from this browser now.
     if (kind === 'proxy' && info.shell === 'web') await sendForgedSignIn();
-    answer = await secureFetch('/api/admin/cluster/signin/test', { method: 'POST', body: JSON.stringify({ kind }) });
+    answer = fields(await secureFetch('/api/admin/cluster/signin/test', { method: 'POST', body: JSON.stringify({ kind }) }));
   } catch (error) {
-    answer = { ok: false, error: error.message };
+    answer = { ok: false, error: messageOf(error) };
   }
   if (kind === 'proxy') {
     // The card's own line says what the check found.
     result().innerHTML = '';
-    if (clusterData.signin) clusterData.signin.proxy_check = { ...clusterData.signin.proxy_check, ...answer };
+    const signin = clusterData?.signin;
+    if (signin) signin.proxy_check = { ...fields(signin.proxy_check), ...answer };
     if (answer.state) renderSignIn();
     else result().innerHTML = `<p class="status-message error">${escapeHtml(answer.error || t('options.signin.testFailed'))}</p>`;
     return;
@@ -2075,15 +2215,15 @@ async function testSignIn(kind) {
     result().innerHTML = `<p class="status-message error">${escapeHtml(answer.error || t('options.signin.testFailed'))}</p>`;
     return;
   }
-  const yesNo = (value) => t(value ? 'common.yes' : 'common.no');
-  const groupsClaim = clusterData.settings.sso_groups_claim;
-  const lines = kind === 'oidc' ? [
+  const yesNo = (value: unknown): string => t(value ? 'common.yes' : 'common.no');
+  const groupsClaim = theCluster().settings.sso_groups_claim;
+  const lines: [string, unknown][] = kind === 'oidc' ? [
     ['options.signin.resultIssuer', answer.issuer],
     ['options.signin.resultAuthorization', answer.authorization_endpoint],
     ['options.signin.resultBackchannel', yesNo(answer.backchannel_logout)],
-    ['options.signin.resultScopes', (answer.scopes || []).join(' ')],
-    ['options.signin.resultGroupsClaim', t((answer.claims || []).includes(groupsClaim) ? 'options.signin.claimListed' : 'options.signin.claimNotListed', { claim: groupsClaim })],
-    ['options.signin.resultRefresh', t(`options.signin.refresh.${answer.offline_access || 'absent'}`)],
+    ['options.signin.resultScopes', listOf(answer.scopes).join(' ')],
+    ['options.signin.resultGroupsClaim', t(listOf(answer.claims).includes(groupsClaim) ? 'options.signin.claimListed' : 'options.signin.claimNotListed', { claim: groupsClaim })],
+    ['options.signin.resultRefresh', t(`options.signin.refresh.${String(answer.offline_access || 'absent')}`)],
   ] : [
     ['options.signin.resultEntity', answer.entity_id],
     ['options.signin.resultSso', answer.sso_url],
@@ -2115,24 +2255,25 @@ async function testSignIn(kind) {
   result().replaceChildren(...shown);
 }
 
-function bindSignInEvents() {
-  const container = document.getElementById('signin-cards');
+function bindSignInEvents(): void {
+  const container = $('signin-cards');
   container.addEventListener('submit', (e) => {
     e.preventDefault();
-    saveSignInCard(e.target.dataset.card);
+    if (e.target instanceof HTMLElement) void saveSignInCard(e.target.dataset.card ?? '');
   });
   container.addEventListener('click', (e) => {
-    const copy = e.target.closest('button[data-copy]');
+    const copy = closestTo(e, 'button[data-copy]');
     if (copy) {
-      navigator.clipboard.writeText(copy.dataset.copy)
+      void navigator.clipboard.writeText(copy.dataset.copy ?? '')
         .then(() => displayStatus(t('options.status.copySuccess')), () => displayStatus(t('options.status.copyFailed'), true));
     }
-    const test = e.target.closest('button[data-test]');
-    if (test) testSignIn(test.dataset.test);
+    const test = closestTo(e, 'button[data-test]');
+    if (test) void testSignIn(test.dataset.test ?? '');
   });
   container.addEventListener('change', (e) => {
-    if (e.target.id === 'signin-oidc-preset') applyOidcPreset();
-    if (e.target.id === 'signin-proxy-preset') applyProxyPreset();
+    const id = e.target instanceof Element ? e.target.id : '';
+    if (id === 'signin-oidc-preset') applyOidcPreset();
+    if (id === 'signin-proxy-preset') applyProxyPreset();
   });
 }
 
