@@ -19,8 +19,8 @@ import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { gpuLabel } from '../lib/gpus.ts';
 import { openBakery, editBaked } from './bakery.js';
-import { openBrowserPolicies } from './browser-policies.js';
-import { openCollaborationProfiles } from './collaboration-profiles.js';
+import { openBrowserPolicies } from './browser-policies.ts';
+import { openCollaborationProfiles } from './collaboration-profiles.ts';
 import {
   announce, escapeHtml, formatBytes, formatDate, timeAgo, formatLogoSrc, hydrateLogos, showToast, tOr,
   addMobileSafeArea, addMobileBackButton, downloadBlob, currentLocale, apiUrl,

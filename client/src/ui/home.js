@@ -54,7 +54,7 @@ import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { readLayout } from '../lib/board-model.ts';
 import { createBoard } from './board.js';
-import { attachAdmin } from './board-admin.js';
+import { attachAdmin } from './board-admin.ts';
 
 const RECENT_MAX = 8;
 const SESSIONS_REFRESH_MS = 10000;
