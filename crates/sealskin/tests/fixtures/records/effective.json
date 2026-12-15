@@ -1,0 +1,1942 @@
+{
+ "alice": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "night"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "east",
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "night"
+   ]
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "night"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "east",
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "night"
+   ]
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "night",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "east",
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "night",
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "night"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "east",
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "night"
+   ]
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "night",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "east",
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "night",
+    "support"
+   ]
+  }
+ ],
+ "bob": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "auth": {
+     "via": "oidc",
+     "subject": "b-1"
+    },
+    "provider_groups": [
+     "/support"
+    ],
+    "approved": false,
+    "web_sign_in": {
+     "until": 1797327049.5
+    },
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "auth": {
+     "via": "oidc",
+     "subject": "b-1"
+    },
+    "provider_groups": [
+     "/support"
+    ],
+    "approved": false,
+    "web_sign_in": {
+     "until": 1797327049.5
+    },
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "engineers"
+   ]
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "auth": {
+     "via": "oidc",
+     "subject": "b-1"
+    },
+    "provider_groups": [
+     "/support"
+    ],
+    "approved": false,
+    "web_sign_in": {
+     "until": 1797327049.5
+    },
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "auth": {
+     "via": "oidc",
+     "subject": "b-1"
+    },
+    "provider_groups": [
+     "/support"
+    ],
+    "approved": false,
+    "web_sign_in": {
+     "until": 1797327049.5
+    },
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "engineers"
+   ]
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": true,
+    "group": "engineers",
+    "groups": [
+     "engineers",
+     "night",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": false,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": 20,
+    "session_limit": 3,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 5,
+    "allowance_period": "day",
+    "pools": [
+     "gpu"
+    ],
+    "pools_denied": [
+     "east"
+    ],
+    "proot_catalog": "tools",
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "auth": {
+     "via": "oidc",
+     "subject": "b-1"
+    },
+    "provider_groups": [
+     "/support"
+    ],
+    "approved": false,
+    "web_sign_in": {
+     "until": 1797327049.5
+    },
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "engineers",
+    "night",
+    "support"
+   ]
+  }
+ ],
+ "carol": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [
+     "default"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "approved": false,
+    "provider_groups": [],
+    "collaboration_profiles": []
+   },
+   "held": true,
+   "groups": []
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [
+     "default"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "approved": false,
+    "provider_groups": [],
+    "collaboration_profiles": []
+   },
+   "held": true,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": true,
+    "group": "support",
+    "groups": [
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "approved": false,
+    "provider_groups": [],
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [
+     "default"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "approved": false,
+    "provider_groups": [],
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": true,
+    "group": "night",
+    "groups": [
+     "night",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "approved": false,
+    "provider_groups": [],
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "night",
+    "support"
+   ]
+  }
+ ],
+ "dave": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": false,
+    "group": "default",
+    "groups": [
+     "default"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": 2.5,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 10,
+    "allowance_period": "week",
+    "pools": [],
+    "pools_denied": [
+     "west"
+    ],
+    "proot_catalog": null,
+    "collaboration_profile": "quiet",
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "note": "café",
+    "collaboration_profiles": [
+     "quiet"
+    ]
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": false,
+    "group": "default",
+    "groups": [
+     "default"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": 2.5,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 10,
+    "allowance_period": "week",
+    "pools": [],
+    "pools_denied": [
+     "west"
+    ],
+    "proot_catalog": null,
+    "collaboration_profile": "quiet",
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "note": "café",
+    "collaboration_profiles": [
+     "quiet"
+    ]
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": false,
+    "group": "support",
+    "groups": [
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": 2.5,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 10,
+    "allowance_period": "week",
+    "pools": [],
+    "pools_denied": [
+     "west"
+    ],
+    "proot_catalog": null,
+    "collaboration_profile": "quiet",
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "note": "café",
+    "collaboration_profiles": [
+     "quiet"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": false,
+    "group": "default",
+    "groups": [
+     "default"
+    ],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": 2.5,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": 10,
+    "allowance_period": "week",
+    "pools": [],
+    "pools_denied": [
+     "west"
+    ],
+    "proot_catalog": null,
+    "collaboration_profile": "quiet",
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "note": "café",
+    "collaboration_profiles": [
+     "quiet"
+    ]
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": false,
+    "group": "night",
+    "groups": [
+     "night",
+     "support"
+    ],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": true,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": 2.5,
+    "session_memory_mb": -1,
+    "session_hours": 8.5,
+    "session_idle_minutes": -1,
+    "allowance_hours": 10,
+    "allowance_period": "week",
+    "pools": [],
+    "pools_denied": [
+     "west"
+    ],
+    "proot_catalog": null,
+    "collaboration_profile": "quiet",
+    "vpn": false,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "note": "café",
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "night",
+    "support"
+   ]
+  }
+ ],
+ "root": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "night",
+    "support"
+   ]
+  }
+ ],
+ "admin": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": [
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": []
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": true,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "android",
+     "chrome",
+     "firefox",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true,
+    "collaboration_profiles": [
+     "loud"
+    ]
+   },
+   "held": false,
+   "groups": [
+    "night",
+    "support"
+   ]
+  }
+ ],
+ "nobody": [
+  {
+   "provider_groups": null,
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "chrome",
+     "firefox",
+     "android",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "chrome",
+     "firefox",
+     "android",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "support"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "chrome",
+     "firefox",
+     "android",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true
+   },
+   "held": false,
+   "groups": [
+    "support"
+   ]
+  },
+  {
+   "provider_groups": [
+    "/staff"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "chrome",
+     "firefox",
+     "android",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true
+   },
+   "held": false,
+   "groups": []
+  },
+  {
+   "provider_groups": [
+    "helpdesk",
+    "night"
+   ],
+   "effective": {
+    "active": true,
+    "group": "default",
+    "groups": [],
+    "admin": false,
+    "persistent_storage": true,
+    "public_sharing": false,
+    "harden_container": false,
+    "harden_openbox": false,
+    "edit_templates": false,
+    "gpu": true,
+    "gpu_share": true,
+    "home_migration": true,
+    "storage_limit": -1,
+    "session_limit": -1,
+    "session_cpus": -1,
+    "session_memory_mb": -1,
+    "session_hours": -1,
+    "session_idle_minutes": -1,
+    "allowance_hours": -1,
+    "allowance_period": "month",
+    "pools": [],
+    "pools_denied": [],
+    "proot_catalog": null,
+    "collaboration_profile": null,
+    "vpn": true,
+    "application_keys": true,
+    "application_key_clients": [
+     "chrome",
+     "firefox",
+     "android",
+     "ios",
+     "other"
+    ],
+    "application_key_days": -1,
+    "application_key_dormant_hours": -1,
+    "application_key_follow_sign_in": false,
+    "dashboard_customize": true,
+    "dashboard_links": true,
+    "dashboard_feeds": true
+   },
+   "held": false,
+   "groups": [
+    "night",
+    "support"
+   ]
+  }
+ ]
+}

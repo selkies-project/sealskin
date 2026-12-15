@@ -1,0 +1,14 @@
+gpu: false
+storage_limit: 20
+session_limit: 3
+pools:
+- gpu
+pools_denied:
+- east
+proot_catalog: tools
+application_key_clients:
+- chrome
+- firefox
+- android
+allowance_hours: 5
+allowance_period: day

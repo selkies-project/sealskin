@@ -1,0 +1,15 @@
+--- Settings ---
+active: true
+group: engineers
+auth:
+  via: oidc
+  subject: b-1
+provider_groups:
+- /support
+approved: false
+web_sign_in:
+  until: 1797327049.5
+groups:
+- engineers
+--- Public Key ---
+

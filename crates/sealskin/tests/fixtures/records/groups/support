@@ -1,0 +1,5 @@
+sso_groups:
+- support
+- /helpdesk
+vpn: false
+admin: true

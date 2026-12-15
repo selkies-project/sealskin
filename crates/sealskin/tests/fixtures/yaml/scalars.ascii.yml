@@ -1,0 +1,151 @@
+ambiguous:
+- 'yes'
+- 'No'
+- 'ON'
+- 'off'
+- 'true'
+- 'False'
+- 'null'
+- 'Null'
+- '~'
+- ''
+- '123'
+- '-7'
+- '0x1F'
+- 0o7
+- '017'
+- '1_000'
+- '1.5'
+- '.5'
+- 1e5
+- '1.0e+5'
+- '.inf'
+- '.NaN'
+- '2026-01-01'
+- '2026-1-1 10:00:00'
+- '12:30'
+- '1:20:30.5'
+- '<<'
+- '='
+- '!'
+- '&'
+- '*'
+- y
+- n
+- 'yes
+
+  '
+indicators:
+- '- x'
+- -x
+- x -
+- '? q'
+- ?q
+- ': c'
+- :c
+- 'a: b'
+- a:b
+- '#c'
+- 'a #b'
+- a#b
+- '[x]'
+- x]
+- '{x}'
+- x,y
+- '&a'
+- '*a'
+- '!t'
+- '|'
+- '>'
+- '''q'''
+- '"q"'
+- '%p'
+- '@at'
+- '`t'
+- '---'
+- '--- x'
+- '...'
+- '...x'
+- a ,b
+- x?
+- 'x:'
+whitespace:
+- ' lead'
+- 'trail '
+- two  spaces
+- "tab\there"
+- 'line
+
+  break'
+- 'end
+
+  '
+- '
+
+  start'
+- 'a
+
+
+  b'
+- "a \nb"
+- "a\n b"
+- "crlf\r\nx"
+- "\Lsep"
+- "nel\Nx"
+quotes:
+- it's
+- ''''
+- ''''''
+- say "hi"
+- back\slash
+- mix 'a' "b"
+unicode:
+- "caf\xE9"
+- "na\xEFve \u2713"
+- "\u65E5\u672C\u8A9E"
+- "emoji \U0001F600"
+- "\uFEFFbom"
+- "\_nbsp"
+- "\abell"
+- "\eesc"
+- "\0nul"
+- "\uD7FF\uE000"
+- "\x7F"
+- "\x9F"
+long:
+- the quick brown fox jumps over the lazy dog and keeps running far beyond the edge
+  of the line
+- the quick brown fox jumps over the lazy dog and keeps running far beyond the edge
+  of the line the quick brown fox jumps over the lazy dog and keeps running far beyond
+  the edge of the line
+- xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+- 'a: the quick brown fox jumps over the lazy dog and keeps running far beyond the
+  edge of the line'
+- 'the quick brown fox jumps over the lazy dog and keeps running far beyond the edge
+  of the line
+
+  the quick brown fox jumps over the lazy dog and keeps running far beyond the edge
+  of the line'
+- it's the quick brown fox jumps over the lazy dog and keeps running far beyond the
+  edge of the line
+- ' the quick brown fox jumps over the lazy dog and keeps running far beyond the edge
+  of the line'
+- "\athe quick brown fox jumps over the lazy dog and keeps running far beyond the\
+  \ edge of the line the quick brown fox jumps over the lazy dog and keeps running\
+  \ far beyond the edge of the line"
+- "\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\
+  \xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9\xE9 the quick brown fox jumps over the lazy\
+  \ dog and keeps running far beyond the edge of the line"
+numbers:
+- 0
+- -1
+- 9007199254740993
+- 1.5
+- -0.0
+- 100.0
+- 1.0e+16
+- 1.5e-05
+flags:
+- true
+- false
+- null

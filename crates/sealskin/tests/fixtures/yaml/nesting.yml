@@ -1,0 +1,24 @@
+empty_list: []
+empty_map: {}
+lists:
+- - 1
+  - 2
+- []
+- - - 3
+- {}
+- a:
+  - 1
+  - b: []
+maps:
+- x: 1
+  y:
+    z: null
+- only:
+  - true
+  - false
+deep:
+  one:
+    two:
+      three:
+      - four
+      - five: 5

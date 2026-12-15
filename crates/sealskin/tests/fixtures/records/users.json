@@ -1,0 +1,63 @@
+{
+ "alice": {
+  "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjGNCvR+OSvcEQCnlbhgu\nKwIDAQAB\n-----END PUBLIC KEY-----\n",
+  "settings": {
+   "active": true,
+   "groups": [
+    "engineers",
+    "night"
+   ],
+   "storage_limit": 50,
+   "pools": [
+    "east"
+   ],
+   "application_key_clients": [
+    "chrome",
+    "android",
+    "ios"
+   ],
+   "proot_catalog": null
+  }
+ },
+ "bob": {
+  "public_key": "",
+  "settings": {
+   "active": true,
+   "group": "engineers",
+   "auth": {
+    "via": "oidc",
+    "subject": "b-1"
+   },
+   "provider_groups": [
+    "/support"
+   ],
+   "approved": false,
+   "web_sign_in": {
+    "until": 1797327049.5
+   }
+  }
+ },
+ "carol": {
+  "public_key": "",
+  "settings": {
+   "active": true,
+   "approved": false,
+   "provider_groups": []
+  }
+ },
+ "dave": {
+  "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjGNCvR+OSvcEQCnlbhgu\nKwIDAQAB\n-----END PUBLIC KEY-----\n",
+  "settings": {
+   "active": false,
+   "admin": false,
+   "session_cpus": 2.5,
+   "collaboration_profile": "quiet",
+   "allowance_hours": 10,
+   "allowance_period": "week",
+   "pools_denied": [
+    "west"
+   ],
+   "note": "café"
+  }
+ }
+}

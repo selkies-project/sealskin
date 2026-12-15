@@ -1,0 +1,4 @@
+harden_container: true
+storage_limit: -1
+collaboration_profile: loud
+session_hours: 8.5

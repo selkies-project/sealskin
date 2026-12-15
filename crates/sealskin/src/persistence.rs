@@ -1,0 +1,151 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The files the server keeps its records in, read and written as the Python server's
+//! `persistence` does on a node whose store is its own files.
+//!
+//! A write replaces the file through a temporary file in its directory (`.tmp-*.yml`, made with
+//! mode 0600), flushed to disk before it is renamed over the old one, so a reader never sees half
+//! a file; the file keeps the permissions it had, and a new one has 0600. A missing file reads as
+//! none, and a directory lists the regular files in it that do not start with a dot, sorted.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+
+use crate::yaml::{self, Value};
+
+/// The content of a file, or none where there is no such file.
+///
+/// # Errors
+///
+/// A file that exists but cannot be read.
+pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::IsADirectory
+                    | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Replace a file with `data`, making its directory where there is none.
+///
+/// # Errors
+///
+/// The directory cannot be made, or the file written or moved into place.
+pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(directory)?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".tmp-")
+        .suffix(".yml")
+        .tempfile_in(directory)?;
+    temporary.write_all(data)?;
+    temporary.as_file().sync_all()?;
+    if let Ok(existing) = fs::metadata(path) {
+        // Best effort, as the Python server keeps it: a file that cannot take them keeps 0600.
+        let _ = temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(
+                existing.permissions().mode() & 0o777,
+            ));
+    }
+    temporary.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// The names of the regular files directly in a directory, those starting with a dot left out,
+/// sorted; none for a directory that does not exist.
+#[must_use]
+pub fn list_names(directory: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+/// A YAML file's document, or null where there is no file.
+///
+/// # Errors
+///
+/// A file that cannot be read, or is not YAML.
+pub fn read_yaml(path: &Path) -> io::Result<Value> {
+    let Some(data) = read_bytes(path)? else {
+        return Ok(Value::Null);
+    };
+    let text = String::from_utf8(data)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    yaml::parse(&text).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// Replace a YAML file with a document, written as every record of the server is.
+///
+/// # Errors
+///
+/// As [`write_bytes`].
+pub fn write_yaml(path: &Path, document: &Value) -> io::Result<()> {
+    write_bytes(path, yaml::dump(document, true).as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_replaces_the_file_and_keeps_its_permissions() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("nested/records.yml");
+        write_bytes(&path, b"one\n").expect("written");
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600, "a new file is the server's alone");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        write_bytes(&path, b"two\n").expect("written");
+        assert_eq!(fs::read(&path).expect("read"), b"two\n");
+        assert_eq!(mode(&path), 0o644);
+        assert_eq!(
+            list_names(path.parent().expect("parent")),
+            ["records.yml"],
+            "no temporary file is left"
+        );
+    }
+
+    #[test]
+    fn a_missing_file_reads_as_none_and_a_directory_lists_its_files_alone() {
+        let directory = tempfile::tempdir().expect("a directory");
+        assert_eq!(
+            read_bytes(&directory.path().join("missing")).expect("read"),
+            None
+        );
+        assert_eq!(
+            read_yaml(&directory.path().join("missing")).expect("read"),
+            Value::Null
+        );
+        for name in ["b", "a", ".hidden"] {
+            fs::write(directory.path().join(name), "x").expect("written");
+        }
+        fs::create_dir(directory.path().join("c")).expect("a directory");
+        assert_eq!(list_names(directory.path()), ["a", "b"]);
+        assert!(list_names(&directory.path().join("none")).is_empty());
+    }
+}

@@ -1,0 +1,19 @@
+--- Settings ---
+active: true
+groups:
+- engineers
+- night
+storage_limit: 50
+pools:
+- east
+application_key_clients:
+- chrome
+- android
+- ios
+proot_catalog: null
+group: engineers
+--- Public Key ---
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjGNCvR+OSvcEQCnlbhgu
+KwIDAQAB
+-----END PUBLIC KEY-----

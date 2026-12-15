@@ -1,0 +1,17 @@
+--- Settings ---
+active: false
+admin: false
+session_cpus: 2.5
+collaboration_profile: quiet
+allowance_hours: 10
+allowance_period: week
+pools_denied:
+- west
+note: "caf\xE9"
+groups: []
+group: default
+--- Public Key ---
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjGNCvR+OSvcEQCnlbhgu
+KwIDAQAB
+-----END PUBLIC KEY-----

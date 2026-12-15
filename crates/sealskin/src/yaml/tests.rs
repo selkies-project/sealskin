@@ -1,0 +1,127 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The YAML of `tests/fixtures/yaml`, written by PyYAML (`tests/fixtures/write_yaml.py`), written
+//! again here byte for byte and read back as the same documents.
+
+use super::*;
+use std::path::PathBuf;
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/yaml")
+}
+
+/// Every case: its name, its document, and what PyYAML wrote of it with and without `allow_unicode`.
+fn cases() -> Vec<(String, Value, String, String)> {
+    let mut names: Vec<String> = std::fs::read_dir(fixtures())
+        .expect("the fixtures")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
+        .filter(|name| name != "floats")
+        .collect();
+    names.sort();
+    assert!(names.len() >= 10, "{names:?}");
+    names
+        .into_iter()
+        .map(|name| {
+            let read = |suffix: &str| {
+                std::fs::read_to_string(fixtures().join(format!("{name}{suffix}")))
+                    .expect("a fixture")
+            };
+            let document = serde_json::from_str(&read(".json")).expect("JSON");
+            (name.clone(), document, read(".yml"), read(".ascii.yml"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_document_is_written_as_pyyaml_writes_it() {
+    for (name, document, unicode, ascii) in cases() {
+        assert_eq!(dump(&document, true), unicode, "{name}.yml");
+        assert_eq!(dump(&document, false), ascii, "{name}.ascii.yml");
+    }
+}
+
+/// The document with the floats JSON cannot tell from integers read as JSON reads them.
+fn comparable(value: &Value) -> Value {
+    serde_json::from_str(&value.to_string()).expect("JSON")
+}
+
+/// The document with the strings that hold a line break YAML 1.1 has and YAML 1.2 has not taken out.
+fn without_old_breaks(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .filter(|item| {
+                    !item
+                        .as_str()
+                        .is_some_and(|text| text.contains(['\u{85}', '\u{2028}', '\u{2029}']))
+                })
+                .map(without_old_breaks)
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), without_old_breaks(item)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn what_pyyaml_wrote_reads_back_as_the_document() {
+    for (name, document, unicode, ascii) in cases() {
+        let document = without_old_breaks(&document);
+        let (unicode, ascii) = (
+            without_old_breaks(&parse(&unicode).expect("YAML")),
+            without_old_breaks(&parse(&ascii).expect("YAML")),
+        );
+        assert_eq!(comparable(&unicode), document, "{name}.yml");
+        assert_eq!(comparable(&ascii), document, "{name}.ascii.yml");
+    }
+}
+
+#[test]
+fn a_float_is_written_as_python_writes_it() {
+    let pairs: Vec<(f64, String)> = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("floats.json")).expect("floats"),
+    )
+    .expect("JSON");
+    for (value, written) in pairs {
+        assert_eq!(dump(&Value::from(value), true), written, "{value:e}");
+    }
+    assert_eq!(float_text(f64::NAN), ".nan");
+    assert_eq!(float_text(f64::INFINITY), ".inf");
+    assert_eq!(float_text(f64::NEG_INFINITY), "-.inf");
+}
+
+#[test]
+fn a_plain_scalar_is_read_as_yaml_1_1_resolves_it() {
+    let document = parse(
+        "a: yes\nb: Off\nc: 017\nd: 0x1F\ne: 1_000\nf: 1:30\ng: 1e5\nh: 1.5e+3\ni: ~\nj:\nk: 2026-01-01\n\
+         l: '017'\nm: !!str 12\nn: .inf\no: 0b101\np: -0\nq: 190:20:30.15\n",
+    )
+    .expect("YAML");
+    let expected = serde_json::json!({
+        "a": true, "b": false, "c": 15, "d": 31, "e": 1000, "f": 90, "g": "1e5", "h": 1500.0, "i": null, "j": null,
+        "k": "2026-01-01", "l": "017", "m": "12", "n": null, "o": 5, "p": 0, "q": 685_230.15,
+    });
+    assert_eq!(document, expected);
+}
+
+#[test]
+fn anchors_aliases_and_merges_are_read_as_pyyaml_reads_them() {
+    let document =
+        parse("base: &b {x: 1, y: 2}\nmore:\n  <<: *b\n  y: 3\nlist: [*b]\n").expect("YAML");
+    assert_eq!(document["more"], serde_json::json!({"x": 1, "y": 3}));
+    assert_eq!(document["list"][0], serde_json::json!({"x": 1, "y": 2}));
+    assert!(
+        parse("a: !python/object x\n").is_err(),
+        "a tag the safe loader refuses"
+    );
+    assert_eq!(parse("").expect("empty"), Value::Null);
+    assert_eq!(parse("---\n...\n").expect("empty document"), Value::Null);
+}
