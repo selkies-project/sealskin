@@ -13,73 +13,112 @@
  *   - mobile:    `window.handleMessage` (background runs in the outer window)
  *
  * See docs/content/architecture.md ("The bridge") for the contract.
+ * @module
  */
 
+import type { Capabilities, HelloInfo } from './bridge.ts';
 import { storePendingFile, takePendingFile } from './context-store.ts';
+import { fields, isRecord, type Fields } from './narrow.ts';
 import { detectPlatform } from './platform.ts';
 
 export const BRIDGE_VERSION = 1;
 
-/* global __SHELL_TARGET__, __UI_VERSION__ */
+const SHELL: string = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
+const SHELL_VERSION: string = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
 
-const SHELL = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
-const SHELL_VERSION = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
+/** Sends a message to the background and resolves with its `{success, data|error}` reply. */
+export type Transport = (message: { type: string; payload: unknown }) => Promise<unknown>;
 
 /**
  * Call the background through the transport and unwrap its reply.
- *
- * @param {function} transport
- * @param {string} type
- * @param {object} [payload]
+ * @param transport Sends the message.
+ * @param type The request's type.
+ * @param payload Its payload.
+ * @returns The reply's `data`.
+ * @throws Error The background's own, with a refused handshake's `code`, or one for a transport that answered nothing.
  */
-export async function callBackground(transport, type, payload = {}) {
+export async function callBackground(transport: Transport, type: string, payload: unknown = {}): Promise<unknown> {
   const reply = await transport({ type, payload });
   if (!reply) throw new Error(`No response from background for '${type}'`);
-  if (reply.success === false) {
-    const error = new Error(reply.error || `Background request '${type}' failed`);
+  const answer = fields(reply);
+  if (answer.success === false) {
+    const error = new Error(String(answer.error || `Background request '${type}' failed`));
     // A refused E2EE handshake's code (`lib/e2ee.ts`), which the host shows a panel of its own by.
-    if (typeof reply.code === 'string') error.code = reply.code;
+    if (typeof answer.code === 'string') Object.assign(error, { code: answer.code });
     throw error;
   }
-  return reply.data;
+  return answer.data;
 }
+
+/** What a host page gives the bridge it creates. */
+export interface HostOptions {
+  /** `extension`, `mobile`, or `web`; the build target by default. */
+  shell?: string;
+  /** The single framed page. */
+  iframe: HTMLIFrameElement;
+  /** Sends a message to the background, resolves its reply. */
+  transport: Transport;
+  /** Called with the page's hello payload the first time it arrives. */
+  onReady?: (payload: unknown) => void;
+  /** Called when the page's bridge version differs. */
+  onHelloMismatch?: (payload: unknown) => void;
+  /** Opens a page of the shell, implemented by the host page. */
+  openPage: (page: unknown, params?: object) => void;
+  /** Opens a file natively (mobile). */
+  saveBlob?: (blob: unknown, filename: unknown) => Promise<unknown> | void;
+  /** Mobile: reads a QR code with the camera, empty when closed. */
+  scanCode?: (instructions: string) => Promise<string>;
+  /** The web app's streamed download. */
+  streamDownload?: (home: unknown, path: unknown, filename: unknown) => Promise<unknown> | void;
+  /**
+   * Web app tab reservation; with `launch` (`{id, app, logo, room}`) the tab shows the launching page, and a throw
+   * refuses the launch.
+   */
+  reserveTab?: (reserve: boolean, launch?: unknown) => Promise<unknown> | void;
+  /** Web app: whether the launch's tab is the session's. */
+  adoptLaunch?: (launchId: unknown, sessionId: unknown) => boolean;
+  /** Web app: the framed page is growing a session over itself, or gave up. */
+  onLeave?: (leaving: boolean) => void;
+  /** Closes the popup (extension) or does nothing. */
+  close?: () => void;
+  /** True while the bundled connect page is framed. */
+  isConnectPage?: () => boolean;
+}
+
+/** The bridge a host page holds. */
+export interface Host {
+  /**
+   * Set the origin the framed page is expected to come from. `null` accepts
+   * only the extension/app origin (used for the bundled connect page).
+   */
+  setExpectedOrigin(origin: string | null): void;
+  /** Stop answering the framed page. */
+  destroy(): void;
+}
+
+/** What answers one type of request, from its payload. */
+type Handler = (payload: Fields) => unknown;
 
 /**
  * Create the host bridge.
- *
- * @param {object} options
- * @param {'extension'|'mobile'|'web'} [options.shell] defaults to the build target
- * @param {HTMLIFrameElement} options.iframe The single framed page.
- * @param {function} options.transport Sends a message to the background, resolves its reply.
- * @param {function} [options.onReady] Called with the page's hello payload the first time it arrives.
- * @param {function} [options.onHelloMismatch] Called when the page's bridge version differs.
- * @param {function} options.openPage `(page, params?) => void` implemented by the host page.
- * @param {function} [options.saveBlob] `(blob, filename) => Promise` for mobile native open.
- * @param {function} [options.scanCode] `(instructions) => Promise<string>`, mobile: reads a QR code with the camera, empty when closed.
- * @param {function} [options.streamDownload] `(home, path, filename) => Promise`, the web app's streamed download.
- * @param {function} [options.reserveTab] `(reserve, launch?) => void`, web app tab reservation; with
- *   `launch` (`{id, app, logo, room}`) the tab shows the launching page, and a throw refuses the launch.
- * @param {function} [options.adoptLaunch] `(launchId, sessionId) => boolean`, web app: the launch's tab is the session's.
- * @param {function} [options.onLeave] `(leaving) => void`, web app: the framed page is growing a session over itself, or gave up.
- * @param {function} [options.close] Closes the popup (extension) or no-op.
- * @param {function} [options.isConnectPage] `() => boolean`, true while the bundled connect page is framed.
- * @returns {{setExpectedOrigin: function(string): void, destroy: function(): void}}
+ * @param options The frame, the way to the background, and what the host page does itself.
+ * @returns The bridge.
  */
-export function createHost(options) {
+export function createHost(options: HostOptions): Host {
   const { iframe, transport } = options;
   const shell = options.shell || SHELL;
   const platform = detectPlatform(shell);
-  let expectedOrigin = null;
+  let expectedOrigin: string | null = null;
   let helloSeen = false;
   // The files the user handed the shell by address (a link, media, or a download it took);
   // fetchBlob reads these alone with the shell's host permissions, never one a page names.
-  const handedFiles = new Set();
-  const onConnectPage = () => Boolean(options.isConnectPage && options.isConnectPage());
+  const handedFiles = new Set<unknown>();
+  const onConnectPage = (): boolean => Boolean(options.isConnectPage && options.isConnectPage());
   // The connect page's draft holds the private key, which a served page never sees.
   const DRAFT_KEY = 'sealskinPendingConfig';
-  const namesDraft = (keys) => [].concat(keys || []).includes(DRAFT_KEY);
+  const namesDraft = (keys: unknown): boolean => new Array<unknown>().concat(keys || []).includes(DRAFT_KEY);
 
-  const capabilities = {
+  const capabilities: Capabilities = {
     streamDownload: Boolean(options.streamDownload) || (shell === 'extension' && platform === 'chrome'),
     nativeFileOpen: shell === 'mobile',
     scanCode: Boolean(options.scanCode),
@@ -87,17 +126,17 @@ export function createHost(options) {
     tabs: shell === 'extension',
   };
 
-  const handlers = {
-    async hello(payload) {
+  const handlers: Record<string, Handler | undefined> = {
+    async hello(payload): Promise<HelloInfo> {
       const config = await callBackground(transport, 'getPublicConfig');
-      const info = {
+      const info: HelloInfo = {
         bridge: BRIDGE_VERSION,
         shell,
         platform,
         shellVersion: SHELL_VERSION,
         locale: navigator.language || 'en-US',
         capabilities,
-        config: config ? {
+        config: isRecord(config) ? {
           serverIp: config.serverIp,
           apiPort: config.apiPort,
           sessionPort: config.sessionPort,
@@ -109,7 +148,7 @@ export function createHost(options) {
       };
       if (!helloSeen) {
         helloSeen = true;
-        if (payload && payload.bridge !== BRIDGE_VERSION && options.onHelloMismatch) {
+        if (payload.bridge !== BRIDGE_VERSION && options.onHelloMismatch) {
           options.onHelloMismatch(payload);
         } else if (options.onReady) {
           options.onReady(payload);
@@ -125,23 +164,24 @@ export function createHost(options) {
 
     async getContext() {
       const context = await callBackground(transport, 'getContext');
-      if (context && context.hasFile) {
+      if (isRecord(context) && context.hasFile) {
         const file = await takePendingFile();
         delete context.hasFile;
         if (file) context.file = file;
       }
-      if (context && context.action === 'file' && context.targetUrl) handedFiles.add(context.targetUrl);
+      if (isRecord(context) && context.action === 'file' && context.targetUrl) handedFiles.add(context.targetUrl);
       return context;
     },
 
     async setContext({ context, openPopup = true }) {
-      if (context && context.action === 'file' && context.targetUrl) {
+      if (isRecord(context) && context.action === 'file' && context.targetUrl) {
         throw new Error('A page hands over a file itself, not its address.');
       }
       let toStore = context;
-      if (context && context.file instanceof Blob) {
+      if (isRecord(context) && context.file instanceof Blob) {
         await storePendingFile(context.file);
-        const { file, ...rest } = context;
+        const rest = { ...context };
+        delete rest.file;
         toStore = { ...rest, hasFile: true };
       }
       await callBackground(transport, 'setContext', { context: toStore });
@@ -159,7 +199,7 @@ export function createHost(options) {
       // Host pages carry the extension's host permissions, so cross-origin
       // fetches of link targets and media work here (not in the served page).
       if (!handedFiles.has(url)) throw new Error('Only a file handed to the shell can be fetched.');
-      const response = await fetch(url);
+      const response = await fetch(String(url));
       if (!response.ok) throw new Error(`Failed to fetch file data: ${response.statusText}`);
       return response.blob();
     },
@@ -203,7 +243,7 @@ export function createHost(options) {
         await options.streamDownload(home, path, filename);
         return {};
       }
-      const params = new URLSearchParams({ home, path, filename });
+      const params = new URLSearchParams({ home: String(home), path: String(path), filename: String(filename) });
       const a = document.createElement('a');
       a.href = chrome.runtime.getURL(`/download-stream?${params.toString()}`);
       document.body.appendChild(a);
@@ -227,7 +267,7 @@ export function createHost(options) {
 
     async storageGet({ keys }) {
       const items = await callBackground(transport, 'storageGet', { keys: keys === undefined ? null : keys });
-      if (items && !onConnectPage()) delete items[DRAFT_KEY];
+      if (isRecord(items) && !onConnectPage()) delete items[DRAFT_KEY];
       return items;
     },
 
@@ -273,37 +313,33 @@ export function createHost(options) {
     },
   };
 
-  function reply(msg, body) {
+  function reply(msg: Fields, body: Fields): void {
     if (!iframe.contentWindow) return;
     // Without a served page's origin the frame holds the bundled connect page, on this page's own origin.
     iframe.contentWindow.postMessage({ sealskin: BRIDGE_VERSION, id: msg.id, ...body }, expectedOrigin || location.origin);
   }
 
-  async function onMessage(event) {
+  async function onMessage(event: MessageEvent<unknown>): Promise<void> {
     const msg = event.data;
-    if (!msg || msg.sealskin !== BRIDGE_VERSION || typeof msg.id !== 'number' || !msg.type) return;
+    if (!isRecord(msg) || msg.sealskin !== BRIDGE_VERSION || typeof msg.id !== 'number' || !msg.type) return;
     if (event.source !== iframe.contentWindow) return;
     if (event.origin !== (expectedOrigin || location.origin)) return;
-    const handler = handlers[msg.type];
+    const handler = typeof msg.type === 'string' ? handlers[msg.type] : undefined;
     if (!handler) {
-      reply(msg, { ok: false, error: `Unknown bridge request '${msg.type}'` });
+      reply(msg, { ok: false, error: `Unknown bridge request '${String(msg.type)}'` });
       return;
     }
     try {
-      const data = await handler(msg.payload || {});
+      const data = await handler(fields(msg.payload || {}));
       reply(msg, { ok: true, data });
     } catch (error) {
-      reply(msg, { ok: false, error: error && error.message ? error.message : String(error) });
+      reply(msg, { ok: false, error: isRecord(error) && error.message ? error.message : String(error) });
     }
   }
 
   window.addEventListener('message', onMessage);
 
   return {
-    /**
-     * Set the origin the framed page is expected to come from. `null` accepts
-     * only the extension/app origin (used for the bundled connect page).
-     */
     setExpectedOrigin(origin) {
       expectedOrigin = origin;
       helloSeen = false;

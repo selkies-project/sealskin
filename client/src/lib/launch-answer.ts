@@ -7,44 +7,65 @@
  * is not the launch's: the request's `launch_id` is followed through
  * `/api/launch/progress` instead, to the session or to the server's own reason
  * for failing, which a launch the server refused itself (503, 504) also gives.
+ * @module
  */
 
 import { secureFetch } from './api.ts';
 import { GATEWAY_STATUSES } from './api-error.ts';
+import type { FetchOptions, RequestOptions } from './bridge.ts';
+import { fields, isRecord, numberOr } from './narrow.ts';
+
+/** What makes a launch's calls: `secureFetch`, but in a test. */
+export type Fetcher = (url: string, options?: FetchOptions, opts?: RequestOptions) => Promise<unknown>;
+
+/** The HTTP status a failed call carries, or undefined where it carries none. */
+const statusOf = (error: unknown): number | undefined => (isRecord(error) ? numberOr(error.status) : undefined);
+
 const POLL_MS = 1000;
 /** How long a launch the server keeps no record of may stay unseen before the request counts as lost. */
 const UNSEEN_MS = 20000;
 
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** A launch request's body, as far as following it goes. */
+export interface LaunchPayload {
+  /** The id the server keeps the launch's progress under. */
+  launch_id?: string;
+  [field: string]: unknown;
+}
 
 /**
  * Post a launch that carries a `launch_id` and return the session it started.
- *
- * @param {string} endpoint The launch route.
- * @param {object} payload The request body.
- * @param {function} [fetcher] What makes the calls, `secureFetch` but in a test.
- * @returns {Promise<{session_id: string, session_url: string}>}
- * @throws {Error} The request's own error, or the reason the server's progress gives.
+ * @param endpoint The launch route.
+ * @param payload The request body.
+ * @param fetcher What makes the calls.
+ * @returns The launch's answer: its `session_id` and `session_url`.
+ * @throws Error The request's own error, or the reason the server's progress gives.
  */
-export async function postLaunch(endpoint, payload, fetcher = secureFetch) {
+export async function postLaunch(endpoint: string, payload: LaunchPayload, fetcher: Fetcher = secureFetch): Promise<unknown> {
   try {
     return await fetcher(endpoint, { method: 'POST', body: JSON.stringify(payload) }, { timeout: 0 });
   } catch (error) {
-    if (!GATEWAY_STATUSES.has(error.status) || !payload.launch_id) throw error;
+    if (!GATEWAY_STATUSES.has(statusOf(error) ?? NaN) || !payload.launch_id) throw error;
     let seen = Date.now();
     for (;;) {
-      let progress = null;
+      let progress: unknown = null;
       try {
         progress = await fetcher(`/api/launch/progress/${encodeURIComponent(payload.launch_id)}`, { method: 'GET' });
       } catch (asking) {
         // A refusal of its own (a sign-in that ended) is the answer; the proxy or the network failing again is not.
-        if (asking.status && asking.status !== 404 && !GATEWAY_STATUSES.has(asking.status)) throw asking;
-        if (asking.status === 404 && Date.now() - seen > UNSEEN_MS) throw error;
+        const status = statusOf(asking);
+        if (status && status !== 404 && !GATEWAY_STATUSES.has(status)) throw asking;
+        if (status === 404 && Date.now() - seen > UNSEEN_MS) throw error;
       }
       if (progress) {
         seen = Date.now();
-        if (progress.stage === 'ready') return { session_id: progress.session_id, session_url: progress.session_url };
-        if (progress.stage === 'failed') throw Object.assign(new Error(progress.error || error.message), { status: 500 });
+        const reached = fields(progress);
+        if (reached.stage === 'ready') return { session_id: reached.session_id, session_url: reached.session_url };
+        if (reached.stage === 'failed') {
+          const reason = reached.error || fields(error).message;
+          throw Object.assign(new Error(reason === undefined ? undefined : String(reason)), { status: 500 });
+        }
       }
       await wait(POLL_MS);
     }

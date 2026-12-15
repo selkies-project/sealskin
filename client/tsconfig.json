@@ -37,6 +37,12 @@
     "src/lib/session-origin.ts",
     "src/lib/qr.ts",
     "src/lib/context-store.ts",
-    "src/lib/modal.ts"
+    "src/lib/modal.ts",
+    "src/lib/bridge.ts",
+    "src/lib/host-bridge.ts",
+    "src/lib/api.ts",
+    "src/lib/launch-answer.ts",
+    "src/lib/launch-view.ts",
+    "src/lib/dom.ts"
   ]
 }

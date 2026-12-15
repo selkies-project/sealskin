@@ -6,31 +6,73 @@
  *
  * The page provides the elements by id: `stage`, `hint`, `node`, `elapsed`,
  * `steps`, `spinner`, `error`, `close`, and `app-logo`.
+ * @module
  */
+
+import type { Translator } from './i18n.ts';
+import { fields, isTag } from './narrow.ts';
+
+/** What a stage says of itself. */
+export interface StageDetail {
+  /** The node the launch runs on. */
+  node?: string;
+  /** The image a node is pulling. */
+  image?: string;
+}
+
+/** The drawing of one launch. */
+export interface LaunchView {
+  /**
+   * Show the stage a launch reached.
+   * @param name The stage, as the server names it.
+   * @param detail The stage's detail.
+   * @param text The sentence to show in place of the stage's own.
+   */
+  show(name: string, detail?: StageDetail, text?: string): void;
+  /**
+   * End the wait with what went wrong.
+   * @param message What went wrong.
+   */
+  fail(message: string): void;
+  /** Bring the elapsed seconds up to date; once a second. */
+  tick(): void;
+  /**
+   * Show the application's logo: a store's from the server's copy, an uploaded one through the API.
+   * @param logo The logo's server path.
+   */
+  showLogo(logo: string): Promise<void>;
+  /** Whether the wait is over. */
+  done(): boolean;
+  /** End the wait as reached. */
+  finish(): void;
+  /** The stage shown, or null before the first. */
+  stage(): string | null;
+}
 
 // An installed icon's PNG, as the server sends it: base64 alone, nothing to end the data: URL.
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /**
- * @param {function} t The translator.
- * @param {function(string): HTMLElement} $ Element lookup by id.
- * @returns {{show: function, fail: function, tick: function, showLogo: function, done: function(): boolean}}
+ * Draw a launch on a page that has the launching layout.
+ * @param t The translator.
+ * @param $ Element lookup by id.
+ * @returns The drawing.
  */
-export function createLaunchView(t, $) {
+export function createLaunchView(t: Translator, $: (id: string) => HTMLElement): LaunchView {
   const started = Date.now();
-  const seconds = () => Math.round((Date.now() - started) / 1000);
-  let stage = null;
+  const seconds = (): number => Math.round((Date.now() - started) / 1000);
+  let stage: string | null = null;
   let done = false;
   // The stages reached, in order, with the second each began at.
-  const steps = [];
+  const steps: { text: string; at: number }[] = [];
 
-  function stageSentence(name, detail = {}) {
+  function stageSentence(name: string, detail: StageDetail = {}): string {
     const key = `web.launch.stages.${name}`;
     const text = t(key, { node: detail.node || '' });
     return text === key ? name : text;
   }
 
-  function renderSteps() {
+  function renderSteps(): void {
     $('steps').replaceChildren(...steps.map((step, i) => {
       const item = document.createElement('li');
       const label = document.createElement('span');
@@ -43,14 +85,7 @@ export function createLaunchView(t, $) {
     }));
   }
 
-  /**
-   * Show the stage a launch reached.
-   *
-   * @param {string} name The stage, as the server names it.
-   * @param {object} [detail] The stage's detail: `node`, `image`.
-   * @param {string} [text] The sentence to show in place of the stage's own.
-   */
-  function show(name, detail = {}, text = stageSentence(name, detail)) {
+  function show(name: string, detail: StageDetail = {}, text: string = stageSentence(name, detail)): void {
     $('stage').textContent = text;
     $('hint').hidden = name !== 'image';
     $('hint').textContent = name === 'image' ? t('web.launch.imageHint', { image: detail.image || '' }) : '';
@@ -65,12 +100,7 @@ export function createLaunchView(t, $) {
     renderSteps();
   }
 
-  /**
-   * End the wait with what went wrong.
-   *
-   * @param {string} message
-   */
-  function fail(message) {
+  function fail(message: string): void {
     if (done) return;
     done = true;
     $('spinner').hidden = true;
@@ -82,26 +112,27 @@ export function createLaunchView(t, $) {
     renderSteps();
   }
 
-  /** Bring the elapsed seconds up to date; once a second. */
-  function tick() {
+  function tick(): void {
     if (done) return;
     $('elapsed').textContent = t('web.launch.seconds', { count: seconds() });
     renderSteps();
   }
 
-  /**
-   * Show the application's logo: a store's from the server's copy, an uploaded one through the API.
-   *
-   * @param {string} logo
-   */
-  async function showLogo(logo) {
+  /** Point the page's logo, an `img`, at a picture. */
+  function setLogo(src: string): void {
+    const picture = $('app-logo');
+    if (isTag(picture, 'img')) picture.src = src;
+  }
+
+  async function showLogo(logo: string): Promise<void> {
     if (logo.startsWith('/api/logos/')) {
-      $('app-logo').src = logo;
+      setLogo(logo);
     } else if (logo.startsWith('/api/app_icon/')) {
       // An installed icon comes as JSON behind the sign-in.
       const response = await fetch(logo, { credentials: 'same-origin' });
-      const icon = response.ok ? await response.json() : {};
-      if (BASE64.test(icon.icon_data_b64 || '')) $('app-logo').src = `data:image/png;base64,${icon.icon_data_b64}`;
+      const icon: unknown = response.ok ? await response.json() : {};
+      const data = fields(icon).icon_data_b64;
+      if (BASE64.test(String(data || ''))) setLogo(`data:image/png;base64,${String(data)}`);
     }
   }
 
