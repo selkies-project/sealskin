@@ -745,37 +745,52 @@ async function initializeAppTemplatesTab(): Promise<void> {
 
 // --- APP LABORATORY ---
 
-function decodeB64(value, what) {
+/**
+ * Text kept base64-encoded, decoded.
+ * @param value The encoded text, or nothing.
+ * @param what What it is, for the console where it does not decode.
+ * @returns The text, or empty where there is none or it does not decode.
+ */
+function decodeB64(value: unknown, what: string): string {
   if (!value) return '';
   try {
-    return atob(value);
+    return atob(String(value));
   } catch (e) {
     console.error(`Failed to decode ${what}:`, e);
     return '';
   }
 }
 
-function initializeAppLaboratoryTab() {
+/**
+ * Hold a control of a form, or let it go.
+ * @param el An input, select, text area, or button; anything else is left as it is.
+ * @param disabled Whether it is held.
+ */
+function setDisabled(el: Element, disabled: boolean): void {
+  if (isTag(el, 'input') || isTag(el, 'select') || isTag(el, 'textarea') || isTag(el, 'button')) el.disabled = disabled;
+}
+
+function initializeAppLaboratoryTab(): void {
   if (appLaboratoryTabInitialized) return;
 
-  const labAppSelect = document.getElementById('lab-app-select');
-  const baseAppSelect = document.getElementById('lab-base-app-select');
-  const appNameInput = document.getElementById('lab-app-name');
-  const iconUploadInput = document.getElementById('lab-icon-upload');
-  const iconPreview = document.getElementById('lab-icon-preview');
-  const autostartScriptTextarea = document.getElementById('lab-autostart-script');
-  const autostartWaylandScriptTextarea = document.getElementById('lab-autostart-wayland-script');
-  const usersInput = document.getElementById('lab-app-users');
-  const groupsInput = document.getElementById('lab-app-groups');
-  const launchWaylandCheckbox = document.getElementById('lab-launch-wayland');
-  const launchBtn = document.getElementById('lab-launch-btn');
-  const launchBtnText = document.getElementById('lab-launch-btn-text');
-  const spinner = document.getElementById('lab-spinner');
-  const sessionFrame = document.getElementById('lab-session-frame');
-  const mainPlaceholder = document.getElementById('lab-main-placeholder');
-  const updateBtn = document.getElementById('lab-update-btn');
+  const labAppSelect = $('lab-app-select', 'select');
+  const baseAppSelect = $('lab-base-app-select', 'select');
+  const appNameInput = $('lab-app-name', 'input');
+  const iconUploadInput = $('lab-icon-upload', 'input');
+  const iconPreview = $('lab-icon-preview', 'img');
+  const autostartScriptTextarea = $('lab-autostart-script', 'textarea');
+  const autostartWaylandScriptTextarea = $('lab-autostart-wayland-script', 'textarea');
+  const usersInput = $('lab-app-users', 'input');
+  const groupsInput = $('lab-app-groups', 'input');
+  const launchWaylandCheckbox = $('lab-launch-wayland', 'input');
+  const launchBtn = $('lab-launch-btn', 'button');
+  const launchBtnText = $('lab-launch-btn-text');
+  const spinner = $('lab-spinner');
+  const sessionFrame = $('lab-session-frame', 'iframe');
+  const mainPlaceholder = $('lab-main-placeholder');
+  const updateBtn = $('lab-update-btn', 'button');
 
-  function resetLabForm() {
+  function resetLabForm(): void {
     labState = { isEditing: false, currentApp: null, currentSessionId: null, base64Icon: '', isDirty: false };
     appNameInput.value = '';
     appNameInput.disabled = false;
@@ -787,39 +802,40 @@ function initializeAppLaboratoryTab() {
     usersInput.value = 'all';
     groupsInput.value = 'all';
     launchWaylandCheckbox.checked = true;
-    document.getElementById('lab-form').reset();
+    $('lab-form', 'form').reset();
     labAppSelect.value = 'new';
     updateBtn.disabled = true;
   }
 
-  async function loadLabData(app) {
+  async function loadLabData(app: Fields): Promise<void> {
     labState.isEditing = true;
     labState.currentApp = app;
 
-    appNameInput.value = app.name;
+    appNameInput.value = inputText(app.name);
     appNameInput.disabled = true;
-    baseAppSelect.value = app.base_app_id;
+    baseAppSelect.value = String(app.base_app_id);
     baseAppSelect.disabled = true;
-    const iconSrc = await formatLogoSrc(app.logo);
+    const iconSrc = await formatLogoSrc(stringOr(app.logo));
     iconPreview.src = iconSrc;
     labState.base64Icon = iconSrc;
-    usersInput.value = app.users.join(',');
-    groupsInput.value = app.groups.join(',');
+    usersInput.value = listOf(app.users).join(',');
+    groupsInput.value = listOf(app.groups).join(',');
 
-    autostartScriptTextarea.value = decodeB64(app.provider_config?.custom_autostart_script_b64, 'autostart script');
-    autostartWaylandScriptTextarea.value = decodeB64(app.provider_config?.custom_autostart_wayland_script_b64, 'wayland autostart script');
+    const provider = fields(app.provider_config);
+    autostartScriptTextarea.value = decodeB64(provider.custom_autostart_script_b64, 'autostart script');
+    autostartWaylandScriptTextarea.value = decodeB64(provider.custom_autostart_wayland_script_b64, 'wayland autostart script');
 
     labState.isDirty = false;
     updateBtn.disabled = true;
   }
 
-  labAppSelect.addEventListener('change', async (e) => {
-    const appId = e.target.value;
+  labAppSelect.addEventListener('change', () => {
+    const appId = labAppSelect.value;
     if (appId === 'new') {
       resetLabForm();
     } else {
       const app = adminData.installedApps.find((a) => a.id === appId);
-      if (app) loadLabData(app);
+      if (app) void loadLabData(app);
     }
   });
 
@@ -832,9 +848,10 @@ function initializeAppLaboratoryTab() {
     let waylandScriptContent = '';
 
     if (baseApp) {
-      scriptContent = decodeB64(baseApp.provider_config?.custom_autostart_script_b64, 'base app autostart script');
-      waylandScriptContent = decodeB64(baseApp.provider_config?.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
-      const iconSrc = await formatLogoSrc(baseApp.logo);
+      const provider = fields(baseApp.provider_config);
+      scriptContent = decodeB64(provider.custom_autostart_script_b64, 'base app autostart script');
+      waylandScriptContent = decodeB64(provider.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
+      const iconSrc = await formatLogoSrc(stringOr(baseApp.logo));
       iconPreview.src = iconSrc;
       labState.base64Icon = iconSrc;
     } else {
@@ -846,7 +863,7 @@ function initializeAppLaboratoryTab() {
     autostartWaylandScriptTextarea.value = waylandScriptContent;
   });
 
-  function setLabDirty() {
+  function setLabDirty(): void {
     if (labState.isEditing) {
       labState.isDirty = true;
       updateBtn.disabled = false;
@@ -858,23 +875,25 @@ function initializeAppLaboratoryTab() {
   usersInput.addEventListener('input', setLabDirty);
   groupsInput.addEventListener('input', setLabDirty);
 
-  iconUploadInput.addEventListener('change', async (e) => {
-    const picked = await readIconFile(e.target.files[0]);
-    e.target.value = '';
+  iconUploadInput.addEventListener('change', async () => {
+    const picked = await readIconFile(iconUploadInput.files?.[0]);
+    iconUploadInput.value = '';
     if (!picked) return;
     labState.base64Icon = picked;
     iconPreview.src = picked;
     setLabDirty();
   });
 
-  async function handleLabUpdate() {
-    if (!labState.isEditing || !labState.currentApp || !labState.isDirty) return false;
+  async function handleLabUpdate(): Promise<boolean> {
+    const app = labState.currentApp;
+    if (!labState.isEditing || !app || !labState.isDirty) return false;
 
     displayStatus('Updating application settings...');
     updateBtn.disabled = true;
 
     try {
-      const payload = { ...labState.currentApp, provider_config: { ...(labState.currentApp.provider_config || {}) } };
+      const providerConfig: Fields = { ...fields(app.provider_config) };
+      const payload: Fields = { ...app, provider_config: providerConfig };
       if (labState.base64Icon.startsWith('data:image')) {
         payload.logo = labState.base64Icon.split(',')[1];
       } else {
@@ -882,32 +901,32 @@ function initializeAppLaboratoryTab() {
       }
       payload.users = usersInput.value.split(',').map((s) => s.trim()).filter(Boolean);
       payload.groups = groupsInput.value.split(',').map((s) => s.trim()).filter(Boolean);
-      payload.provider_config.custom_autostart_script_b64 = btoa(autostartScriptTextarea.value);
-      payload.provider_config.custom_autostart_wayland_script_b64 = btoa(autostartWaylandScriptTextarea.value);
+      providerConfig.custom_autostart_script_b64 = btoa(autostartScriptTextarea.value);
+      providerConfig.custom_autostart_wayland_script_b64 = btoa(autostartWaylandScriptTextarea.value);
 
-      const updatedApp = await secureFetch(`/api/admin/apps/installed/${labState.currentApp.id}`, {
+      const updatedApp = fields(await secureFetch(`/api/admin/apps/installed/${String(app.id)}`, {
         method: 'PUT',
         body: JSON.stringify(payload),
-      });
+      }));
 
       const appIndex = adminData.installedApps.findIndex((a) => a.id === updatedApp.id);
       if (appIndex > -1) adminData.installedApps[appIndex] = updatedApp;
       labState.currentApp = updatedApp;
-      const iconSrc = await formatLogoSrc(updatedApp.logo);
+      const iconSrc = await formatLogoSrc(stringOr(updatedApp.logo));
       iconPreview.src = iconSrc;
       labState.base64Icon = iconSrc;
       labState.isDirty = false;
       displayStatus(t('options.status.appSaved', { name: updatedApp.name, action: t('options.status.appSaveActions.updated') }));
       return true;
     } catch (error) {
-      displayStatus(t('options.status.appSaveFailed', { error: error.message }), true);
+      displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
       return false;
     } finally {
       updateBtn.disabled = !labState.isDirty;
     }
   }
 
-  async function handleLabLaunch() {
+  async function handleLabLaunch(): Promise<void> {
     if (labState.currentSessionId) {
       try {
         if (labState.isDirty) {
@@ -934,14 +953,14 @@ function initializeAppLaboratoryTab() {
         if (labState.currentApp) {
           const appName = labState.currentApp.name;
           await openTab('InstalledApps');
-          const searchInput = document.getElementById('installedApps-search');
-          searchInput.value = appName;
+          const searchInput = $('installedApps-search', 'input');
+          searchInput.value = inputText(appName);
           searchInput.dataset.transient = 'true';
           searchInput.dispatchEvent(new Event('input'));
         }
         resetLabForm();
       } catch (error) {
-        displayStatus(t('options.status.sessionCloseFailed', { error: error.message }), true);
+        displayStatus(t('options.status.sessionCloseFailed', { error: messageOf(error) }), true);
       }
       return;
     }
@@ -956,10 +975,10 @@ function initializeAppLaboratoryTab() {
     spinner.style.display = 'inline-block';
     launchBtnText.textContent = t('options.appLaboratory.savingAndLaunching');
     // A web sign-in's session is served on an origin of its own, so there it gets a tab instead of a frame in this page.
-    if (info.shell === 'web') bridge.reserveTab();
+    if (info.shell === 'web') void bridge.reserveTab();
 
     try {
-      let appToLaunch;
+      let appToLaunch: Fields;
 
       if (isCreatingNew) {
         const payload = {
@@ -971,10 +990,10 @@ function initializeAppLaboratoryTab() {
           users: usersInput.value.split(',').map((s) => s.trim()).filter(Boolean),
           groups: groupsInput.value.split(',').map((s) => s.trim()).filter(Boolean),
         };
-        appToLaunch = await secureFetch('/api/admin/apps/meta', { method: 'POST', body: JSON.stringify(payload) });
+        appToLaunch = fields(await secureFetch('/api/admin/apps/meta', { method: 'POST', body: JSON.stringify(payload) }));
         displayStatus(t('options.status.appCreated', { name: appToLaunch.name }));
         populateLabDropdowns();
-        labAppSelect.value = appToLaunch.id;
+        labAppSelect.value = String(appToLaunch.id);
         labAppSelect.dispatchEvent(new Event('change'));
       } else {
         if (labState.isDirty) {
@@ -982,7 +1001,7 @@ function initializeAppLaboratoryTab() {
           const success = await handleLabUpdate();
           if (!success) throw new Error('Failed to save app settings before launching.');
         }
-        appToLaunch = labState.currentApp;
+        appToLaunch = fields(labState.currentApp);
       }
 
       const launchPayload = {
@@ -990,14 +1009,17 @@ function initializeAppLaboratoryTab() {
         wayland_mode: launchWaylandCheckbox.checked,
         timezone: browserTimezone(),
       };
-      const launchResponse = await secureFetch('/api/admin/launch/meta_customize', { method: 'POST', body: JSON.stringify(launchPayload) }, { timeout: 0 });
+      const launchResponse = fields(await secureFetch('/api/admin/launch/meta_customize', { method: 'POST', body: JSON.stringify(launchPayload) }, { timeout: 0 }));
+      const sessionUrl = stringOr(launchResponse.session_url);
+      if (sessionUrl === undefined) throw new Error('The server answered the launch without a session URL.');
 
-      const sessionUrlBase = `https://${config.serverIp}:${config.sessionPort}`;
-      const frameUrl = `${sessionUrlBase}${launchResponse.session_url}&embedded=true`;
+      const sessionUrlBase = `https://${String(config.serverIp)}:${String(config.sessionPort)}`;
+      const frameUrl = `${sessionUrlBase}${sessionUrl}&embedded=true`;
 
-      labState.currentSessionId = launchResponse.session_url.substring(1).split('/?')[0];
+      const sessionId = sessionUrl.substring(1).split('/?')[0];
+      labState.currentSessionId = sessionId;
       if (info.shell === 'web') {
-        await bridge.openSession(labState.currentSessionId, launchResponse.session_url);
+        await bridge.openSession(sessionId, sessionUrl);
       } else {
         sessionFrame.src = frameUrl;
         sessionFrame.style.display = 'block';
@@ -1006,8 +1028,9 @@ function initializeAppLaboratoryTab() {
 
       launchBtnText.textContent = t('options.appLaboratory.closeButton');
     } catch (error) {
-      if (info.shell === 'web') bridge.reserveTab(false);
-      const reason = error.message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : error.message;
+      if (info.shell === 'web') void bridge.reserveTab(false);
+      const message = messageOf(error);
+      const reason = message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : message;
       displayStatus(t('options.status.launchFailed', { error: reason }), true);
       launchBtnText.textContent = t('options.appLaboratory.launchButton');
     } finally {
@@ -1024,16 +1047,16 @@ function initializeAppLaboratoryTab() {
   appLaboratoryTabInitialized = true;
 }
 
-function populateLabDropdowns() {
-  const labAppSelect = document.getElementById('lab-app-select');
-  const baseAppSelect = document.getElementById('lab-base-app-select');
+function populateLabDropdowns(): void {
+  const labAppSelect = findById('lab-app-select', 'select');
+  const baseAppSelect = $('lab-base-app-select', 'select');
 
-  if (!labAppSelect || !adminData.installedApps) return;
+  if (!labAppSelect) return;
 
   const currentLabApp = labAppSelect.value;
   labAppSelect.innerHTML = `<option value="new">${t('options.appLaboratory.createNew')}</option>`;
   adminData.installedApps.filter((app) => app.is_meta_app && !app.baked).forEach((app) => {
-    labAppSelect.add(new Option(app.name, app.id));
+    labAppSelect.add(new Option(textOf(app.name), String(app.id)));
   });
   if ([...labAppSelect.options].some((o) => o.value === currentLabApp)) {
     labAppSelect.value = currentLabApp;
@@ -1045,7 +1068,7 @@ function populateLabDropdowns() {
   const currentBaseApp = baseAppSelect.value;
   baseAppSelect.innerHTML = `<option value="">${t('options.appLaboratory.selectBase')}</option>`;
   adminData.installedApps.filter((app) => !app.is_meta_app || app.baked).forEach((app) => {
-    baseAppSelect.add(new Option(app.name, app.id));
+    baseAppSelect.add(new Option(textOf(app.name), String(app.id)));
   });
   if ([...baseAppSelect.options].some((o) => o.value === currentBaseApp)) {
     baseAppSelect.value = currentBaseApp;
@@ -1055,60 +1078,78 @@ function populateLabDropdowns() {
 // --- APP LABORATORY (WEB APP) ---
 
 const LAB_POLL_MS = 15000;
-const wlab = (name) => document.getElementById(`wlab-${name}`);
-// The administrator's open customization session as the server reports it, the meta-app in the form, and its icon.
-let labSession = null;
-let labApp = null;
-let labIcon = '';
-let labPoll = null;
-let labLaunching = false;
 
-function labGpus() {
-  const base = adminData.installedApps.find((app) => app.id === (labApp ? labApp.base_app_id : wlab('base-app-select').value));
-  const config = (base && base.provider_config) || {};
-  return (adminData.gpus || []).filter((gpu) => (gpu.driver === 'nvidia' ? config.nvidia_support : config.dri3_support));
+/**
+ * An element of the web app's laboratory.
+ * @param name Its id without the `wlab-` prefix.
+ * @param tag Its tag, lowercase, where the caller needs more than any element has.
+ * @returns The element.
+ */
+function wlab(name: string): HTMLElement;
+function wlab<K extends keyof HTMLElementTagNameMap>(name: string, tag: K): HTMLElementTagNameMap[K];
+function wlab<K extends keyof HTMLElementTagNameMap>(name: string, tag?: K): HTMLElement {
+  return tag === undefined ? $(`wlab-${name}`) : $(`wlab-${name}`, tag);
 }
 
-function renderLabGpus() {
+// The administrator's open customization session as the server reports it, the meta-app in the form, and its icon.
+let labSession: Fields | null = null;
+let labApp: Fields | null = null;
+let labIcon = '';
+let labPoll: ReturnType<typeof setInterval> | undefined;
+let labLaunching = false;
+
+function labGpus(): ClusterGpu[] {
+  const base = adminData.installedApps.find((app) => app.id === (labApp ? labApp.base_app_id : wlab('base-app-select', 'select').value));
+  const config = fields(base?.provider_config);
+  return adminData.gpus.filter((gpu) => (gpu.driver === 'nvidia' ? config.nvidia_support : config.dri3_support));
+}
+
+function renderLabGpus(): void {
   const gpus = labGpus();
-  const current = wlab('gpu').value;
-  wlab('gpu').innerHTML = `<option value="">${escapeHtml(t('popup.launchView.noGpu'))}</option>`
+  const select = wlab('gpu', 'select');
+  const current = select.value;
+  select.innerHTML = `<option value="">${escapeHtml(t('popup.launchView.noGpu'))}</option>`
     + gpus.map((gpu) => `<option value="${escapeHtml(gpu.device)}">${escapeHtml(gpuLabel(gpu))}</option>`).join('');
-  if (gpus.some((gpu) => gpu.device === current)) wlab('gpu').value = current;
+  if (gpus.some((gpu) => gpu.device === current)) select.value = current;
   wlab('gpu-group').style.display = gpus.length ? '' : 'none';
 }
 
-/** Put a meta-app into the form to edit, or clear the form for a new one. */
-async function loadLabApp(app) {
+/**
+ * Put a meta-app into the form to edit, or clear the form for a new one.
+ * @param app The meta-app, or none for a new one.
+ */
+async function loadLabApp(app: Fields | null | undefined): Promise<void> {
   labApp = app || null;
-  const config = (app && app.provider_config) || {};
-  wlab('app-select').value = app ? app.id : 'new';
-  wlab('base-app-select').value = app ? app.base_app_id || '' : '';
-  wlab('app-name').value = app ? app.name : '';
-  wlab('app-users').value = app ? app.users.join(',') : 'all';
-  wlab('app-groups').value = app ? app.groups.join(',') : 'all';
-  wlab('autostart-script').value = decodeB64(config.custom_autostart_script_b64, 'autostart script');
-  wlab('autostart-wayland-script').value = decodeB64(config.custom_autostart_wayland_script_b64, 'wayland autostart script');
-  labIcon = app ? await formatLogoSrc(app.logo) : '';
-  wlab('icon-preview').src = labIcon || 'icons/icon128.png';
+  const config = fields(app?.provider_config);
+  wlab('app-select', 'select').value = app ? String(app.id) : 'new';
+  wlab('base-app-select', 'select').value = app ? String(app.base_app_id || '') : '';
+  wlab('app-name', 'input').value = app ? inputText(app.name) : '';
+  wlab('app-users', 'input').value = app ? listOf(app.users).join(',') : 'all';
+  wlab('app-groups', 'input').value = app ? listOf(app.groups).join(',') : 'all';
+  wlab('autostart-script', 'textarea').value = decodeB64(config.custom_autostart_script_b64, 'autostart script');
+  wlab('autostart-wayland-script', 'textarea').value = decodeB64(config.custom_autostart_wayland_script_b64, 'wayland autostart script');
+  labIcon = app ? await formatLogoSrc(stringOr(app.logo)) : '';
+  wlab('icon-preview', 'img').src = labIcon || 'icons/icon128.png';
   renderLabGpus();
   renderLabState();
 }
 
-function populateWebLab() {
+function populateWebLab(): void {
   // A baked application is a base here, never one to customize: its image is the Bakery's.
   const metas = adminData.installedApps.filter((app) => app.is_meta_app && !app.baked);
   // A home template is built on an application as installed, or on one the Bakery baked.
   const bases = adminData.installedApps.filter((app) => !app.is_meta_app || app.baked);
   const names = new Map(adminData.installedApps.map((app) => [app.id, app.name]));
-  wlab('app-select').innerHTML = `<option value="new">${escapeHtml(t('options.appLaboratory.createNew'))}</option>`
+  const appSelect = wlab('app-select', 'select');
+  const baseSelect = wlab('base-app-select', 'select');
+  appSelect.innerHTML = `<option value="new">${escapeHtml(t('options.appLaboratory.createNew'))}</option>`
     + metas.map((app) => `<option value="${escapeHtml(app.id)}">${escapeHtml(app.name)}</option>`).join('');
-  wlab('app-select').value = labApp && metas.some((app) => app.id === labApp.id) ? labApp.id : 'new';
-  const base = wlab('base-app-select').value;
-  wlab('base-app-select').innerHTML = `<option value="">${escapeHtml(t('options.appLaboratory.selectBase'))}</option>`
+  appSelect.value = labApp && metas.some((app) => app.id === labApp?.id) ? String(labApp.id) : 'new';
+  const base = baseSelect.value;
+  baseSelect.innerHTML = `<option value="">${escapeHtml(t('options.appLaboratory.selectBase'))}</option>`
     + bases.map((app) => `<option value="${escapeHtml(app.id)}">${escapeHtml(app.name)}</option>`).join('');
-  wlab('base-app-select').value = labApp ? labApp.base_app_id || '' : base;
-  document.querySelector('#wlab-apps-table tbody').innerHTML = metas.length ? metas.map((app) => `
+  baseSelect.value = labApp ? String(labApp.base_app_id || '') : base;
+  query(document, '#wlab-apps-table tbody').innerHTML = metas.length ? metas.map((app) => `
             <tr>
                 <td>${escapeHtml(app.name)}</td>
                 <td>${escapeHtml(names.get(app.base_app_id) || t('common.na'))}</td>
@@ -1118,33 +1159,34 @@ function populateWebLab() {
 }
 
 /** Show the open session, and hold the form while there is one: it describes the app being customized. */
-function renderLabState() {
+function renderLabState(): void {
   const open = Boolean(labSession) || labClosing;
   wlab('open-panel').style.display = open ? 'block' : 'none';
   if (open && labSession) {
-    wlab('open-name').textContent = labSession.app_name;
-    wlab('open-started').textContent = [t('options.appLaboratory.openStarted', { when: timeAgo(labSession.created_at, t) }), labSession.node].filter(Boolean).join(' · ');
-    formatLogoSrc(labSession.app_logo).then((src) => { wlab('open-logo').src = src; });
+    wlab('open-name').textContent = textOf(labSession.app_name);
+    wlab('open-started').textContent = [t('options.appLaboratory.openStarted', { when: timeAgo(Number(labSession.created_at), t) }), labSession.node].filter(Boolean).join(' · ');
+    void formatLogoSrc(stringOr(labSession.app_logo)).then((src) => { wlab('open-logo', 'img').src = src; });
   }
-  wlab('form').querySelectorAll('input, select, textarea, button').forEach((control) => { control.disabled = open || labLaunching; });
-  wlab('icon-upload').closest('div').querySelector('label').classList.toggle('disabled', open || labLaunching);
+  wlab('form').querySelectorAll('input, select, textarea, button').forEach((control) => setDisabled(control, open || labLaunching));
+  wlab('icon-upload').closest('div')?.querySelector('label')?.classList.toggle('disabled', open || labLaunching);
   if (!open && !labLaunching) {
-    wlab('app-name').disabled = Boolean(labApp);
-    wlab('base-app-select').disabled = Boolean(labApp);
+    wlab('app-name', 'input').disabled = Boolean(labApp);
+    wlab('base-app-select', 'select').disabled = Boolean(labApp);
   }
-  wlab('busy-note').textContent = open ? t('options.appLaboratory.busy', { name: labSession.app_name }) : '';
+  wlab('busy-note').textContent = open ? t('options.appLaboratory.busy', { name: labSession?.app_name }) : '';
   wlab('busy-note').style.display = open ? 'block' : 'none';
-  document.querySelectorAll('#wlab-apps-table button').forEach((button) => { button.disabled = open || labLaunching; });
+  queryAll(document, '#wlab-apps-table button', 'button').forEach((button) => { button.disabled = open || labLaunching; });
 }
 
 /** Ask the server for the open customization session, which only it keeps track of. */
-async function refreshLab() {
+async function refreshLab(): Promise<void> {
   try {
-    const { session } = await secureFetch('/api/admin/lab', { method: 'GET' });
-    const changed = (session && session.session_id) !== (labSession && labSession.session_id);
-    labSession = session || null;
-    if (changed && labSession) {
-      const app = adminData.installedApps.find((a) => a.id === labSession.app_id);
+    const { session } = fields(await secureFetch('/api/admin/lab', { method: 'GET' }));
+    const next = isRecord(session) ? session : null;
+    const changed = next?.session_id !== labSession?.session_id;
+    labSession = next;
+    if (changed && next) {
+      const app = adminData.installedApps.find((a) => a.id === next.app_id);
       if (app) await loadLabApp(app);
     }
   } catch (error) {
@@ -1155,35 +1197,34 @@ async function refreshLab() {
 
 /**
  * Save the form as a meta-app: a new one, or the one being edited.
- *
- * @returns {Promise<object>} The saved application.
+ * @returns The saved application.
  */
-async function saveLabApp() {
-  const users = splitList(wlab('app-users').value);
-  const groups = splitList(wlab('app-groups').value);
+async function saveLabApp(): Promise<Fields> {
+  const users = splitList(wlab('app-users', 'input').value);
+  const groups = splitList(wlab('app-groups', 'input').value);
   const scripts = {
-    custom_autostart_script_b64: btoa(wlab('autostart-script').value),
-    custom_autostart_wayland_script_b64: btoa(wlab('autostart-wayland-script').value),
+    custom_autostart_script_b64: btoa(wlab('autostart-script', 'textarea').value),
+    custom_autostart_wayland_script_b64: btoa(wlab('autostart-wayland-script', 'textarea').value),
   };
   let saved;
   if (labApp) {
-    const payload = { ...labApp, users, groups, provider_config: { ...(labApp.provider_config || {}), ...scripts } };
+    const payload: Fields = { ...labApp, users, groups, provider_config: { ...fields(labApp.provider_config), ...scripts } };
     if (labIcon.startsWith('data:image')) payload.logo = labIcon.split(',')[1];
     else delete payload.logo;
-    saved = await secureFetch(`/api/admin/apps/installed/${labApp.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+    saved = fields(await secureFetch(`/api/admin/apps/installed/${String(labApp.id)}`, { method: 'PUT', body: JSON.stringify(payload) }));
   } else {
-    if (!wlab('base-app-select').value || !wlab('app-name').value.trim()) throw new Error(t('options.appLaboratory.formInvalid'));
-    saved = await secureFetch('/api/admin/apps/meta', {
+    if (!wlab('base-app-select', 'select').value || !wlab('app-name', 'input').value.trim()) throw new Error(t('options.appLaboratory.formInvalid'));
+    saved = fields(await secureFetch('/api/admin/apps/meta', {
       method: 'POST',
       body: JSON.stringify({
-        name: wlab('app-name').value.trim(),
-        base_app_id: wlab('base-app-select').value,
+        name: wlab('app-name', 'input').value.trim(),
+        base_app_id: wlab('base-app-select', 'select').value,
         logo: labIcon.startsWith('data:image') ? labIcon.split(',')[1] : labIcon,
         users,
         groups,
         ...scripts,
       }),
-    });
+    }));
   }
   labApp = saved;
   await refreshAppData();
@@ -1192,44 +1233,45 @@ async function saveLabApp() {
 }
 
 /** Save the meta-app and open its customization session, in a tab that shows the launch's progress. */
-async function launchLab() {
+async function launchLab(): Promise<void> {
   const id = crypto.randomUUID();
-  const name = wlab('app-name').value.trim();
+  const name = wlab('app-name', 'input').value.trim();
   try {
-    await request('reserveTab', { reserve: true, launch: { id, app: name, logo: (labApp && labApp.logo) || '', room: false } });
+    await request('reserveTab', { reserve: true, launch: { id, app: name, logo: labApp?.logo || '', room: false } });
   } catch (error) {
-    const reason = { noSessionOrigin: t('popup.status.noSessionOrigin'), popupBlocked: t('web.home.popupBlocked') }[error.message] || error.message;
-    displayStatus(reason, true);
+    const message = messageOf(error);
+    const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), popupBlocked: t('web.home.popupBlocked') };
+    displayStatus(String((message === undefined ? undefined : reasons[message]) || message), true);
     return;
   }
   // The launching page asks for news when it loads, which may be after a failure.
   const channel = new BroadcastChannel(`sealskin-launch-${id}`);
-  let news = null;
-  const tell = (message) => {
+  let news: Fields | null = null;
+  const tell = (message: Fields): void => {
     news = message;
     channel.postMessage(message);
   };
-  channel.onmessage = (event) => { if (event.data && event.data.hello && news) channel.postMessage(news); };
+  channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello && news) channel.postMessage(news); };
   labLaunching = true;
   wlab('spinner').style.display = 'inline-block';
   renderLabState();
   try {
     const app = await saveLabApp();
     tell({ posted: true });
-    const data = await postLaunch('/api/admin/launch/meta_customize', {
+    const data = fields(await postLaunch('/api/admin/launch/meta_customize', {
       launch_id: id,
       application_id: app.id,
-      language: wlab('language').value,
+      language: wlab('language', 'select').value,
       timezone: browserTimezone(),
-      selected_gpu: wlab('gpu').value || null,
-      wayland_mode: wlab('launch-wayland').checked,
-    });
+      selected_gpu: wlab('gpu', 'select').value || null,
+      wayland_mode: wlab('launch-wayland', 'input').checked,
+    }));
     await request('openSession', { sessionId: data.session_id, sessionUrl: data.session_url, launchId: id });
     channel.close();
   } catch (error) {
-    tell({ error: error.message });
+    tell({ error: messageOf(error) });
     setTimeout(() => channel.close(), 120000);
-    displayStatus(t('options.status.launchFailed', { error: error.message }), true);
+    displayStatus(t('options.status.launchFailed', { error: messageOf(error) }), true);
   }
   labLaunching = false;
   wlab('spinner').style.display = 'none';
@@ -1239,8 +1281,12 @@ async function launchLab() {
 // Whether the open session is being closed, so the panel keeps showing that through refreshes.
 let labClosing = false;
 
-/** Show what closing the session is doing: a stage, the saved template, or a failure to retry. */
-function showLabClosing(text, failed = false) {
+/**
+ * Show what closing the session is doing: a stage, the saved template, or a failure to retry.
+ * @param text What to say.
+ * @param failed Whether it is a failure, which the retry button follows.
+ */
+function showLabClosing(text: string, failed = false): void {
   wlab('open-actions').style.display = labClosing || failed ? 'none' : '';
   wlab('closing').style.display = labClosing || failed ? '' : 'none';
   wlab('closing-spinner').style.display = labClosing && !failed ? '' : 'none';
@@ -1253,35 +1299,36 @@ function showLabClosing(text, failed = false) {
  * Close the customization session and keep its home directory as the
  * template, following the server's progress alongside the request.
  */
-async function closeLab() {
+async function closeLab(): Promise<void> {
   if (labClosing) return;
   labClosing = true;
-  wlab('close-btn').disabled = true;
+  wlab('close-btn', 'button').disabled = true;
   const progressId = crypto.randomUUID();
-  const stages = { stopping: 'options.appLaboratory.closingStopping', saving: 'options.appLaboratory.closingSaving' };
-  showLabClosing(t(stages.stopping));
-  let failure = null;
+  const stages: Record<string, string | undefined> = { stopping: 'options.appLaboratory.closingStopping', saving: 'options.appLaboratory.closingSaving' };
+  showLabClosing(t('options.appLaboratory.closingStopping'));
+  let failure: string | null = null;
   const poll = setInterval(async () => {
     try {
-      const progress = await secureFetch(`/api/launch/progress/${progressId}`, { method: 'GET' });
-      if (progress.stage === 'failed') failure = progress.error || t('options.appLaboratory.closingFailed');
-      else if (stages[progress.stage]) showLabClosing(t(stages[progress.stage]));
+      const progress = fields(await secureFetch(`/api/launch/progress/${progressId}`, { method: 'GET' }));
+      const stage = stages[String(progress.stage)];
+      if (progress.stage === 'failed') failure = String(progress.error || t('options.appLaboratory.closingFailed'));
+      else if (stage) showLabClosing(t(stage));
     } catch (e) { /* not known to the server yet */ }
   }, 500);
-  let kept = null;
+  let kept: Fields = {};
   try {
-    kept = await secureFetch(`/api/admin/lab?progress_id=${progressId}`, { method: 'DELETE' });
+    kept = fields(await secureFetch(`/api/admin/lab?progress_id=${progressId}`, { method: 'DELETE' }));
   } catch (error) {
-    failure = error.message;
+    failure = messageOf(error) ?? null;
   }
   clearInterval(poll);
   labClosing = false;
-  wlab('close-btn').disabled = false;
+  wlab('close-btn', 'button').disabled = false;
   if (failure) {
     showLabClosing(failure, true);
     return;
   }
-  const saved = t('options.appLaboratory.closingSaved', { files: kept.files || 0, size: formatBytes(kept.bytes || 0, t) });
+  const saved = t('options.appLaboratory.closingSaved', { files: kept.files || 0, size: formatBytes(Number(kept.bytes || 0), t) });
   showLabClosing(saved);
   displayStatus(saved);
   await refreshLab();
@@ -1289,45 +1336,49 @@ async function closeLab() {
   showLabClosing('');
 }
 
-async function openWebLab() {
-  if (!wlab('language').options.length) {
-    wlab('language').innerHTML = Object.entries(supportedLangs)
+async function openWebLab(): Promise<void> {
+  const language = wlab('language', 'select');
+  if (!language.options.length) {
+    language.innerHTML = Object.entries(supportedLangs)
       .map(([name, value]) => `<option value="${escapeHtml(value)}">${escapeHtml(name)}</option>`).join('');
     const [lang, region = ''] = currentLocale().split('-');
     const wanted = `${lang.toLowerCase()}_${region.toUpperCase()}.UTF-8`;
-    wlab('language').value = Object.values(supportedLangs).includes(wanted) ? wanted : 'en_US.UTF-8';
+    language.value = Object.values(supportedLangs).includes(wanted) ? wanted : 'en_US.UTF-8';
   }
   if (adminData.installedApps.length === 0) await refreshAppData();
   populateWebLab();
   renderLabGpus();
   await refreshLab();
-  labPoll = setInterval(() => { if (!document.hidden && !labLaunching) refreshLab(); }, LAB_POLL_MS);
+  labPoll = setInterval(() => { if (!document.hidden && !labLaunching) void refreshLab(); }, LAB_POLL_MS);
 }
 
-function bindWebLabEvents() {
-  wlab('app-select').addEventListener('change', (e) => loadLabApp(adminData.installedApps.find((app) => app.id === e.target.value)));
-  wlab('base-app-select').addEventListener('change', async () => {
-    const base = adminData.installedApps.find((app) => app.id === wlab('base-app-select').value);
-    const config = (base && base.provider_config) || {};
-    wlab('autostart-script').value = decodeB64(config.custom_autostart_script_b64, 'base app autostart script');
-    wlab('autostart-wayland-script').value = decodeB64(config.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
-    labIcon = base ? await formatLogoSrc(base.logo) : '';
-    wlab('icon-preview').src = labIcon || 'icons/icon128.png';
+function bindWebLabEvents(): void {
+  const appSelect = wlab('app-select', 'select');
+  const baseSelect = wlab('base-app-select', 'select');
+  const iconUpload = wlab('icon-upload', 'input');
+  appSelect.addEventListener('change', () => loadLabApp(adminData.installedApps.find((app) => app.id === appSelect.value)));
+  baseSelect.addEventListener('change', async () => {
+    const base = adminData.installedApps.find((app) => app.id === baseSelect.value);
+    const config = fields(base?.provider_config);
+    wlab('autostart-script', 'textarea').value = decodeB64(config.custom_autostart_script_b64, 'base app autostart script');
+    wlab('autostart-wayland-script', 'textarea').value = decodeB64(config.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
+    labIcon = base ? await formatLogoSrc(stringOr(base.logo)) : '';
+    wlab('icon-preview', 'img').src = labIcon || 'icons/icon128.png';
     renderLabGpus();
   });
-  wlab('icon-upload').addEventListener('change', async (e) => {
-    const picked = await readIconFile(e.target.files[0]);
-    e.target.value = '';
+  iconUpload.addEventListener('change', async () => {
+    const picked = await readIconFile(iconUpload.files?.[0]);
+    iconUpload.value = '';
     if (!picked) return;
     labIcon = picked;
-    wlab('icon-preview').src = picked;
+    wlab('icon-preview', 'img').src = picked;
   });
   wlab('update-btn').addEventListener('click', async () => {
     try {
       const saved = await saveLabApp();
       displayStatus(t('options.status.appSaved', { name: saved.name, action: t('options.status.appSaveActions.updated') }));
     } catch (error) {
-      displayStatus(t('options.status.appSaveFailed', { error: error.message }), true);
+      displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
     }
   });
   wlab('launch-btn').addEventListener('click', launchLab);
@@ -1335,22 +1386,23 @@ function bindWebLabEvents() {
     try {
       await bridge.focusSession(labSession);
     } catch (error) {
-      displayStatus(error.message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : error.message, true);
+      const message = messageOf(error);
+      displayStatus(String(message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : message), true);
     }
   });
   wlab('close-btn').addEventListener('click', async () => {
     const close = await confirmDialog(t, {
       title: t('options.appLaboratory.closeTitle'),
-      message: t('options.appLaboratory.confirmClose', { name: labSession.app_name }),
+      message: t('options.appLaboratory.confirmClose', { name: labSession?.app_name }),
       confirm: t('options.appLaboratory.closeAndSave'),
     });
-    if (close) closeLab();
+    if (close) void closeLab();
   });
   wlab('close-retry').addEventListener('click', closeLab);
-  document.querySelector('#wlab-apps-table tbody').addEventListener('click', (e) => {
-    const button = e.target.closest('button[data-appid]');
+  query(document, '#wlab-apps-table tbody').addEventListener('click', (e) => {
+    const button = closestTo(e, 'button[data-appid]');
     if (!button) return;
-    loadLabApp(adminData.installedApps.find((app) => app.id === button.dataset.appid));
+    void loadLabApp(adminData.installedApps.find((app) => app.id === button.dataset.appid));
     wlab('form').scrollIntoView({ block: 'start' });
   });
 }
