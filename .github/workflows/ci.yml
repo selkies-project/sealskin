@@ -127,9 +127,11 @@ jobs:
         working-directory: client
         run: npm run test:ci
 
+      # The BrowserStack driver's types come with its own packages
       - name: Type check and lint
         working-directory: client
         run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix test/browserstack
           npm run typecheck
           npm run lint
 
