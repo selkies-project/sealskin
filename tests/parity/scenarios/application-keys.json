@@ -1,0 +1,1229 @@
+{
+  "title": "Application keys as a signed-in web user makes, uses, wakes, and takes them back",
+  "seed": {
+    "config/.config/sealskin/cluster/application_keys.yml": "application-keys/application_keys.yml"
+  },
+  "steps": [
+    {
+      "name": "a caller with no credential reads no keys",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a key-file client reads no keys: they are managed from the web app",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application keys are managed from the web app."
+        }
+      }
+    },
+    {
+      "name": "a key-file client makes no key",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "From a key file"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application keys are managed from the web app."
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "capture": {
+        "cookie": "header:set-cookie"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the built-in administrator's keys are the root key the first start made, under the default policy",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "web",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    },
+    {
+      "name": "a key is made, its name trimmed, and shown once with the server's address after it",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "  Work   laptop  "
+        }
+      },
+      "capture": {
+        "laptop": "/key",
+        "laptop_id": "/record/id"
+      },
+      "expect": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "key": "<<key>>",
+          "record": {
+            "id": "<<hex>>",
+            "name": "Work laptop",
+            "created": "<<time>>",
+            "expires": null,
+            "last_used": null,
+            "client": "",
+            "state": "active"
+          }
+        }
+      }
+    },
+    {
+      "name": "a key is made to last a number of days",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "Phone",
+          "days": 30
+        }
+      },
+      "capture": {
+        "phone": "/key",
+        "phone_id": "/record/id"
+      },
+      "expect": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "key": "<<key>>",
+          "record": {
+            "id": "<<hex>>",
+            "name": "Phone",
+            "created": "<<time>>",
+            "expires": "<<time>>",
+            "last_used": null,
+            "client": "",
+            "state": "active"
+          }
+        }
+      }
+    },
+    {
+      "name": "a key made for a sliver of a day is past its end at once",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "Borrowed",
+          "days": 1e-12
+        }
+      },
+      "capture": {
+        "borrowed": "/key",
+        "borrowed_id": "/record/id"
+      },
+      "expect": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "key": "<<key>>",
+          "record": {
+            "id": "<<hex>>",
+            "name": "Borrowed",
+            "created": "<<time>>",
+            "expires": "<<time>>",
+            "last_used": null,
+            "client": "",
+            "state": "expired"
+          }
+        }
+      }
+    },
+    {
+      "name": "a key with no name is refused",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "days": 3
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a key with an empty name is refused",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": ""
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a key with a name past 60 characters is refused",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a key that lives no time is refused",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "Never",
+          "days": 0
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a key that lives past a century is refused",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "body": {
+          "name": "Forever",
+          "days": 36501
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a key is not made from another site",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "headers": {
+          "Sec-Fetch-Site": "cross-site"
+        },
+        "body": {
+          "name": "Elsewhere"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Requests from other origins are refused."
+        }
+      }
+    },
+    {
+      "name": "the keys are listed newest first, each with its state",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "${borrowed_id}",
+              "name": "Borrowed",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": null,
+              "client": "",
+              "state": "expired"
+            },
+            {
+              "id": "${phone_id}",
+              "name": "Phone",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": null,
+              "client": "",
+              "state": "active"
+            },
+            {
+              "id": "${laptop_id}",
+              "name": "Work laptop",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": null,
+              "client": "",
+              "state": "active"
+            },
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "web",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    },
+    {
+      "name": "a key is a bearer on the plain lane, and signs in as its user",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status",
+        "headers": {
+          "Authorization": "Bearer ${laptop}"
+        }
+      },
+      "mask": {
+        "/storage": "any"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "is_admin": true,
+          "held": false,
+          "username": "admin",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": true,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "app_key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": null,
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "a key makes no keys: what leaks cannot spread",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys",
+        "headers": {
+          "Authorization": "Bearer ${laptop}"
+        },
+        "body": {
+          "name": "Spread"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application keys are managed from the web app."
+        }
+      }
+    },
+    {
+      "name": "a key reads no keys",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys",
+        "headers": {
+          "Authorization": "Bearer ${laptop}"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application keys are managed from the web app."
+        }
+      }
+    },
+    {
+      "name": "a key is taken on the companion lane, from the app that names itself",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ${phone}",
+          "X-SealSkin-App": "firefox"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "an administrator's key reaches the administration",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/admin/keys",
+        "headers": {
+          "Authorization": "Bearer ${phone}",
+          "X-SealSkin-App": "Android"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": [
+          {
+            "id": "${borrowed_id}",
+            "name": "Borrowed",
+            "created": "<<time>>",
+            "expires": "<<time>>",
+            "last_used": null,
+            "client": "",
+            "state": "expired"
+          },
+          {
+            "id": "${phone_id}",
+            "name": "Phone",
+            "created": "<<time>>",
+            "expires": "<<time>>",
+            "last_used": "<<time>>",
+            "client": "android",
+            "state": "active"
+          },
+          {
+            "id": "${laptop_id}",
+            "name": "Work laptop",
+            "created": "<<time>>",
+            "expires": null,
+            "last_used": "<<time>>",
+            "client": "other",
+            "state": "active"
+          },
+          {
+            "id": "<<hex>>",
+            "name": "first start",
+            "created": "<<time>>",
+            "expires": null,
+            "last_used": "<<time>>",
+            "client": "web",
+            "state": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the companion lane takes no request without a key",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The companion lane takes application keys alone."
+        }
+      }
+    },
+    {
+      "name": "the companion lane takes no cookie of a web sign-in",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Cookie": "${cookie}",
+          "Sec-Fetch-Site": "same-origin"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The companion lane takes application keys alone."
+        }
+      }
+    },
+    {
+      "name": "a key is not taken on the API port",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys",
+        "headers": {
+          "Authorization": "Bearer ${laptop}"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application keys are taken over HTTPS through the proxy alone."
+        }
+      }
+    },
+    {
+      "name": "a key past its end is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ${borrowed}",
+          "X-SealSkin-App": "chrome"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "expired"
+        }
+      }
+    },
+    {
+      "name": "a key nobody holds is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_0000000000000000_nothing",
+          "X-SealSkin-App": "chrome"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "unknown"
+        }
+      }
+    },
+    {
+      "name": "a key with another secret than its id's is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_${laptop_id}_nothing"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "unknown"
+        }
+      }
+    },
+    {
+      "name": "a bearer that is no key in shape is refused, and counted against its address",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer nothing",
+          "X-SealSkin-Client": "203.0.113.9"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "unknown"
+        }
+      }
+    },
+    {
+      "name": "the root key is a key like the others",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ${root_key}",
+          "X-SealSkin-App": "ios"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "waking the keys counts the web sign-in as happening now",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys/wake"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "${borrowed_id}",
+              "name": "Borrowed",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": null,
+              "client": "",
+              "state": "expired"
+            },
+            {
+              "id": "${phone_id}",
+              "name": "Phone",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": "<<time>>",
+              "client": "android",
+              "state": "active"
+            },
+            {
+              "id": "${laptop_id}",
+              "name": "Work laptop",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "other",
+              "state": "active"
+            },
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "ios",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    },
+    {
+      "name": "a key-file client wakes no keys",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/keys/wake"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Application keys are managed from the web app."
+        }
+      }
+    },
+    {
+      "name": "the list tells when and from which app each key was last used",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "${borrowed_id}",
+              "name": "Borrowed",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": null,
+              "client": "",
+              "state": "expired"
+            },
+            {
+              "id": "${phone_id}",
+              "name": "Phone",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": "<<time>>",
+              "client": "android",
+              "state": "active"
+            },
+            {
+              "id": "${laptop_id}",
+              "name": "Work laptop",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "other",
+              "state": "active"
+            },
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "ios",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    },
+    {
+      "name": "a key is taken back",
+      "as": "web",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/keys/${laptop_id}"
+      },
+      "expect": {
+        "status": 204
+      }
+    },
+    {
+      "name": "a key is taken back once",
+      "as": "web",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/keys/${laptop_id}"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such key."
+        }
+      }
+    },
+    {
+      "name": "a key that is not kept is not taken back",
+      "as": "web",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/keys/0000000000000000"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such key."
+        }
+      }
+    },
+    {
+      "name": "another user's key is not taken back as one's own",
+      "as": "web",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/keys/a11ce00000000001"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such key."
+        }
+      }
+    },
+    {
+      "name": "a key taken back signs nobody in",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ${laptop}"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "unknown"
+        }
+      }
+    },
+    {
+      "name": "the list holds what is left",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "${borrowed_id}",
+              "name": "Borrowed",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": null,
+              "client": "",
+              "state": "expired"
+            },
+            {
+              "id": "${phone_id}",
+              "name": "Phone",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": "<<time>>",
+              "client": "android",
+              "state": "active"
+            },
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "ios",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the keys outlive a restart, and so does the web sign-in",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "${borrowed_id}",
+              "name": "Borrowed",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": null,
+              "client": "",
+              "state": "expired"
+            },
+            {
+              "id": "${phone_id}",
+              "name": "Phone",
+              "created": "<<time>>",
+              "expires": "<<time>>",
+              "last_used": "<<time>>",
+              "client": "android",
+              "state": "active"
+            },
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "ios",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    },
+    {
+      "name": "a key signs in after a restart",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ${phone}",
+          "X-SealSkin-App": "firefox"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    }
+  ]
+}

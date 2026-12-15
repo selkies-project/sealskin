@@ -1,0 +1,741 @@
+{
+  "title": "Web sign-in with providers the shared settings name: discovery, the login redirects, and what a flow refuses",
+  "steps": [
+    {
+      "name": "the shared settings name an OpenID Connect provider and a SAML provider",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "oidc_issuer": "${origin}/oidc/",
+          "oidc_client_id": "sealskin-parity",
+          "saml_metadata_url": "${origin}/saml/metadata.xml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": [
+            "oidc_client_id",
+            "oidc_issuer",
+            "saml_metadata_url"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the sign-ins the server offers now name both providers",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/config"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "oidc": true,
+          "saml": true,
+          "proxy": false,
+          "root": true,
+          "key": true,
+          "auto": ""
+        }
+      }
+    },
+    {
+      "name": "the sign-in test reads the OpenID Connect provider's configuration, and says it offers refresh tokens the scopes do not ask for",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "oidc"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": true,
+          "offline_access": "offered",
+          "issuer": "${origin}/oidc",
+          "authorization_endpoint": "${origin}/oidc/authorize?tenant=parity",
+          "backchannel_logout": true,
+          "scopes": [
+            "openid",
+            "profile",
+            "email",
+            "offline_access",
+            "groups"
+          ],
+          "claims": [
+            "sub",
+            "preferred_username",
+            "email",
+            "groups"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the sign-in test reads the SAML provider's metadata: its entity, its redirect sign-on address, its logout, its certificates",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "saml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": true,
+          "entity_id": "https://idp.parity.invalid/saml",
+          "sso_url": "${origin}/saml/sso",
+          "single_logout": true,
+          "certificates": 1
+        }
+      }
+    },
+    {
+      "name": "the OIDC login sends the browser to the provider, with a cookie that binds the flow to this browser",
+      "as": "web:a",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/oidc/authorize",
+            "query": {
+              "tenant": "parity",
+              "response_type": "code",
+              "client_id": "sealskin-parity",
+              "redirect_uri": "http://127.0.0.1:${api_port}/api/auth/oidc/callback",
+              "scope": "openid profile email",
+              "state": "<<token>>",
+              "nonce": "<<token>>",
+              "code_challenge": "<<token>>",
+              "code_challenge_method": "S256"
+            }
+          },
+          "set-cookie": [
+            "sealskin_sso=<<value>>; HttpOnly; Max-Age=600; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an OIDC callback whose state names no flow sends the browser back: the flow expired",
+      "as": "web:a",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/callback?state=nothing&code=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an OIDC callback that carries the provider's error sends the browser back: refused",
+      "as": "web:a",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/callback?error=access_denied&state=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=refused",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a back-channel logout token that is no token is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/oidc/backchannel-logout",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "logout_token=nothing"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store"
+        }
+      }
+    },
+    {
+      "name": "a back-channel logout token none of the provider's keys signed is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/oidc/backchannel-logout",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "logout_token=eyJhbGciOiJSUzI1NiIsInR5cCI6ImxvZ291dCtqd3QiLCJraWQiOiJub2JvZHkifQ.eyJpc3MiOiJpc3N1ZXIiLCJhdWQiOiJzZWFsc2tpbi1wYXJpdHkiLCJpYXQiOjE3MDAwMDAwMDAsImp0aSI6InBhcml0eS1maXh0dXJlIiwic2lkIjoibm90aGluZyIsImV2ZW50cyI6eyJodHRwOi8vc2NoZW1hcy5vcGVuaWQubmV0L2V2ZW50L2JhY2tjaGFubmVsLWxvZ291dCI6e319fQ.c2lnbmVkLWJ5LW5vYm9keQ"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store"
+        }
+      }
+    },
+    {
+      "name": "a front-channel logout of this provider that names no sign-in ends none",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/frontchannel-logout?iss=${origin}%2Foidc&sid=nothing"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store"
+        }
+      }
+    },
+    {
+      "name": "the SAML login sends the browser to the provider's redirect sign-on address, with a cookie that binds the flow",
+      "as": "web:b",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/sso",
+            "query": {
+              "SAMLRequest": "<<base64>>",
+              "RelayState": "<<token>>"
+            }
+          },
+          "set-cookie": [
+            "sealskin_sso=<<value>>; HttpOnly; Max-Age=600; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a SAML response whose relay state names no flow sends the browser back: the flow expired",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/acs",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "SAMLResponse=bm90aGluZw%3D%3D&RelayState=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a SAML ticket never issued sends the browser back: the flow expired",
+      "as": "web:b",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/done?ticket=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by redirect that the provider did not sign is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/slo?SAMLRequest=nothing&RelayState=r"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by form that carries no signature is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "SAMLRequest=PHNhbWxwOkxvZ291dFJlcXVlc3QgeG1sbnM6c2FtbHA9InVybjpvYXNpczpuYW1lczp0YzpTQU1MOjIuMDpwcm90b2NvbCIgeG1sbnM6c2FtbD0idXJuOm9hc2lzOm5hbWVzOnRjOlNBTUw6Mi4wOmFzc2VydGlvbiIgSUQ9Il8xIiBWZXJzaW9uPSIyLjAiIElzc3VlSW5zdGFudD0iMjAyNi0wMS0wMVQwMDowMDowMFoiPjxzYW1sOklzc3Vlcj5zdHJhbmdlcjwvc2FtbDpJc3N1ZXI%2BPHNhbWw6TmFtZUlEPmFsaWNlPC9zYW1sOk5hbWVJRD48L3NhbWxwOkxvZ291dFJlcXVlc3Q%2B"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by form that is no XML is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "SAMLRequest=bm90aGluZw%3D%3D"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by form that the provider signed is answered: the browser goes back to the provider with the response",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/logout-post.txt}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/slo-done",
+            "query": {
+              "SAMLResponse": "<<base64>>",
+              "RelayState": "parity-relay"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by redirect that the provider signed is answered the same",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/slo?${fixture:saml/logout-redirect.txt}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/slo-done",
+            "query": {
+              "SAMLResponse": "<<base64>>",
+              "RelayState": "parity-relay"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a signed redirect whose relay state was changed on the way is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/slo?${fixture:saml/logout-redirect.txt}&RelayState=other"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a signed-out browser is sent to a provider at once where the settings say so",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "auto_sign_in": "OIDC",
+          "oidc_scopes": "openid profile offline_access",
+          "sso_force_login": true
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": [
+            "auto_sign_in",
+            "oidc_client_id",
+            "oidc_issuer",
+            "oidc_scopes",
+            "saml_metadata_url",
+            "sso_force_login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the sign-ins the server offers name the provider a signed-out browser goes to",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/config"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "oidc": true,
+          "saml": true,
+          "proxy": false,
+          "root": true,
+          "key": true,
+          "auto": "oidc"
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says the scopes ask for refresh tokens",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "oidc"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": true,
+          "offline_access": "asked",
+          "issuer": "${origin}/oidc",
+          "authorization_endpoint": "${origin}/oidc/authorize?tenant=parity",
+          "backchannel_logout": true,
+          "scopes": [
+            "openid",
+            "profile",
+            "email",
+            "offline_access",
+            "groups"
+          ],
+          "claims": [
+            "sub",
+            "preferred_username",
+            "email",
+            "groups"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the shared settings outlive a restart",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/config"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "oidc": true,
+          "saml": true,
+          "proxy": false,
+          "root": true,
+          "key": true,
+          "auto": "oidc"
+        }
+      }
+    },
+    {
+      "name": "the OIDC login still sends the browser to the provider",
+      "as": "web:a",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/oidc/authorize",
+            "query": {
+              "tenant": "parity",
+              "prompt": "login",
+              "response_type": "code",
+              "client_id": "sealskin-parity",
+              "redirect_uri": "http://127.0.0.1:${api_port}/api/auth/oidc/callback",
+              "scope": "openid profile offline_access",
+              "state": "<<token>>",
+              "nonce": "<<token>>",
+              "code_challenge": "<<token>>",
+              "code_challenge_method": "S256"
+            }
+          },
+          "set-cookie": [
+            "sealskin_sso=<<value>>; HttpOnly; Max-Age=600; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the shared settings name providers that do not answer",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "oidc_issuer": "${origin}/nothing",
+          "saml_metadata_url": "${origin}/saml/nothing.xml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": [
+            "auto_sign_in",
+            "oidc_client_id",
+            "oidc_issuer",
+            "oidc_scopes",
+            "saml_metadata_url",
+            "sso_force_login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says the OpenID Connect provider answered with an error",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "oidc"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "The provider answered with an error status."
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says the SAML provider answered with an error",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "saml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "The provider answered with an error status."
+        }
+      }
+    },
+    {
+      "name": "the OIDC login of a provider that does not answer sends the browser back: failed",
+      "as": "web:c",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=failed",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the SAML login of a provider that does not answer sends the browser back: failed",
+      "as": "web:c",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=failed",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a provider whose configuration names another issuer is not taken",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "oidc_issuer": "${origin}/oidc/other",
+          "saml_metadata_url": "${origin}/feeds/news.xml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": [
+            "auto_sign_in",
+            "oidc_client_id",
+            "oidc_issuer",
+            "oidc_scopes",
+            "saml_metadata_url",
+            "sso_force_login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says a provider that names itself otherwise is not usable",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "oidc"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "The provider's configuration is not usable; the server's log says why."
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says metadata that describes no identity provider is not usable",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "saml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "The provider's configuration is not usable; the server's log says why."
+        }
+      }
+    },
+    {
+      "name": "the provider settings are handed back, and the sign-ins are as before",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "oidc_issuer": "",
+          "oidc_client_id": "",
+          "saml_metadata_url": "",
+          "auto_sign_in": "",
+          "oidc_scopes": "",
+          "sso_force_login": ""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": []
+        }
+      }
+    },
+    {
+      "name": "the sign-ins the server offers are the root key and key files again",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/config"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "oidc": false,
+          "saml": false,
+          "proxy": false,
+          "root": true,
+          "key": true,
+          "auto": ""
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,810 @@
+{
+  "title": "The cluster's usage, its sign-in test, where users' homes are, and what a home move refuses",
+  "steps": [
+    {
+      "name": "the usage of the running month is empty before any session ran",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/usage"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "period": "month",
+          "hours": {}
+        }
+      }
+    },
+    {
+      "name": "the usage is asked by day",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/usage?period=day"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "period": "day",
+          "hours": {}
+        }
+      }
+    },
+    {
+      "name": "a period that is none of day, week, and month is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/usage?period=year"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The period is day, week, or month."
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says no OIDC provider is set",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "oidc"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "Set the issuer and the client ID first."
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says no SAML metadata is set",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "saml"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "No metadata URL is set."
+        }
+      }
+    },
+    {
+      "name": "the sign-in test says no proxy header is set",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "proxy"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "ok": false,
+          "error": "No user header is set."
+        }
+      }
+    },
+    {
+      "name": "a sign-in test of another kind is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {
+          "kind": "ldap"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The kind is oidc, saml, or proxy."
+        }
+      }
+    },
+    {
+      "name": "a sign-in test of no kind is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/signin/test",
+        "body": {}
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The kind is oidc, saml, or proxy."
+        }
+      }
+    },
+    {
+      "name": "a user is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who may not move homes is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "home_migration": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": false,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user with no home directories has none on any node",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/users/alice/homes"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "homes": {}
+        }
+      }
+    },
+    {
+      "name": "a user who is not kept has none either",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/users/nobody/homes"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "homes": {}
+        }
+      }
+    },
+    {
+      "name": "a home directory is made for the user",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users/alice/homedirs",
+        "body": {
+          "home_name": "work"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "status": "success"
+        }
+      }
+    },
+    {
+      "name": "the home directory is on this node",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/users/alice/homes"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "homes": {
+            "work": "parity"
+          }
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator reads no user's homes",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/users/alice/homes"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a home directory is not moved to the node it is on",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/users/alice/homedirs/work/move",
+        "body": {
+          "node": "parity"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The home directory is on that node already."
+        }
+      }
+    },
+    {
+      "name": "a home directory is not moved to a node that is not there",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/users/alice/homedirs/work/move",
+        "body": {
+          "node": "nothing"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "That node runs no sessions or is not answering."
+        }
+      }
+    },
+    {
+      "name": "a home directory that is not on this node is not moved",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/users/alice/homedirs/play/move",
+        "body": {
+          "node": "nothing"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'play' is not on this node."
+        }
+      }
+    },
+    {
+      "name": "a home directory whose name is no name is not moved",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/users/alice/homedirs/.cache/move",
+        "body": {
+          "node": "nothing"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid home directory name."
+        }
+      }
+    },
+    {
+      "name": "a move that names no node is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/users/alice/homedirs/work/move",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator moves no other user's home",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/users/bob/homedirs/work/move",
+        "body": {
+          "node": "parity"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user reads their own homes and limits",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {
+            "work": "parity"
+          },
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "a user's own home is not moved to the node it is on",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/cluster/homedirs/work/move",
+        "body": {
+          "node": "parity"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The home directory is on that node already."
+        }
+      }
+    },
+    {
+      "name": "a user's own home is not moved to a node that is not there",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/cluster/homedirs/work/move",
+        "body": {
+          "node": "nothing"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "That node runs no sessions or is not answering."
+        }
+      }
+    },
+    {
+      "name": "a home the user does not have is not moved",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/cluster/homedirs/play/move",
+        "body": {
+          "node": "nothing"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Home directory 'play' is not on this node."
+        }
+      }
+    },
+    {
+      "name": "a user's move that names no node is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/cluster/homedirs/work/move",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny home moves reads so",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": false,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "a user the settings deny home moves moves none",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/cluster/homedirs/work/move",
+        "body": {
+          "node": "parity"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Moving home directories is not allowed for this account."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential moves no home",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/api/cluster/homedirs/work/move",
+        "body": {
+          "node": "parity"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the web app reads the cluster as the administrator on the plain lane",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "the web app reads a user's homes on the plain lane",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/users/alice/homes"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "homes": {
+            "work": "parity"
+          }
+        }
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the record of where a home is outlives a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/users/alice/homes"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "homes": {
+            "work": "parity"
+          }
+        }
+      }
+    }
+  ]
+}

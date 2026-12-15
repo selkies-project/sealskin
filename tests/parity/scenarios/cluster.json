@@ -1,0 +1,1448 @@
+{
+  "title": "The cluster as an administrator sees and sets it: nodes, pools, join codes, shared settings, and the audit log",
+  "steps": [
+    {
+      "name": "the overview of a server on its own: one node, the default pool, a local store, the shared settings, and how a sign-in arrives",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "mask": {
+        "/nodes/0/cpus": "number",
+        "/nodes/0/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "address": "localhost:${peer_port}",
+              "public_url": "https://localhost:${session_port}",
+              "roles": [
+                "frontend",
+                "runtime"
+              ],
+              "pool": "default",
+              "approved": true,
+              "pending": false,
+              "self": true,
+              "alive": true,
+              "error": "",
+              "last_seen": null,
+              "version": "${version}",
+              "cpus": "<<number>>",
+              "load": "<<number>>",
+              "gpus": [],
+              "sessions": 0,
+              "gpu_sessions": 0,
+              "max_sessions": 0,
+              "gpu_slots": 0,
+              "store_reachable": true
+            }
+          ],
+          "pools": {
+            "default": {
+              "restricted": false,
+              "cost": 1,
+              "users": [],
+              "groups": [],
+              "domain": ""
+            }
+          },
+          "store": {
+            "kind": "file",
+            "detail": "",
+            "reachable": true
+          },
+          "settings": {
+            "oidc_issuer": "",
+            "oidc_client_id": "",
+            "oidc_client_secret": "",
+            "oidc_scopes": "openid profile email",
+            "saml_metadata_url": "",
+            "saml_username_attribute": "",
+            "saml_groups_attribute": "",
+            "sso_username_claim": "",
+            "sso_groups_claim": "groups",
+            "sso_admin_group": "",
+            "sso_max_age_seconds": 43200,
+            "sso_force_login": false,
+            "sso_create_users": true,
+            "sso_hold_new_users": true,
+            "proxy_auth_user_header": "",
+            "proxy_auth_groups_header": "",
+            "proxy_auth_logout_url": "",
+            "web_session_seconds": 43200,
+            "auto_sign_in": "",
+            "files_sync": "auto",
+            "legacy_auth": true,
+            "kubernetes_session_overlay": "",
+            "kubernetes_gpu_options": ""
+          },
+          "written_settings": [],
+          "secret_set": {
+            "oidc_client_secret": false
+          },
+          "public_url": "https://localhost:${session_port}",
+          "kubernetes": false,
+          "session_domain": "",
+          "session_isolation": true,
+          "signin": {
+            "enabled": {
+              "oidc": false,
+              "saml": false,
+              "proxy": false,
+              "root": true,
+              "key": true,
+              "auto": ""
+            },
+            "trusted_proxies": "",
+            "http_port": 0,
+            "arrival": {
+              "remote": "",
+              "trusted": false,
+              "client": "127.0.0.1",
+              "host": "127.0.0.1:${api_port}"
+            },
+            "proxy_check": {
+              "state": "off",
+              "detail": "",
+              "checked": 0,
+              "unchecked": false
+            },
+            "urls": {
+              "oidc_redirect": "https://localhost:${session_port}/api/auth/oidc/callback",
+              "oidc_backchannel_logout": "https://localhost:${session_port}/api/auth/oidc/backchannel-logout",
+              "oidc_frontchannel_logout": "https://localhost:${session_port}/api/auth/oidc/frontchannel-logout",
+              "saml_entity_id": "https://localhost:${session_port}/api/auth/saml/metadata",
+              "saml_acs": "https://localhost:${session_port}/api/auth/saml/acs",
+              "saml_slo": "https://localhost:${session_port}/api/auth/saml/slo"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a caller with no crypto session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential is refused",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential reads no cluster of their own",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a user is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator is refused",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator writes no settings",
+      "as": "key:alice",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "web_session_seconds": 60
+        }
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user reads what they may know of the cluster",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "a join code is issued for the default pool, good for an hour, with the address a node joins at",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/join_codes",
+        "body": {}
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "code": "<<string>>",
+          "expires": "<<time>>",
+          "join_url": "localhost:${peer_port}"
+        }
+      }
+    },
+    {
+      "name": "a join code is issued for a pool by name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/join_codes",
+        "body": {
+          "pool": "gpu"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "code": "<<string>>",
+          "expires": "<<time>>",
+          "join_url": "localhost:${peer_port}"
+        }
+      }
+    },
+    {
+      "name": "a join code for a pool whose name is no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/join_codes",
+        "body": {
+          "pool": "no name"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a pool is made",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/pools/gpu",
+        "body": {
+          "description": "Workstations with a GPU",
+          "domain": "gpu.example.invalid",
+          "restricted": true,
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "render"
+          ],
+          "cost": 2.5,
+          "gpu_cost": 4,
+          "stop_when_spent": true,
+          "unknown": "left out"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "restricted": true,
+          "cost": 2.5,
+          "users": [
+            "alice"
+          ],
+          "groups": [
+            "render"
+          ],
+          "domain": "gpu.example.invalid",
+          "description": "Workstations with a GPU",
+          "gpu_cost": 4,
+          "stop_when_spent": true
+        }
+      }
+    },
+    {
+      "name": "a pool made with nothing has the defaults",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/pools/spare",
+        "body": {}
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "restricted": false,
+          "cost": 1,
+          "users": [],
+          "groups": [],
+          "domain": "",
+          "description": "",
+          "stop_when_spent": false
+        }
+      }
+    },
+    {
+      "name": "a pool is replaced whole",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/pools/spare",
+        "body": {
+          "description": "Spare",
+          "cost": 0
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "restricted": false,
+          "cost": 0,
+          "users": [],
+          "groups": [],
+          "domain": "",
+          "description": "Spare",
+          "stop_when_spent": false
+        }
+      }
+    },
+    {
+      "name": "a pool whose name is no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/pools/no%20name",
+        "body": {}
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid pool name."
+        }
+      }
+    },
+    {
+      "name": "a pool with a cost below zero is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/pools/gpu",
+        "body": {
+          "cost": -1
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "this node is moved to another pool",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/nodes/parity",
+        "body": {
+          "pool": "gpu"
+        }
+      },
+      "mask": {
+        "/cpus": "number",
+        "/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "parity",
+          "name": "parity",
+          "address": "localhost:${peer_port}",
+          "public_url": "https://localhost:${session_port}",
+          "roles": [
+            "frontend",
+            "runtime"
+          ],
+          "pool": "gpu",
+          "approved": true,
+          "pending": false,
+          "self": true,
+          "alive": true,
+          "error": "",
+          "last_seen": null,
+          "version": "${version}",
+          "cpus": "<<number>>",
+          "load": "<<number>>",
+          "gpus": [],
+          "sessions": 0,
+          "gpu_sessions": 0,
+          "max_sessions": 0,
+          "gpu_slots": 0,
+          "store_reachable": true
+        }
+      }
+    },
+    {
+      "name": "this node is not suspended from itself",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/nodes/parity",
+        "body": {
+          "approved": false
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Suspend this node from another node."
+        }
+      }
+    },
+    {
+      "name": "approving this node again changes nothing",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/nodes/parity",
+        "body": {
+          "approved": true
+        }
+      },
+      "mask": {
+        "/cpus": "number",
+        "/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "parity",
+          "name": "parity",
+          "address": "localhost:${peer_port}",
+          "public_url": "https://localhost:${session_port}",
+          "roles": [
+            "frontend",
+            "runtime"
+          ],
+          "pool": "gpu",
+          "approved": true,
+          "pending": false,
+          "self": true,
+          "alive": true,
+          "error": "",
+          "last_seen": null,
+          "version": "${version}",
+          "cpus": "<<number>>",
+          "load": "<<number>>",
+          "gpus": [],
+          "sessions": 0,
+          "gpu_sessions": 0,
+          "max_sessions": 0,
+          "gpu_slots": 0,
+          "store_reachable": true
+        }
+      }
+    },
+    {
+      "name": "a node moved to a pool whose name is no name is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/nodes/parity",
+        "body": {
+          "pool": "no name"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a node that is not kept is not changed",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/nodes/nothing",
+        "body": {
+          "approved": true
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such node."
+        }
+      }
+    },
+    {
+      "name": "a pool with a node in it is not deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/cluster/pools/gpu"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Move the pool's nodes to another pool first."
+        }
+      }
+    },
+    {
+      "name": "a user outside a restricted pool sees none of its nodes",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "bob",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "home_migration": false
+          }
+        }
+      },
+      "capture": {
+        "bob": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "bob",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": false,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "the user outside the pool reads a cluster with no node open to them",
+      "as": "key:bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [],
+          "pools": [],
+          "homes": {},
+          "can_move_homes": false,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "the user the pool names reads its node",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "gpu",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "gpu"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "this node is moved back",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/nodes/parity",
+        "body": {
+          "pool": "default"
+        }
+      },
+      "mask": {
+        "/cpus": "number",
+        "/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "parity",
+          "name": "parity",
+          "address": "localhost:${peer_port}",
+          "public_url": "https://localhost:${session_port}",
+          "roles": [
+            "frontend",
+            "runtime"
+          ],
+          "pool": "default",
+          "approved": true,
+          "pending": false,
+          "self": true,
+          "alive": true,
+          "error": "",
+          "last_seen": null,
+          "version": "${version}",
+          "cpus": "<<number>>",
+          "load": "<<number>>",
+          "gpus": [],
+          "sessions": 0,
+          "gpu_sessions": 0,
+          "max_sessions": 0,
+          "gpu_slots": 0,
+          "store_reachable": true
+        }
+      }
+    },
+    {
+      "name": "a pool with no node in it is deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/cluster/pools/spare"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "deleting a pool that is not kept is answered all the same",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/cluster/pools/spare"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a pool whose name is no name is not deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/cluster/pools/no%20name"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid pool name."
+        }
+      }
+    },
+    {
+      "name": "this node is not removed from itself",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/cluster/nodes/parity"
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Remove this node from another node."
+        }
+      }
+    },
+    {
+      "name": "a node that is not kept is not removed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/cluster/nodes/nothing"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such node."
+        }
+      }
+    },
+    {
+      "name": "shared settings are written, a secret among them",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "web_session_seconds": 7200,
+          "sso_username_claim": "email",
+          "oidc_client_secret": "parity-fixture-secret",
+          "sso_create_users": "false"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": [
+            "oidc_client_secret",
+            "sso_create_users",
+            "sso_username_claim",
+            "web_session_seconds"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name that is no cluster setting is refused, and nothing of the request is written",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "sso_groups_claim": "roles",
+          "nothing": 1
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "'nothing' is not a cluster setting."
+        }
+      }
+    },
+    {
+      "name": "a session overlay that is no mapping is refused",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "kubernetes_session_overlay": "- a list"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "kubernetes_session_overlay: overlay is a pod template, a map with `metadata` and `spec`"
+        }
+      }
+    },
+    {
+      "name": "an empty value hands a setting back to the node's environment",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/cluster/settings",
+        "body": {
+          "sso_username_claim": "",
+          "sso_create_users": null
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "written_settings": [
+            "oidc_client_secret",
+            "web_session_seconds"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the overview shows the pools, the settings as written, and the secret as set, never its value",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "mask": {
+        "/nodes/0/cpus": "number",
+        "/nodes/0/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "address": "localhost:${peer_port}",
+              "public_url": "https://localhost:${session_port}",
+              "roles": [
+                "frontend",
+                "runtime"
+              ],
+              "pool": "default",
+              "approved": true,
+              "pending": false,
+              "self": true,
+              "alive": true,
+              "error": "",
+              "last_seen": null,
+              "version": "${version}",
+              "cpus": "<<number>>",
+              "load": "<<number>>",
+              "gpus": [],
+              "sessions": 0,
+              "gpu_sessions": 0,
+              "max_sessions": 0,
+              "gpu_slots": 0,
+              "store_reachable": true
+            }
+          ],
+          "pools": {
+            "gpu": {
+              "restricted": true,
+              "cost": 2.5,
+              "users": [
+                "alice"
+              ],
+              "groups": [
+                "render"
+              ],
+              "domain": "gpu.example.invalid",
+              "description": "Workstations with a GPU",
+              "gpu_cost": 4,
+              "stop_when_spent": true
+            },
+            "default": {
+              "restricted": false,
+              "cost": 1,
+              "users": [],
+              "groups": [],
+              "domain": ""
+            }
+          },
+          "store": {
+            "kind": "file",
+            "detail": "",
+            "reachable": true
+          },
+          "settings": {
+            "oidc_issuer": "",
+            "oidc_client_id": "",
+            "oidc_client_secret": "",
+            "oidc_scopes": "openid profile email",
+            "saml_metadata_url": "",
+            "saml_username_attribute": "",
+            "saml_groups_attribute": "",
+            "sso_username_claim": "",
+            "sso_groups_claim": "groups",
+            "sso_admin_group": "",
+            "sso_max_age_seconds": 43200,
+            "sso_force_login": false,
+            "sso_create_users": true,
+            "sso_hold_new_users": true,
+            "proxy_auth_user_header": "",
+            "proxy_auth_groups_header": "",
+            "proxy_auth_logout_url": "",
+            "web_session_seconds": 7200,
+            "auto_sign_in": "",
+            "files_sync": "auto",
+            "legacy_auth": true,
+            "kubernetes_session_overlay": "",
+            "kubernetes_gpu_options": ""
+          },
+          "written_settings": [
+            "oidc_client_secret",
+            "web_session_seconds"
+          ],
+          "secret_set": {
+            "oidc_client_secret": true
+          },
+          "public_url": "https://localhost:${session_port}",
+          "kubernetes": false,
+          "session_domain": "",
+          "session_isolation": true,
+          "signin": {
+            "enabled": {
+              "oidc": false,
+              "saml": false,
+              "proxy": false,
+              "root": true,
+              "key": true,
+              "auto": ""
+            },
+            "trusted_proxies": "",
+            "http_port": 0,
+            "arrival": {
+              "remote": "",
+              "trusted": false,
+              "client": "127.0.0.1",
+              "host": "127.0.0.1:${api_port}"
+            },
+            "proxy_check": {
+              "state": "off",
+              "detail": "",
+              "checked": 0,
+              "unchecked": false
+            },
+            "urls": {
+              "oidc_redirect": "https://localhost:${session_port}/api/auth/oidc/callback",
+              "oidc_backchannel_logout": "https://localhost:${session_port}/api/auth/oidc/backchannel-logout",
+              "oidc_frontchannel_logout": "https://localhost:${session_port}/api/auth/oidc/frontchannel-logout",
+              "saml_entity_id": "https://localhost:${session_port}/api/auth/saml/metadata",
+              "saml_acs": "https://localhost:${session_port}/api/auth/saml/acs",
+              "saml_slo": "https://localhost:${session_port}/api/auth/saml/slo"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the audit log holds the administrative requests so far, newest first, a page at a time",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/audit?q=pools&limit=3"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "total": 5,
+          "offset": 0,
+          "events": [
+            {
+              "event": "admin",
+              "method": "DELETE",
+              "path": "/api/admin/cluster/pools/spare",
+              "time": "<<iso-time>>",
+              "user": "admin",
+              "node": "parity"
+            },
+            {
+              "event": "admin",
+              "method": "DELETE",
+              "path": "/api/admin/cluster/pools/spare",
+              "time": "<<iso-time>>",
+              "user": "admin",
+              "node": "parity"
+            },
+            {
+              "event": "admin",
+              "method": "PUT",
+              "path": "/api/admin/cluster/pools/spare",
+              "time": "<<iso-time>>",
+              "user": "admin",
+              "node": "parity"
+            }
+          ],
+          "days": [
+            "<<string>>"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the audit log skips what the offset names",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/audit?q=pools%20put&offset=2&limit=2"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "total": 3,
+          "offset": 2,
+          "events": [
+            {
+              "event": "admin",
+              "method": "PUT",
+              "path": "/api/admin/cluster/pools/gpu",
+              "time": "<<iso-time>>",
+              "user": "admin",
+              "node": "parity"
+            }
+          ],
+          "days": [
+            "<<string>>"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the audit log of a day with no log is empty",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/audit?day=2000-01-01"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "total": 0,
+          "offset": 0,
+          "events": [],
+          "days": [
+            "<<string>>"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the audit log of a day that is no day is empty",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster/audit?day=yesterday&q=pools"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "total": 0,
+          "offset": 0,
+          "events": [],
+          "days": [
+            "<<string>>"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "the pools and the shared settings outlive a restart",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "mask": {
+        "/nodes/0/cpus": "number",
+        "/nodes/0/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "address": "localhost:${peer_port}",
+              "public_url": "https://localhost:${session_port}",
+              "roles": [
+                "frontend",
+                "runtime"
+              ],
+              "pool": "default",
+              "approved": true,
+              "pending": false,
+              "self": true,
+              "alive": true,
+              "error": "",
+              "last_seen": null,
+              "version": "${version}",
+              "cpus": "<<number>>",
+              "load": "<<number>>",
+              "gpus": [],
+              "sessions": 0,
+              "gpu_sessions": 0,
+              "max_sessions": 0,
+              "gpu_slots": 0,
+              "store_reachable": true
+            }
+          ],
+          "pools": {
+            "gpu": {
+              "restricted": true,
+              "cost": 2.5,
+              "users": [
+                "alice"
+              ],
+              "groups": [
+                "render"
+              ],
+              "domain": "gpu.example.invalid",
+              "description": "Workstations with a GPU",
+              "gpu_cost": 4,
+              "stop_when_spent": true
+            },
+            "default": {
+              "restricted": false,
+              "cost": 1,
+              "users": [],
+              "groups": [],
+              "domain": ""
+            }
+          },
+          "store": {
+            "kind": "file",
+            "detail": "",
+            "reachable": true
+          },
+          "settings": {
+            "oidc_issuer": "",
+            "oidc_client_id": "",
+            "oidc_client_secret": "",
+            "oidc_scopes": "openid profile email",
+            "saml_metadata_url": "",
+            "saml_username_attribute": "",
+            "saml_groups_attribute": "",
+            "sso_username_claim": "",
+            "sso_groups_claim": "groups",
+            "sso_admin_group": "",
+            "sso_max_age_seconds": 43200,
+            "sso_force_login": false,
+            "sso_create_users": true,
+            "sso_hold_new_users": true,
+            "proxy_auth_user_header": "",
+            "proxy_auth_groups_header": "",
+            "proxy_auth_logout_url": "",
+            "web_session_seconds": 7200,
+            "auto_sign_in": "",
+            "files_sync": "auto",
+            "legacy_auth": true,
+            "kubernetes_session_overlay": "",
+            "kubernetes_gpu_options": ""
+          },
+          "written_settings": [
+            "oidc_client_secret",
+            "web_session_seconds"
+          ],
+          "secret_set": {
+            "oidc_client_secret": true
+          },
+          "public_url": "https://localhost:${session_port}",
+          "kubernetes": false,
+          "session_domain": "",
+          "session_isolation": true,
+          "signin": {
+            "enabled": {
+              "oidc": false,
+              "saml": false,
+              "proxy": false,
+              "root": true,
+              "key": true,
+              "auto": ""
+            },
+            "trusted_proxies": "",
+            "http_port": 0,
+            "arrival": {
+              "remote": "",
+              "trusted": false,
+              "client": "127.0.0.1",
+              "host": "127.0.0.1:${api_port}"
+            },
+            "proxy_check": {
+              "state": "off",
+              "detail": "",
+              "checked": 0,
+              "unchecked": false
+            },
+            "urls": {
+              "oidc_redirect": "https://localhost:${session_port}/api/auth/oidc/callback",
+              "oidc_backchannel_logout": "https://localhost:${session_port}/api/auth/oidc/backchannel-logout",
+              "oidc_frontchannel_logout": "https://localhost:${session_port}/api/auth/oidc/frontchannel-logout",
+              "saml_entity_id": "https://localhost:${session_port}/api/auth/saml/metadata",
+              "saml_acs": "https://localhost:${session_port}/api/auth/saml/acs",
+              "saml_slo": "https://localhost:${session_port}/api/auth/saml/slo"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

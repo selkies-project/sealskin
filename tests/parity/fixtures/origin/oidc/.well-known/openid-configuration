@@ -1,0 +1,12 @@
+{
+  "issuer": "{{origin}}/oidc",
+  "authorization_endpoint": "{{origin}}/oidc/authorize?tenant=parity",
+  "token_endpoint": "{{origin}}/oidc/token",
+  "userinfo_endpoint": "{{origin}}/oidc/userinfo",
+  "jwks_uri": "{{origin}}/oidc/jwks",
+  "end_session_endpoint": "{{origin}}/oidc/logout",
+  "backchannel_logout_supported": true,
+  "scopes_supported": ["openid", "profile", "email", "offline_access", "groups"],
+  "claims_supported": ["sub", "preferred_username", "email", "groups"],
+  "id_token_signing_alg_values_supported": ["RS256"]
+}

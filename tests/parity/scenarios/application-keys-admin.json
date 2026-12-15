@@ -1,0 +1,1269 @@
+{
+  "title": "Application keys under a user's settings, and as an administrator takes them back",
+  "seed": {
+    "config/.config/sealskin/cluster/application_keys.yml": "application-keys/application_keys.yml"
+  },
+  "steps": [
+    {
+      "name": "a key whose user is not kept signs nobody in",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid token."
+        }
+      }
+    },
+    {
+      "name": "the keys of a user who is not kept are not found",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User 'alice' not found."
+        }
+      }
+    },
+    {
+      "name": "a user is made",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "body": {
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "capture": {
+        "alice": ""
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "user": {
+            "username": "alice",
+            "public_key": "<<pem>>",
+            "is_admin": false,
+            "settings": {
+              "active": true,
+              "group": "default",
+              "groups": [],
+              "admin": false,
+              "persistent_storage": true,
+              "public_sharing": false,
+              "harden_container": false,
+              "harden_openbox": false,
+              "edit_templates": false,
+              "gpu": true,
+              "gpu_share": true,
+              "home_migration": true,
+              "storage_limit": -1,
+              "session_limit": -1,
+              "session_cpus": -1,
+              "session_memory_mb": -1,
+              "session_hours": -1,
+              "session_idle_minutes": -1,
+              "allowance_hours": -1,
+              "allowance_period": "month",
+              "pools": [],
+              "pools_denied": [],
+              "proot_catalog": null,
+              "collaboration_profile": null,
+              "vpn": true,
+              "application_keys": true,
+              "application_key_clients": [
+                "chrome",
+                "firefox",
+                "android",
+                "ios",
+                "other"
+              ],
+              "application_key_days": -1,
+              "application_key_dormant_hours": -1,
+              "application_key_follow_sign_in": false,
+              "dashboard_customize": true,
+              "dashboard_links": true,
+              "dashboard_feeds": true,
+              "provider_groups": [],
+              "approved": true
+            },
+            "held": false,
+            "admin": false
+          },
+          "private_key": "<<pem>>"
+        }
+      }
+    },
+    {
+      "name": "a caller with no credential reads no user's keys",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator reads no user's keys",
+      "as": "key:alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user who is no administrator takes no keys back",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/admin/keys"
+      },
+      "expect": {
+        "status": 403,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "an administrator reads a user's keys, newest first, with when and from which app each was last tried",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "a11ce00000000001",
+            "name": "Alice's phone",
+            "created": 1700000000,
+            "expires": null,
+            "last_used": "<<time>>",
+            "client": "android",
+            "state": "active"
+          },
+          {
+            "id": "a11ce00000000002",
+            "name": "Old tablet",
+            "created": 1690000000,
+            "expires": 1700000000,
+            "last_used": 1699990000,
+            "client": "android",
+            "state": "expired"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a user's key signs in as the user",
+      "as": "companion",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "mask": {
+        "/storage": "any"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "is_admin": false,
+          "held": false,
+          "username": "alice",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [
+              "default"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "app_key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": null,
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "a user's key reaches no administration",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Admin privileges required."
+        }
+      }
+    },
+    {
+      "name": "a user's key past its end is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000002_parity-fixture-alice-tablet-000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "expired"
+        }
+      }
+    },
+    {
+      "name": "the user's keys are held to two apps",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "default",
+            "application_key_clients": [
+              "chrome",
+              "other"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "a key from an app the settings leave out is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "client"
+        }
+      }
+    },
+    {
+      "name": "a key from an app the settings name is taken",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "Chrome"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "an app that names itself by no known name counts as other",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "netscape"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "the user's keys are put to sleep until a web sign-in",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "default",
+            "application_key_dormant_hours": 0
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": 0,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "a dormant key is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "dormant"
+        }
+      }
+    },
+    {
+      "name": "the list shows the keys asleep, and the one past its end as expired",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "a11ce00000000001",
+            "name": "Alice's phone",
+            "created": 1700000000,
+            "expires": null,
+            "last_used": "<<time>>",
+            "client": "other",
+            "state": "dormant"
+          },
+          {
+            "id": "a11ce00000000002",
+            "name": "Old tablet",
+            "created": 1690000000,
+            "expires": 1700000000,
+            "last_used": 1699990000,
+            "client": "android",
+            "state": "expired"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the user is denied keys",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "default",
+            "application_keys": false
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": false,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "a key of a user denied keys is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "disabled"
+        }
+      }
+    },
+    {
+      "name": "the user's settings are set back",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "the key signs in again",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "clustered": false,
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "pool": "default",
+              "alive": true,
+              "gpus": []
+            }
+          ],
+          "pools": [
+            "default"
+          ],
+          "homes": {},
+          "can_move_homes": true,
+          "allowance": null,
+          "session_limit": -1,
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "name": "the user is made inactive",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": false,
+            "group": "default"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": false,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "a key of an inactive user is refused",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User account is inactive."
+        }
+      }
+    },
+    {
+      "name": "the user is made active again",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "default"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "<<pem>>",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "an administrator takes one of a user's keys back",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice/keys/a11ce00000000002"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "a key is taken back once",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice/keys/a11ce00000000002"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such key."
+        }
+      }
+    },
+    {
+      "name": "a key is not taken back under another user's name",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/admin/keys/a11ce00000000001"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such key."
+        }
+      }
+    },
+    {
+      "name": "the keys of a user who is not kept are not taken back",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/nobody/keys"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "User 'nobody' not found."
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the web app takes a user's keys back on the plain lane",
+      "as": "web",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 204
+      }
+    },
+    {
+      "name": "the user is left with no keys",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": []
+      }
+    },
+    {
+      "name": "a key taken back signs nobody in",
+      "as": "companion",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "Bearer ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000",
+          "X-SealSkin-App": "android"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "unknown"
+        }
+      }
+    },
+    {
+      "name": "taking back every key of a user with none is answered all the same",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/alice/keys"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the built-in administrator's keys are taken back, the root key among them",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/users/admin/keys"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the web sign-in made with the root key ended with it",
+      "as": "web",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This sign-in ended."
+        }
+      }
+    },
+    {
+      "name": "the root key signs nobody in",
+      "as": "web:again",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "headers": {
+          "X-SealSkin-Client": "203.0.113.9"
+        },
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "refused"
+        }
+      }
+    },
+    {
+      "name": "the key file still signs the administrator in",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/users/admin/keys"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "the server restarts",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "a start with no key of the administrator's writes a new root key, which signs in",
+      "as": "web:again",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "the new root key is the administrator's one key",
+      "as": "web:again",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "keys": [
+            {
+              "id": "<<hex>>",
+              "name": "first start",
+              "created": "<<time>>",
+              "expires": null,
+              "last_used": "<<time>>",
+              "client": "web",
+              "state": "active"
+            }
+          ],
+          "policy": {
+            "allowed": true,
+            "clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "max_days": -1,
+            "dormant_hours": -1,
+            "follow_sign_in": false,
+            "web_sign_in": null
+          }
+        }
+      }
+    }
+  ]
+}

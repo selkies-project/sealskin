@@ -1,0 +1,300 @@
+{
+  "title": "Web sign-in: grants and the provider routes of a server with no provider",
+  "steps": [
+    {
+      "name": "a grant is not registered on the API port",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/register",
+        "body": {
+          "grant": "nothing"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Sign in from the web app, over HTTPS."
+        }
+      }
+    },
+    {
+      "name": "a grant never issued is refused",
+      "as": "web:other",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/register",
+        "body": {
+          "grant": "nothing"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "expired"
+        }
+      }
+    },
+    {
+      "name": "a registration with no grant is refused",
+      "as": "web:other",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/register",
+        "body": {}
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a grant longer than any issued is refused",
+      "as": "web:other",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/register",
+        "body": {
+          "grant": "ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "the OIDC login of a server with no provider sends the browser back with the reason",
+      "as": "web:other",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=notConfigured",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an OIDC callback for no flow sends the browser back: the flow expired",
+      "as": "web:other",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/callback?state=nothing&code=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an OIDC callback that carries the provider's error sends the browser back: refused",
+      "as": "web:other",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/callback?error=access_denied&state=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=refused",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a back-channel logout is refused where no provider is configured",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/oidc/backchannel-logout",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "logout_token=nothing"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store"
+        }
+      }
+    },
+    {
+      "name": "a back-channel logout with no token is refused the same",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/oidc/backchannel-logout"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store"
+        }
+      }
+    },
+    {
+      "name": "a front-channel logout answers an empty page whatever it names",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/oidc/frontchannel-logout?iss=https%3A%2F%2Fidp.invalid&sid=nothing"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store"
+        }
+      }
+    },
+    {
+      "name": "the SAML login of a server with no provider sends the browser back with the reason",
+      "as": "web:other",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=notConfigured",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a SAML response for no flow sends the browser back: the flow expired",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/acs",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "SAMLResponse=bm90aGluZw%3D%3D&RelayState=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a SAML response with no form is refused the same",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/acs"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a SAML ticket never issued sends the browser back: the flow expired",
+      "as": "web:other",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/done?ticket=nothing"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=expired",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the SAML metadata names this server's endpoints at the address the browser used",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/metadata",
+        "headers": {
+          "Host": "sealskin.example:8443"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/samlmetadata+xml"
+        },
+        "text": "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\" entityID=\"http://sealskin.example:8443/api/auth/saml/metadata\"><md:SPSSODescriptor AuthnRequestsSigned=\"false\" WantAssertionsSigned=\"true\" protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\"><md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\" Location=\"http://sealskin.example:8443/api/auth/saml/slo\"/><md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\" Location=\"http://sealskin.example:8443/api/auth/saml/slo\"/><md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified</md:NameIDFormat><md:AssertionConsumerService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\" Location=\"http://sealskin.example:8443/api/auth/saml/acs\" index=\"0\" isDefault=\"true\"/></md:SPSSODescriptor></md:EntityDescriptor>"
+      }
+    },
+    {
+      "name": "a SAML logout request by redirect is refused where no provider is configured",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/slo?SAMLRequest=nothing"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "notConfigured"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by form is refused the same",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "SAMLRequest=bm90aGluZw%3D%3D"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "notConfigured"
+        }
+      }
+    }
+  ]
+}

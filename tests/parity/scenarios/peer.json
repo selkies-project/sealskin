@@ -1,0 +1,972 @@
+{
+  "title": "The peer listener: every route refuses a caller that is no approved node",
+  "steps": [
+    {
+      "name": "a node's status is not told on the API port",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a node's status is not told through the proxy's own listener",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a node's status is not told on the peer listener to a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a signature that is no token is refused",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status",
+        "headers": {
+          "Authorization": "SealSkin-Node nothing"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Malformed peer token."
+        }
+      }
+    },
+    {
+      "name": "a bearer is no peer signature",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status",
+        "headers": {
+          "Authorization": "Bearer nothing"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a token that names a node this one does not know is refused",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdHJhbmdlciIsImF1ZCI6InBhcml0eSIsIm0iOiJHRVQiLCJwIjoiL3BlZXIvc3RhdHVzIiwiYiI6Ii0iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwianRpIjoicGFyaXR5LWZpeHR1cmUifQ.c2lnbmVkLWJ5LW5vYm9keQ"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node is not an approved member of the cluster."
+        }
+      }
+    },
+    {
+      "name": "a token that names this node and that its key did not sign is refused",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJwYXJpdHkiLCJhdWQiOiJwYXJpdHkiLCJtIjoiR0VUIiwicCI6Ii9wZWVyL3N0YXR1cyIsImIiOiItIiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsImp0aSI6InBhcml0eS1maXh0dXJlIn0.c2lnbmVkLWJ5LW5vYm9keQ"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a token that names an approved node counts for nothing off the peer listener",
+      "as": "proxy",
+      "request": {
+        "method": "GET",
+        "path": "/peer/status",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJwYXJpdHkiLCJhdWQiOiJwYXJpdHkiLCJtIjoiR0VUIiwicCI6Ii9wZWVyL3N0YXR1cyIsImIiOiItIiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsImp0aSI6InBhcml0eS1maXh0dXJlIn0.c2lnbmVkLWJ5LW5vYm9keQ"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a notice of changed records is not taken from a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/notify"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a notice of changed records is not taken on the API port",
+      "request": {
+        "method": "POST",
+        "path": "/peer/notify"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a notice from a node this one does not know is refused",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/notify",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdHJhbmdlciIsImF1ZCI6InBhcml0eSIsIm0iOiJQT1NUIiwicCI6Ii9wZWVyL25vdGlmeSIsImIiOiItIiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsImp0aSI6InBhcml0eS1maXh0dXJlIn0.c2lnbmVkLWJ5LW5vYm9keQ"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node is not an approved member of the cluster."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not read by a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/store/cluster/settings.yml"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "the shared objects are not listed for a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/store/cluster",
+        "headers": {
+          "X-SealSkin-List": "*"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not read on the API port",
+      "request": {
+        "method": "GET",
+        "path": "/peer/store/cluster/nodes/parity.yml"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not read by a node this one does not know",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/peer/store/cluster/settings.yml",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdHJhbmdlciIsImF1ZCI6InBhcml0eSIsIm0iOiJHRVQiLCJwIjoiL3BlZXIvc3RvcmUvY2x1c3Rlci9zZXR0aW5ncy55bWwiLCJiIjoiLSIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjo0MTAyNDQ0ODAwLCJqdGkiOiJwYXJpdHktZml4dHVyZSJ9.c2lnbmVkLWJ5LW5vYm9keQ"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node is not an approved member of the cluster."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not written by a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/store/cluster/settings.yml",
+        "headers": {
+          "Content-Type": "application/octet-stream"
+        },
+        "text": "web_session_seconds: 60\n"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not written through the proxy's own listener",
+      "as": "proxy",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/store/cluster/nodes/stranger.yml",
+        "headers": {
+          "Content-Type": "application/octet-stream"
+        },
+        "text": "id: stranger\napproved: true\n"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not written by a node this one does not know",
+      "as": "peer",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/store/cluster/nodes/stranger.yml",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdHJhbmdlciIsImF1ZCI6InBhcml0eSIsIm0iOiJQVVQiLCJwIjoiL3BlZXIvc3RvcmUvY2x1c3Rlci9ub2Rlcy9zdHJhbmdlci55bWwiLCJiIjoiLSIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjo0MTAyNDQ0ODAwLCJqdGkiOiJwYXJpdHktZml4dHVyZSJ9.c2lnbmVkLWJ5LW5vYm9keQ",
+          "Content-Type": "application/octet-stream"
+        },
+        "text": "id: stranger\napproved: true\n"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node is not an approved member of the cluster."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not deleted by a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "DELETE",
+        "path": "/peer/store/cluster/settings.yml"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a shared object is not deleted on the API port",
+      "request": {
+        "method": "DELETE",
+        "path": "/peer/store/cluster/application_keys.yml"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a file of an upload is not taken from a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/upload/admin/123e4567-e89b-42d3-a456-426614174000/chunk_0",
+        "text": "chunk"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a file of an upload is not taken on the API port",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/upload/admin/123e4567-e89b-42d3-a456-426614174000/metadata.json",
+        "text": "{}"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a home directory is not taken from a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/homes/admin/work",
+        "text": "not an archive"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a home directory is not taken from a node this one does not know",
+      "as": "peer",
+      "request": {
+        "method": "PUT",
+        "path": "/peer/homes/admin/work",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdHJhbmdlciIsImF1ZCI6InBhcml0eSIsIm0iOiJQVVQiLCJwIjoiL3BlZXIvaG9tZXMvYWRtaW4vd29yayIsImIiOiItIiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsImp0aSI6InBhcml0eS1maXh0dXJlIn0.c2lnbmVkLWJ5LW5vYm9keQ"
+        },
+        "text": "not an archive"
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node is not an approved member of the cluster."
+        }
+      }
+    },
+    {
+      "name": "a user's storage is not dropped for a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "DELETE",
+        "path": "/peer/users/admin"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a user's storage is not dropped through the proxy's own listener",
+      "as": "proxy",
+      "request": {
+        "method": "DELETE",
+        "path": "/peer/users/admin"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a home directory is not dropped for a caller that signs nothing",
+      "as": "peer",
+      "request": {
+        "method": "DELETE",
+        "path": "/peer/homes/admin/work"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a home directory is not dropped on the API port",
+      "request": {
+        "method": "DELETE",
+        "path": "/peer/homes/admin/work"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not a peer request."
+        }
+      }
+    },
+    {
+      "name": "a join is not taken on the API port",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "code_id": "0123456789ab",
+          "record": {
+            "id": "stranger",
+            "name": "stranger",
+            "address": "stranger.invalid:8443",
+            "public_key": "none",
+            "roles": [
+              "runtime"
+            ]
+          },
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "a join is not taken through the proxy's own listener",
+      "as": "proxy",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "code_id": "0123456789ab",
+          "record": {
+            "id": "stranger",
+            "name": "stranger",
+            "address": "stranger.invalid:8443",
+            "public_key": "none",
+            "roles": [
+              "runtime"
+            ]
+          },
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Not Found"
+        }
+      }
+    },
+    {
+      "name": "a join with no body is refused",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join"
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a join with no code is refused",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "record": {
+            "id": "stranger",
+            "name": "stranger",
+            "address": "stranger.invalid:8443",
+            "public_key": "none",
+            "roles": [
+              "runtime"
+            ]
+          },
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a join whose record is no record is refused",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "code_id": "0123456789ab",
+          "record": "stranger",
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<validation>>"
+        }
+      }
+    },
+    {
+      "name": "a join with a code nobody issued is refused",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "code_id": "0123456789ab",
+          "record": {
+            "id": "stranger",
+            "name": "stranger",
+            "address": "stranger.invalid:8443",
+            "public_key": "none",
+            "roles": [
+              "runtime"
+            ]
+          },
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The join code is not valid."
+        }
+      }
+    },
+    {
+      "name": "a join with a code that is no code in shape is refused the same",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "code_id": "../settings",
+          "record": {
+            "id": "stranger",
+            "name": "stranger",
+            "address": "stranger.invalid:8443",
+            "public_key": "none",
+            "roles": [
+              "runtime"
+            ]
+          },
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The join code is not valid."
+        }
+      }
+    },
+    {
+      "name": "a join code is issued",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/cluster/join_codes",
+        "body": {}
+      },
+      "capture": {
+        "code": "/code"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "code": "<<string>>",
+          "expires": "<<time>>",
+          "join_url": "localhost:${peer_port}"
+        }
+      }
+    },
+    {
+      "name": "a join with a code and its secret in one piece is refused the same",
+      "as": "peer",
+      "request": {
+        "method": "POST",
+        "path": "/peer/join",
+        "body": {
+          "code_id": "${code}",
+          "record": {
+            "id": "stranger",
+            "name": "stranger",
+            "address": "stranger.invalid:8443",
+            "public_key": "none",
+            "roles": [
+              "runtime"
+            ]
+          },
+          "proof": "00"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The join code is not valid."
+        }
+      }
+    },
+    {
+      "name": "a user's request is not taken on the peer listener",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The peer listener takes other nodes' requests alone."
+        }
+      }
+    },
+    {
+      "name": "the web sign-in takes the root key",
+      "as": "web",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/key",
+        "body": {
+          "key": "${root_key}"
+        }
+      },
+      "capture": {
+        "cookie": "header:set-cookie"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "set-cookie": [
+            "__Host-sealskin=<<value>>; HttpOnly; Max-Age=34560000; Path=/; SameSite=lax; Secure"
+          ]
+        },
+        "body": {
+          "username": "admin",
+          "via": "root",
+          "expires": null
+        }
+      }
+    },
+    {
+      "name": "a signed-in browser's request is not taken on the peer listener",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/api/keys",
+        "headers": {
+          "Cookie": "${cookie}",
+          "Sec-Fetch-Site": "same-origin"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The peer listener takes other nodes' requests alone."
+        }
+      }
+    },
+    {
+      "name": "a request for a user from a node this one does not know is refused",
+      "as": "peer",
+      "request": {
+        "method": "GET",
+        "path": "/api/cluster",
+        "headers": {
+          "Authorization": "SealSkin-Node eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdHJhbmdlciIsImF1ZCI6InBhcml0eSIsIm0iOiJHRVQiLCJwIjoiL2FwaS9jbHVzdGVyIiwiYiI6Ii0iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwianRpIjoicGFyaXR5LWZpeHR1cmUifQ.c2lnbmVkLWJ5LW5vYm9keQ"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "This node is not an approved member of the cluster."
+        }
+      }
+    },
+    {
+      "name": "nothing a refused caller asked for was done: no node joined",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/cluster"
+      },
+      "mask": {
+        "/nodes/0/cpus": "number",
+        "/nodes/0/load": "number"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node_id": "parity",
+          "nodes": [
+            {
+              "id": "parity",
+              "name": "parity",
+              "address": "localhost:${peer_port}",
+              "public_url": "https://localhost:${session_port}",
+              "roles": [
+                "frontend",
+                "runtime"
+              ],
+              "pool": "default",
+              "approved": true,
+              "pending": false,
+              "self": true,
+              "alive": true,
+              "error": "",
+              "last_seen": null,
+              "version": "${version}",
+              "cpus": "<<number>>",
+              "load": "<<number>>",
+              "gpus": [],
+              "sessions": 0,
+              "gpu_sessions": 0,
+              "max_sessions": 0,
+              "gpu_slots": 0,
+              "store_reachable": true
+            }
+          ],
+          "pools": {
+            "default": {
+              "restricted": false,
+              "cost": 1,
+              "users": [],
+              "groups": [],
+              "domain": ""
+            }
+          },
+          "store": {
+            "kind": "file",
+            "detail": "",
+            "reachable": true
+          },
+          "settings": {
+            "oidc_issuer": "",
+            "oidc_client_id": "",
+            "oidc_client_secret": "",
+            "oidc_scopes": "openid profile email",
+            "saml_metadata_url": "",
+            "saml_username_attribute": "",
+            "saml_groups_attribute": "",
+            "sso_username_claim": "",
+            "sso_groups_claim": "groups",
+            "sso_admin_group": "",
+            "sso_max_age_seconds": 43200,
+            "sso_force_login": false,
+            "sso_create_users": true,
+            "sso_hold_new_users": true,
+            "proxy_auth_user_header": "",
+            "proxy_auth_groups_header": "",
+            "proxy_auth_logout_url": "",
+            "web_session_seconds": 43200,
+            "auto_sign_in": "",
+            "files_sync": "auto",
+            "legacy_auth": true,
+            "kubernetes_session_overlay": "",
+            "kubernetes_gpu_options": ""
+          },
+          "written_settings": [],
+          "secret_set": {
+            "oidc_client_secret": false
+          },
+          "public_url": "https://localhost:${session_port}",
+          "kubernetes": false,
+          "session_domain": "",
+          "session_isolation": true,
+          "signin": {
+            "enabled": {
+              "oidc": false,
+              "saml": false,
+              "proxy": false,
+              "root": true,
+              "key": true,
+              "auto": ""
+            },
+            "trusted_proxies": "",
+            "http_port": 0,
+            "arrival": {
+              "remote": "",
+              "trusted": false,
+              "client": "127.0.0.1",
+              "host": "127.0.0.1:${api_port}"
+            },
+            "proxy_check": {
+              "state": "off",
+              "detail": "",
+              "checked": 0,
+              "unchecked": false
+            },
+            "urls": {
+              "oidc_redirect": "https://localhost:${session_port}/api/auth/oidc/callback",
+              "oidc_backchannel_logout": "https://localhost:${session_port}/api/auth/oidc/backchannel-logout",
+              "oidc_frontchannel_logout": "https://localhost:${session_port}/api/auth/oidc/frontchannel-logout",
+              "saml_entity_id": "https://localhost:${session_port}/api/auth/saml/metadata",
+              "saml_acs": "https://localhost:${session_port}/api/auth/saml/acs",
+              "saml_slo": "https://localhost:${session_port}/api/auth/saml/slo"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

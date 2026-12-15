@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The metadata of an identity provider made up for the parity scenarios. The key of its certificate signed the two
+     logout requests under fixtures/saml and was thrown away. -->
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="https://idp.parity.invalid/saml">
+  <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <md:KeyDescriptor use="signing">
+      <ds:KeyInfo>
+        <ds:X509Data>
+          <ds:X509Certificate>
+            MIICszCCAZugAwIBAgIBATANBgkqhkiG9w0BAQsFADAdMRswGQYDVQQDDBJwYXJp
+            dHktZml4dHVyZS1pZHAwHhcNMjYwMTAxMDAwMDAwWhcNNDYwMTAxMDAwMDAwWjAd
+            MRswGQYDVQQDDBJwYXJpdHktZml4dHVyZS1pZHAwggEiMA0GCSqGSIb3DQEBAQUA
+            A4IBDwAwggEKAoIBAQC4fKSEM56oxfzLJ//wf8sjORCPQ/nA5ua36xvJq0Fkerq1
+            AH01/ZWGbWZVNqyseLDHpBpCfguIJ96VS0Y485aQJw1ZTNiSakb7o4CRJNExQrPN
+            /COU3VTxCXVt8iWisBn7fyFaonyLkeaEGDRZIstFeq2pCi6Vfgqt0bpdESCnW5Fs
+            1Q6tXgBddi1SXNpWPkne7HH0twvyBIpS0vUcI0xqavWjcV5MlAZ3RwVV+Rqv7u/b
+            AeVSuOrsXzAyBFnbKEqcpdgsr4GWGrSx3BTE1SsieDsBYHpBB5rQHRwhdKLA/BJB
+            AIse7rgYS5YitTcI75bU9093hmy5PAFtzjKNdzi9AgMBAAEwDQYJKoZIhvcNAQEL
+            BQADggEBABPjNqC/4HpJE9ddH5eDvAyvBnZUC96GWmyllKDQzZHW17l+vLcp1Qa+
+            TyAdFuadYDTFy2xtFuen3KKuopPDyq85KYkFt4kU7IkQfx2ftsd+lCqBDPYcerI9
+            ephgJOkxQkqlIMgXmGGK8vXLtHNohmWYvT+0cdCnsUeyFGrBGZO9fB2OrP/lmqNA
+            FSSTSfzqPyZEPz3vJQ3ZYJKUHBMbDpkIPDM1t4WwcWO0fPevjz+4WC4tIwZR15ZX
+            Q5mIte1YXAI3gk64IaxiSeyTY06FSDsR3MqIY3WWtXMF4TMeeDkq1/E4ufhSxXlm
+            YslIroyw23Q+poE777maDmE7PaXH+nY=
+          </ds:X509Certificate>
+        </ds:X509Data>
+      </ds:KeyInfo>
+    </md:KeyDescriptor>
+    <md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="{{origin}}/saml/slo" ResponseLocation="{{origin}}/saml/slo-done"/>
+    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="{{origin}}/saml/sso-post"/>
+    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="{{origin}}/saml/sso"/>
+  </md:IDPSSODescriptor>
+</md:EntityDescriptor>

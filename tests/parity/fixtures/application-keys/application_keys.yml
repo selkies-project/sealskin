@@ -1,0 +1,19 @@
+# Application keys the parity scenarios start with: the store keeps the hash of each key's secret alone.
+# ssk_a11ce00000000001_parity-fixture-alice-phone-0000000000000000 and ssk_a11ce00000000002_parity-fixture-alice-tablet-000000000000000 are made up for these files.
+keys:
+  a11ce00000000001:
+    user: alice
+    name: Alice's phone
+    hash: 6d41291c5bf371951b686946d847b06652d3b861096454952afd1158664f22dc
+    created: 1700000000.0
+    expires: null
+    last_used: null
+    client: ''
+  a11ce00000000002:
+    user: alice
+    name: Old tablet
+    hash: a54abc3c675075ef3b512f74f21c212641ac82ddc1f13e94281d7f82d6e62574
+    created: 1690000000.0
+    expires: 1700000000.0
+    last_used: 1699990000.0
+    client: android

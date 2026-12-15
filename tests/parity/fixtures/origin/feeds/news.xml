@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Parity News</title>
+    <link>{{origin}}/feeds/news.xml</link>
+    <item>
+      <title>The   second
+        story</title>
+      <link>https://news.example.invalid/second</link>
+      <pubDate>Tue, 02 Jun 2020 09:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>The first story</title>
+      <link>http://news.example.invalid/first</link>
+      <pubDate>Mon, 01 Jun 2020 08:00:00 +0200</pubDate>
+    </item>
+    <item>
+      <title>A story whose link a browser would run</title>
+      <link>javascript:alert(1)</link>
+      <pubDate>Sun, 31 May 2020 12:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title></title>
+      <link>https://news.example.invalid/untitled</link>
+    </item>
+    <item>
+      <title>A story with no date</title>
+      <link>https://news.example.invalid/undated</link>
+    </item>
+  </channel>
+</rss>
