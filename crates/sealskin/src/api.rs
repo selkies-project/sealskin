@@ -416,6 +416,12 @@ async fn catch_up(app: &Shared) -> bool {
     true
 }
 
+/// What the shutdown leaves done once the server stopped listening: this node's usage counted
+/// and written.
+pub async fn shut_down(app: &Shared) {
+    sessions::shut_down(app).await;
+}
+
 /// The sessions reconciled with the backend, as the start does it before it listens.
 pub async fn reconcile_sessions(app: &Shared) {
     sessions::reconcile_sessions(app).await;
@@ -1454,7 +1460,7 @@ async fn admin_status(
             "clustered": false,
             "node_id": app.node_id,
             "allowance": quota::allowance(
-                std::path::Path::new(&app.settings.cluster_path),
+                &app,
                 &user.username,
                 user.is_admin,
                 &user.effective,

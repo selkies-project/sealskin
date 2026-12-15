@@ -82,7 +82,7 @@ async fn stop_mine(
 }
 
 /// The headers and query that let this server into a session's container API.
-fn credentials(session: &Map<String, Value>) -> (Vec<(&'static str, String)>, String) {
+pub(super) fn credentials(session: &Map<String, Value>) -> (Vec<(&'static str, String)>, String) {
     let text = |name: &str| {
         session
             .get(name)

@@ -518,7 +518,7 @@ async fn usage(
             "The period is day, week, or month.",
         ));
     }
-    let hours = quota::hours_by_user(std::path::Path::new(&app.settings.cluster_path), &period);
+    let hours = app.usage.hours_by_user(&app.node_id, &period);
     Ok(answer(
         StatusCode::OK,
         &json!({ "period": period, "hours": hours }),
@@ -710,7 +710,7 @@ async fn my_cluster(State(app): State<Shared>, user: SignedIn) -> Response {
             "pools": pools,
             "homes": crate::homes::record(cluster_path, &user.username),
             "can_move_homes": user.is_admin || users::truthy(user.effective.get("home_migration")),
-            "allowance": quota::allowance(cluster_path, &user.username, user.is_admin, &user.effective),
+            "allowance": quota::allowance(&app, &user.username, user.is_admin, &user.effective),
             "session_limit": user.effective.get("session_limit").cloned().unwrap_or(json!(-1)),
             "sessions": cluster::sessions_of(&app, &user.username).len(),
         }),

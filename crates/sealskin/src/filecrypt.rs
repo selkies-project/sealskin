@@ -7,6 +7,18 @@
 //! is `{key_id, wrapped, created}`, `wrapped` the base64 of a nonce and the AES-256-GCM
 //! ciphertext with [`MAGIC`] as the associated data. `key_id` tells a record wrapped under
 //! another key from a damaged one.
+//!
+//! A user's shared files are sealed on their way to the store under a key of the user's own
+//! ([`seal`], [`unseal`]): random, made the first time their files are sent, and kept in the
+//! store at `cluster/file_keys/<user>.yml` wrapped under the cluster key, so neither the bucket's
+//! keys nor the cluster key alone read a file, and deleting the user's key ([`forget`]) makes
+//! every copy of their files unreadable. A sealed file is [`MAGIC`], a nonce, and the AES-256-GCM
+//! ciphertext of its content with [`MAGIC`] as the associated data; an object without the header
+//! was sent before the key was set and is read as it is.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use aws_lc_rs::digest::{SHA256, digest};
@@ -72,6 +84,17 @@ pub fn wrap(store_key: &str, data: &[u8]) -> Map<String, Value> {
     record
 }
 
+fn open(key: &[u8], sealed: &[u8], nonce: &[u8]) -> Option<Vec<u8>> {
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
+    let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+    let mut sealed = sealed.to_vec();
+    Some(
+        key.open_in_place(nonce, Aad::from(MAGIC), &mut sealed)
+            .ok()?
+            .to_vec(),
+    )
+}
+
 /// The bytes a record of [`wrap`] keeps.
 ///
 /// # Errors
@@ -93,12 +116,162 @@ pub fn unwrap(store_key: &str, record: &Map<String, Value>, what: &str) -> Resul
     if raw.len() < NONCE_LEN {
         return Err(damaged());
     }
-    let mut sealed = raw.split_off(NONCE_LEN);
-    let nonce = Nonce::try_assume_unique_for_key(&raw).map_err(|_| damaged())?;
-    let opened = sealing_key(store_key)
-        .open_in_place(nonce, Aad::from(MAGIC), &mut sealed)
-        .map_err(|_| damaged())?;
-    Ok(opened.to_vec())
+    let sealed = raw.split_off(NONCE_LEN);
+    open(&cluster_key(store_key), &sealed, &raw).ok_or_else(damaged)
+}
+
+/// Why a user's file could not be sealed or opened.
+#[derive(Debug)]
+pub enum Trouble {
+    /// Another cluster key wrote it, or it was tampered with.
+    Unreadable(String),
+    /// The user's key could not be read or kept in the store.
+    Failed(std::io::Error),
+}
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(why) => formatter.write_str(why),
+            Self::Failed(error) => error.fmt(formatter),
+        }
+    }
+}
+
+/// The users' file keys this node has read, by name.
+static KEYS: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
+
+fn key_path(cluster_path: &str, username: &str) -> Option<PathBuf> {
+    crate::fsutil::safe_join(
+        Path::new(cluster_path),
+        &["file_keys", &format!("{username}.yml")],
+    )
+}
+
+/// A user's file key, made and kept in the store the first time.
+///
+/// # Errors
+///
+/// [`Trouble::Unreadable`] for a key wrapped under another cluster key; [`Trouble::Failed`] where
+/// the store failed, or another node kept changing the record.
+pub fn user_key(store_key: &str, cluster_path: &str, username: &str) -> Result<Vec<u8>, Trouble> {
+    let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = keys.get(username) {
+        return Ok(known.clone());
+    }
+    let path = key_path(cluster_path, username).ok_or_else(|| {
+        Trouble::Failed(std::io::Error::other(format!(
+            "No key path for '{username}'."
+        )))
+    })?;
+    for _attempt in 0..3 {
+        let record = crate::persistence::read_yaml(&path).map_err(Trouble::Failed)?;
+        if let Value::Object(record) = &record
+            && record
+                .get("wrapped")
+                .is_some_and(|wrapped| crate::users::truthy(Some(wrapped)))
+        {
+            let key =
+                unwrap(store_key, record, "The user's file key").map_err(Trouble::Unreadable)?;
+            keys.insert(username.to_owned(), key.clone());
+            return Ok(key);
+        }
+        let mut key = vec![0u8; 32];
+        let _ = aws_lc_rs::rand::fill(&mut key);
+        match crate::persistence::write_yaml(&path, &Value::Object(wrap(store_key, &key))) {
+            Ok(()) => {
+                keys.insert(username.to_owned(), key.clone());
+                return Ok(key);
+            }
+            Err(error) if error.to_string() == crate::store::CONFLICT => {}
+            Err(error) => return Err(Trouble::Failed(error)),
+        }
+    }
+    Err(Trouble::Failed(std::io::Error::other(
+        crate::store::CONFLICT,
+    )))
+}
+
+/// `data` as it is sent to the store: sealed under the user's key where the cluster has a store
+/// key.
+///
+/// # Errors
+///
+/// As [`user_key`].
+pub fn seal(
+    store_key: &str,
+    cluster_path: &str,
+    username: &str,
+    data: &[u8],
+) -> Result<Vec<u8>, Trouble> {
+    if !enabled(store_key) {
+        return Ok(data.to_vec());
+    }
+    let key = user_key(store_key, cluster_path, username)?;
+    let mut nonce = [0u8; NONCE_LEN];
+    let _ = aws_lc_rs::rand::fill(&mut nonce);
+    let mut sealed = data.to_vec();
+    #[expect(clippy::expect_used, reason = "a user's key is always 32 bytes")]
+    LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).expect("a 32-byte key"))
+        .seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(MAGIC),
+            &mut sealed,
+        )
+        .map_err(|_| Trouble::Failed(std::io::Error::other("The file could not be sealed.")))?;
+    let mut out = MAGIC.to_vec();
+    out.extend_from_slice(&nonce);
+    out.extend(sealed);
+    Ok(out)
+}
+
+/// The content of an object from the store, opened where [`seal`] sealed it.
+///
+/// # Errors
+///
+/// [`Trouble::Unreadable`] where the object is sealed and this node cannot open it; as
+/// [`user_key`] otherwise.
+pub fn unseal(
+    store_key: &str,
+    cluster_path: &str,
+    username: &str,
+    data: &[u8],
+) -> Result<Vec<u8>, Trouble> {
+    let Some(body) = data.strip_prefix(MAGIC) else {
+        return Ok(data.to_vec());
+    };
+    if !enabled(store_key) {
+        return Err(Trouble::Unreadable(
+            "The file is encrypted and this node has no SEALSKIN_STORE_KEY.".into(),
+        ));
+    }
+    let key = user_key(store_key, cluster_path, username)?;
+    let unreadable = || Trouble::Unreadable("The file was encrypted under another key.".into());
+    if body.len() < NONCE_LEN {
+        return Err(unreadable());
+    }
+    let (nonce, sealed) = body.split_at(NONCE_LEN);
+    open(&key, sealed, nonce).ok_or_else(unreadable)
+}
+
+/// Remove a user's file key, after which no copy of their files in the store can be read.
+///
+/// # Errors
+///
+/// The store failed.
+pub fn forget(cluster_path: &str, username: &str) -> std::io::Result<()> {
+    KEYS.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(username);
+    match key_path(cluster_path, username) {
+        Some(path) => crate::persistence::remove(&path),
+        None => Ok(()),
+    }
+}
+
+/// Drop the keys held in memory, as when the cluster's records changed elsewhere.
+pub fn reset() {
+    KEYS.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
 #[cfg(test)]

@@ -117,10 +117,12 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     };
     let served = axum::serve(
         listener,
-        sealskin::api::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        sealskin::api::router(app.clone())
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown())
     .await;
+    sealskin::api::shut_down(&app).await;
     stop_caddy(caddy.as_ref());
     log::info!("All services shut down.");
     Ok(served?)

@@ -545,6 +545,54 @@ async fn find_session(app: &Shared, session_id: &str) -> Option<String> {
 /// The folder of a user's shared files, which every node keeps.
 const SHARED_FILES: &str = "_sealskin_shared_files";
 
+/// How long a user's shared files answer from this node's copy before it is synced again.
+const SHARED_SYNC: Duration = Duration::from_secs(15);
+
+/// When each user's shared files were last synced for a request about them.
+static SHARED_SYNCED: LazyLock<Mutex<std::collections::HashMap<String, std::time::Instant>>> =
+    LazyLock::new(Mutex::default);
+
+/// A request about the caller's shared files, which every node keeps: answered here, from a copy
+/// brought up to date at most every [`SHARED_SYNC`], and what it changes sent to the store after.
+async fn synced_files(app: Shared, request: Request, next: axum::middleware::Next) -> Response {
+    use axum::response::IntoResponse as _;
+    let (mut parts, body) = request.into_parts();
+    let user = match SignedIn::from_request_parts(&mut parts, &app).await {
+        Ok(user) => user,
+        Err(refused) => return refused.into_response(),
+    };
+    let request = Request::from_parts(parts, body);
+    if user.forwarded || !users::truthy(user.effective.get("persistent_storage")) {
+        return next.run(request).await;
+    }
+    let path = PathBuf::from(&app.settings.storage_path)
+        .join(&user.username)
+        .join(SHARED_FILES);
+    let due = {
+        let mut synced = SHARED_SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = synced
+            .get(&user.username)
+            .is_none_or(|at| at.elapsed() > SHARED_SYNC);
+        if due {
+            synced.insert(user.username.clone(), std::time::Instant::now());
+        }
+        due
+    };
+    if due {
+        crate::filesync::sync(&app, &user.username, &path).await;
+    }
+    let changes = request.method() != axum::http::Method::GET;
+    let answered = next.run(request).await;
+    if changes {
+        SHARED_SYNCED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&user.username);
+        crate::filesync::push_later(&app, &user.username, &path);
+    }
+    answered
+}
+
 /// What a request is about that may be on another node, as the Python server's `routing`
 /// dependencies read it.
 enum About {
@@ -645,6 +693,11 @@ pub(in crate::api) async fn send_on(
     let Some(about) = about(request.method(), request.uri().path()) else {
         return next.run(request).await;
     };
+    if matches!(&about, About::Home(Some(name)) if name == SHARED_FILES)
+        && crate::filesync::enabled(&app)
+    {
+        return synced_files(app, request, next).await;
+    }
     if let About::Session(session_id) = &about {
         let local = app
             .sessions

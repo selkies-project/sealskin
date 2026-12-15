@@ -311,7 +311,10 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
     }
     if hit("cluster/") {
         log::info!("Cluster records changed; reloading.");
+        crate::filecrypt::reset();
         cluster::apply_registry(app);
+        app.usage
+            .load(std::path::Path::new(&settings.cluster_path), &app.node_id);
         let reloaded = app
             .keys
             .lock()

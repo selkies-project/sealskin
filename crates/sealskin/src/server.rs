@@ -156,6 +156,8 @@ pub struct App {
     pub cluster: crate::cluster::Cluster,
     /// This node's files as the cluster's shared store.
     pub files: crate::store::FileStore,
+    /// The usage records allowances are spent from, and this node's own time.
+    pub usage: crate::quota::Usage,
     /// The collaboration rooms with a socket open.
     pub rooms: crate::collaboration::Rooms,
 }
@@ -646,12 +648,15 @@ impl App {
             )),
             cluster,
             files: crate::store::FileStore::default(),
+            usage: crate::quota::Usage::default(),
             rooms: crate::collaboration::Rooms::default(),
             settings: crate::settings::Live::new(settings, &written),
         });
         crate::cluster::register_self(&app);
         crate::cluster::apply_registry(&app);
         crate::cluster::adopt_local_homes(&app);
+        app.usage
+            .load(Path::new(&app.settings.cluster_path), &app.node_id);
         if !app.cluster.is_approved(None) {
             log::warn!(
                 "This node is not an approved member of the cluster yet: an administrator approves node {} in the dashboard.",

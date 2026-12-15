@@ -13,7 +13,7 @@
 //! object's tag or on its absence.
 
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -241,6 +241,29 @@ pub fn put(
     }
 }
 
+/// Delete an object of the store this node keeps the shared records in; a missing one is no
+/// error.
+///
+/// # Errors
+///
+/// The store failed.
+pub fn delete(app: &App, key: &str) -> Result<(), Failed> {
+    match remote() {
+        Some(store) => store.delete(key, None),
+        None => app.files.delete(&app.settings, key, None),
+    }
+}
+
+/// The entity tag of every object of the store this node keeps the shared records in whose key
+/// starts with `prefix`.
+#[must_use]
+pub fn list(app: &App, prefix: &str) -> serde_json::Map<String, serde_json::Value> {
+    match remote() {
+        Some(store) => store.list(prefix),
+        None => app.files.list(&app.settings, prefix),
+    }
+}
+
 /// The store built from `store_url`: none for this node's files.
 ///
 /// # Errors
@@ -357,9 +380,35 @@ pub fn describe() -> serde_json::Value {
 #[derive(Default)]
 pub struct FileStore {
     lock: Mutex<()>,
+    /// Each file's time, size, and content hash, so a file is hashed again only once it changed.
+    tags: Mutex<std::collections::HashMap<PathBuf, (i128, u64, String)>>,
 }
 
 impl FileStore {
+    /// The content hash of `path`, hashed again only where its size or time changed.
+    fn tag(&self, path: &Path) -> Option<String> {
+        let mut tags = self
+            .tags
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Ok(metadata) = std::fs::metadata(path) else {
+            tags.remove(path);
+            return None;
+        };
+        let stamp = (
+            i128::from(metadata.mtime()) * 1_000_000_000 + i128::from(metadata.mtime_nsec()),
+            metadata.len(),
+        );
+        if let Some((time, size, tag)) = tags.get(path)
+            && (*time, *size) == stamp
+        {
+            return Some(tag.clone());
+        }
+        let tag = tag_of(&read(path)?);
+        tags.insert(path.to_path_buf(), (stamp.0, stamp.1, tag.clone()));
+        Some(tag)
+    }
+
     /// An object's bytes and entity tag, none where it does not exist.
     #[must_use]
     pub fn get(&self, settings: &Settings, key: &str) -> Option<(Vec<u8>, String)> {
@@ -387,7 +436,7 @@ impl FileStore {
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let current = read(&path).map(|held| tag_of(&held));
+        let current = self.tag(&path);
         if (if_absent && current.is_some())
             || if_match.is_some_and(|tag| current.as_deref() != Some(tag))
         {
@@ -424,7 +473,7 @@ impl FileStore {
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(current) = read(&path).map(|held| tag_of(&held)) else {
+        let Some(current) = self.tag(&path) else {
             return Ok(());
         };
         if if_match.is_some_and(|tag| tag != current) {
@@ -448,57 +497,59 @@ impl FileStore {
             }
             let root = absolute(setting(settings));
             if !mount.ends_with('/') {
-                if let Some(data) = read(&root) {
-                    found.insert((*mount).to_owned(), tag_of(&data).into());
+                if let Some(tag) = self.tag(&root) {
+                    found.insert((*mount).to_owned(), tag.into());
                 }
                 continue;
             }
-            walk(&root, &root, mount, prefix, &mut found);
+            self.walk(&root, &root, mount, prefix, &mut found);
         }
         found
     }
-}
 
-/// The files under `directory`, in name order, names starting with `.` passed over.
-fn walk(
-    root: &Path,
-    directory: &Path,
-    mount: &str,
-    prefix: &str,
-    found: &mut serde_json::Map<String, serde_json::Value>,
-) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    let mut entries: Vec<(String, PathBuf, bool)> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let is_dir = std::fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir());
-            Some((name, entry.path(), is_dir))
-        })
-        .filter(|(name, _, _)| !name.starts_with('.'))
-        .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    for (_, path, is_dir) in &entries {
-        if *is_dir {
-            continue;
+    /// The files under `directory`, in name order, names starting with `.` passed over.
+    fn walk(
+        &self,
+        root: &Path,
+        directory: &Path,
+        mount: &str,
+        prefix: &str,
+        found: &mut serde_json::Map<String, serde_json::Value>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        let mut entries: Vec<(String, PathBuf, bool)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let is_dir =
+                    std::fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir());
+                Some((name, entry.path(), is_dir))
+            })
+            .filter(|(name, _, _)| !name.starts_with('.'))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (_, path, is_dir) in &entries {
+            if *is_dir {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .into_owned();
+            let key = format!("{mount}{relative}");
+            if key.starts_with(prefix)
+                && let Some(data) = read(path)
+            {
+                found.insert(key, tag_of(&data).into());
+            }
         }
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned();
-        let key = format!("{mount}{relative}");
-        if key.starts_with(prefix)
-            && let Some(data) = read(path)
-        {
-            found.insert(key, tag_of(&data).into());
-        }
-    }
-    for (_, path, is_dir) in entries {
-        if is_dir {
-            walk(root, &path, mount, prefix, found);
+        for (_, path, is_dir) in entries {
+            if is_dir {
+                self.walk(root, &path, mount, prefix, found);
+            }
         }
     }
 }

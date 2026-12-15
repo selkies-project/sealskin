@@ -22,8 +22,11 @@
 //! An application with a Bakery recipe runs the image this node baked of it
 //! ([`crate::bakery::builds::image_for`]), waiting for the first build where there is none.
 //!
+//! A persistent launch brings the user's shared files up to date from the store behind it
+//! ([`crate::filesync`]); a launch of one shared file fetches that file first.
+//!
 //! Answered 501, after the refusals the Python server makes first: a collaboration profile that
-//! exists, and files synced through the cluster's store (`files_sync` on, or `auto` in a cluster).
+//! exists.
 
 use std::path::{Path, PathBuf};
 
@@ -136,13 +139,7 @@ fn limited(app: &Shared, user: &SignedIn) -> bool {
     let limit = effective.get("session_limit").and_then(Value::as_f64);
     !user.is_admin
         && (limit.is_some_and(|limit| limit >= 0.0)
-            || !crate::quota::allowance(
-                Path::new(&app.settings.cluster_path),
-                &user.username,
-                user.is_admin,
-                effective,
-            )
-            .is_null())
+            || !crate::quota::allowance(app, &user.username, user.is_admin, effective).is_null())
 }
 
 /// Refuse a launch that would take a user past the session limit or the allowance.
@@ -170,12 +167,7 @@ fn check_launch(app: &Shared, user: &SignedIn) -> Result<(), HttpError> {
             ));
         }
     }
-    let spent = crate::quota::allowance(
-        Path::new(&app.settings.cluster_path),
-        &user.username,
-        user.is_admin,
-        effective,
-    );
+    let spent = crate::quota::allowance(app, &user.username, user.is_admin, effective);
     if let (Some(used), Some(hours)) = (spent["used"].as_f64(), spent["hours"].as_f64())
         && used >= hours
     {
@@ -633,9 +625,7 @@ async fn launch_file_path(
         let file = fsutil::safe_join(&shared, &[&safe]).ok_or_else(invalid)?;
         if !file.exists() {
             app.running.step(followed.as_deref(), "files", &[]);
-            if files_synced(&app) {
-                return Err(not_ported("Files synced through the cluster's store"));
-            }
+            crate::filesync::pull_file(&app, &user.username, &shared, &safe).await;
         }
         if !file.exists() {
             return Err(HttpError::new(
@@ -654,13 +644,6 @@ async fn launch_file_path(
         launch_application(&app, launch, &user, followed.as_deref()).await
     })
     .await
-}
-
-/// `filesync.enabled`: shared files are synced with `files_sync` on, or `auto` with a second node
-/// in the cluster.
-fn files_synced(app: &Shared) -> bool {
-    let mode = app.settings.files_sync.to_lowercase();
-    mode == "on" || (mode == "auto" && app.cluster.is_clustered())
 }
 
 fn not_ported(what: &str) -> HttpError {
@@ -1201,10 +1184,9 @@ pub(in crate::api) async fn launch_application(
     let persistent = !under_ephemeral(&home) && forced_rw_mount.is_none();
     if persistent {
         check_storage(app, user).await?;
-        if files_synced(app) {
-            log::warn!(
-                "[{session_id}] Shared files are not synced through the cluster's store: not ported."
-            );
+        // The session starts over the node's copy; the store's newer files arrive under it.
+        if let Some(shared) = shared.as_deref().filter(|_| crate::filesync::enabled(app)) {
+            crate::filesync::pull_later(app, username, shared);
         }
     }
     let base = match installed.get("base_app_id").and_then(Value::as_str) {

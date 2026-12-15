@@ -683,3 +683,396 @@ async fn a_container_without_screenshots_is_left_alone_for_a_while() {
     }
     assert_eq!(seen.lock().expect("seen").len(), 1);
 }
+
+/// A Selkies that lists the pages connected to it: its answer a status, or the list of pages.
+async fn listing(
+    answer: std::sync::Arc<std::sync::Mutex<Value>>,
+) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0u8; 8192];
+            let read = stream.read(&mut request).await.unwrap_or_default();
+            let text = String::from_utf8_lossy(&request[..read]).into_owned();
+            let line = text.lines().next().unwrap_or_default().to_owned();
+            let auth = text
+                .lines()
+                .find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("authorization: ")
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default();
+            kept.lock().expect("seen").push((line, auth));
+            let given = answer.lock().expect("the answer").clone();
+            let (status, body) = match given.as_u64() {
+                Some(status) => (status, String::new()),
+                None => (200, json!({ "sessions": given }).to_string()),
+            };
+            let head = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(body.as_bytes()).await;
+        }
+    });
+    (port, seen)
+}
+
+fn sessions_of(app: &Shared) -> std::sync::RwLockWriteGuard<'_, serde_json::Map<String, Value>> {
+    app.sessions.write().expect("the sessions")
+}
+
+#[tokio::test]
+async fn a_session_is_held_to_its_limits_and_alone_from_the_pass_that_finds_no_page() {
+    use super::presence::{alone_seconds, seen_at, watch};
+    use crate::quota::{overdue, watched};
+    let now = crate::running::now;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[]);
+    {
+        let mut users = app.users.write().expect("the users");
+        let mut timed = serde_json::Map::new();
+        timed.insert("session_hours".into(), json!(2));
+        timed.insert("session_idle_minutes".into(), json!(10));
+        users.write_group("timed", &timed).expect("the group");
+        for (name, extra) in [
+            ("ann", json!({ "groups": ["timed"] })),
+            ("cy", json!({})),
+            ("root", json!({ "groups": ["timed"], "admin": true })),
+        ] {
+            let mut settings = crate::users::default_user_settings();
+            settings.extend(extra.as_object().cloned().unwrap_or_default());
+            users.create_user(name, None, &settings).expect("a user");
+        }
+    }
+    let shown =
+        |limits: Value| json!({ "kiosk": { "instance_id": "c", "template_limits": limits } });
+    let session = |username: &str, hours_ago: f64, limits: Value| {
+        json!({
+            "username": username, "created_at": now() - hours_ago * 3600.0,
+            "provider_app_id": "kiosk", "container_registry": shown(limits),
+        })
+    };
+    // A template's hours end a session sooner than its group's, and outlast them.
+    sessions_of(&app).insert(
+        "short".into(),
+        session("ann", 0.5, json!({ "session_hours": 1.0 })),
+    );
+    sessions_of(&app).insert(
+        "long".into(),
+        session("ann", 3.0, json!({ "session_hours": 4.0 })),
+    );
+    seen_at("short", now());
+    seen_at("long", now());
+    assert!(overdue(&app, alone_seconds).is_empty());
+    sessions_of(&app).insert(
+        "short".into(),
+        session("ann", 1.5, json!({ "session_hours": 1.0 })),
+    );
+    sessions_of(&app).insert(
+        "long".into(),
+        session("ann", 4.5, json!({ "session_hours": 4.0 })),
+    );
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [
+            (
+                "short".to_owned(),
+                "it reached the session length of 1.0 hour(s)".to_owned()
+            ),
+            (
+                "long".to_owned(),
+                "it reached the session length of 4.0 hour(s)".to_owned()
+            ),
+        ]
+    );
+    sessions_of(&app).clear();
+    // A template's idle minutes alone have a session of a user with no limit watched and ended.
+    sessions_of(&app).insert(
+        "cy".into(),
+        session("cy", 0.0, json!({ "session_idle_minutes": 5.0 })),
+    );
+    assert_eq!(watched(&app), ["cy"]);
+    seen_at("cy", now() - 4.0 * 60.0);
+    assert!(overdue(&app, alone_seconds).is_empty());
+    seen_at("cy", now() - 6.0 * 60.0);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            "cy".to_owned(),
+            "nobody was connected to it for 5.0 minute(s)".to_owned()
+        )]
+    );
+    sessions_of(&app).clear();
+    // An unset template leaves the group's limits; a negative one lifts them; an administrator has none.
+    sessions_of(&app).insert("ann".into(), session("ann", 1.5, json!({})));
+    sessions_of(&app).insert(
+        "lifted".into(),
+        session(
+            "ann",
+            100.0,
+            json!({ "session_hours": -1, "session_idle_minutes": -1 }),
+        ),
+    );
+    sessions_of(&app).insert(
+        "root".into(),
+        session(
+            "root",
+            5.0,
+            json!({ "session_hours": 1.0, "session_idle_minutes": 1.0 }),
+        ),
+    );
+    assert_eq!(watched(&app), ["ann"]);
+    seen_at("lifted", now() - 100.0 * 3600.0);
+    seen_at("root", now() - 5.0 * 3600.0);
+    seen_at("ann", now());
+    assert!(overdue(&app, alone_seconds).is_empty());
+    seen_at("ann", now() - 11.0 * 60.0);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            "ann".to_owned(),
+            "nobody was connected to it for 10 minute(s)".to_owned()
+        )]
+    );
+    sessions_of(&app).insert("ann".into(), session("ann", 2.5, json!({})));
+    assert_eq!(
+        overdue(&app, alone_seconds)[0].1,
+        "it reached the session length of 2 hour(s)"
+    );
+    // A room is held to the limits of the application it shows.
+    let mut room = session("ann", 1.5, json!({}));
+    room["container_registry"]["short"] =
+        json!({ "instance_id": "d", "template_limits": { "session_hours": 1.0 } });
+    sessions_of(&app).clear();
+    sessions_of(&app).insert("room".into(), room.clone());
+    seen_at("room", now());
+    assert!(overdue(&app, alone_seconds).is_empty());
+    room["provider_app_id"] = json!("short");
+    sessions_of(&app).insert("room".into(), room);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            "room".to_owned(),
+            "it reached the session length of 1.0 hour(s)".to_owned()
+        )]
+    );
+    sessions_of(&app).clear();
+
+    // Presence: a page connected, then none; a container that does not say counts as connected.
+    let answer = std::sync::Arc::new(std::sync::Mutex::new(
+        json!([{ "id": "1", "role": "controller" }]),
+    ));
+    let (port, seen) = listing(answer.clone()).await;
+    let quiet = std::sync::Arc::new(std::sync::Mutex::new(json!(404)));
+    let (silent, _) = listing(quiet.clone()).await;
+    sessions_of(&app).insert(
+        "s".into(),
+        json!({ "ip": "127.0.0.1", "port": port, "custom_user": "u", "password": "p", "username": "ann", "created_at": now() }),
+    );
+    let ids = ["s".to_owned()];
+    watch(&app, &ids).await;
+    {
+        let seen = seen.lock().expect("seen");
+        assert_eq!(seen[0].0, "GET /s/api/sessions HTTP/1.1");
+        assert!(seen[0].1.starts_with("basic "));
+    }
+    seen_at("s", now() - 600.0);
+    watch(&app, &ids).await;
+    assert!(alone_seconds("s") < 5.0);
+    *answer.lock().expect("the answer") = json!([]);
+    seen_at("s", now() - 600.0);
+    watch(&app, &ids).await;
+    assert!(alone_seconds("s") >= 600.0);
+    watch(&app, &[]).await;
+    assert!(alone_seconds("s") == 0.0);
+    sessions_of(&app).insert(
+        "s".into(),
+        json!({
+            "ip": "127.0.0.1", "port": port, "username": "ann",
+            "container_registry": {
+                "a": { "ip": "127.0.0.1", "port": silent },
+                "b": { "ip": "127.0.0.1", "port": port },
+            },
+        }),
+    );
+    watch(&app, &ids).await;
+    seen_at("s", now() - 600.0);
+    watch(&app, &ids).await;
+    assert!(
+        alone_seconds("s") < 5.0,
+        "a container that does not say counts as connected"
+    );
+    *quiet.lock().expect("the answer") = json!([]);
+    seen_at("s", now() - 600.0);
+    watch(&app, &ids).await;
+    assert!(alone_seconds("s") >= 600.0);
+}
+
+/// A server syncing shared files through its own store, which holds two of alice's files, and
+/// where alice's shared files are.
+fn shared_files(state: &Path, own: &[(&str, &str)]) -> (Shared, std::path::PathBuf) {
+    let mut settings = own.to_vec();
+    settings.push(("files_sync", "on"));
+    let app = start_with(state, &settings);
+    crate::store::put(&app, "files/alice/report.pdf", b"report", None, false).expect("put");
+    crate::store::put(&app, "files/alice/notes/todo.txt", b"todo", None, false).expect("put");
+    let root = state.join("storage/alice/_sealskin_shared_files");
+    (app, root)
+}
+
+fn partials(root: &Path) -> usize {
+    std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().contains(".partial-"))
+                .count()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn one_shared_file_is_fetched_on_its_own_and_a_pull_brings_the_rest() {
+    use crate::filesync::{pull, pull_file};
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, root) = shared_files(state.path(), &[]);
+    assert!(pull_file(&app, "alice", &root, "report.pdf").await);
+    assert_eq!(
+        std::fs::read(root.join("report.pdf")).expect("read"),
+        b"report"
+    );
+    assert!(!root.join("notes/todo.txt").exists());
+    assert_eq!(partials(&root), 0);
+    assert!(!pull_file(&app, "alice", &root, "missing.txt").await);
+    assert!(!pull_file(&app, "alice", &root, "../../etc/passwd").await);
+    pull(&app, "alice", &root).await;
+    assert_eq!(
+        std::fs::read(root.join("notes/todo.txt")).expect("read"),
+        b"todo"
+    );
+    // A file current here is not fetched again, and a changed one is.
+    crate::store::put(&app, "files/alice/report.pdf", b"report v2", None, false).expect("put");
+    assert!(pull_file(&app, "alice", &root, "report.pdf").await);
+    assert_eq!(
+        std::fs::read(root.join("report.pdf")).expect("read"),
+        b"report v2"
+    );
+    // Off with one node, a launch looks at the disk alone.
+    let lone = tempfile::tempdir().expect("a directory");
+    let (app, root) = shared_files(lone.path(), &[("files_sync", "auto")]);
+    assert!(!crate::filesync::enabled(&app));
+    assert!(!pull_file(&app, "alice", &root, "report.pdf").await);
+}
+
+#[tokio::test]
+async fn shared_files_are_sealed_under_a_key_of_the_users_own_and_shredded_with_the_user() {
+    use crate::filecrypt::{self, MAGIC};
+    use crate::filesync::{forget, pull, sync};
+    let store_key = "a-long-random-string-every-node-holds";
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, root) = shared_files(state.path(), &[("store_key", store_key)]);
+    std::fs::create_dir_all(&root).expect("a directory");
+    std::fs::write(root.join("secret.txt"), b"the content").expect("written");
+    sync(&app, "alice", &root).await;
+    let (sealed, _) = crate::store::get(&app, "files/alice/secret.txt")
+        .expect("read")
+        .expect("sent");
+    assert!(sealed.starts_with(MAGIC));
+    assert!(!sealed.windows(11).any(|window| window == b"the content"));
+    let cluster = app.settings.cluster_path.clone();
+    let wrapped = crate::persistence::read_yaml(&Path::new(&cluster).join("file_keys/alice.yml"))
+        .expect("read");
+    assert_eq!(wrapped["key_id"], filecrypt::key_id(store_key));
+    assert_ne!(
+        filecrypt::user_key(store_key, &cluster, "alice").expect("a key"),
+        filecrypt::user_key(store_key, &cluster, "bob").expect("a key")
+    );
+    // Another node (its own manifest) reads them, and a file sent before the key was set as it is.
+    let manifest = Path::new(&app.settings.node_state_path).join("files/alice.yml");
+    std::fs::remove_file(&manifest).expect("removed");
+    let elsewhere = state.path().join("other/_sealskin_shared_files");
+    pull(&app, "alice", &elsewhere).await;
+    assert_eq!(
+        std::fs::read(elsewhere.join("secret.txt")).expect("read"),
+        b"the content"
+    );
+    assert_eq!(
+        std::fs::read(elsewhere.join("report.pdf")).expect("read"),
+        b"report"
+    );
+    // Under another cluster key the sealed file is left alone on both sides.
+    let other = tempfile::tempdir().expect("a directory");
+    let (third, third_root) = shared_files(other.path(), &[("store_key", "another-key")]);
+    crate::store::put(&third, "files/alice/secret.txt", &sealed, None, false).expect("put");
+    crate::persistence::write_yaml(
+        &Path::new(&third.settings.cluster_path).join("file_keys/alice.yml"),
+        &wrapped,
+    )
+    .expect("written");
+    filecrypt::reset();
+    pull(&third, "alice", &third_root).await;
+    assert!(!third_root.join("secret.txt").exists());
+    assert_eq!(
+        std::fs::read(third_root.join("report.pdf")).expect("read"),
+        b"report"
+    );
+    filecrypt::reset();
+    let (forgotten, name) = (app.clone(), "alice");
+    tokio::task::spawn_blocking(move || forget(&forgotten, name))
+        .await
+        .expect("joined")
+        .expect("forgotten");
+    assert!(crate::store::list(&app, "files/alice/").is_empty());
+    assert!(
+        crate::persistence::read_yaml(&Path::new(&cluster).join("file_keys/alice.yml"))
+            .expect("read")
+            .is_null()
+    );
+}
+
+#[tokio::test]
+async fn a_pull_never_writes_through_a_link_a_session_left_in_the_shared_files() {
+    use crate::filesync::{pull, pull_file, sync};
+    use std::os::unix::fs::symlink;
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, root) = shared_files(state.path(), &[]);
+    let outside = state.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("a directory");
+    std::fs::create_dir_all(&root).expect("a directory");
+    symlink(&outside, root.join("link")).expect("a link");
+    symlink(outside.join("target.txt"), root.join("linked.txt")).expect("a link");
+    let planted = format!("planted.txt.partial-{}", app.node_id);
+    symlink(outside.join("partial.txt"), root.join(planted)).expect("a link");
+    for (key, data) in [
+        ("files/alice/link/planted.txt", &b"owned"[..]),
+        ("files/alice/linked.txt", b"owned"),
+        ("files/alice/planted.txt", b"fine"),
+    ] {
+        crate::store::put(&app, key, data, None, false).expect("put");
+    }
+    pull(&app, "alice", &root).await;
+    let empty = |path: &Path| std::fs::read_dir(path).expect("listed").next().is_none();
+    assert!(empty(&outside));
+    assert!(root.join("linked.txt").is_symlink());
+    assert_eq!(
+        std::fs::read(root.join("planted.txt")).expect("read"),
+        b"fine"
+    );
+    assert!(!pull_file(&app, "alice", &root, "link/planted.txt").await);
+    assert!(!pull_file(&app, "alice", &root, "linked.txt").await);
+    assert!(empty(&outside));
+    // What the directory holds is still sent, links aside.
+    sync(&app, "alice", &root).await;
+    let listed = crate::store::list(&app, "files/alice/");
+    assert!(listed.contains_key("files/alice/planted.txt"));
+    assert!(listed.contains_key("files/alice/linked.txt"));
+}

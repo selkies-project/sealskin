@@ -338,30 +338,12 @@ pub(super) async fn approve_user(
     Ok(answer(StatusCode::OK, &user_view(&user, false, false)?))
 }
 
-/// What a deleted user leaves that this server cannot remove yet: files synced through the
-/// cluster's store.
-fn unported_remains(app: &Shared, username: &str) -> Option<HttpError> {
-    let synced = Path::new(&app.settings.node_state_path)
-        .join("files")
-        .join(format!("{username}.yml"))
-        .exists();
-    synced.then(|| {
-        HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not remove a user's synced files yet.",
-        )
-    })
-}
-
 /// `DELETE /api/admin/users/{username}`: a user and everything that is theirs.
 pub(super) async fn delete_user(
     State(app): State<Shared>,
     Admin(_): Admin,
     Param(username): Param<String>,
 ) -> Result<Response, HttpError> {
-    if let Some(refused) = unported_remains(&app, &username) {
-        return Err(refused);
-    }
     directory_mut(&app)
         .delete_user(&username, storage(&app))
         .map_err(refusal(StatusCode::NOT_FOUND))?;
@@ -392,6 +374,11 @@ pub(super) async fn delete_user(
         }
     }
     super::sessions::forget_owner(&app, &username);
+    let (forgotten, name) = (app.clone(), username.clone());
+    tokio::task::spawn_blocking(move || crate::filesync::forget(&forgotten, &name))
+        .await
+        .map_err(|error| internal(&error.to_string()))?
+        .map_err(|error| internal(&error.to_string()))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

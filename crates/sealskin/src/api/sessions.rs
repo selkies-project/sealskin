@@ -27,6 +27,7 @@ mod files;
 pub(in crate::api) mod launch;
 mod own;
 mod pages;
+mod presence;
 mod shares;
 mod uploads;
 
@@ -193,6 +194,13 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
         crate::vpn::gateways::release(app, own).await;
     }
     let ephemeral = ephemeral_base(app);
+    let shared = Path::new(field("shared_files_path"));
+    if !shared.as_os_str().is_empty()
+        && !(shared.starts_with(&ephemeral) && shared != ephemeral)
+        && !field("username").is_empty()
+    {
+        crate::filesync::push_later(app, field("username"), shared);
+    }
     let mut paths = vec![
         field("host_mount_path").to_owned(),
         field("shared_files_path").to_owned(),
@@ -246,10 +254,17 @@ const RECONCILE_SECONDS: u64 = 30;
 /// when it ends, a backend that cannot be asked skips the pass, and an unreferenced instance is
 /// left alone for the backend's grace ([`crate::backend::orphan_grace`]), while a launch may still
 /// own it. The VPN gateways are kept in step with the sessions after
-/// ([`crate::vpn::gateways::reconcile`]).
+/// ([`crate::vpn::gateways::reconcile`]). Sessions past their limits are ended first
+/// ([`crate::quota::overdue`]).
 pub(super) async fn reconcile_sessions(app: &Shared) {
     if crate::backend::unported(app).is_some() {
         return;
+    }
+    app.usage.tick(app);
+    presence::watch(app, &crate::quota::watched(app)).await;
+    for (session_id, reason) in crate::quota::overdue(app, presence::alone_seconds) {
+        log::info!("[{session_id}] Ending the session: {reason}.");
+        stop_session(app, &session_id).await;
     }
     let instance_name = app
         .running
@@ -328,9 +343,57 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
     crate::vpn::gateways::reconcile(app).await;
 }
 
-/// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], and
-/// expired shares removed every `share_cleanup_interval_seconds`.
+/// Write this node's usage.
+async fn write_usage(app: &Shared) {
+    let flushed = app.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        flushed
+            .usage
+            .flush(Path::new(&flushed.settings.cluster_path), &flushed.node_id);
+    })
+    .await;
+}
+
+/// Write this node's usage, and sync the shared files of its running sessions.
+async fn flush_usage(app: &Shared) {
+    write_usage(app).await;
+    let ephemeral = ephemeral_base(app);
+    let shared: std::collections::BTreeSet<(String, String)> = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .filter_map(|data| {
+            let username = data.get("username").and_then(Value::as_str)?;
+            let path = data.get("shared_files_path").and_then(Value::as_str)?;
+            let inside = Path::new(path).starts_with(&ephemeral) && Path::new(path) != ephemeral;
+            (!username.is_empty() && !path.is_empty() && !inside)
+                .then(|| (username.to_owned(), path.to_owned()))
+        })
+        .collect();
+    for (username, path) in shared {
+        crate::filesync::sync(app, &username, Path::new(&path)).await;
+    }
+}
+
+/// What the shutdown leaves done: this node's usage counted and written.
+pub(super) async fn shut_down(app: &Shared) {
+    app.usage.tick(app);
+    write_usage(app).await;
+}
+
+/// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], the
+/// usage written and shared files synced every `usage_flush_seconds`, and expired shares removed
+/// every `share_cleanup_interval_seconds`.
 pub(super) fn start_jobs(app: &Shared) {
+    let usage = app.clone();
+    tokio::spawn(async move {
+        let seconds = u64::try_from(usage.settings.usage_flush_seconds).unwrap_or(300);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(seconds.max(1))).await;
+            flush_usage(&usage).await;
+        }
+    });
     let reconciled = app.clone();
     tokio::spawn(async move {
         loop {

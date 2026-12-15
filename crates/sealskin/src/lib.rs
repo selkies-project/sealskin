@@ -25,6 +25,7 @@ pub mod docker;
 pub mod e2ee;
 pub mod fetch;
 pub mod filecrypt;
+pub mod filesync;
 pub mod form;
 pub mod fsutil;
 pub mod homes;
