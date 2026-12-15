@@ -37,7 +37,7 @@
  * handlers (`launchQueue`).
  */
 
-import { LEFT_FOR_SESSION, adoptLaunchTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.js';
+import { LEFT_FOR_SESSION, adoptLaunchTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.ts';
 import '../shell/background.ts';
 import { initHost, pageTransport } from '../shell/host.ts';
 import { callBackground } from '../lib/host-bridge.ts';

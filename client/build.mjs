@@ -427,7 +427,7 @@ async function buildUi() {
   });
   // A service worker keeps one address: its scope is the directory it is served from.
   await bundle({
-    entries: [path.join(SRC, 'ui', 'sw.js')], outdir, outbase: path.join(SRC, 'ui'), hashed: false, format: 'iife', minify: true,
+    entries: [path.join(SRC, 'ui', 'sw.ts')], outdir, outbase: path.join(SRC, 'ui'), hashed: false, format: 'iife', minify: true,
   });
   // Installing the web app wants an icon of at least 512 px.
   fs.copyFileSync(path.join(REPO_DIR, 'mobile', 'assets', 'logo.png'), path.join(outdir, 'icons', 'logo.png'));
