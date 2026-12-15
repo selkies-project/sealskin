@@ -899,7 +899,8 @@ pub async fn is_running(kube: &Kube, instance_id: &str) -> Result<bool, KubeErro
     ))
 }
 
-/// This server's session pods with their creation times.
+/// This server's session pods with their creation times; one whose time cannot be read is never
+/// taken for an orphan.
 ///
 /// # Errors
 ///
@@ -934,7 +935,7 @@ pub async fn managed_instances(
                 pod["metadata"]["creationTimestamp"]
                     .as_str()
                     .and_then(crate::provider::epoch)
-                    .unwrap_or_default(),
+                    .unwrap_or(f64::MAX),
             )
         })
         .collect())

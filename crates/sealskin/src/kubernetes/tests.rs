@@ -50,6 +50,7 @@ pub(crate) enum Answer {
     Json(u16, Value),
     Text(u16, String),
     Exec(String, String, Value),
+    Redirect(String),
 }
 
 /// The requests a stand-in got, each with what an exec sent on its stdin.
@@ -129,6 +130,9 @@ async fn respond(handler: Handler, calls: Calls, mut request: Request<Body>) -> 
             .into_response(),
         Answer::Text(status, text) => {
             (StatusCode::from_u16(status).unwrap_or(StatusCode::OK), text).into_response()
+        }
+        Answer::Redirect(location) => {
+            (StatusCode::FOUND, [(header::LOCATION, location)], "").into_response()
         }
         Answer::Exec(stdout, stderr, status) => {
             use base64::Engine as _;

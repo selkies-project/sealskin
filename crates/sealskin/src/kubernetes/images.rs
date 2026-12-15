@@ -175,14 +175,19 @@ pub async fn registry_auths(app: &App, kube: &Kube) -> Auths {
 }
 
 /// A registry's answer: its status, headers, and body.
-struct Answer {
-    status: u16,
+pub(crate) struct Answer {
+    pub status: u16,
     headers: hyper::HeaderMap,
     body: Vec<u8>,
 }
 
-/// One request to a registry, following its redirects as httpx's client does.
-async fn ask(method: &Method, url: &str, headers: &[(&str, String)]) -> Result<Answer, String> {
+/// One request to a registry, following its redirects as httpx's client does: a credential is not
+/// sent on to another origin.
+pub(crate) async fn ask(
+    method: &Method,
+    url: &str,
+    headers: &[(&str, String)],
+) -> Result<Answer, String> {
     use http_body_util::{BodyExt as _, Empty};
     let connector =
         crate::fetch::connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
@@ -190,11 +195,12 @@ async fn ask(method: &Method, url: &str, headers: &[(&str, String)]) -> Result<A
         hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
             .build(connector);
     let mut current = url::Url::parse(url).map_err(|error| error.to_string())?;
+    let mut sent = headers.to_vec();
     for _ in 0..20 {
         let mut request = hyper::Request::builder()
             .method(method.clone())
             .uri(current.as_str());
-        for (name, value) in headers {
+        for (name, value) in &sent {
             request = request.header(*name, value);
         }
         let request = request
@@ -212,6 +218,9 @@ async fn ask(method: &Method, url: &str, headers: &[(&str, String)]) -> Result<A
                 .and_then(|location| location.to_str().ok())
                 .and_then(|location| current.join(location).ok())
         {
+            if next.origin() != current.origin() {
+                sent.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+            }
             current = next;
             continue;
         }

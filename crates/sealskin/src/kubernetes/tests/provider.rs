@@ -1507,3 +1507,31 @@ async fn exec_sends_stdin_on_the_stream_and_never_in_the_url() {
         (Some(500), "peer: not found")
     );
 }
+
+#[tokio::test]
+async fn a_registry_credential_is_not_sent_on_to_another_origin() {
+    let far = Stand::start(Arc::new(|_: &Call| Answer::Json(200, json!({})))).await;
+    let to = format!("{}/v2/blob", far.base);
+    let near = Stand::start(Arc::new(move |call: &Call| {
+        if call.target.starts_with("/v2/manifest") {
+            Answer::Redirect(to.clone())
+        } else {
+            Answer::Json(200, json!({}))
+        }
+    }))
+    .await;
+    let headers = [("Authorization", "Basic dTpw".to_owned())];
+    let answer = images::ask(
+        &hyper::Method::GET,
+        &format!("{}/v2/manifest", near.base),
+        &headers,
+    )
+    .await
+    .expect("an answer");
+    assert_eq!(answer.status, 200);
+    assert_eq!(
+        near.calls()[0].0.authorization.as_deref(),
+        Some("Basic dTpw")
+    );
+    assert_eq!(far.calls()[0].0.authorization, None);
+}
