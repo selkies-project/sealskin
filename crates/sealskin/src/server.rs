@@ -246,14 +246,69 @@ fn split_host_url(host_url: &str) -> (String, Option<u16>) {
     }
 }
 
+/// The host's ports the server's container publishes its API and session ports on, as
+/// `inspect_self` found them; none outside a container or without a mapping.
+static DISCOVERED_PORTS: std::sync::Mutex<(Option<i64>, Option<i64>)> =
+    std::sync::Mutex::new((None, None));
+
+/// The admin key file this start wrote, to be written again once the published ports are known.
+static ADMIN_KEY_FILE: std::sync::Mutex<Option<(PathBuf, serde_json::Value)>> =
+    std::sync::Mutex::new(None);
+
+/// The API and session ports clients reach this node on, as the Python server's
+/// `set_external_ports` records them: `HOST_URL`'s port for both, else the ports the container
+/// publishes, else the settings'.
+#[must_use]
+pub fn external_ports(settings: &Settings) -> (i64, i64) {
+    if let (_, Some(port)) = external_address() {
+        return (i64::from(port), i64::from(port));
+    }
+    let (api, session) = *DISCOVERED_PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (
+        api.unwrap_or(settings.api_port),
+        session.unwrap_or(settings.session_port),
+    )
+}
+
+/// Record the ports the server's container publishes, and write this start's admin key file
+/// again with them.
+pub fn set_discovered_ports(settings: &Settings, api: Option<i64>, session: Option<i64>) {
+    *DISCOVERED_PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = (api, session);
+    let written = ADMIN_KEY_FILE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let Some((path, mut config)) = written else {
+        return;
+    };
+    let (api_port, session_port) = external_ports(settings);
+    if config["api_port"] == api_port && config["session_port"] == session_port {
+        return;
+    }
+    config["api_port"] = api_port.into();
+    config["session_port"] = session_port.into();
+    match serde_json::to_string_pretty(&config) {
+        Ok(text) => {
+            if let Err(error) = persistence::write_bytes(&path, text.as_bytes()) {
+                log::error!("Failed to write admin config: {error}");
+            }
+        }
+        Err(error) => log::error!("Failed to write admin config: {error}"),
+    }
+}
+
 /// The URL browsers reach this node's web app on.
 #[must_use]
 pub fn public_url(settings: &Settings) -> String {
     if !settings.public_url.is_empty() {
         return settings.public_url.trim_end_matches('/').to_owned();
     }
-    let (host, port) = external_address();
-    let port = port.map_or(settings.session_port, i64::from);
+    let (host, _) = external_address();
+    let (_, port) = external_ports(settings);
     if port == 443 {
         format!("https://{host}")
     } else {
@@ -520,9 +575,8 @@ fn write_admin_key_file(settings: &Settings, server_public_pem: &str) -> Result<
     persistence::write_bytes(&admins.join(users::ADMIN), public.as_bytes())
         .map_err(failed("the administrator's key"))?;
     let path = normalize(&keys.join("../../../admin.json"));
-    let (address, port) = external_address();
-    let api_port = port.map_or(settings.api_port, i64::from);
-    let session_port = port.map_or(settings.session_port, i64::from);
+    let (address, _) = external_address();
+    let (api_port, session_port) = external_ports(settings);
     let config = json!({
         "server_endpoint": address,
         "api_port": api_port,
@@ -535,7 +589,12 @@ fn write_admin_key_file(settings: &Settings, server_public_pem: &str) -> Result<
     let text =
         serde_json::to_string_pretty(&config).map_err(|error| StartError(error.to_string()))?;
     match persistence::write_bytes(&path, text.as_bytes()) {
-        Ok(()) => log::info!("Generated default admin config at {}", path.display()),
+        Ok(()) => {
+            log::info!("Generated default admin config at {}", path.display());
+            *ADMIN_KEY_FILE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((path, config));
+        }
         Err(error) => log::error!("Failed to write admin config: {error}"),
     }
     Ok(())
@@ -921,9 +980,10 @@ impl App {
                 .await
                 .map_err(StartError);
         }
-        let host = crate::provider::inspect_self(&self.settings.node_name)
+        let (host, (api, session)) = crate::provider::inspect_self(&self.settings)
             .await
             .map_err(StartError)?;
+        set_discovered_ports(&self.settings, api, session);
         *self
             .running
             .host

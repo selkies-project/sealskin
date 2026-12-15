@@ -373,6 +373,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_container_s_published_ports_are_read_as_inspect_self_reads_them() {
+        let settings = crate::settings::Settings::read(|_| None);
+        let container =
+            |ports: Value| json!({ "Name": "/sealskin", "NetworkSettings": { "Ports": ports } });
+        assert_eq!(
+            published_ports(
+                &settings,
+                &container(json!({
+                    "8000/tcp": [{ "HostIp": "0.0.0.0", "HostPort": "9000" }, { "HostIp": "::", "HostPort": "9000" }],
+                    "8443/tcp": [{ "HostIp": "0.0.0.0", "HostPort": "9443" }],
+                }))
+            ),
+            (Some(9000), Some(9443))
+        );
+        // Exposed and not published, published on no port, or none at all.
+        assert_eq!(
+            published_ports(
+                &settings,
+                &container(json!({ "8000/tcp": null, "8443/tcp": [{ "HostPort": "" }] }))
+            ),
+            (None, None)
+        );
+        assert_eq!(
+            published_ports(&settings, &container(json!({}))),
+            (None, None)
+        );
+        assert_eq!(published_ports(&settings, &json!({})), (None, None));
+    }
+
+    #[test]
     fn bind_mounts_are_read_as_a_list_or_a_mapping() {
         assert_eq!(
             Value::Object(bind_volumes(Some(&json!([
@@ -1955,17 +1985,54 @@ async fn own_container(
     Ok(None)
 }
 
+/// The host's ports the server's container publishes its API and session ports on, logged as
+/// `inspect_self` logs them.
+fn published_ports(
+    settings: &crate::settings::Settings,
+    container: &Value,
+) -> (Option<i64>, Option<i64>) {
+    let ports = container["NetworkSettings"]["Ports"]
+        .as_object()
+        .filter(|ports| !ports.is_empty());
+    let Some(ports) = ports else {
+        log::info!(
+            "Container '{}' has no port mappings to inspect.",
+            name_of(container)
+        );
+        return (None, None);
+    };
+    let published = |internal: i64, what: &str| {
+        let host_port = ports
+            .get(&format!("{internal}/tcp"))?
+            .get(0)?
+            .get("HostPort")?
+            .as_str()
+            .filter(|port| !port.is_empty())?
+            .parse::<i64>()
+            .ok()?;
+        log::info!("Discovered external {what} port mapping: {internal} -> {host_port}");
+        Some(host_port)
+    };
+    (
+        published(settings.api_port, "API"),
+        published(settings.session_port, "Session"),
+    )
+}
+
 /// What the engine shows of the server's own container: its mounts, network, and name, as
 /// `inspect_self_container` reads them; the host's defaults on a host.
 ///
 /// # Errors
 ///
 /// Another container runs under this server's name, which stops the start.
-pub async fn inspect_self(node_name: &str) -> Result<crate::running::Host, String> {
+pub async fn inspect_self(
+    settings: &crate::settings::Settings,
+) -> Result<(crate::running::Host, (Option<i64>, Option<i64>)), String> {
+    let node_name = settings.node_name.as_str();
     let mut host = crate::running::Host::on_host();
     if !Path::new("/var/run/docker.sock").exists() {
         log::info!("Docker socket not found. Assuming running on host.");
-        return Ok(host);
+        return Ok((host, (None, None)));
     }
     let found = match client().await {
         Ok(client) => own_container(&client, node_name).await,
@@ -1978,7 +2045,7 @@ pub async fn inspect_self(node_name: &str) -> Result<crate::running::Host, Strin
                 "Could not find this server's own container by host name '{}' or the name 'sealskin'. Path remapping will be disabled.",
                 host.instance_name
             );
-            return Ok(host);
+            return Ok((host, (None, None)));
         }
         Err(Ok(taken)) => {
             log::error!("{taken}");
@@ -1986,7 +2053,7 @@ pub async fn inspect_self(node_name: &str) -> Result<crate::running::Host, Strin
         }
         Err(Err(error)) => {
             log::warn!("Could not inspect self in Docker. Path mapping disabled. Error: {error}");
-            return Ok(host);
+            return Ok((host, (None, None)));
         }
     };
     host.instance_name = name_of(&container);
@@ -2032,5 +2099,6 @@ pub async fn inspect_self(node_name: &str) -> Result<crate::running::Host, Strin
                 .unwrap_or_default()
         ),
     }
-    Ok(host)
+    let ports = published_ports(settings, &container);
+    Ok((host, ports))
 }
