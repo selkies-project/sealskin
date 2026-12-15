@@ -394,7 +394,7 @@ impl Recipes {
             }
             names.push(name);
             let path = self.file_path(item["hash"].as_str().unwrap_or_default())?;
-            if !path.exists() {
+            if !persistence::exists(&path) {
                 return Err(RecipeError(format!(
                     "The file '{name}' is not on the server; upload it again."
                 )));
@@ -431,7 +431,7 @@ impl Recipes {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let path = self.file_path(&digest)?;
-        if !path.exists() {
+        if !persistence::exists(&path) {
             persistence::write_bytes(&path, data)
                 .map_err(|error| RecipeError(error.to_string()))?;
         }
@@ -611,6 +611,20 @@ pub fn families() -> Value {
 pub mod builds;
 pub mod kits;
 pub mod render;
+
+impl Recipes {
+    /// Read the recipes again, as another node or an administrator left them.
+    pub fn reload(&self) {
+        let fresh = Self::load(&self.directory, &self.node_state);
+        *self
+            .kept
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh
+            .kept
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
 
 #[cfg(test)]
 mod tests;

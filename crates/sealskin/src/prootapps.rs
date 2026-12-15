@@ -623,6 +623,20 @@ impl Proot {
     }
 }
 
+impl Proot {
+    /// Read the catalogs again, as another node or an administrator left them.
+    pub fn reload(&self, settings: &crate::settings::Settings) {
+        let fresh = Self::load(settings);
+        *self
+            .catalogs
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh
+            .catalogs
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

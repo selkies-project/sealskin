@@ -89,6 +89,7 @@ pub(super) async fn notify(
 ) -> Result<Response, HttpError> {
     signer(&app, &request)?;
     cluster::apply_registry(&app);
+    app.cluster.store_wake.notify_one();
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -125,7 +126,19 @@ pub(super) async fn join(
         JoinRefused::Failed(error) => super::failed(&error),
     })?;
     cluster::apply_registry(&app);
+    app.cluster.store_wake.notify_one();
     Ok(answer(StatusCode::OK, &admitted))
+}
+
+/// Refuse a store request where this node does not keep the shared records itself.
+fn keeper() -> Result<(), HttpError> {
+    if crate::store::remote().is_some() {
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "This node does not keep the shared records.",
+        ));
+    }
+    Ok(())
 }
 
 fn shared(app: &Shared, key: &str) -> Result<(), HttpError> {
@@ -143,6 +156,7 @@ pub(super) async fn store_get(
 ) -> Result<Response, HttpError> {
     let key = params.get("key").cloned().unwrap_or_default();
     signer(&app, &request)?;
+    keeper()?;
     if let Some(listing) = header_text(request.headers(), "x-sealskin-list") {
         let prefix = if listing == "*" { "" } else { listing };
         return Ok(answer(
@@ -227,17 +241,65 @@ fn own_record(
 fn store_failed(failed: Failed) -> HttpError {
     match failed {
         Failed::Conflict => HttpError::new(StatusCode::PRECONDITION_FAILED, "Precondition Failed"),
+        Failed::Unavailable(reason) => HttpError::new(StatusCode::SERVICE_UNAVAILABLE, &reason),
         Failed::Io(error) => super::failed(&error),
     }
 }
 
-/// After another node wrote a shared record, read it again where this server keeps it read: the
-/// cluster's records and settings, the users and groups, and the application keys.
-fn written(app: &Shared, key: &str) {
-    if key.starts_with("cluster/") {
-        cluster::apply_registry(app);
+/// After shared records changed, by another node or an administrator, read each again where this
+/// server keeps it read, as the Python server's watcher callbacks do: `keys` are the objects'
+/// keys, and each record is read once whatever number of its objects changed.
+pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String>) {
+    let hit = |target: &str| {
+        keys.iter().any(|key| {
+            key == target || key.starts_with(&format!("{}/", target.trim_end_matches('/')))
+        })
+    };
+    let settings = &app.settings;
+    if hit("installed_apps.yml") {
+        log::info!("installed_apps.yml changed on disk; reloading.");
+        app.catalog.write().await.load_installed();
     }
-    if key.starts_with("keys/") || key.starts_with("groups/") {
+    if hit("app_stores.yml") {
+        log::info!("app_stores.yml changed on disk; reloading.");
+        app.catalog
+            .write()
+            .await
+            .reload_stores(&settings.app_resource_path);
+    }
+    if hit("app_templates/") {
+        log::info!("App templates changed on disk; reloading.");
+        *app.templates
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            crate::config_store::Templates::load(
+                std::path::Path::new(&settings.app_templates_path),
+                std::path::Path::new(&settings.default_app_templates_path),
+            );
+    }
+    if hit("proot_catalogs.yml") {
+        log::info!("PRoot Apps catalogs changed; reloading.");
+        app.proot.reload(settings);
+    }
+    if hit("browser_policies.yml") {
+        log::info!("Browser policies changed; reloading.");
+        app.browser_policies.reload();
+    }
+    if hit("collaboration_profiles.yml") {
+        log::info!("Collaboration profiles changed; reloading.");
+        app.collaboration_profiles.reload();
+    }
+    if hit("vpn_profiles.yml") {
+        log::info!("VPN profiles changed; reloading.");
+        app.vpn.reload();
+    }
+    if hit("bakery/") {
+        log::info!("The Bakery's recipes changed; reloading.");
+        app.bakery.reload();
+        crate::bakery::builds::reconcile(app).await;
+    }
+    if hit("keys/users") || hit("keys/admins") || hit("groups/") {
+        log::info!("Users or groups changed on disk; reloading.");
         let reloaded = app
             .users
             .write()
@@ -247,7 +309,9 @@ fn written(app: &Shared, key: &str) {
             log::error!("Could not read the users again: {error}");
         }
     }
-    if key == "cluster/application_keys.yml" {
+    if hit("cluster/") {
+        log::info!("Cluster records changed; reloading.");
+        cluster::apply_registry(app);
         let reloaded = app
             .keys
             .lock()
@@ -257,6 +321,22 @@ fn written(app: &Shared, key: &str) {
             log::error!("Could not read the application keys again: {error}");
         }
     }
+    if hit("branding/") {
+        log::info!("The brand changed; reloading.");
+        *app.brand
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            crate::branding::Brand::load(std::path::Path::new(&settings.branding_path));
+    }
+    if hit("dashboards/") {
+        log::info!("The dashboards changed; reloading.");
+        app.dashboards.load();
+    }
+}
+
+/// After another node wrote a shared object here, read its record again.
+async fn written(app: &Shared, key: &str) {
+    reload(app, &std::iter::once(key.to_owned()).collect()).await;
 }
 
 /// `PUT /peer/store/{key}`: write a shared object, on the condition the request names.
@@ -267,6 +347,7 @@ pub(super) async fn store_put(
 ) -> Result<Response, HttpError> {
     let key = params.get("key").cloned().unwrap_or_default();
     let node = signer(&app, &request)?;
+    keeper()?;
     shared(&app, &key)?;
     if !cluster::may_write(&node, &key) {
         return Err(HttpError::new(
@@ -300,7 +381,7 @@ pub(super) async fn store_put(
             if_absent,
         )
         .map_err(store_failed)?;
-    written(&app, &key);
+    written(&app, &key).await;
     let mut response = StatusCode::OK.into_response();
     if let Ok(tag) = HeaderValue::from_str(&tag) {
         response.headers_mut().insert(header::ETAG, tag);
@@ -316,6 +397,7 @@ pub(super) async fn store_delete(
 ) -> Result<Response, HttpError> {
     let key = params.get("key").cloned().unwrap_or_default();
     let node = signer(&app, &request)?;
+    keeper()?;
     shared(&app, &key)?;
     if !cluster::may_write(&node, &key) {
         return Err(HttpError::new(
@@ -330,7 +412,7 @@ pub(super) async fn store_delete(
             header_text(request.headers(), "if-match"),
         )
         .map_err(store_failed)?;
-    written(&app, &key);
+    written(&app, &key).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

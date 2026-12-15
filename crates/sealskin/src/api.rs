@@ -314,6 +314,9 @@ pub fn start_jobs(app: &Shared) {
             crate::bakery::builds::prune(&baked).await;
         }
     });
+    if crate::store::remote().is_some() {
+        watch_store(app);
+    }
     let polled = app.clone();
     tokio::spawn(async move {
         loop {
@@ -321,6 +324,52 @@ pub fn start_jobs(app: &Shared) {
                 .await;
             let seconds = u64::try_from(polled.settings.peer_poll_seconds).unwrap_or(10);
             tokio::time::sleep(std::time::Duration::from_secs(seconds.max(1))).await;
+        }
+    });
+}
+
+/// Poll the remote store and read again what another node changed, every `store_poll_seconds` or
+/// at once when woken, as the Python server's `persistence.watch_store` does. A node that started
+/// on its copy of the records, the store away, writes its own record once the store answers.
+fn watch_store(app: &Shared) {
+    let watched = app.clone();
+    log::info!(
+        "Polling the object store for changes every {} s.",
+        app.settings.store_poll_seconds
+    );
+    tokio::spawn(async move {
+        let mut pending = !crate::store::remote().is_some_and(|store| store.reachable());
+        loop {
+            let changed = tokio::task::spawn_blocking(|| {
+                crate::store::remote().map(|store| {
+                    let changed = store.changed();
+                    store.forget_reads(&changed);
+                    (changed, store.reachable())
+                })
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some((changed, reachable)) = changed {
+                if pending && reachable {
+                    pending = false;
+                    let records = watched.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::cluster::register_self(&records);
+                    })
+                    .await;
+                    log::info!("The shared records answer again; this node caught up with them.");
+                }
+                if !changed.is_empty() {
+                    cluster::reload(&watched, &changed).await;
+                }
+            }
+            let seconds = u64::try_from(watched.settings.store_poll_seconds).unwrap_or(15);
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(seconds.max(1)),
+                watched.cluster.store_wake.notified(),
+            )
+            .await;
         }
     });
 }

@@ -486,6 +486,13 @@ impl Catalog {
         log::info!("Loaded {} app store(s).", self.stores.len());
     }
 
+    /// Read the stores again, their cached catalogs, and resolve the applications anew.
+    pub fn reload_stores(&mut self, resource: &str) {
+        self.load_stores(resource);
+        self.load_entries();
+        self.resolve_all();
+    }
+
     fn save_stores(&self) {
         self.ensure_dirs();
         let stores = Value::Array(self.stores.iter().cloned().map(Value::Object).collect());

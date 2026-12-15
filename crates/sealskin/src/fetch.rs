@@ -146,7 +146,7 @@ where
 }
 
 /// The error and its causes, as one line.
-fn describe(error: &dyn std::error::Error) -> String {
+pub(crate) fn describe(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
@@ -156,7 +156,7 @@ fn describe(error: &dyn std::error::Error) -> String {
     text
 }
 
-fn connector<R>(resolver: R) -> hyper_rustls::HttpsConnector<HttpConnector<R>> {
+pub(crate) fn connector<R>(resolver: R) -> hyper_rustls::HttpsConnector<HttpConnector<R>> {
     let mut http = HttpConnector::new_with_resolver(resolver);
     http.enforce_http(false);
     http.set_connect_timeout(Some(Duration::from_secs(15)));

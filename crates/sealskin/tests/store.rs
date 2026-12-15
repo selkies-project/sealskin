@@ -1,0 +1,463 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A remote store as the Python server's `test_store.py` holds it: S3 requests signed and
+//! conditional, the mirror a node serves while the store is away, what `changed` reports, the
+//! proof of conditional writes, and `persistence` routed to the store. A process of its own, since
+//! the installed store is the process's.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use sealskin::settings::Settings;
+use sealskin::store::{self, Failed, Mirrored, Remote, S3Store};
+use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// One request the stand-in bucket took: method, path, and headers.
+type Seen = (String, String, BTreeMap<String, String>);
+
+/// A stand-in S3 service that honors the conditional headers unless told to ignore them, and
+/// drops every connection while it is down.
+#[derive(Default)]
+struct Bucket {
+    objects: Mutex<BTreeMap<String, Vec<u8>>>,
+    requests: Mutex<Vec<Seen>>,
+    careless: bool,
+    down: AtomicBool,
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Bucket {
+    fn tag(data: &[u8]) -> String {
+        format!("\"{}\"", data.len())
+    }
+
+    fn answer(
+        &self,
+        method: &str,
+        target: &str,
+        headers: &BTreeMap<String, String>,
+        body: Vec<u8>,
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let path = percent_encoding::percent_decode_str(path)
+            .decode_utf8_lossy()
+            .into_owned();
+        if method == "GET" && path == "/bucket" {
+            let prefix = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("prefix="))
+                .map(|prefix| {
+                    percent_encoding::percent_decode_str(prefix)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                })
+                .unwrap_or_default();
+            let items: String = held(&self.objects)
+                .iter()
+                .filter(|(key, _)| key.starts_with(&prefix))
+                .map(|(key, data)| {
+                    format!(
+                        "<Contents><Key>{key}</Key><ETag>&quot;{}&quot;</ETag></Contents>",
+                        data.len()
+                    )
+                })
+                .collect();
+            let text = format!(
+                "<ListBucketResult><IsTruncated>false</IsTruncated>{items}</ListBucketResult>"
+            );
+            return (200, Vec::new(), text.into_bytes());
+        }
+        let key = path.trim_start_matches("/bucket/").to_owned();
+        let mut objects = held(&self.objects);
+        let tag = objects.get(&key).map(|data| Self::tag(data));
+        let condition = |name: &str| headers.get(name).filter(|_| !self.careless);
+        if method == "PUT" {
+            if condition("if-none-match").is_some_and(|value| value == "*") && tag.is_some()
+                || condition("if-match").is_some_and(|value| Some(value) != tag.as_ref())
+            {
+                return (412, Vec::new(), Vec::new());
+            }
+            let tag = Self::tag(&body);
+            objects.insert(key, body);
+            return (200, vec![("etag".into(), tag)], Vec::new());
+        }
+        let Some(tag) = tag else {
+            return (404, Vec::new(), Vec::new());
+        };
+        if method == "DELETE" {
+            if condition("if-match").is_some_and(|value| *value != tag) {
+                return (412, Vec::new(), Vec::new());
+            }
+            objects.remove(&key);
+            return (204, Vec::new(), Vec::new());
+        }
+        let body = if method == "GET" {
+            objects[&key].clone()
+        } else {
+            Vec::new()
+        };
+        (200, vec![("etag".into(), tag)], body)
+    }
+
+    async fn serve(self: Arc<Self>, mut socket: tokio::net::TcpStream) {
+        if self.down.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut read = Vec::new();
+        let mut buffer = [0_u8; 8192];
+        let head_end = loop {
+            let Ok(count) = socket.read(&mut buffer).await else {
+                return;
+            };
+            if count == 0 {
+                return;
+            }
+            read.extend_from_slice(&buffer[..count]);
+            if let Some(at) = read.windows(4).position(|window| window == b"\r\n\r\n") {
+                break at + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&read[..head_end]).into_owned();
+        let mut lines = head.split("\r\n");
+        let mut first = lines.next().unwrap_or_default().split(' ');
+        let (method, target) = (
+            first.next().unwrap_or_default().to_owned(),
+            first.next().unwrap_or_default().to_owned(),
+        );
+        let headers: BTreeMap<String, String> = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned()))
+            .collect();
+        let length: usize = headers
+            .get("content-length")
+            .and_then(|length| length.parse().ok())
+            .unwrap_or(0);
+        let mut body = read[head_end..].to_vec();
+        while body.len() < length {
+            let Ok(count) = socket.read(&mut buffer).await else {
+                return;
+            };
+            if count == 0 {
+                return;
+            }
+            body.extend_from_slice(&buffer[..count]);
+        }
+        held(&self.requests).push((
+            method.clone(),
+            target.split('?').next().unwrap_or_default().to_owned(),
+            headers.clone(),
+        ));
+        let (status, extra, sent) = self.answer(&method, &target, &headers, body);
+        let mut response = format!(
+            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n",
+            sent.len()
+        );
+        for (name, value) in extra {
+            response.push_str(&format!("{name}: {value}\r\n"));
+        }
+        response.push_str("\r\n");
+        let mut out = response.into_bytes();
+        out.extend_from_slice(&sent);
+        let _ = socket.write_all(&out).await;
+        let _ = socket.shutdown().await;
+    }
+
+    /// The bucket listening on a loopback port of its own: its endpoint.
+    fn start(self: &Arc<Self>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let endpoint = format!("http://{}", listener.local_addr().expect("an address"));
+        listener.set_nonblocking(true).expect("non-blocking");
+        let bucket = Arc::clone(self);
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).expect("a listener");
+                while let Ok((socket, _)) = listener.accept().await {
+                    tokio::spawn(Arc::clone(&bucket).serve(socket));
+                }
+            });
+        });
+        endpoint
+    }
+
+    fn object(&self, key: &str) -> Option<Vec<u8>> {
+        held(&self.objects).get(key).cloned()
+    }
+}
+
+/// Settings whose shared paths are under `state`.
+fn settings(state: &Path) -> Settings {
+    Settings::read(|name| {
+        (name.ends_with("_path") || name == "upload_dir")
+            .then(|| state.join(name).to_string_lossy().into_owned())
+    })
+}
+
+fn store_on(endpoint: &str, state: &Path) -> Mirrored {
+    let remote = S3Store::new(
+        endpoint,
+        "bucket",
+        "prod",
+        ("AKIDEXAMPLE", "secret"),
+        "us-east-1",
+    );
+    Mirrored::new(Remote::S3(remote), settings(state))
+}
+
+/// The installed store is the process's: one case at a time.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    held(&TURN)
+}
+
+#[test]
+fn s3_requests_are_signed_and_conditional() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    let mirror = store_on(&endpoint, state.path());
+    let tag = mirror
+        .put("groups/staff", b"gpu: false\n", None, true)
+        .expect("written");
+    let (method, path, headers) = held(&bucket.requests).last().cloned().expect("a request");
+    assert_eq!(
+        (method.as_str(), path.as_str()),
+        ("PUT", "/bucket/prod/groups/staff")
+    );
+    let authorization = &headers["authorization"];
+    assert!(
+        authorization.starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"),
+        "{authorization}"
+    );
+    assert!(
+        authorization.contains("SignedHeaders=host;if-none-match;x-amz-content-sha256;x-amz-date"),
+        "{authorization}"
+    );
+    assert!(matches!(
+        mirror.put("groups/staff", b"x", None, true),
+        Err(Failed::Conflict)
+    ));
+    assert!(matches!(
+        mirror.put("groups/staff", b"changed", Some("\"999\""), false),
+        Err(Failed::Conflict)
+    ));
+    assert!(
+        mirror
+            .put("groups/staff", b"changed", Some(&tag), false)
+            .is_ok()
+    );
+    let listed = mirror.list("groups/");
+    assert_eq!(
+        serde_json::Value::Object(listed),
+        json!({ "groups/staff": "\"7\"" })
+    );
+}
+
+#[test]
+fn a_remote_store_takes_shared_paths_and_is_mirrored_for_when_it_is_away() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    let groups = state.path().join("groups_base_path");
+    let path = groups.join("staff");
+    sealskin::persistence::write_yaml(&path, &json!({ "gpu": false })).expect("written");
+    assert!(
+        String::from_utf8_lossy(&bucket.object("prod/groups/staff").expect("kept"))
+            .contains("gpu: false")
+    );
+    assert_eq!(
+        sealskin::persistence::read_yaml(&path).expect("read"),
+        json!({ "gpu": false })
+    );
+    assert_eq!(sealskin::persistence::list_names(&groups), ["staff"]);
+    held(&bucket.objects).insert("prod/groups/staff".into(), b"gpu: true\n".to_vec());
+    let refused =
+        sealskin::persistence::write_yaml(&path, &json!({ "gpu": false, "active": true }))
+            .expect_err("another node changed it");
+    assert_eq!(refused.to_string(), store::CONFLICT);
+    assert_eq!(
+        sealskin::persistence::read_yaml(&path).expect("read"),
+        json!({ "gpu": true })
+    );
+    sealskin::persistence::write_yaml(&path, &json!({ "gpu": true, "active": true }))
+        .expect("written");
+    bucket.down.store(true, Ordering::SeqCst);
+    let mirror = store::remote().expect("installed");
+    mirror.age();
+    assert_eq!(
+        sealskin::persistence::read_yaml(&path).expect("read"),
+        json!({ "gpu": true, "active": true }),
+        "served from the mirror"
+    );
+    assert!(!mirror.reachable());
+    let refused =
+        sealskin::persistence::write_yaml(&path, &json!({ "gpu": false })).expect_err("away");
+    assert!(store::is_unavailable(&refused.to_string()), "{refused}");
+    store::install(None);
+}
+
+#[test]
+fn the_mirror_serves_the_stores_tag_or_none_and_an_object_it_served_is_read_anew() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    let mirror = store_on(&endpoint, state.path());
+    mirror
+        .write("groups/staff", b"gpu: false\n")
+        .expect("written");
+    bucket.down.store(true, Ordering::SeqCst);
+    mirror.age();
+    // The store's tag for the object is known: the copy carries it, not the mirror's content hash.
+    let (data, tag) = mirror.get("groups/staff").expect("held");
+    assert_eq!(
+        (data.as_slice(), tag.as_str()),
+        (b"gpu: false\n".as_slice(), "\"11\"")
+    );
+    // A node that started while the store was away knows no tag of the store's: none is carried.
+    let started = store_on(&endpoint, state.path());
+    assert!(
+        started.changed().is_empty(),
+        "nothing is reported while the store is away"
+    );
+    let (data, tag) = started.get("groups/staff").expect("held");
+    assert_eq!(
+        (data.as_slice(), tag.as_str()),
+        (b"gpu: false\n".as_slice(), "")
+    );
+    assert_eq!(
+        started.read("groups/staff").as_deref(),
+        Some(b"gpu: false\n".as_slice())
+    );
+    assert!(
+        started.get("groups/elsewhere").is_none(),
+        "no copy says nothing of the store"
+    );
+    // The store answers again: what was served from the mirror is reported, read anew, and written.
+    bucket.down.store(false, Ordering::SeqCst);
+    started.age();
+    let reported = started.changed();
+    assert_eq!(
+        reported,
+        ["groups/staff", "groups/elsewhere"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+    );
+    started.forget_reads(&reported);
+    assert!(started.read("groups/staff").is_some());
+    started
+        .write("groups/staff", b"gpu: true\n")
+        .expect("written once read anew");
+    assert_eq!(
+        bucket.object("prod/groups/staff").as_deref(),
+        Some(b"gpu: true\n".as_slice())
+    );
+    started.age();
+    assert!(started.changed().is_empty());
+}
+
+#[test]
+fn changed_reports_what_another_node_wrote_and_not_this_one_nor_leases_and_probes() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    let mirror = store_on(&endpoint, state.path());
+    assert!(mirror.changed().is_empty());
+    mirror
+        .put("groups/mine", b"a: 1\n", None, false)
+        .expect("written");
+    held(&bucket.objects).insert("prod/groups/theirs".into(), b"b: 2\n".to_vec());
+    mirror.age();
+    assert_eq!(
+        mirror.changed(),
+        ["groups/theirs".to_owned()].into_iter().collect()
+    );
+    held(&bucket.objects).remove("prod/groups/theirs");
+    mirror.age();
+    assert_eq!(
+        mirror.changed(),
+        ["groups/theirs".to_owned()].into_iter().collect()
+    );
+    mirror.age();
+    assert!(mirror.changed().is_empty());
+    for (key, data) in [
+        ("prod/cluster/leases/launch/alice.yml", "node: bravo\n"),
+        ("prod/cluster/probe/0a1b", "probe"),
+        ("prod/cluster/pools/gpu.yml", "cost: 2\n"),
+    ] {
+        held(&bucket.objects).insert(key.into(), data.as_bytes().to_vec());
+    }
+    mirror.age();
+    assert_eq!(
+        mirror.changed(),
+        ["cluster/pools/gpu.yml".to_owned()].into_iter().collect()
+    );
+}
+
+#[test]
+fn a_remote_store_is_proven_to_honor_conditions_and_leaves_nothing_behind() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    store::verify().expect("proven");
+    assert!(held(&bucket.objects).is_empty());
+    let careless = Arc::new(Bucket {
+        careless: true,
+        ..Bucket::default()
+    });
+    let endpoint = careless.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    let refused = store::verify().expect_err("unsafe");
+    assert!(
+        refused
+            .to_string()
+            .contains("If-None-Match should have refused"),
+        "{refused}"
+    );
+    assert!(held(&careless.objects).is_empty());
+    store::install(None);
+}
+
+#[test]
+fn shared_paths_map_to_keys_and_a_nodes_own_files_to_none() {
+    let state = tempfile::tempdir().expect("a directory");
+    let settings = settings(state.path());
+    let staff = state.path().join("groups_base_path/staff");
+    assert_eq!(
+        store::key_for(&settings, &staff).as_deref(),
+        Some("groups/staff")
+    );
+    assert_eq!(store::path_for(&settings, "groups/staff"), Some(staff));
+    assert_eq!(
+        store::key_for(&settings, &state.path().join("sessions_db_path")),
+        None
+    );
+    assert_eq!(
+        store::key_for(
+            &settings,
+            &state
+                .path()
+                .join("groups_base_path/../cluster_path/nodes/a.yml")
+        )
+        .as_deref(),
+        Some("cluster/nodes/a.yml")
+    );
+}

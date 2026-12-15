@@ -25,6 +25,7 @@ use crate::server::App;
 use crate::{audit, homes, persistence, users};
 
 pub mod certificates;
+pub mod join;
 pub mod lease;
 pub mod peer;
 
@@ -117,6 +118,8 @@ pub struct Cluster {
     client: Mutex<Option<peer::Client>>,
     /// The id of this node's Caddy while it runs, which reads the trust bundle again on a change.
     pub proxy: Mutex<Option<u32>>,
+    /// Woken to have the store's watcher look at once, as when another node announces a change.
+    pub store_wake: tokio::sync::Notify,
 }
 
 impl Cluster {
@@ -132,6 +135,7 @@ impl Cluster {
             seen_tokens: Mutex::new(HashMap::new()),
             client: Mutex::new(None),
             proxy: Mutex::new(None),
+            store_wake: tokio::sync::Notify::new(),
         }
     }
 
@@ -314,12 +318,28 @@ pub fn peer_address(settings: &crate::settings::Settings) -> String {
 /// What this node publishes about itself.
 #[must_use]
 pub fn self_record(app: &App) -> Map<String, Value> {
-    let settings = &app.settings;
+    let named = (app.node_id.as_str(), app.node_name.as_str());
+    record_of(
+        &app.settings,
+        named,
+        &app.key.public_pem(),
+        &app.cluster.certificates,
+    )
+}
+
+/// What a node of these settings, id and name, public key, and peer certificates publishes.
+#[must_use]
+pub fn record_of(
+    settings: &crate::settings::Settings,
+    (node_id, node_name): (&str, &str),
+    public_key: &str,
+    certificates: &certificates::Certificates,
+) -> Map<String, Value> {
     let mut record = Map::new();
-    record.insert("id".into(), json!(app.node_id));
-    record.insert("name".into(), json!(app.node_name));
-    record.insert("public_key".into(), json!(app.key.public_pem()));
-    record.insert("peer_cert".into(), json!(app.cluster.certificates.own()));
+    record.insert("id".into(), json!(node_id));
+    record.insert("name".into(), json!(node_name));
+    record.insert("public_key".into(), json!(public_key));
+    record.insert("peer_cert".into(), json!(certificates.own()));
     record.insert("address".into(), json!(peer_address(settings)));
     record.insert(
         "public_url".into(),
@@ -327,7 +347,7 @@ pub fn self_record(app: &App) -> Map<String, Value> {
     );
     record.insert("session_domain".into(), json!(settings.session_domain));
     record.insert("roles".into(), json!(roles(settings)));
-    record.insert("version".into(), json!(app.version));
+    record.insert("version".into(), json!(crate::server::VERSION.trim()));
     record.insert("max_sessions".into(), json!(settings.node_max_sessions));
     record.insert("gpu_slots".into(), json!(settings.node_gpu_slots));
     record
@@ -342,61 +362,81 @@ pub fn self_record(app: &App) -> Map<String, Value> {
 pub fn register_self(app: &App) {
     let cluster = &app.cluster;
     let path = cluster.node_file(&cluster.node_id);
-    let existing = match persistence::read_yaml(&path) {
-        Ok(Value::Object(record)) => Some(record),
-        _ => None,
-    };
-    let mut record = existing.clone().unwrap_or_default();
-    for (key, value) in self_record(app) {
-        record.insert(key, value);
-    }
-    match &existing {
-        None => {
-            let own = format!("{}.yml", cluster.node_id);
-            let others: Vec<String> = persistence::list_names(&cluster.cluster_path.join("nodes"))
-                .into_iter()
-                .filter(|name| *name != own)
-                .collect();
-            let former = former_records(cluster, &record, &others);
-            if let Some(newest) = former.first() {
-                for key in ["approved", "pool", "joined_at"] {
-                    if let Some(value) = newest.get(key) {
-                        record.insert(key.into(), value.clone());
+    let by_right = members_by_right();
+    for _attempt in 0..3 {
+        let existing = match persistence::read_yaml(&path) {
+            Ok(Value::Object(record)) => Some(record),
+            _ => None,
+        };
+        let mut record = existing.clone().unwrap_or_default();
+        for (key, value) in self_record(app) {
+            record.insert(key, value);
+        }
+        match &existing {
+            None => {
+                let own = format!("{}.yml", cluster.node_id);
+                let others: Vec<String> =
+                    persistence::list_names(&cluster.cluster_path.join("nodes"))
+                        .into_iter()
+                        .filter(|name| *name != own)
+                        .collect();
+                let former = if by_right {
+                    Vec::new()
+                } else {
+                    former_records(cluster, &record, &others)
+                };
+                if let Some(newest) = former.first() {
+                    for key in ["approved", "pool", "joined_at"] {
+                        if let Some(value) = newest.get(key) {
+                            record.insert(key.into(), value.clone());
+                        }
+                    }
+                }
+                record
+                    .entry("approved")
+                    .or_insert(Value::Bool(by_right || others.is_empty()));
+                let pool = if app.settings.node_pool.is_empty() {
+                    DEFAULT_POOL
+                } else {
+                    &app.settings.node_pool
+                };
+                record.entry("pool").or_insert(json!(pool));
+                record.entry("joined_at").or_insert(json!(now()));
+                for past in &former {
+                    if let Some(id) = past.get("id").and_then(Value::as_str)
+                        && let Err(error) = persistence::remove(&cluster.node_file(id))
+                    {
+                        log::warn!("Could not remove the record of node {id}: {error}");
                     }
                 }
             }
-            record
-                .entry("approved")
-                .or_insert(Value::Bool(others.is_empty()));
-            let pool = if app.settings.node_pool.is_empty() {
-                DEFAULT_POOL
-            } else {
-                &app.settings.node_pool
-            };
-            record.entry("pool").or_insert(json!(pool));
-            record.entry("joined_at").or_insert(json!(now()));
-            for past in &former {
-                if let Some(id) = past.get("id").and_then(Value::as_str)
-                    && let Err(error) = persistence::remove(&cluster.node_file(id))
-                {
-                    log::warn!("Could not remove the record of node {id}: {error}");
-                }
+            Some(existing) if existing.get("public_key") != record.get("public_key") => {
+                log::warn!(
+                    "Taking over the record of node '{}' with a new key; a node still running under that name is replaced.",
+                    cluster.node_id
+                );
+            }
+            Some(_) => {}
+        }
+        if existing.as_ref() == Some(&record) {
+            return;
+        }
+        match persistence::write_yaml(&path, &Value::Object(record)) {
+            Ok(()) => return,
+            Err(error) if error.to_string() == crate::store::CONFLICT => {}
+            Err(error) => {
+                log::error!("Could not write this node's record: {error}");
+                return;
             }
         }
-        Some(existing) if existing.get("public_key") != record.get("public_key") => {
-            log::warn!(
-                "Taking over the record of node '{}' with a new key; a node still running under that name is replaced.",
-                cluster.node_id
-            );
-        }
-        Some(_) => {}
     }
-    if existing.as_ref() == Some(&record) {
-        return;
-    }
-    if let Err(error) = persistence::write_yaml(&path, &Value::Object(record)) {
-        log::error!("Could not write this node's record: {error}");
-    }
+    log::error!("Could not write this node's record: another node keeps changing it.");
+}
+
+/// Whether a node that can write the store is a member by that alone, as with a bucket.
+#[must_use]
+pub fn members_by_right() -> bool {
+    crate::store::describe()["kind"] == "s3"
 }
 
 /// The records `names` hold when every one is this node's under an earlier name, newest first.
@@ -747,7 +787,7 @@ pub fn local_status(app: &App) -> Value {
         "gpus": gpus,
         "max_sessions": app.settings.node_max_sessions,
         "gpu_slots": app.settings.node_gpu_slots,
-        "store_reachable": true,
+        "store_reachable": crate::store::remote().is_none_or(|store| store.reachable()),
         "sessions": sessions,
         "vpn": app.gateways.held(),
         "time": now(),
@@ -819,7 +859,7 @@ pub fn node_view(app: &App, node_id: &str, record: &Map<String, Value>) -> Value
         "roles": roles,
         "pool": pool,
         "approved": users::truthy(record.get("approved")),
-        "pending": !users::truthy(record.get("approved")),
+        "pending": !users::truthy(record.get("approved")) && !members_by_right(),
         "self": own,
         "alive": cluster.is_alive(node_id),
         "error": peer.error,

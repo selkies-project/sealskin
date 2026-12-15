@@ -104,9 +104,22 @@ pub fn sign_request(
     body: Option<&[u8]>,
     act: Option<&Value>,
 ) -> Result<String, crate::keys::KeyError> {
+    let signer = (&app.key, app.cluster.node_id.as_str());
+    signed(signer, target, method, path, body, act)
+}
+
+/// [`sign_request`] with a key and the id of the node it is.
+fn signed(
+    (key, issuer): (&crate::keys::ServerKey, &str),
+    target: &str,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    act: Option<&Value>,
+) -> Result<String, crate::keys::KeyError> {
     let issued = now().floor() as i64;
     let mut claims = Map::new();
-    claims.insert("iss".into(), json!(app.cluster.node_id));
+    claims.insert("iss".into(), json!(issuer));
     claims.insert("aud".into(), json!(target));
     claims.insert("iat".into(), json!(issued));
     claims.insert("exp".into(), json!(issued + TOKEN_SECONDS));
@@ -123,7 +136,7 @@ pub fn sign_request(
     if let Some(act) = act {
         claims.insert("act".into(), act.clone());
     }
-    let token = jwt::encode(&claims, |data| app.key.sign_pkcs1(data))?;
+    let token = jwt::encode(&claims, |data| key.sign_pkcs1(data))?;
     Ok(format!("{SCHEME} {token}"))
 }
 
@@ -306,7 +319,8 @@ pub fn verify_request(
 /// them with partial chains allowed trusts them.
 #[derive(Debug)]
 struct Pinned {
-    trusted: Vec<CertificateDer<'static>>,
+    /// None for any certificate, as the first contact of a join takes, which its proof answers.
+    trusted: Option<Vec<CertificateDer<'static>>>,
     algorithms: WebPkiSupportedAlgorithms,
 }
 
@@ -319,7 +333,11 @@ impl ServerCertVerifier for Pinned {
         _ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        if !self.trusted.iter().any(|trusted| trusted == end_entity) {
+        if self
+            .trusted
+            .as_ref()
+            .is_some_and(|trusted| !trusted.iter().any(|trusted| trusted == end_entity))
+        {
             return Err(rustls::Error::InvalidCertificate(
                 rustls::CertificateError::UnknownIssuer,
             ));
@@ -375,10 +393,21 @@ impl Client {
     /// A client trusting the certificates of `bundle`, PEM.
     #[must_use]
     pub fn new(bundle: &str) -> Self {
-        let trusted: Vec<CertificateDer<'static>> =
+        Self::trusting(Some(
             CertificateDer::pem_slice_iter(bundle.as_bytes())
                 .filter_map(Result::ok)
-                .collect();
+                .collect(),
+        ))
+    }
+
+    /// A client taking any certificate, for the first contact of a join, whose answer the join
+    /// code's proof authenticates.
+    #[must_use]
+    pub fn any() -> Self {
+        Self::trusting(None)
+    }
+
+    fn trusting(trusted: Option<Vec<CertificateDer<'static>>>) -> Self {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let algorithms = provider.signature_verification_algorithms;
         let tls = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -463,6 +492,40 @@ pub async fn call(
                 .map(str::to_owned)
         })
         .ok_or_else(|| format!("Node {node_id} is not known."))?;
+    let to = Target {
+        client: client(app),
+        signer: (&app.key, &app.cluster.node_id),
+        node_id,
+        address: &address,
+    };
+    call_to(&to, method, path, call, timeout).await
+}
+
+/// A node called, and how: the connections, this node's key and id, the node's id and address.
+pub struct Target<'a> {
+    /// The connections.
+    pub client: Client,
+    /// This node's key and id.
+    pub signer: (&'a crate::keys::ServerKey, &'a str),
+    /// The node's id.
+    pub node_id: &'a str,
+    /// Its peer address.
+    pub address: &'a str,
+}
+
+/// [`call`] a node a [`Target`] names.
+///
+/// # Errors
+///
+/// As [`call`].
+pub async fn call_to(
+    to: &Target<'_>,
+    method: &str,
+    path: &str,
+    call: Call,
+    timeout: Duration,
+) -> Result<Answer, String> {
+    let (node_id, address) = (to.node_id, to.address);
     let (bound, sent): (Option<Vec<u8>>, Body) = match (call.stream, call.content) {
         (Some(stream), _) => (None, stream),
         (None, content) => {
@@ -470,8 +533,8 @@ pub async fn call(
             (Some(content.clone()), body(content))
         }
     };
-    let authorization = sign_request(
-        app,
+    let authorization = signed(
+        to.signer,
         node_id,
         method,
         path,
@@ -487,7 +550,48 @@ pub async fn call(
         request = request.header(name.as_str(), value.as_str());
     }
     let request = request.body(sent).map_err(|error| error.to_string())?;
-    let pool = client(app).pool;
+    let pool = to.client.pool.clone();
+    let exchange = async move {
+        let response = pool
+            .request(request)
+            .await
+            .map_err(|error| describe(&error))?;
+        let (parts, incoming) = response.into_parts();
+        let body = incoming
+            .collect()
+            .await
+            .map_err(|error| describe(&error))?
+            .to_bytes();
+        Ok(Answer {
+            status: parts.status,
+            headers: parts.headers,
+            body,
+        })
+    };
+    tokio::time::timeout(timeout, exchange)
+        .await
+        .unwrap_or_else(|_| Err("timed out".to_owned()))
+}
+
+/// POST a body to another node's peer listener unsigned, taking any certificate it serves: the
+/// first contact of a join, whose answer the join code's proof authenticates.
+///
+/// # Errors
+///
+/// The node did not answer in `timeout`, in words like httpx's.
+pub async fn post_unverified(
+    address: &str,
+    path: &str,
+    content: Vec<u8>,
+    timeout: Duration,
+) -> Result<Answer, String> {
+    let request = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("https://{address}{}", wire_path(path)))
+        .header("content-type", "application/json")
+        .body(body(content))
+        .map_err(|error| error.to_string())?;
+    let pool = Client::any().pool;
     let exchange = async move {
         let response = pool
             .request(request)

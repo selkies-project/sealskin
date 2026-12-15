@@ -3,7 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The files the server keeps its records in, read and written as the Python server's
-//! `persistence` does on a node whose store is its own files.
+//! `persistence` does.
+//!
+//! A path under one of the store's mounts names an object the nodes of a cluster share. While
+//! the store is this node's own files that changes nothing; with a remote store installed
+//! ([`crate::store::install`]) such a read or write goes to it instead, each write conditional on
+//! the object being as this node last read it, so two nodes never overwrite each other unseen.
 //!
 //! A write replaces the file through a temporary file in its directory (`.tmp-*.yml`, made with
 //! mode 0600), flushed to disk before it is renamed over the old one, so a reader never sees half
@@ -23,6 +28,9 @@ use crate::yaml::{self, Value};
 ///
 /// A file that exists but cannot be read.
 pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    if let Some((store, key)) = crate::store::shared(path) {
+        return Ok(store.read(&key));
+    }
     match fs::read(path) {
         Ok(data) => Ok(Some(data)),
         Err(error)
@@ -43,8 +51,13 @@ pub fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
 ///
 /// # Errors
 ///
-/// The directory cannot be made, or the file written or moved into place.
+/// The directory cannot be made, or the file written or moved into place; for a shared object,
+/// another node changed it since this node read it ([`crate::store::CONFLICT`]), or the store
+/// did not answer.
 pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
+    if let Some((store, key)) = crate::store::shared(path) {
+        return Ok(store.write(&key, data)?);
+    }
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -74,16 +87,36 @@ pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
 ///
 /// A file that is there and cannot be removed.
 pub fn remove(path: &Path) -> io::Result<()> {
+    if let Some((store, key)) = crate::store::shared(path) {
+        return Ok(store.remove(&key)?);
+    }
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }
 
+/// Whether a file or shared object exists.
+#[must_use]
+pub fn exists(path: &Path) -> bool {
+    if let Some((store, key)) = crate::store::shared(path) {
+        return store.list(&key).contains_key(&key);
+    }
+    path.is_file()
+}
+
 /// The names of the regular files directly in a directory, those starting with a dot left out,
 /// sorted; none for a directory that does not exist.
 #[must_use]
 pub fn list_names(directory: &Path) -> Vec<String> {
+    if let Some((store, key)) = crate::store::shared(directory) {
+        let prefix = if key.ends_with('/') {
+            key
+        } else {
+            format!("{key}/")
+        };
+        return store.children(&prefix);
+    }
     let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };

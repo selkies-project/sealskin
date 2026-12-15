@@ -144,6 +144,7 @@ pub async fn take_for(
                         .into(),
                 ));
             }
+            Err(Failed::Unavailable(reason)) => return Err((503, reason)),
             Err(Failed::Io(error)) => return Err((500, error.to_string())),
         }
     };
@@ -168,7 +169,7 @@ pub async fn take_for(
                         log::warn!("The lease {key} was taken over by another node.");
                         return;
                     }
-                    Err(Failed::Io(error)) => {
+                    Err(error) => {
                         log::warn!("Could not renew the lease {key}: {error}");
                     }
                 }
@@ -202,11 +203,7 @@ impl Held {
             let tag = tag.lock().unwrap_or_else(PoisonError::into_inner).clone();
             let body = written(&app, &json!(0));
             if let Err(error) = store::put(&app, &key, &body, Some(&tag), false) {
-                let reason = match error {
-                    Failed::Conflict => "it was taken over".to_owned(),
-                    Failed::Io(error) => error.to_string(),
-                };
-                log::warn!("Could not give back the lease {key}: {reason}");
+                log::warn!("Could not give back the lease {key}: {error}");
             }
         })
     }

@@ -30,7 +30,7 @@ mod peers;
 mod rooms;
 
 pub(super) use moves::{Asked as Sent, home_elsewhere, send_on};
-pub(super) use peers::{gather, send};
+pub(super) use peers::{gather, reload, send};
 pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
 mod tests;
@@ -246,7 +246,7 @@ async fn overview(
             "node_id": app.cluster.node_id,
             "nodes": nodes,
             "pools": pools,
-            "store": { "kind": "file", "detail": "", "reachable": true },
+            "store": crate::store::describe(),
             "settings": settings,
             "written_settings": written_names,
             "secret_set": secret_set,
@@ -294,6 +294,14 @@ async fn issue_join_code(
         &[Field::with_default("pool", Kind::Text, json!(DEFAULT_POOL)).matching(NAME)],
         &body,
     )?;
+    if let Some(store) = crate::store::remote() {
+        let detail = if matches!(store.remote, crate::store::Remote::S3(_)) {
+            "With a bucket, a node joins by starting with the same SEALSKIN_STORE_URL and keys; it is a member as soon as it does."
+        } else {
+            "Issue join codes on the node that keeps the shared records."
+        };
+        return Err(HttpError::new(StatusCode::BAD_REQUEST, detail));
+    }
     let code = cluster::create_join_code(&app, request["pool"].as_str().unwrap_or_default())
         .map_err(|error| failed(&error))?;
     Ok(answer(StatusCode::OK, &code))

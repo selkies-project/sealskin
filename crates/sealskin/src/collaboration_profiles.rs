@@ -335,6 +335,20 @@ impl Profiles {
     }
 }
 
+impl Profiles {
+    /// Read the record again, as another node or an administrator left it.
+    pub fn reload(&self) {
+        let fresh = Self::load(&self.path);
+        *self
+            .kept
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh
+            .kept
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

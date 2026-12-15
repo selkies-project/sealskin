@@ -98,7 +98,7 @@ pub fn forget(directory: &Path, app_id: &str, logo: Option<&str>) {
     let Ok(file) = path(directory, app_id) else {
         return;
     };
-    if file.exists() && persistence::remove(&file).is_ok() {
+    if persistence::exists(&file) && persistence::remove(&file).is_ok() {
         log::info!("Removed the icon of application {app_id}");
     }
 }

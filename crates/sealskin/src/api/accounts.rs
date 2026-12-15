@@ -23,8 +23,15 @@ use crate::form::{self, Field, Kind};
 use crate::users::{self, Directory, Refused, User};
 use crate::{audit, homes};
 
-/// A failure no refusal words: the Python server's unhandled exception.
+/// A failure no refusal words: the Python server's unhandled exception; a shared record another
+/// node changed first 409, and a store that did not answer 503, as its exception handlers answer.
 pub(super) fn internal(what: &str) -> HttpError {
+    if what == crate::store::CONFLICT {
+        return HttpError::new(StatusCode::CONFLICT, what);
+    }
+    if crate::store::is_unavailable(what) {
+        return HttpError::new(StatusCode::SERVICE_UNAVAILABLE, what);
+    }
     log::error!("{what}");
     HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
 }
