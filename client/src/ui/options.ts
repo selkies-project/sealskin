@@ -121,6 +121,7 @@ interface AdminData {
   users: Fields[];
   groups: Fields[];
   admins: Fields[];
+  server_public_key?: unknown;
   api_port: unknown;
   session_port: unknown;
   appStores: Fields[];
@@ -3539,102 +3540,104 @@ function openApproval(user: Fields): void {
 // --- THE USER'S OWN APPLICATION KEYS (the web app alone: a key cannot manage keys) ---
 
 /** The brand the page wears, from the meta the server put in its head (`app.branding`). */
-const pageBrand = (() => {
+const pageBrand: Fields = (() => {
   try {
-    return JSON.parse(document.querySelector('meta[name="sealskin-brand"]')?.content || '{}');
+    return fields(JSON.parse(document.querySelector('meta[name="sealskin-brand"]')?.getAttribute('content') || '{}'));
   } catch (e) {
     return {};
   }
 })();
-const clientName = (name) => tOr(t, `options.users.clients.${name}`, name);
+const clientName = (name: unknown): string => tOr(t, `options.users.clients.${String(name)}`, String(name));
 
 /** Fill the Application Keys tab: the keys with their standing, the form within the policy, and the apps. */
-async function renderKeysTab() {
+async function renderKeysTab(): Promise<void> {
   let listing;
   try {
-    listing = await secureFetch('/api/keys', { method: 'GET' });
+    listing = fields(await secureFetch('/api/keys', { method: 'GET' }));
   } catch (error) {
-    displayStatus(t('options.keys.loadFailed', { error: error.message }), true);
+    displayStatus(t('options.keys.loadFailed', { error: messageOf(error) }), true);
     return;
   }
-  const { keys, policy } = listing;
-  document.getElementById('keys-not-allowed').hidden = policy.allowed;
-  document.getElementById('keys-allowed').hidden = !policy.allowed;
-  const tbody = document.querySelector('#keys-table tbody');
+  const keys = recordsOf(listing.keys);
+  const policy = fields(listing.policy);
+  $('keys-not-allowed').hidden = Boolean(policy.allowed);
+  $('keys-allowed').hidden = !policy.allowed;
+  const tbody = query(document, '#keys-table tbody');
   tbody.innerHTML = keys.length ? keys.map((key) => `
             <tr>
                 <td>${escapeHtml(key.name)}</td>
-                <td><span class="pill ${key.state === 'active' ? 'active' : 'off'}">${escapeHtml(t(`options.users.keyState.${key.state}`))}</span></td>
-                <td>${escapeHtml(formatDate(key.created))}</td>
-                <td>${key.expires ? escapeHtml(formatDate(key.expires)) : escapeHtml(t('options.users.keyNever'))}</td>
-                <td>${key.last_used ? `${escapeHtml(formatDate(key.last_used))}${key.client ? ` · ${escapeHtml(clientName(key.client))}` : ''}` : escapeHtml(t('options.users.keyNeverUsed'))}</td>
+                <td><span class="pill ${key.state === 'active' ? 'active' : 'off'}">${escapeHtml(t(`options.users.keyState.${String(key.state)}`))}</span></td>
+                <td>${escapeHtml(formatDate(Number(key.created)))}</td>
+                <td>${key.expires ? escapeHtml(formatDate(Number(key.expires))) : escapeHtml(t('options.users.keyNever'))}</td>
+                <td>${key.last_used ? `${escapeHtml(formatDate(Number(key.last_used)))}${key.client ? ` · ${escapeHtml(clientName(key.client))}` : ''}` : escapeHtml(t('options.users.keyNeverUsed'))}</td>
                 <td class="actions-cell"><button class="danger" data-keyid="${escapeHtml(key.id)}">${t('options.keys.revoke')}</button></td>
             </tr>`).join('')
     : `<tr class="empty-row"><td colspan="6" style="text-align:center; padding: 2rem;">${escapeHtml(t('options.keys.none'))}</td></tr>`;
   // The lifetimes offered: the presets within the longest allowed, and that longest; never, where nothing caps it.
   const presets = [1, 7, 30, 90, 365];
-  const max = policy.max_days;
+  const max = Number(policy.max_days);
   const choices = max >= 0 ? [...presets.filter((d) => d < max), max] : presets;
-  const select = document.getElementById('keys-days');
+  const select = $('keys-days', 'select');
   select.innerHTML = (max >= 0 ? '' : `<option value="">${escapeHtml(t('options.users.keyNever'))}</option>`)
     + choices.map((d) => `<option value="${d}"${max >= 0 && d === max ? ' selected' : ''}>${escapeHtml(t('options.keys.days', { count: d }))}</option>`).join('');
   const notes = [];
-  const clients = (policy.clients || []).map(clientName);
+  const clients = listOf(policy.clients).map(clientName);
   if (clients.length && clients.length < APP_KEY_CLIENTS.length) notes.push(t('options.keys.clients', { clients: clients.join(', ') }));
   if (max >= 0) notes.push(t('options.keys.maxDays', { count: max }));
   if (policy.follow_sign_in) notes.push(t('options.keys.followSignIn'));
-  else if (policy.dormant_hours >= 0) notes.push(t('options.keys.dormantHours', { hours: policy.dormant_hours }));
-  const policyLine = document.getElementById('keys-policy');
+  else if (Number(policy.dormant_hours) >= 0) notes.push(t('options.keys.dormantHours', { hours: policy.dormant_hours }));
+  const policyLine = $('keys-policy');
   policyLine.textContent = notes.join(' ');
   policyLine.hidden = !notes.length;
-  const apps = Array.isArray(pageBrand.apps) ? pageBrand.apps : [];
-  document.getElementById('keys-apps-card').hidden = !apps.length;
-  document.getElementById('keys-apps').innerHTML = apps.map((app) => `<a class="button secondary" href="${escapeHtml(app.url)}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> ${escapeHtml(clientName(app.client))}</a>`).join('');
+  const apps = recordsOf(pageBrand.apps);
+  $('keys-apps-card').hidden = !apps.length;
+  $('keys-apps').innerHTML = apps.map((app) => `<a class="button secondary" href="${escapeHtml(app.url)}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> ${escapeHtml(clientName(app.client))}</a>`).join('');
 }
 
-function bindKeysEvents() {
-  document.querySelector('#keys-table tbody').addEventListener('click', async (e) => {
-    const button = e.target.closest('button[data-keyid]');
+function bindKeysEvents(): void {
+  query(document, '#keys-table tbody').addEventListener('click', async (e) => {
+    const button = closestTo(e, 'button[data-keyid]', 'button');
     if (!button) return;
     button.disabled = true;
     try {
-      await secureFetch(`/api/keys/${button.dataset.keyid}`, { method: 'DELETE' });
+      await secureFetch(`/api/keys/${String(button.dataset.keyid)}`, { method: 'DELETE' });
       displayStatus(t('options.keys.revoked'));
       await renderKeysTab();
     } catch (error) {
       button.disabled = false;
-      displayStatus(t('options.users.keyRevokeFailed', { error: error.message }), true);
+      displayStatus(t('options.users.keyRevokeFailed', { error: messageOf(error) }), true);
     }
   });
-  const form = document.getElementById('keys-form');
+  const form = $('keys-form', 'form');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = document.getElementById('keys-name').value.trim();
+    const name = $('keys-name', 'input').value.trim();
     if (!name) return;
-    const daysValue = document.getElementById('keys-days').value;
+    const daysValue = $('keys-days', 'select').value;
     const days = daysValue ? Number(daysValue) : null;
-    const button = form.querySelector('button[type="submit"]');
+    const button = query(form, 'button[type="submit"]', 'button');
     button.disabled = true;
-    const reveal = document.getElementById('keys-reveal');
+    const reveal = $('keys-reveal');
     try {
-      const made = await secureFetch('/api/keys', { method: 'POST', body: JSON.stringify({ name, days }) });
-      document.getElementById('keys-name').value = '';
+      const made = fields(await secureFetch('/api/keys', { method: 'POST', body: JSON.stringify({ name, days }) }));
+      const key = String(made.key);
+      $('keys-name', 'input').value = '';
       await renderKeysTab();
       reveal.innerHTML = `
         <p class="description">${escapeHtml(t('options.keys.shownOnce'))}</p>
         <div class="field-list single">
-          <div class="field"><div class="field-text"><label>${escapeHtml(t('options.keys.name'))}</label></div><div class="field-control">${escapeHtml(made.record.name)}</div></div>
+          <div class="field"><div class="field-text"><label>${escapeHtml(t('options.keys.name'))}</label></div><div class="field-control">${escapeHtml(fields(made.record).name)}</div></div>
         </div>
         <div class="keys-secret"><code>${escapeHtml(made.key)}</code><button type="button" class="secondary" title="${escapeHtml(t('common.copy'))}"><i class="fas fa-copy"></i></button></div>
-        <div class="keys-qr">${qrSvg(made.key, { label: t('options.keys.scan') })}<p class="description">${escapeHtml(t('options.keys.scan'))}</p></div>`;
+        <div class="keys-qr">${qrSvg(key, { label: t('options.keys.scan') })}<p class="description">${escapeHtml(t('options.keys.scan'))}</p></div>`;
       reveal.hidden = false;
-      reveal.querySelector('.keys-secret button').addEventListener('click', () => navigator.clipboard.writeText(made.key)
+      query(reveal, '.keys-secret button').addEventListener('click', () => navigator.clipboard.writeText(key)
         .then(() => displayStatus(t('options.keys.copied')))
         .catch(() => displayStatus(t('options.keys.copyFailed'), true)));
       reveal.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     } catch (error) {
       // The web app's error is the bare `detail`; the other shells' carries the status and the body.
-      displayStatus(apiError(error).detail === 'days' ? t('options.keys.tooLong') : t('options.keys.createFailed', { error: error.message }), true);
+      displayStatus(apiError(error).detail === 'days' ? t('options.keys.tooLong') : t('options.keys.createFailed', { error: messageOf(error) }), true);
     }
     button.disabled = false;
   });
@@ -3642,56 +3645,58 @@ function bindKeysEvents() {
 
 // --- A USER'S APPLICATION KEYS, FOR AN ADMINISTRATOR ---
 
-const userKeysModal = document.getElementById('user-keys-modal');
+const userKeysModal = $('user-keys-modal');
 
-/** Fill the keys modal with a user's keys, each with a revoke. */
-async function renderUserKeys(username) {
-  const tbody = document.querySelector('#user-keys-table tbody');
-  document.getElementById('user-keys-title').textContent = t('options.users.keysTitle', { username });
+/**
+ * Fill the keys modal with a user's keys, each with a revoke.
+ * @param username The user.
+ */
+async function renderUserKeys(username: string): Promise<void> {
+  const tbody = query(document, '#user-keys-table tbody');
+  $('user-keys-title').textContent = t('options.users.keysTitle', { username });
   userKeysModal.dataset.username = username;
   let keys;
   try {
-    keys = await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys`, { method: 'GET' });
+    keys = recordsOf(await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys`, { method: 'GET' }));
   } catch (error) {
-    displayStatus(t('options.users.keysLoadFailed', { error: error.message }), true);
+    displayStatus(t('options.users.keysLoadFailed', { error: messageOf(error) }), true);
     return;
   }
-  document.getElementById('user-keys-revoke-all').disabled = !keys.length;
+  $('user-keys-revoke-all', 'button').disabled = !keys.length;
   if (!keys.length) {
     tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="text-align:center; padding: 2rem;">${escapeHtml(t('options.users.noKeys'))}</td></tr>`;
     return;
   }
-  const client = (name) => tOr(t, `options.users.clients.${name}`, name);
   tbody.innerHTML = keys.map((key) => `
             <tr>
                 <td>${escapeHtml(key.name)}</td>
-                <td><span class="pill ${key.state === 'active' ? 'active' : 'off'}">${escapeHtml(t(`options.users.keyState.${key.state}`))}</span></td>
-                <td>${key.last_used ? `${escapeHtml(formatDate(key.last_used))}${key.client ? ` · ${escapeHtml(client(key.client))}` : ''}` : escapeHtml(t('options.users.keyNeverUsed'))}</td>
-                <td>${key.expires ? escapeHtml(formatDate(key.expires)) : escapeHtml(t('options.users.keyNever'))}</td>
+                <td><span class="pill ${key.state === 'active' ? 'active' : 'off'}">${escapeHtml(t(`options.users.keyState.${String(key.state)}`))}</span></td>
+                <td>${key.last_used ? `${escapeHtml(formatDate(Number(key.last_used)))}${key.client ? ` · ${escapeHtml(clientName(key.client))}` : ''}` : escapeHtml(t('options.users.keyNeverUsed'))}</td>
+                <td>${key.expires ? escapeHtml(formatDate(Number(key.expires))) : escapeHtml(t('options.users.keyNever'))}</td>
                 <td class="actions-cell"><button class="danger" data-keyid="${escapeHtml(key.id)}">${t('options.keys.revoke')}</button></td>
             </tr>`).join('');
 }
 
-async function openUserKeys(username) {
+async function openUserKeys(username: string): Promise<void> {
   await renderUserKeys(username);
   userKeysModal.style.display = 'block';
 }
 
-function bindUserKeysEvents() {
-  document.querySelector('#user-keys-table tbody').addEventListener('click', async (e) => {
-    const button = e.target.closest('button[data-keyid]');
+function bindUserKeysEvents(): void {
+  query(document, '#user-keys-table tbody').addEventListener('click', async (e) => {
+    const button = closestTo(e, 'button[data-keyid]');
     if (!button) return;
-    const { username } = userKeysModal.dataset;
+    const username = userKeysModal.dataset.username ?? '';
     try {
-      await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys/${button.dataset.keyid}`, { method: 'DELETE' });
+      await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys/${String(button.dataset.keyid)}`, { method: 'DELETE' });
       displayStatus(t('options.users.keyRevoked'));
       await renderUserKeys(username);
     } catch (error) {
-      displayStatus(t('options.users.keyRevokeFailed', { error: error.message }), true);
+      displayStatus(t('options.users.keyRevokeFailed', { error: messageOf(error) }), true);
     }
   });
-  document.getElementById('user-keys-revoke-all').addEventListener('click', async () => {
-    const { username } = userKeysModal.dataset;
+  $('user-keys-revoke-all').addEventListener('click', async () => {
+    const username = userKeysModal.dataset.username ?? '';
     const revoke = await confirmDialog(t, {
       title: t('options.users.revokeAll'),
       message: t('options.users.revokeAllConfirm', { username }),
@@ -3704,18 +3709,23 @@ function bindUserKeysEvents() {
       displayStatus(t('options.users.keyRevoked'));
       await renderUserKeys(username);
     } catch (error) {
-      displayStatus(t('options.users.keyRevokeFailed', { error: error.message }), true);
+      displayStatus(t('options.users.keyRevokeFailed', { error: messageOf(error) }), true);
     }
   });
 }
 
-/** Report a failed write; where another node changed the record first, show what it is now. */
-async function writeFailed(error, message, reload) {
+/**
+ * Report a failed write; where another node changed the record first, show what it is now.
+ * @param error What the write threw.
+ * @param message What to say.
+ * @param reload Reads the record again.
+ */
+async function writeFailed(error: unknown, message: string, reload: () => Promise<unknown>): Promise<void> {
   displayStatus(message, true);
-  if (error.status === 409) await reload();
+  if (isRecord(error) && error.status === 409) await reload();
 }
 
-function showUserConfigModal(user, privateKey, isNewUser = false) {
+function showUserConfigModal(user: Fields, privateKey: unknown, isNewUser = false): void {
   const configJson = JSON.stringify({
     server_endpoint: config.serverIp,
     api_port: adminData.api_port || config.apiPort,
@@ -3727,20 +3737,18 @@ function showUserConfigModal(user, privateKey, isNewUser = false) {
     e2ee: 2,
   }, null, 2);
   generatedConfigText.value = configJson;
-  downloadConfigBtn.dataset.username = user.username;
+  downloadConfigBtn.dataset.username = String(user.username);
 
-  if (configModalWarning && configModalInfo) {
-    configModalWarning.style.display = isNewUser ? 'block' : 'none';
-    configModalInfo.style.display = isNewUser ? 'none' : 'block';
-  }
+  configModalWarning.style.display = isNewUser ? 'block' : 'none';
+  configModalInfo.style.display = isNewUser ? 'none' : 'block';
   userConfigModal.style.display = 'block';
 }
 
-function renderGpuInfo(gpus) {
-  const gpuInfoContainer = document.getElementById('dashboard-gpu-info');
-  const gpuList = document.getElementById('dashboard-gpu-list');
+function renderGpuInfo(gpus: ClusterGpu[]): void {
+  const gpuInfoContainer = $('dashboard-gpu-info');
+  const gpuList = $('dashboard-gpu-list');
 
-  if (gpus && gpus.length > 0) {
+  if (gpus.length > 0) {
     gpuList.innerHTML = gpus.map((gpu) => `<li>${escapeHtml(gpuLabel(gpu))}</li>`).join('');
     gpuInfoContainer.style.display = 'block';
   } else {
@@ -3748,11 +3756,27 @@ function renderGpuInfo(gpus) {
   }
 }
 
-async function refreshAdminData() {
+/** A list of records as their ids and names. */
+const namedOf = (value: unknown): Named[] => recordsOf(value).map(({ id, name }) => ({ id, name }));
+
+async function refreshAdminData(): Promise<void> {
   try {
-    const data = await secureFetch('/api/admin/data', { method: 'POST', body: JSON.stringify({}) });
-    adminData = { ...adminData, ...data };
-    serverPublicKeyDisplay.value = data.server_public_key;
+    const data = fields(await secureFetch('/api/admin/data', { method: 'POST', body: JSON.stringify({}) }));
+    adminData = {
+      ...adminData,
+      admins: recordsOf(data.admins),
+      users: recordsOf(data.users),
+      groups: recordsOf(data.groups),
+      server_public_key: data.server_public_key,
+      api_port: data.api_port,
+      session_port: data.session_port,
+      gpus: recordsOf(data.gpus).map(gpuOf),
+      proot_catalogs: namedOf(data.proot_catalogs),
+      proot_remote: data.proot_remote,
+      browser_policies: namedOf(data.browser_policies),
+      collaboration_profiles: namedOf(data.collaboration_profiles),
+    };
+    serverPublicKeyDisplay.value = inputText(data.server_public_key);
     renderTable('admins');
     renderTable('users');
     renderTable('groups');
@@ -3760,7 +3784,7 @@ async function refreshAdminData() {
     populateCatalogDropdowns();
     renderGpuInfo(adminData.gpus);
   } catch (error) {
-    displayStatus(t('options.status.adminDataRefreshFailed', { error: error.message }), true);
+    displayStatus(t('options.status.adminDataRefreshFailed', { error: messageOf(error) }), true);
   }
 }
 
@@ -3768,44 +3792,41 @@ async function refreshAdminData() {
 let keyFilesOn = true;
 
 /** Show or hide what only key files use: the Admins tab, the public key field and column. */
-function applyKeyFiles() {
+function applyKeyFiles(): void {
   const adminsLink = document.querySelector('.nav-link[data-tabname="Admins"]');
-  if (!keyFilesOn && adminsLink) adminsLink.style.display = 'none';
-  const keyGroup = document.getElementById('newUserKeyGroup');
+  if (!keyFilesOn && adminsLink instanceof HTMLElement) adminsLink.style.display = 'none';
+  const keyGroup = $('newUserKeyGroup');
   if (!keyFilesOn || info.shell === 'web') keyGroup.style.display = 'none';
-  document.getElementById('users-table').classList.toggle('no-key-files', !keyFilesOn);
+  $('users-table').classList.toggle('no-key-files', !keyFilesOn);
 }
 
-function setAdminNavVisibility(visible) {
+function setAdminNavVisibility(visible: boolean): void {
   const display = visible ? 'flex' : 'none';
   adminNavLinks.forEach((link) => { link.style.display = display; });
   adminNavSeparator.style.display = visible ? 'block' : 'none';
   applyKeyFiles();
   // The Sign In section is the web app's; the other shells keep those settings in the Cluster section.
-  if (info.shell !== 'web') document.querySelector('.nav-link[data-tabname="SignIn"]').style.display = 'none';
+  if (info.shell !== 'web') query(document, '.nav-link[data-tabname="SignIn"]').style.display = 'none';
   if (visible && info.platform === 'ios') {
     const lab = document.querySelector('.nav-link[data-tabname="AppLaboratory"]');
-    if (lab) lab.style.display = 'none';
+    if (lab instanceof HTMLElement) lab.style.display = 'none';
   }
 }
 
 /**
- * Load the dashboard for the connected user. Replaces the former login flow:
- * the shell already holds the credentials and performs the handshake.
- */
-/**
  * Show a warning on the dashboard when the server's TLS certificate is
  * expired or expires within two weeks. Browsers only report "Failed to
  * fetch" once it has expired, so this is the early notice.
+ * @param expiresAt When the certificate expires, in Unix seconds; none where the server does not say.
  */
-function renderCertWarning(expiresAt) {
-  const el = document.getElementById('dashboard-cert-warning');
+function renderCertWarning(expiresAt: unknown): void {
+  const el = findById('dashboard-cert-warning');
   if (!el) return;
   if (!expiresAt) {
     el.style.display = 'none';
     return;
   }
-  const days = Math.floor((expiresAt * 1000 - Date.now()) / 86400000);
+  const days = Math.floor((Number(expiresAt) * 1000 - Date.now()) / 86400000);
   if (days < 0) {
     el.textContent = tOr(t, 'options.dashboard.certExpired', 'The server TLS certificate has expired. HTTPS connections will fail until it is renewed.');
   } else if (days <= 14) {
@@ -3817,37 +3838,44 @@ function renderCertWarning(expiresAt) {
   el.style.display = 'block';
 }
 
-async function loadDashboard() {
+/**
+ * Load the dashboard for the connected user. Replaces the former login flow:
+ * the shell already holds the credentials and performs the handshake.
+ * @returns Whether the server let the user in.
+ */
+async function loadDashboard(): Promise<boolean> {
   displayStatus(t('options.status.loggingIn'));
-  dashboardServerIp.textContent = config.serverIp || '';
-  dashboardApiPort.textContent = config.sessionPort || '';
-  searchEngineDashboardSelect.value = config.searchEngineUrl || 'https://google.com/search?q=';
+  dashboardServerIp.textContent = textOf(config.serverIp || '');
+  dashboardApiPort.textContent = textOf(config.sessionPort || '');
+  searchEngineDashboardSelect.value = String(config.searchEngineUrl || 'https://google.com/search?q=');
   try {
-    const statusData = await secureFetch('/api/admin/status', { method: 'POST', body: JSON.stringify({}) });
+    const statusData = fields(await secureFetch('/api/admin/status', { method: 'POST', body: JSON.stringify({}) }));
+    const settings = fields(statusData.settings);
     isLoggedIn = true;
     isAdmin = !!statusData.is_admin;
 
-    const userSettings = { ...statusData.settings, is_admin: statusData.is_admin };
-    bridge.updateConfig({ userSettings }).catch((e) => console.warn('Could not persist user settings:', e));
+    const userSettings = { ...settings, is_admin: statusData.is_admin };
+    bridge.updateConfig({ userSettings }).catch((e: unknown) => console.warn('Could not persist user settings:', e));
     config.userSettings = userSettings;
 
-    dashboardUsername.textContent = statusData.username;
+    dashboardUsername.textContent = textOf(statusData.username);
     dashboardRole.textContent = isAdmin ? t('options.dashboard.roleAdmin') : t('options.dashboard.roleUser');
-    dashboardCpuModel.textContent = statusData.cpu_model || t('common.na');
+    dashboardCpuModel.textContent = textOf(statusData.cpu_model || t('common.na'));
     clustered = Boolean(statusData.clustered);
-    document.getElementById('dashboard-via').textContent = tOr(t, `options.via.${statusData.via}`, statusData.via || '');
-    document.getElementById('dashboard-via-row').style.display = statusData.via ? 'block' : 'none';
+    $('dashboard-via').textContent = tOr(t, `options.via.${String(statusData.via)}`, String(statusData.via || ''));
+    $('dashboard-via-row').style.display = statusData.via ? 'block' : 'none';
     const { allowance } = statusData;
     if (allowance) {
-      document.getElementById('dashboard-allowance').textContent = t('options.dashboard.allowanceUsed', {
-        used: Number(allowance.used).toFixed(1), hours: allowance.hours, period: t(`options.periods.${allowance.period}`).toLowerCase(),
+      const used = fields(allowance);
+      $('dashboard-allowance').textContent = t('options.dashboard.allowanceUsed', {
+        used: Number(used.used).toFixed(1), hours: used.hours, period: t(`options.periods.${String(used.period)}`).toLowerCase(),
       });
     }
-    document.getElementById('dashboard-allowance-row').style.display = allowance ? 'block' : 'none';
+    $('dashboard-allowance-row').style.display = allowance ? 'block' : 'none';
     renderCertWarning(statusData.proxy_cert_expires_at);
     if (statusData.disk_total && statusData.disk_used) {
-      dashboardDiskUsageText.textContent = `${formatBytes(statusData.disk_used, t)} / ${formatBytes(statusData.disk_total, t)}`;
-      dashboardDiskUsageBar.value = (statusData.disk_used / statusData.disk_total) * 100;
+      dashboardDiskUsageText.textContent = `${formatBytes(Number(statusData.disk_used), t)} / ${formatBytes(Number(statusData.disk_total), t)}`;
+      dashboardDiskUsageBar.value = (Number(statusData.disk_used) / Number(statusData.disk_total)) * 100;
       dashboardDiskInfo.style.display = 'block';
     } else {
       dashboardDiskInfo.style.display = 'none';
@@ -3857,10 +3885,10 @@ async function loadDashboard() {
     keyFilesOn = statusData.key_files !== false;
     applyKeyFiles();
 
-    if (statusData.settings.gpu) {
-      renderGpuInfo(statusData.gpus);
+    if (settings.gpu) {
+      renderGpuInfo(recordsOf(statusData.gpus).map(gpuOf));
     } else {
-      document.getElementById('dashboard-gpu-info').style.display = 'none';
+      $('dashboard-gpu-info').style.display = 'none';
     }
 
     if (isAdmin) {
@@ -3872,17 +3900,17 @@ async function loadDashboard() {
     } else {
       displayStatus(t('options.status.loggedInUser', { username: statusData.username }), false);
       setAdminNavVisibility(false);
-      homeDirTabButton.style.display = statusData.settings.persistent_storage ? 'flex' : 'none';
-      if (statusData.settings.edit_templates) {
+      homeDirTabButton.style.display = settings.persistent_storage ? 'flex' : 'none';
+      if (settings.edit_templates) {
         await refreshTemplates();
-        document.querySelector('.nav-link[data-tabname="AppTemplates"]').style.display = 'flex';
+        query(document, '.nav-link[data-tabname="AppTemplates"]').style.display = 'flex';
         adminNavSeparator.style.display = 'block';
       }
     }
     return true;
   } catch (error) {
     console.error('Login failed:', error);
-    displayStatus(t('options.status.loginFailed', { error: error.message }), true);
+    displayStatus(t('options.status.loginFailed', { error: messageOf(error) }), true);
     setAdminNavVisibility(false);
     homeDirTabButton.style.display = 'none';
     sessionsTabButton.style.display = 'none';
@@ -3890,30 +3918,32 @@ async function loadDashboard() {
   }
 }
 
-async function refreshHomeDirs() {
+async function refreshHomeDirs(): Promise<void> {
   try {
     const [data, mine] = await Promise.all([
       secureFetch('/api/homedirs', { method: 'GET' }),
       clustered ? secureFetch('/api/cluster', { method: 'GET' }).catch(() => null) : null,
     ]);
-    myCluster = mine && mine.clustered ? mine : null;
-    renderHomeDirsTable(data.home_dirs);
+    myCluster = clusterOf(mine);
+    renderHomeDirsTable(fields(data).home_dirs);
   } catch (error) {
-    displayStatus(t('options.status.homedirLoadFailed', { error: error.message }), true);
+    displayStatus(t('options.status.homedirLoadFailed', { error: messageOf(error) }), true);
     homeDirsTbody.innerHTML = `<tr><td colspan="3" class="empty-row" style="text-align:center;">${t('options.placeholders.errorLoading')}</td></tr>`;
   }
 }
 
-function renderHomeDirsTable(dirs) {
-  const filteredDirs = dirs ? dirs.filter((dir) => dir !== '_sealskin_shared_files') : [];
-  document.getElementById('homedirs-node-header').style.display = myCluster ? '' : 'none';
+function renderHomeDirsTable(dirs: unknown): void {
+  const cluster = myCluster;
+  const filteredDirs = listOf(dirs).filter((dir) => dir !== '_sealskin_shared_files');
+  $('homedirs-node-header').style.display = cluster ? '' : 'none';
   // In a cluster, the node holding each home, and the way to another for who may move one.
-  const nodeCell = (dir) => {
-    if (!myCluster) return '';
-    const holder = myCluster.nodes.find((node) => node.id === myCluster.homes[dir]);
-    return `<td>${escapeHtml(holder ? nodeLabel(holder) : myCluster.homes[dir] || t('common.na'))}</td>`;
+  const nodeCell = (dir: unknown): string => {
+    if (!cluster) return '';
+    const held = cluster.homes[String(dir)];
+    const holder = cluster.nodes.find((node) => node.id === held);
+    return `<td>${escapeHtml(holder ? nodeLabel(holder) : held || t('common.na'))}</td>`;
   };
-  const move = (dir) => (myCluster && myCluster.can_move_homes
+  const move = (dir: unknown): string => (cluster && cluster.can_move_homes
     ? `<button class="secondary move-btn" data-homedir-name="${escapeHtml(dir)}">${t('options.home.move')}</button>`
     : '');
   if (filteredDirs.length > 0) {
@@ -3935,9 +3965,9 @@ function renderHomeDirsTable(dirs) {
   }
 }
 
-async function refreshAdminUserHomeDirs(username, isAdminUser = false) {
+async function refreshAdminUserHomeDirs(username: string, isAdminUser = false): Promise<void> {
   currentAdminManagedUser = { username, isAdmin: isAdminUser };
-  document.getElementById('homedir-list-title').textContent = isAdminUser
+  $('homedir-list-title').textContent = isAdminUser
     ? t('options.modals.dirsForAdmin', { username })
     : t('options.modals.dirsForUser', { username });
   try {
@@ -3946,24 +3976,26 @@ async function refreshAdminUserHomeDirs(username, isAdminUser = false) {
       secureFetch(`/api/admin/${path}/${username}/homedirs`, { method: 'GET' }),
       clustered ? secureFetch(`/api/admin/cluster/users/${encodeURIComponent(username)}/homes`, { method: 'GET' }).catch(() => null) : null,
     ]);
-    managedHomes = (held && held.homes) || {};
-    if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).catch(() => null);
-    renderAdminUserHomeDirsTable(data.home_dirs);
+    managedHomes = fields(fields(held).homes);
+    if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).then(adminClusterOf, () => null);
+    renderAdminUserHomeDirsTable(fields(data).home_dirs);
   } catch (error) {
-    displayStatus(t('options.status.homedirLoadFailed', { error: error.message }), true);
+    displayStatus(t('options.status.homedirLoadFailed', { error: messageOf(error) }), true);
     userHomeDirsTbody.innerHTML = `<tr><td colspan="3" class="empty-row" style="text-align:center;">${t('options.placeholders.errorLoading')}</td></tr>`;
   }
 }
 
-function renderAdminUserHomeDirsTable(dirs) {
-  document.getElementById('user-homedirs-node-header').style.display = clustered ? '' : 'none';
-  const nodeCell = (dir) => {
+function renderAdminUserHomeDirsTable(dirs: unknown): void {
+  $('user-homedirs-node-header').style.display = clustered ? '' : 'none';
+  const nodeCell = (dir: unknown): string => {
     if (!clustered) return '';
-    const holder = clusterData && clusterData.nodes.find((node) => node.id === managedHomes[dir]);
-    return `<td>${escapeHtml(holder ? nodeLabel(holder) : managedHomes[dir] || t('common.na'))}</td>`;
+    const held = managedHomes[String(dir)];
+    const holder = clusterData?.nodes.find((node) => node.id === held);
+    return `<td>${escapeHtml(holder ? nodeLabel(holder) : held || t('common.na'))}</td>`;
   };
-  if (dirs && dirs.length > 0) {
-    userHomeDirsTbody.innerHTML = dirs.map((dir) => `
+  const list = listOf(dirs);
+  if (list.length > 0) {
+    userHomeDirsTbody.innerHTML = list.map((dir) => `
             <tr>
                 <td>${escapeHtml(dir)}</td>
                 ${nodeCell(dir)}
@@ -3980,23 +4012,24 @@ function renderAdminUserHomeDirsTable(dirs) {
   }
 }
 
-async function refreshSessions() {
+async function refreshSessions(): Promise<void> {
   const endpoint = isAdmin ? '/api/admin/sessions' : '/api/sessions';
   try {
     const data = await secureFetch(endpoint, { method: 'GET' });
     if (isAdmin) renderAdminSessions(data);
     else renderUserSessions(data);
   } catch (error) {
-    displayStatus(t('options.status.sessionsLoadFailed', { error: error.message }), true);
+    displayStatus(t('options.status.sessionsLoadFailed', { error: messageOf(error) }), true);
     sessionsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted);">${t('options.placeholders.errorLoading')}</p>`;
   }
 }
 
-function sessionRowHtml(s) {
+function sessionRowHtml(s: Fields): string {
   let contextHtml = '';
   if (s.launch_context) {
-    const icon = s.launch_context.type === 'url' ? 'fa-link' : 'fa-file-alt';
-    const value = escapeHtml(s.launch_context.value);
+    const context = fields(s.launch_context);
+    const icon = context.type === 'url' ? 'fa-link' : 'fa-file-alt';
+    const value = escapeHtml(context.value);
     contextHtml = `<div class="session-context" title="${value}"><i class="fas ${icon}"></i> ${value}</div>`;
   }
   return `
@@ -4010,7 +4043,7 @@ function sessionRowHtml(s) {
                                     </div>
                                 </div>
                             </td>
-                            <td>${timeAgo(s.created_at, t)}</td>
+                            <td>${timeAgo(Number(s.created_at), t)}</td>
                             <td class="actions-cell">
                                 <button class="secondary stop-session-btn" data-session-id="${escapeHtml(s.session_id)}">${t('common.stop')}</button>
                             </td>
@@ -4018,7 +4051,7 @@ function sessionRowHtml(s) {
                     `;
 }
 
-function sessionsTableHtml(sessions, tableAttr) {
+function sessionsTableHtml(sessions: Fields[], tableAttr: string): string {
   return `
         <div class="table-container">
             <table ${tableAttr}>
@@ -4037,8 +4070,9 @@ function sessionsTableHtml(sessions, tableAttr) {
     `;
 }
 
-function renderUserSessions(sessions) {
-  if (!sessions || sessions.length === 0) {
+function renderUserSessions(value: unknown): void {
+  const sessions = recordsOf(value);
+  if (sessions.length === 0) {
     sessionsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted); padding: 2rem;">${t('options.sessions.noSessionsUser')}</p>`;
     return;
   }
@@ -4046,33 +4080,37 @@ function renderUserSessions(sessions) {
   hydrateLogos(sessionsContainer);
 }
 
-function renderAdminSessions(usersWithSessions) {
-  if (!usersWithSessions || usersWithSessions.length === 0) {
+function renderAdminSessions(value: unknown): void {
+  const usersWithSessions = recordsOf(value);
+  if (usersWithSessions.length === 0) {
     sessionsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted); padding: 2rem;">${t('options.sessions.noSessionsAdmin')}</p>`;
     return;
   }
 
-  sessionsContainer.innerHTML = usersWithSessions.map((userData) => `
+  sessionsContainer.innerHTML = usersWithSessions.map((userData) => {
+    const sessions = recordsOf(userData.sessions);
+    return `
         <details class="collapsible-section" open>
-            <summary><h4>${t('options.sessions.sessionsFor', { username: escapeHtml(userData.username), count: userData.sessions.length })}</h4></summary>
+            <summary><h4>${t('options.sessions.sessionsFor', { username: escapeHtml(userData.username), count: sessions.length })}</h4></summary>
             <div>
-                ${sessionsTableHtml(userData.sessions, 'class="admin-sessions-table"')}
+                ${sessionsTableHtml(sessions, 'class="admin-sessions-table"')}
             </div>
         </details>
-    `).join('');
+    `;
+  }).join('');
   hydrateLogos(sessionsContainer);
 }
 
-async function refreshAppData() {
+async function refreshAppData(): Promise<void> {
   try {
     const [stores, installed, templates] = await Promise.all([
       secureFetch('/api/admin/apps/stores', { method: 'GET' }),
       secureFetch('/api/admin/apps/installed', { method: 'GET' }),
       secureFetch('/api/admin/apps/templates', { method: 'GET' }),
     ]);
-    adminData.appStores = stores;
-    adminData.installedApps = installed;
-    adminData.appTemplates = templates;
+    adminData.appStores = recordsOf(stores);
+    adminData.installedApps = recordsOf(installed);
+    adminData.appTemplates = recordsOf(templates);
 
     renderAppStoreSelect();
     renderTable('installedApps');
@@ -4083,13 +4121,13 @@ async function refreshAppData() {
     const selectedStoreUrl = appStoreSelect.value;
     if (selectedStoreUrl) await fetchAndRenderAvailableApps(selectedStoreUrl);
   } catch (error) {
-    displayStatus(t('options.status.appDataRefreshFailed', { error: error.message }), true);
+    displayStatus(t('options.status.appDataRefreshFailed', { error: messageOf(error) }), true);
   }
 }
 
-async function refreshInstalledApps() {
+async function refreshInstalledApps(): Promise<void> {
   try {
-    const installed = await secureFetch('/api/admin/apps/installed', { method: 'GET' });
+    const installed = recordsOf(await secureFetch('/api/admin/apps/installed', { method: 'GET' }));
     adminData.installedApps = installed;
     renderTable('installedApps');
 
@@ -4107,11 +4145,11 @@ async function refreshInstalledApps() {
   }
 }
 
-function renderAppStoreSelect() {
+function renderAppStoreSelect(): void {
   const keptName = appStoreSelect.selectedOptions[0]?.text;
   appStoreSelect.innerHTML = '';
   adminData.appStores.forEach((store) => {
-    appStoreSelect.add(new Option(store.name, store.url));
+    appStoreSelect.add(new Option(textOf(store.name), String(store.url)));
   });
   const kept = adminData.appStores.findIndex((store) => store.name === keptName);
   if (kept >= 0) appStoreSelect.selectedIndex = kept;
@@ -4119,29 +4157,29 @@ function renderAppStoreSelect() {
 }
 
 /** Show the selected store's address beside the select, and what to show where no store is left. */
-function syncAppStoreControls() {
+function syncAppStoreControls(): void {
   const selected = appStoreSelect.value;
   appStoreUrlInput.value = selected;
   for (const control of [appStoreUrlInput, saveAppStoreUrlBtn, removeAppStoreBtn, refreshAppStoreBtn]) control.disabled = !selected;
   if (!selected) {
-    document.getElementById('available-apps-title').textContent = t('options.appStore.availableTitle');
+    $('available-apps-title').textContent = t('options.appStore.availableTitle');
     availableAppsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${t('options.appStore.noStores')}</p>`;
   }
 }
 
 // How long the page shows a store's app list from its own copy before asking the server again.
 const AVAILABLE_APPS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const availableAppsKey = (storeName) => `sealskin.availableApps.${storeName}`;
+const availableAppsKey = (storeName: string): string => `sealskin.availableApps.${storeName}`;
 
-function cachedAvailableApps(storeName, storeUrl) {
+function cachedAvailableApps(storeName: string, storeUrl: string): Fields[] | null {
   try {
-    const kept = JSON.parse(localStorage.getItem(availableAppsKey(storeName)) || 'null');
-    if (kept && kept.url === storeUrl && Array.isArray(kept.apps) && Date.now() - kept.at < AVAILABLE_APPS_MAX_AGE_MS) return kept.apps;
+    const kept = fields(JSON.parse(localStorage.getItem(availableAppsKey(storeName)) || 'null'));
+    if (kept.url === storeUrl && Array.isArray(kept.apps) && Date.now() - Number(kept.at) < AVAILABLE_APPS_MAX_AGE_MS) return recordsOf(kept.apps);
   } catch (error) { /* no storage, or not ours: ask the server */ }
   return null;
 }
 
-function keepAvailableApps(storeName, storeUrl, apps) {
+function keepAvailableApps(storeName: string, storeUrl: string, apps: Fields[]): void {
   try {
     localStorage.setItem(availableAppsKey(storeName), JSON.stringify({ url: storeUrl, at: Date.now(), apps }));
   } catch (error) { /* the list is asked for again next time */ }
@@ -4149,34 +4187,34 @@ function keepAvailableApps(storeName, storeUrl, apps) {
 
 /**
  * Shows a store's apps: from the page's copy while it is fresh, else from the server's.
- * @param {string} storeUrl The selected store's address.
- * @param {boolean} [refresh] Have the server fetch the store again, as the refresh button asks.
+ * @param storeUrl The selected store's address.
+ * @param refresh Have the server fetch the store again, as the refresh button asks.
  */
-async function fetchAndRenderAvailableApps(storeUrl, refresh = false) {
+async function fetchAndRenderAvailableApps(storeUrl: string, refresh = false): Promise<void> {
   try {
     const selectedStoreName = appStoreSelect.options[appStoreSelect.selectedIndex].text;
     let apps = refresh ? null : cachedAvailableApps(selectedStoreName, storeUrl);
     if (!apps) {
       displayStatus(t('options.status.fetchingApps'));
-      const apiUrl = `/api/admin/apps/available?url=${encodeURIComponent(storeUrl)}&store_name=${encodeURIComponent(selectedStoreName)}${refresh ? '&refresh=true' : ''}`;
-      apps = await secureFetch(apiUrl, { method: 'GET' });
+      const url = `/api/admin/apps/available?url=${encodeURIComponent(storeUrl)}&store_name=${encodeURIComponent(selectedStoreName)}${refresh ? '&refresh=true' : ''}`;
+      apps = recordsOf(await secureFetch(url, { method: 'GET' }));
       keepAvailableApps(selectedStoreName, storeUrl, apps);
     }
     adminData.availableApps = apps;
-    document.getElementById('available-apps-title').textContent = t('options.appStore.availableFrom', { storeName: selectedStoreName });
+    $('available-apps-title').textContent = t('options.appStore.availableFrom', { storeName: selectedStoreName });
     renderAvailableAppsGrid();
   } catch (error) {
-    displayStatus(t('options.status.fetchAppsFailed', { error: error.message }), true);
+    displayStatus(t('options.status.fetchAppsFailed', { error: messageOf(error) }), true);
     availableAppsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted);">${t('options.appStore.couldNotLoad')}</p>`;
   }
 }
 
-function renderAvailableAppsGrid() {
-  const paginationEl = document.getElementById('available-apps-pagination');
+function renderAvailableAppsGrid(): void {
+  const paginationEl = $('available-apps-pagination');
   const searchTerm = tableStates.availableApps.searchTerm.toLowerCase();
 
   const filteredData = searchTerm
-    ? adminData.availableApps.filter((app) => app.name.toLowerCase().includes(searchTerm) || app.id.toLowerCase().includes(searchTerm))
+    ? adminData.availableApps.filter((app) => lower(app.name).includes(searchTerm) || lower(app.id).includes(searchTerm))
     : adminData.availableApps;
 
   if (filteredData.length > 0) {
