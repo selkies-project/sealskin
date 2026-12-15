@@ -42,7 +42,7 @@ export default [
   // The shells, the pages, and the build are JavaScript still, and held to no rule here.
   { ignores: ['dist/', 'node_modules/', 'vendor/', '**/*.js', '**/*.mjs'] },
   {
-    files: ['src/lib/narrow.ts', 'src/lib/webcrypto-kem.d.ts', 'src/lib/e2ee.ts', 'src/lib/crypto-utils.ts'],
+    files: ['src/lib/narrow.ts', 'src/lib/webcrypto-kem.d.ts', 'src/lib/build-defines.d.ts', 'src/lib/shell-globals.d.ts', 'src/lib/e2ee.ts', 'src/lib/crypto-utils.ts', 'src/lib/i18n.ts', 'src/lib/format.ts', 'src/lib/timezone.ts', 'src/lib/api-error.ts', 'src/lib/platform.ts', 'src/lib/proxy-check.ts', 'src/lib/homes.ts', 'src/lib/gpus.ts', 'src/lib/languages.ts', 'src/lib/session-origin.ts', 'src/lib/qr.ts', 'src/lib/context-store.ts', 'src/lib/modal.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.browser,

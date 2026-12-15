@@ -9,9 +9,16 @@
  * Usage:
  *   import { qrSvg } from '../lib/qr.ts';
  *   element.innerHTML = qrSvg('ssk_…@sealskin.example.com:8443');
+ * @module
  */
 
-const ECC = {
+/** An error correction level: its row in the tables, and its bits in the format information. */
+interface EccLevel {
+  ordinal: number;
+  formatBits: number;
+}
+
+const ECC: Readonly<Record<string, EccLevel | undefined>> & { M: EccLevel } = {
   L: { ordinal: 0, formatBits: 1 },
   M: { ordinal: 1, formatBits: 0 },
   Q: { ordinal: 2, formatBits: 3 },
@@ -40,7 +47,7 @@ const PENALTY_N3 = 40;
 const PENALTY_N4 = 10;
 
 /** Modules available to data and error correction in a version, all function patterns taken out. */
-function rawDataModules(version) {
+function rawDataModules(version: number): number {
   let result = (16 * version + 128) * version + 64;
   if (version >= 2) {
     const numAlign = Math.floor(version / 7) + 2;
@@ -50,27 +57,27 @@ function rawDataModules(version) {
   return result;
 }
 
-function dataCodewords(version, level) {
+function dataCodewords(version: number, level: EccLevel): number {
   return Math.floor(rawDataModules(version) / 8)
     - ECC_CODEWORDS_PER_BLOCK[level.ordinal][version] * NUM_ERROR_CORRECTION_BLOCKS[level.ordinal][version];
 }
 
 /** Bits of the byte-mode character count field in a version. */
-function countBits(version) {
+function countBits(version: number): number {
   return version <= 9 ? 8 : 16;
 }
 
-function utf8Bytes(text) {
+function utf8Bytes(text: string): number[] {
   return Array.from(new TextEncoder().encode(text));
 }
 
-function appendBits(bits, value, length) {
+function appendBits(bits: number[], value: number, length: number): void {
   for (let i = length - 1; i >= 0; i--) bits.push((value >>> i) & 1);
 }
 
 // --- Reed-Solomon over GF(2^8) with the QR polynomial 0x11D ---
 
-function gfMultiply(x, y) {
+function gfMultiply(x: number, y: number): number {
   let z = 0;
   for (let i = 7; i >= 0; i--) {
     z = (z << 1) ^ ((z >>> 7) * 0x11D);
@@ -79,8 +86,8 @@ function gfMultiply(x, y) {
   return z & 0xFF;
 }
 
-function rsDivisor(degree) {
-  const result = new Array(degree - 1).fill(0).concat([1]);
+function rsDivisor(degree: number): number[] {
+  const result = new Array<number>(degree - 1).fill(0).concat([1]);
   let root = 1;
   for (let i = 0; i < degree; i++) {
     for (let j = 0; j < result.length; j++) {
@@ -92,10 +99,10 @@ function rsDivisor(degree) {
   return result;
 }
 
-function rsRemainder(data, divisor) {
+function rsRemainder(data: number[], divisor: number[]): number[] {
   const result = divisor.map(() => 0);
   for (const b of data) {
-    const factor = b ^ result.shift();
+    const factor = b ^ (result.shift() ?? 0);
     result.push(0);
     divisor.forEach((coef, i) => { result[i] ^= gfMultiply(coef, factor); });
   }
@@ -105,8 +112,8 @@ function rsRemainder(data, divisor) {
 // --- Codewords ---
 
 /** The data bit stream of `bytes` for a version and level, padded to the version's data capacity. */
-function dataBits(bytes, version, level) {
-  const bits = [];
+function dataBits(bytes: number[], version: number, level: EccLevel): number[] {
+  const bits: number[] = [];
   appendBits(bits, 0x4, 4);
   appendBits(bits, bytes.length, countBits(version));
   for (const b of bytes) appendBits(bits, b, 8);
@@ -114,20 +121,20 @@ function dataBits(bytes, version, level) {
   appendBits(bits, 0, Math.min(4, capacity - bits.length));
   if (bits.length % 8 !== 0) appendBits(bits, 0, 8 - (bits.length % 8));
   for (let pad = 0xEC; bits.length < capacity; pad ^= 0xEC ^ 0x11) appendBits(bits, pad, 8);
-  const codewords = new Array(bits.length / 8).fill(0);
+  const codewords = new Array<number>(bits.length / 8).fill(0);
   bits.forEach((bit, i) => { codewords[i >>> 3] |= bit << (7 - (i & 7)); });
   return codewords;
 }
 
 /** Split the data codewords into blocks, append each block's error correction, and interleave them. */
-function interleave(data, version, level) {
+function interleave(data: number[], version: number, level: EccLevel): number[] {
   const numBlocks = NUM_ERROR_CORRECTION_BLOCKS[level.ordinal][version];
   const blockEccLen = ECC_CODEWORDS_PER_BLOCK[level.ordinal][version];
   const rawCodewords = Math.floor(rawDataModules(version) / 8);
   const numShortBlocks = numBlocks - (rawCodewords % numBlocks);
   const shortBlockLen = Math.floor(rawCodewords / numBlocks);
   const divisor = rsDivisor(blockEccLen);
-  const blocks = [];
+  const blocks: number[][] = [];
   for (let i = 0, k = 0; i < numBlocks; i++) {
     const length = shortBlockLen - blockEccLen + (i < numShortBlocks ? 0 : 1);
     const block = data.slice(k, k + length);
@@ -137,7 +144,7 @@ function interleave(data, version, level) {
     if (i < numShortBlocks) block.push(0);
     blocks.push(block.concat(ecc));
   }
-  const result = [];
+  const result: number[] = [];
   for (let i = 0; i < blocks[0].length; i++) {
     blocks.forEach((block, j) => {
       if (i !== shortBlockLen - blockEccLen || j >= numShortBlocks) result.push(block[i]);
@@ -148,7 +155,7 @@ function interleave(data, version, level) {
 
 // --- The symbol ---
 
-function alignmentPositions(version) {
+function alignmentPositions(version: number): number[] {
   if (version === 1) return [];
   const numAlign = Math.floor(version / 7) + 2;
   const size = version * 4 + 17;
@@ -158,21 +165,30 @@ function alignmentPositions(version) {
   return result;
 }
 
+/** A symbol being drawn: its modules, and which of them are function patterns the data flows around. */
 class QrSymbol {
-  constructor(version, level) {
+  declare version: number;
+  declare level: EccLevel;
+  /** Modules along a side. */
+  declare size: number;
+  /** Dark modules are true, indexed `[y][x]`. */
+  declare modules: boolean[][];
+  declare isFunction: boolean[][];
+
+  constructor(version: number, level: EccLevel) {
     this.version = version;
     this.level = level;
     this.size = version * 4 + 17;
-    this.modules = Array.from({ length: this.size }, () => new Array(this.size).fill(false));
-    this.isFunction = Array.from({ length: this.size }, () => new Array(this.size).fill(false));
+    this.modules = Array.from({ length: this.size }, () => new Array<boolean>(this.size).fill(false));
+    this.isFunction = Array.from({ length: this.size }, () => new Array<boolean>(this.size).fill(false));
   }
 
-  setFunction(x, y, dark) {
+  setFunction(x: number, y: number, dark: boolean): void {
     this.modules[y][x] = dark;
     this.isFunction[y][x] = true;
   }
 
-  drawFunctionPatterns() {
+  drawFunctionPatterns(): void {
     for (let i = 0; i < this.size; i++) {
       this.setFunction(6, i, i % 2 === 0);
       this.setFunction(i, 6, i % 2 === 0);
@@ -193,7 +209,7 @@ class QrSymbol {
     this.drawVersion();
   }
 
-  drawFinder(cx, cy) {
+  drawFinder(cx: number, cy: number): void {
     for (let dy = -4; dy <= 4; dy++) {
       for (let dx = -4; dx <= 4; dx++) {
         const dist = Math.max(Math.abs(dx), Math.abs(dy));
@@ -204,12 +220,12 @@ class QrSymbol {
     }
   }
 
-  drawFormatBits(mask) {
+  drawFormatBits(mask: number): void {
     const data = (this.level.formatBits << 3) | mask;
     let rem = data;
     for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
     const bits = ((data << 10) | rem) ^ 0x5412;
-    const bit = (i) => ((bits >>> i) & 1) === 1;
+    const bit = (i: number): boolean => ((bits >>> i) & 1) === 1;
     for (let i = 0; i <= 5; i++) this.setFunction(8, i, bit(i));
     this.setFunction(8, 7, bit(6));
     this.setFunction(8, 8, bit(7));
@@ -220,7 +236,7 @@ class QrSymbol {
     this.setFunction(8, this.size - 8, true);
   }
 
-  drawVersion() {
+  drawVersion(): void {
     if (this.version < 7) return;
     let rem = this.version;
     for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
@@ -235,7 +251,7 @@ class QrSymbol {
   }
 
   /** Place the codewords in the zigzag the standard prescribes, skipping the function modules. */
-  drawCodewords(codewords) {
+  drawCodewords(codewords: number[]): void {
     let i = 0;
     for (let right = this.size - 1; right >= 1; right -= 2) {
       if (right === 6) right = 5;
@@ -254,10 +270,10 @@ class QrSymbol {
   }
 
   /** XOR the data modules with a mask pattern; applying the same mask twice removes it. */
-  applyMask(mask) {
+  applyMask(mask: number): void {
     for (let y = 0; y < this.size; y++) {
       for (let x = 0; x < this.size; x++) {
-        let invert;
+        let invert: boolean;
         switch (mask) {
           case 0: invert = (x + y) % 2 === 0; break;
           case 1: invert = y % 2 === 0; break;
@@ -274,9 +290,9 @@ class QrSymbol {
   }
 
   /** The standard's penalty score of the symbol as masked now; lower reads better. */
-  penalty() {
+  penalty(): number {
     let result = 0;
-    const lines = [];
+    const lines: boolean[][] = [];
     for (let i = 0; i < this.size; i++) {
       lines.push(this.modules[i]);
       lines.push(this.modules.map((row) => row[i]));
@@ -313,13 +329,12 @@ class QrSymbol {
 
 /**
  * Encode text as the modules of a QR symbol.
- *
- * @param {string} text Any text; it is encoded as UTF-8.
- * @param {'L'|'M'|'Q'|'H'} [ecc] Error correction level; M recovers from 15% damage.
- * @returns {{size: number, modules: boolean[][]}} Dark modules are true, indexed `[y][x]`.
- * @throws {Error} When the text does not fit the largest symbol at that level.
+ * @param text Any text; it is encoded as UTF-8.
+ * @param ecc Error correction level, `L`, `M`, `Q`, or `H`; M recovers from 15% damage.
+ * @returns The symbol's side and its modules, dark ones true, indexed `[y][x]`.
+ * @throws Error When the text does not fit the largest symbol at that level.
  */
-export function qrModules(text, ecc = 'M') {
+export function qrModules(text: string, ecc = 'M'): { size: number; modules: boolean[][] } {
   const level = ECC[ecc] || ECC.M;
   const bytes = utf8Bytes(text);
   let version = MIN_VERSION;
@@ -347,27 +362,35 @@ export function qrModules(text, ecc = 'M') {
   return { size: symbol.size, modules: symbol.modules };
 }
 
+/** How `qrSvg` draws a symbol. */
+export interface QrOptions {
+  /** Error correction level, M by default. */
+  ecc?: string;
+  /** Quiet zone in modules, 4 by default. */
+  quiet?: number;
+  /** Accessible name of the image. */
+  label?: string;
+}
+
+const TITLE_ESCAPES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
+
 /**
  * Render text as an SVG QR code that scales to its container.
  *
  * The symbol sits on a light field with the quiet zone the standard asks for,
  * so it scans from a dark page as well.
- *
- * @param {string} text Any text; it is encoded as UTF-8.
- * @param {object} [options]
- * @param {'L'|'M'|'Q'|'H'} [options.ecc] Error correction level, M by default.
- * @param {number} [options.quiet] Quiet zone in modules, 4 by default.
- * @param {string} [options.label] Accessible name of the image.
- * @returns {string} The `<svg>` markup.
+ * @param text Any text; it is encoded as UTF-8.
+ * @param options How to draw it.
+ * @returns The `<svg>` markup.
  */
-export function qrSvg(text, { ecc = 'M', quiet = 4, label = '' } = {}) {
+export function qrSvg(text: string, { ecc = 'M', quiet = 4, label = '' }: QrOptions = {}): string {
   const { size, modules } = qrModules(text, ecc);
   const span = size + quiet * 2;
-  const parts = [];
+  const parts: string[] = [];
   modules.forEach((row, y) => row.forEach((dark, x) => {
     if (dark) parts.push(`M${x + quiet} ${y + quiet}h1v1h-1z`);
   }));
-  const title = label ? `<title>${label.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</title>` : '';
+  const title = label ? `<title>${label.replace(/[&<>]/g, (c) => TITLE_ESCAPES[c])}</title>` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${span} ${span}" role="img" shape-rendering="crispEdges">${title}`
     + `<rect width="${span}" height="${span}" fill="#fff"/><path d="${parts.join('')}" fill="#000"/></svg>`;
 }

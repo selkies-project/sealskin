@@ -9,62 +9,84 @@
  *   import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
  *   const t = await loadTranslator(navigator.language);
  *   applyTranslations(document.body, t);
+ * @module
  */
 
-/* global __I18N_FILES__ */
+import { isRecord, isTag, type Fields } from './narrow.ts';
 
-const FILES = typeof __I18N_FILES__ !== 'undefined' ? __I18N_FILES__ : {};
-const cache = new Map();
+/**
+ * A language's strings as `t` names them: the string at a dotted key, with
+ * its `{name}` placeholders filled from `variables`, or the key itself where
+ * the dictionary has none.
+ */
+export type Translator = (key: string, variables?: Record<string, unknown>) => string;
+
+const FILES: Record<string, string> = typeof __I18N_FILES__ !== 'undefined' ? __I18N_FILES__ : {};
+const cache = new Map<string, Promise<Fields>>();
 
 /**
  * The product name `{brand}` stands for in the strings: the `application-name`
  * meta a served page carries (`app.branding`), or SealSkin in a shell's own pages.
  */
-export const BRAND = (typeof document !== 'undefined' && document.querySelector('meta[name="application-name"]')?.content) || 'SealSkin';
+export const BRAND: string = (typeof document !== 'undefined' && document.querySelector('meta[name="application-name"]')?.getAttribute('content')) || 'SealSkin';
 
 /**
  * Reduce a locale to a supported language code.
- *
- * @param {string} locale e.g. 'pt-BR', 'en_US', 'fil'.
- * @returns {string} A key of the emitted language files, 'en' if unknown.
+ * @param locale A locale such as `pt-BR`, `en_US`, or `fil`.
+ * @returns A key of the emitted language files, `en` if unknown.
  */
-function resolveLanguage(locale) {
+function resolveLanguage(locale: string): string {
   const base = String(locale || 'en').split(/[-_]/)[0].toLowerCase();
   return Object.prototype.hasOwnProperty.call(FILES, base) ? base : 'en';
 }
 
-function lookup(dict, key) {
-  return key.split('.').reduce((obj, k) => (obj && obj[k] !== undefined) ? obj[k] : undefined, dict);
+function lookup(dict: Fields, key: string): unknown {
+  return key.split('.').reduce<unknown>((obj, k) => (isRecord(obj) && obj[k] !== undefined) ? obj[k] : undefined, dict);
+}
+
+/**
+ * What a key names, as the string its caller draws. Nearly every key names a
+ * string. One that names a block of the dictionary, a list of lines or a
+ * whole namespace, is handed back as it is, for the page that asked for it
+ * by that key to read as the block it knows it to be; nothing here can tell
+ * which a caller meant, so this is where such a block passes as the
+ * translator's string.
+ * @param block What the dictionary holds at the key.
+ * @returns The same value, typed as the translator's answer.
+ */
+function asTranslated(block: unknown): string;
+function asTranslated(block: unknown): unknown {
+  return block;
 }
 
 /**
  * Build the `t` function over one dictionary: `{count, plural, one {..} other {..}}`
  * with the categories the language has (`few` and `many` in Russian, for one),
  * `#` standing for the count, then `{name}` substitution.
- *
- * @param {object} dict The language's strings.
- * @param {string} [lang] The language, whose plural rules pick the category.
+ * @param dict The language's strings.
+ * @param lang The language, whose plural rules pick the category.
+ * @returns The translator.
  */
-function makeT(dict, lang) {
-  let pluralRules = null;
+function makeT(dict: Fields, lang?: string): Translator {
+  let pluralRules: Intl.PluralRules | null = null;
   try {
     pluralRules = new Intl.PluralRules(lang || 'en');
   } catch (e) { /* an unknown language tag: one and other */ }
   return (key, variables = {}) => {
-    let value = lookup(dict, key);
+    const value = lookup(dict, key);
     if (value === undefined) {
       console.warn(`Translation key not found: ${key}`);
       return key;
     }
     if (typeof value !== 'string') {
-      return value;
+      return asTranslated(value);
     }
-    let processedText = value.replace(/\{(\w+),\s*plural,\s*(.*)\}/g, (match, varName, rulesStr) => {
+    let processedText = value.replace(/\{(\w+),\s*plural,\s*(.*)\}/g, (match: string, varName: string, rulesStr: string) => {
       if (!Object.prototype.hasOwnProperty.call(variables, varName)) return match;
       const count = variables[varName];
-      const rules = {};
+      const rules: Record<string, string | undefined> = {};
       const ruleRegex = /(\w+)\s*\{((?:[^{}]|{[^{}]*})*)\}/g;
-      let ruleMatch;
+      let ruleMatch: RegExpExecArray | null;
       while ((ruleMatch = ruleRegex.exec(rulesStr)) !== null) {
         rules[ruleMatch[1]] = ruleMatch[2];
       }
@@ -75,7 +97,7 @@ function makeT(dict, lang) {
       chosen = chosen ?? (count === 1 ? rules.one : undefined) ?? rules.other ?? rules.many;
       return chosen === undefined ? match : chosen.replace(/#/g, String(count));
     });
-    const filled = { brand: BRAND, ...variables };
+    const filled: Record<string, unknown> = { brand: BRAND, ...variables };
     for (const placeholder in filled) {
       const regex = new RegExp(`\\{${placeholder}\\}`, 'g');
       const substitution = String(filled[placeholder]);
@@ -85,14 +107,16 @@ function makeT(dict, lang) {
   };
 }
 
-async function importLanguage(lang) {
-  if (cache.has(lang)) return cache.get(lang);
+async function importLanguage(lang: string): Promise<Fields> {
+  const cached = cache.get(lang);
+  if (cached) return cached;
   const rel = FILES[lang];
   if (!rel) throw new Error(`No translation file for '${lang}'`);
   const url = new URL(rel, document.baseURI);
-  const promise = import(url.href).then((module) => {
-    if (typeof module.default !== 'object' || module.default === null) throw new Error(`No translations in ${url}`);
-    return module.default;
+  const promise = import(url.href).then((module: unknown) => {
+    const dict = isRecord(module) ? module.default : undefined;
+    if (!isRecord(dict)) throw new Error(`No translations in ${url.href}`);
+    return dict;
   });
   cache.set(lang, promise);
   return promise;
@@ -104,11 +128,10 @@ async function importLanguage(lang) {
  * Unknown locales and files that fail to load fall back to English; if
  * English itself cannot be loaded the returned `t` echoes keys so the page
  * still renders.
- *
- * @param {string} locale
- * @returns {Promise<function(string, object=): (string|any)>}
+ * @param locale The locale to translate into.
+ * @returns The translator.
  */
-export async function loadTranslator(locale) {
+export async function loadTranslator(locale: string): Promise<Translator> {
   const lang = resolveLanguage(locale);
   try {
     return makeT(await importLanguage(lang), lang);
@@ -125,22 +148,28 @@ export async function loadTranslator(locale) {
   }
 }
 
+/** Whether an element shows a tooltip, as every HTML element does from its `title`. */
+function hasTitle(el: Element): el is HTMLElement {
+  return 'title' in el;
+}
+
 /**
  * Apply `data-i18n`, `data-i18n-placeholder`, and `data-i18n-title` attributes.
- *
- * @param {ParentNode} scope Element or document to translate.
- * @param {function} t Translator from loadTranslator().
- * @param {{html?: boolean}} [opts] Use innerHTML for data-i18n when `html` is true.
+ * @param scope Element or document to translate.
+ * @param t Translator from `loadTranslator`.
+ * @param opts `html` writes a `data-i18n` string as markup.
  */
-export function applyTranslations(scope, t, { html = false } = {}) {
+export function applyTranslations(scope: ParentNode, t: Translator, { html = false }: { html?: boolean } = {}): void {
   scope.querySelectorAll('[data-i18n]').forEach((el) => {
-    const value = t(el.getAttribute('data-i18n'));
+    const value = t(el.getAttribute('data-i18n') ?? '');
     if (html) el.innerHTML = value; else el.textContent = value;
   });
   scope.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
-    el.placeholder = t(el.getAttribute('data-i18n-placeholder'));
+    const value = t(el.getAttribute('data-i18n-placeholder') ?? '');
+    if (isTag(el, 'input') || isTag(el, 'textarea')) el.placeholder = value;
   });
   scope.querySelectorAll('[data-i18n-title]').forEach((el) => {
-    el.title = t(el.getAttribute('data-i18n-title'));
+    const value = t(el.getAttribute('data-i18n-title') ?? '');
+    if (hasTitle(el)) el.title = value;
   });
 }

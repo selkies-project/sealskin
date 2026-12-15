@@ -1,15 +1,18 @@
 /**
  * Which client this code runs as: the name a shell gives the server in the
  * `X-SealSkin-App` header and the pages in `hello`.
+ * @module
  */
+
+/** A platform a shell runs on. */
+export type Platform = 'chrome' | 'firefox' | 'android' | 'ios' | 'web';
 
 /**
  * Detect the platform the shell runs on.
- *
- * @param {'extension'|'mobile'|'web'|'ui'} shell The build target or the shell name.
- * @returns {'chrome'|'firefox'|'android'|'ios'|'web'}
+ * @param shell The build target or the shell name: `extension`, `mobile`, `web`, or `ui`.
+ * @returns The platform.
  */
-export function detectPlatform(shell) {
+export function detectPlatform(shell: string): Platform {
   const cap = typeof window !== 'undefined' && window.Capacitor;
   if (cap && typeof cap.getPlatform === 'function') {
     const p = cap.getPlatform();

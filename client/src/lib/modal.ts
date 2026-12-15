@@ -6,18 +6,22 @@
  * falls back to the browser's own alert, confirm, and prompt boxes. Each call
  * resolves when the dialog closes: `confirmDialog` with whether the action was
  * confirmed, `noticeDialog` once it was read.
+ * @module
  */
 
-let dialog = null;
-let close = null;
+import type { Translator } from './i18n.ts';
+import { isElement, isTag } from './narrow.ts';
 
-function build() {
-  dialog = document.createElement('div');
-  dialog.className = 'modal dialog-modal';
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-labelledby', 'dialog-modal-title');
-  dialog.innerHTML = `
+let dialog: HTMLDivElement | null = null;
+let close: ((confirmed: boolean) => void) | null = null;
+
+function build(): HTMLDivElement {
+  const built = document.createElement('div');
+  built.className = 'modal dialog-modal';
+  built.setAttribute('role', 'dialog');
+  built.setAttribute('aria-modal', 'true');
+  built.setAttribute('aria-labelledby', 'dialog-modal-title');
+  built.innerHTML = `
     <div class="modal-content" style="max-width: 460px;">
       <div class="modal-header">
         <h3 id="dialog-modal-title"></h3>
@@ -30,37 +34,66 @@ function build() {
         <button type="button" data-role="confirm"></button>
       </div>
     </div>`;
-  dialog.addEventListener('click', (event) => {
-    if (event.target === dialog || event.target.closest('[data-role="dismiss"]')) close(false);
-    else if (event.target.closest('[data-role="confirm"]')) close(true);
+  built.addEventListener('click', (event) => {
+    const target = isElement(event.target) ? event.target : null;
+    if (event.target === built || target?.closest('[data-role="dismiss"]')) close?.(false);
+    else if (target?.closest('[data-role="confirm"]')) close?.(true);
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && close) close(false);
   });
-  document.body.appendChild(dialog);
+  document.body.appendChild(built);
+  dialog = built;
+  return built;
+}
+
+/**
+ * A part of the dialog `build` wrote, by its selector.
+ * @param root The dialog.
+ * @param selector The part's selector.
+ * @param tag The tag `build` gave it.
+ * @returns The element.
+ * @throws Error Where the dialog holds no such part, which `build` rules out.
+ */
+function part<K extends keyof HTMLElementTagNameMap>(root: Element, selector: string, tag: K): HTMLElementTagNameMap[K] {
+  const found = root.querySelector(selector);
+  if (!isTag(found, tag)) throw new Error(`The dialog has no ${selector}.`);
+  return found;
+}
+
+/** Whether an element takes the focus, as the element a dialog opened over does. */
+function isFocusable(el: Element): el is HTMLElement {
+  return 'focus' in el && typeof el.focus === 'function';
+}
+
+/** What a dialog shows. */
+export interface DialogOptions {
+  title: string;
+  message: string;
+  /** Label of the confirming button. */
+  confirm: string;
+  /** Style the confirming button as destructive and focus Cancel. */
+  danger?: boolean;
+  /** Offer a Cancel button. */
+  cancel?: boolean;
+  /** Text shown in a read-only field, selected for copying. */
+  value?: string;
 }
 
 /**
  * Show the dialog and resolve with the button pressed.
- *
- * @param {function} t Translator, for the Cancel label.
- * @param {object} options
- * @param {string} options.title
- * @param {string} options.message
- * @param {string} options.confirm Label of the confirming button.
- * @param {boolean} [options.danger] Style the confirming button as destructive and focus Cancel.
- * @param {boolean} [options.cancel] Offer a Cancel button.
- * @param {string} [options.value] Text shown in a read-only field, selected for copying.
- * @returns {Promise<boolean>}
+ * @param t Translator, for the Cancel label.
+ * @param options What the dialog shows.
+ * @returns Whether the confirming button was pressed.
  */
-function open(t, { title, message, confirm, danger = false, cancel = true, value = '' }) {
-  if (!dialog) build();
+function open(t: Translator, { title, message, confirm, danger = false, cancel = true, value = '' }: DialogOptions): Promise<boolean> {
+  const shown = dialog ?? build();
   if (close) close(false);
-  const confirmButton = dialog.querySelector('[data-role="confirm"]');
-  const cancelButton = dialog.querySelector('button[data-role="dismiss"]');
-  const field = dialog.querySelector('#dialog-modal-value');
-  dialog.querySelector('#dialog-modal-title').textContent = title;
-  dialog.querySelector('#dialog-modal-message').textContent = message;
+  const confirmButton = part(shown, '[data-role="confirm"]', 'button');
+  const cancelButton = part(shown, 'button[data-role="dismiss"]', 'button');
+  const field = part(shown, '#dialog-modal-value', 'input');
+  part(shown, '#dialog-modal-title', 'h3').textContent = title;
+  part(shown, '#dialog-modal-message', 'p').textContent = message;
   confirmButton.textContent = confirm;
   confirmButton.className = danger ? 'danger' : 'primary';
   cancelButton.textContent = t('common.cancel');
@@ -68,14 +101,14 @@ function open(t, { title, message, confirm, danger = false, cancel = true, value
   field.hidden = !value;
   field.value = value;
   const previous = document.activeElement;
-  dialog.style.display = 'block';
+  shown.style.display = 'block';
   if (value) field.select();
   else (danger && cancel ? cancelButton : confirmButton).focus();
   return new Promise((resolve) => {
     close = (confirmed) => {
       close = null;
-      dialog.style.display = 'none';
-      if (previous && previous.focus) previous.focus();
+      shown.style.display = 'none';
+      if (previous && isFocusable(previous)) previous.focus();
       resolve(confirmed);
     };
   });
@@ -83,22 +116,19 @@ function open(t, { title, message, confirm, danger = false, cancel = true, value
 
 /**
  * Ask before an action; resolves true when the action is confirmed.
- *
- * @param {function} t Translator.
- * @param {{title: string, message: string, confirm: string, danger?: boolean}} options
- * @returns {Promise<boolean>}
+ * @param t Translator.
+ * @param options What the dialog shows.
+ * @returns Whether the action was confirmed.
  */
-export function confirmDialog(t, options) {
+export function confirmDialog(t: Translator, options: DialogOptions): Promise<boolean> {
   return open(t, options);
 }
 
 /**
  * Tell the user something; resolves once dismissed.
- *
- * @param {function} t Translator.
- * @param {{title: string, message: string, value?: string}} options
- * @returns {Promise<void>}
+ * @param t Translator.
+ * @param options The title, the message, and a value to copy.
  */
-export async function noticeDialog(t, options) {
+export async function noticeDialog(t: Translator, options: Pick<DialogOptions, 'title' | 'message' | 'value'>): Promise<void> {
   await open(t, { ...options, confirm: t('common.ok'), cancel: false });
 }

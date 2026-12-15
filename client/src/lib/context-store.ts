@@ -7,14 +7,17 @@
  * IndexedDB here and the JSON part of the context travels through the
  * background as usual with `hasFile: true`. The popup host reunites the two.
  * The web app's service worker parks what the share target received here too.
+ * @module
  */
+
+import { isRecord } from './narrow.ts';
 
 const DB_NAME = 'sealskin-shell';
 const STORE = 'pending';
 const KEY = 'context';
 const SHARED_KEY = 'shared';
 
-function openDb() {
+function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => {
@@ -25,7 +28,7 @@ function openDb() {
   });
 }
 
-function run(mode, fn) {
+function run(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => { readonly result: unknown }): Promise<unknown> {
   return openDb().then((db) => new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
     const store = tx.objectStore(STORE);
@@ -36,7 +39,7 @@ function run(mode, fn) {
   }));
 }
 
-async function take(key) {
+async function take(key: string): Promise<unknown> {
   const value = await run('readonly', (store) => store.get(key));
   if (value !== undefined) {
     await run('readwrite', (store) => store.delete(key));
@@ -44,29 +47,54 @@ async function take(key) {
   return value;
 }
 
-/** @param {File|Blob} file */
-export async function storePendingFile(file) {
+/** A file parked as its bytes, where the browser kept no Blob. */
+interface ParkedBytes {
+  /** The file's name; a Blob has none. */
+  name: unknown;
+  type: string;
+  bytes: ArrayBuffer;
+}
+
+function isParkedBytes(value: unknown): value is ParkedBytes {
+  return isRecord(value) && value.bytes instanceof ArrayBuffer && typeof value.type === 'string';
+}
+
+/**
+ * Park the file of a launch context.
+ * @param file The file.
+ */
+export async function storePendingFile(file: File | Blob): Promise<void> {
   try {
     await run('readwrite', (store) => store.put(file, KEY));
   } catch (e) {
     // WebKit keeps no Blob in IndexedDB in a private session; the bytes still go in.
     const bytes = await file.arrayBuffer();
-    await run('readwrite', (store) => store.put({ name: file.name, type: file.type, bytes }, KEY));
+    await run('readwrite', (store) => store.put({ name: 'name' in file ? file.name : undefined, type: file.type, bytes }, KEY));
   }
 }
 
-/** @returns {Promise<File|Blob|undefined>} The stored file, removed on read. */
-export async function takePendingFile() {
+/**
+ * Take the parked file back.
+ * @returns The stored file, removed on read; undefined where none is parked.
+ */
+export async function takePendingFile(): Promise<File | Blob | undefined> {
   const value = await take(KEY);
-  return value && !(value instanceof Blob) ? new File([value.bytes], value.name, { type: value.type }) : value;
+  if (value instanceof Blob) return value;
+  return isParkedBytes(value) ? new File([value.bytes], String(value.name), { type: value.type }) : undefined;
 }
 
-/** @param {object} context A launch context the web app picks up when it opens. */
-export function storeShared(context) {
+/**
+ * Park a launch context the web app picks up when it opens.
+ * @param context The context.
+ */
+export function storeShared(context: unknown): Promise<unknown> {
   return run('readwrite', (store) => store.put(context, SHARED_KEY));
 }
 
-/** @returns {Promise<object|undefined>} The shared context, removed on read. */
-export function takeShared() {
+/**
+ * Take the shared context back.
+ * @returns The context, removed on read; undefined where none is parked.
+ */
+export function takeShared(): Promise<unknown> {
   return take(SHARED_KEY);
 }

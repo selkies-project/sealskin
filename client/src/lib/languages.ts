@@ -1,4 +1,10 @@
-export const supportedLangs = {
+/**
+ * The locales a session can start in, and the one nearest a browser's.
+ * @module
+ */
+
+/** Every locale a session's image carries, by the name the launchers show it under. */
+export const supportedLangs: Readonly<Record<string, string>> = {
   "Default (en_US)": "en_US.UTF-8",
   "aa_DJ.UTF-8": "aa_DJ.UTF-8",
   "aa_ER.UTF-8": "aa_ER.UTF-8",
@@ -265,21 +271,21 @@ export const supportedLangs = {
 
 /**
  * The session locale nearest a browser locale, as the launcher has always picked it.
- *
- * @param {string} locale e.g. 'pt-BR', 'en_US'.
- * @returns {string} A value of `supportedLangs`.
+ * @param locale A browser locale such as `pt-BR` or `en_US`.
+ * @returns A value of `supportedLangs`.
  */
-export function defaultLanguage(locale) {
+export function defaultLanguage(locale: string): string {
   const [lang = 'en', region = ''] = String(locale || 'en').replace('_', '-').split('-');
   const langCode = lang.toLowerCase();
   const regionCode = region.toUpperCase();
   const values = Object.values(supportedLangs);
   const exact = `${langCode}_${regionCode}.UTF-8`;
   if (values.includes(exact)) return exact;
-  const primary = {
+  const primaries: Record<string, string | undefined> = {
     es: 'ES', fr: 'FR', pt: 'BR', de: 'DE', it: 'IT', ru: 'RU', ja: 'JP', ko: 'KR', th: 'TH',
     zh: regionCode === 'TW' || regionCode === 'HK' ? regionCode : 'CN',
-  }[langCode];
+  };
+  const primary = primaries[langCode];
   if (primary && values.includes(`${langCode}_${primary}.UTF-8`)) return `${langCode}_${primary}.UTF-8`;
   return values.find((value) => value.startsWith(`${langCode}_`)) || 'en_US.UTF-8';
 }
