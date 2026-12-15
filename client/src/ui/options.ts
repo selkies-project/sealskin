@@ -2942,12 +2942,26 @@ function bindAuditEvents(): void {
 
 // --- TABLES ---
 
-const shortKey = (pem) => escapeHtml(pem.replace(/-----(BEGIN|END) PUBLIC KEY-----/g, '').replace(/\s/g, ''));
+/** The lists the page pages through, each named as its list in `AdminData`. */
+type TableName = 'users' | 'groups' | 'admins' | 'installedApps' | 'availableApps' | 'prootCatalogs' | 'vpnProfiles';
+/** The lists drawn as tables of their own. */
+type DrawnTable = Exclude<TableName, 'availableApps'>;
 
-const tableRenderConfig = {
+/** How a table draws: its body, what a search matches, and a row's markup. */
+interface TableConfig {
+  tbody: HTMLElement;
+  filter: (item: Fields, term: string) => boolean;
+  /** A row; an installed application's also says how deep it sits, how many are built on it, and whether they show. */
+  row: (item: Fields, depth?: number, kids?: number, open?: boolean) => string;
+}
+
+const shortKey = (pem: unknown): string => escapeHtml(String(pem).replace(/-----(BEGIN|END) PUBLIC KEY-----/g, '').replace(/\s/g, ''));
+const lower = (value: unknown): string => String(value).toLowerCase();
+
+const tableRenderConfig: Record<DrawnTable, TableConfig> = {
   admins: {
-    tbody: document.querySelector('#admins-table tbody'),
-    filter: (item, term) => item.username.toLowerCase().includes(term),
+    tbody: query(document, '#admins-table tbody'),
+    filter: (item, term) => lower(item.username).includes(term),
     row: (item) => {
       const username = escapeHtml(item.username);
       const pubkey = escapeHtml(item.public_key);
@@ -2970,8 +2984,8 @@ const tableRenderConfig = {
     },
   },
   users: {
-    tbody: document.querySelector('#users-table tbody'),
-    filter: (item, term) => item.username.toLowerCase().includes(term) || groupsOf(item.settings).some((group) => group.toLowerCase().includes(term)),
+    tbody: query(document, '#users-table tbody'),
+    filter: (item, term) => lower(item.username).includes(term) || groupsOf(fields(item.settings)).some((group) => group.toLowerCase().includes(term)),
     row: (item) => {
       const effectiveSettings = calculateEffectiveSettings(item);
       const homesDisabled = !effectiveSettings.persistent_storage;
@@ -2984,7 +2998,7 @@ const tableRenderConfig = {
       return `
                 <tr>
                     <td>${username}</td>
-                    <td>${escapeHtml(groupsOf(item.settings).join(', ')) || (waiting ? t('common.none') : DEFAULT_GROUP)}${marks}</td>
+                    <td>${escapeHtml(groupsOf(fields(item.settings)).join(', ')) || (waiting ? t('common.none') : DEFAULT_GROUP)}${marks}</td>
                     <td class="pubkey-cell" title="${pubkey}">
                         <div class="cell-wrapper">
                             <span class="key-text">${item.public_key ? shortKey(item.public_key) : t('options.users.signInOnly')}</span>
@@ -3004,8 +3018,8 @@ const tableRenderConfig = {
     },
   },
   groups: {
-    tbody: document.querySelector('#groups-table tbody'),
-    filter: (item, term) => item.name.toLowerCase().includes(term),
+    tbody: query(document, '#groups-table tbody'),
+    filter: (item, term) => lower(item.name).includes(term),
     row: (item) => `
                 <tr>
                     <td>${escapeHtml(item.name)}${item.builtin ? ` <span class="pill active">${escapeHtml(t('options.groups.builtin'))}</span>` : ''}</td>
@@ -3016,15 +3030,15 @@ const tableRenderConfig = {
                 </tr>`,
   },
   prootCatalogs: {
-    tbody: document.querySelector('#prootCatalogs-table tbody'),
-    filter: (item, term) => item.name.toLowerCase().includes(term),
+    tbody: query(document, '#prootCatalogs-table tbody'),
+    filter: (item, term) => lower(item.name).includes(term),
     row: (item) => {
       const id = escapeHtml(item.id);
       const auto = item.auto_update ? ` <small>(${t('options.prootApps.autoUpdateOn')})</small>` : '';
       return `
                 <tr>
                     <td>${escapeHtml(item.name)}</td>
-                    <td>${item.apps.length}${auto}</td>
+                    <td>${listOf(item.apps).length}${auto}</td>
                     <td>${prootStateHtml(item)}</td>
                     <td class="actions-cell">
                         <div class="cell-wrapper">
@@ -3037,21 +3051,24 @@ const tableRenderConfig = {
     },
   },
   vpnProfiles: {
-    tbody: document.querySelector('#vpnProfiles-table tbody'),
-    filter: (item, term) => item.name.toLowerCase().includes(term),
+    tbody: query(document, '#vpnProfiles-table tbody'),
+    filter: (item, term) => lower(item.name).includes(term),
     row: (item) => {
       const id = escapeHtml(item.id);
-      const published = item.published.length ? ` <small>(${escapeHtml(t('options.vpn.publishedCount', { count: item.published.length, total: item.endpoints.length }))})</small>` : '';
+      const endpoints = listOf(item.endpoints);
+      const publishedIds = listOf(item.published);
+      const published = publishedIds.length ? ` <small>(${escapeHtml(t('options.vpn.publishedCount', { count: publishedIds.length, total: endpoints.length }))})</small>` : '';
       const credentials = item.needs_credentials && !item.has_credentials
         ? ` <small style="color: var(--color-danger);">${escapeHtml(t('options.vpn.credentialsMissing'))}</small>` : '';
-      const tunnels = item.tunnels.length
-        ? item.tunnels.map((tunnel) => escapeHtml(t('options.vpn.tunnel', { label: tunnel.label, node: tunnel.node, sessions: tunnel.sessions, state: tunnel.state }))).join('<br>')
+      const tunnelList = recordsOf(item.tunnels);
+      const tunnels = tunnelList.length
+        ? tunnelList.map((tunnel) => escapeHtml(t('options.vpn.tunnel', { label: tunnel.label, node: tunnel.node, sessions: tunnel.sessions, state: tunnel.state }))).join('<br>')
         : `<span class="description">${escapeHtml(t('options.vpn.noTunnels'))}</span>`;
       return `
                 <tr>
                     <td>${escapeHtml(item.name)}${credentials}</td>
-                    <td>${escapeHtml(t(`options.vpn.kinds.${item.kind}`))}</td>
-                    <td>${item.endpoints.length}${published}</td>
+                    <td>${escapeHtml(t(`options.vpn.kinds.${String(item.kind)}`))}</td>
+                    <td>${endpoints.length}${published}</td>
                     <td>${tunnels}</td>
                     <td class="actions-cell">
                         <div class="cell-wrapper">
@@ -3064,10 +3081,10 @@ const tableRenderConfig = {
   },
   installedApps: {
     tbody: installedAppsTbody,
-    filter: (item, term) => item.name.toLowerCase().includes(term) || item.provider_config.image.toLowerCase().includes(term),
+    filter: (item, term) => lower(item.name).includes(term) || lower(fields(item.provider_config).image).includes(term),
     row: (item, depth = 0, kids = 0, open = false) => {
-      const sha = item.image_sha ? item.image_sha.substring(0, 12) : t('common.none');
-      let versionInfoHtml = '';
+      const sha = item.image_sha ? String(item.image_sha).substring(0, 12) : t('common.none');
+      let versionInfoHtml;
 
       if (item.pull_status === 'pulling') {
         versionInfoHtml = `
@@ -3075,7 +3092,7 @@ const tableRenderConfig = {
                     <small>${t('options.installedApps.pulling')}</small>
                 `;
       } else if (item.auto_update) {
-        const checkedAt = item.last_checked_at ? `${t('common.checked')}: ${timeAgo(item.last_checked_at, t)}` : `${t('common.checked')}: ${t('common.never')}`;
+        const checkedAt = item.last_checked_at ? `${t('common.checked')}: ${timeAgo(Number(item.last_checked_at), t)}` : `${t('common.checked')}: ${t('common.never')}`;
         versionInfoHtml = `
                     <span>${sha}</span>
                     <small>${checkedAt}</small>
@@ -3085,7 +3102,7 @@ const tableRenderConfig = {
                     <div class="sha-and-button">
                         <span>${sha}</span>
                         ${!item.is_meta_app
-                          ? `<button class="secondary check-update-btn" data-appid="${item.id}" ${!item.image_sha ? `disabled title="${t('options.installedApps.notLocal')}"` : ''}>Check</button>`
+                          ? `<button class="secondary check-update-btn" data-appid="${String(item.id)}" ${!item.image_sha ? `disabled title="${t('options.installedApps.notLocal')}"` : ''}>Check</button>`
                           : ''}
                     </div>
                     <small>&nbsp;</small>
@@ -3095,7 +3112,7 @@ const tableRenderConfig = {
       let kindIcon = '';
       if (item.baked) kindIcon = `<span class="pill tree-kind baked"><i class="fas fa-bread-slice"></i> ${escapeHtml(t('options.installedApps.isBaked'))}</span>`;
       else if (item.is_meta_app) kindIcon = `<span class="pill tree-kind lab" title="${escapeHtml(t('options.installedApps.isLaboratory'))}"><i class="fas fa-flask"></i> ${escapeHtml(t('options.installedApps.kindLab'))}</span>`;
-      const policy = item.browser_policy && (adminData.browser_policies || []).find((entry) => entry.id === item.browser_policy);
+      const policy = item.browser_policy ? adminData.browser_policies.find((entry) => entry.id === item.browser_policy) : undefined;
       if (policy) kindIcon += `<span class="pill tree-kind" title="${escapeHtml(t('options.modals.browserPolicyLabel'))}"><i class="fas fa-globe"></i> ${escapeHtml(policy.name)}</span>`;
       // An application with others built on it opens to show them under it.
       const toggle = kids
@@ -3104,17 +3121,18 @@ const tableRenderConfig = {
       const count = kids
         ? `<button type="button" class="tree-count" data-tree="${escapeHtml(item.id)}"><i class="fas fa-layer-group"></i> ${escapeHtml(t('options.installedApps.builtOnCount', { count: kids }))}</button>`
         : '';
+      const heldBy = listOf(item.held_by);
 
       return `
             <tr class="${depth ? 'tree-child' : ''}${kids && open ? ' tree-open' : ''}">
                 <td><div class="tree-name" style="--depth: ${depth};">${depth ? '<span class="tree-branch"></span>' : ''}${toggle}<span>${escapeHtml(item.name)}</span>${kindIcon}${count}</div></td>
                 <td>${escapeHtml(item.source)}</td>
-                <td class="image-version-cell" title="${escapeHtml(item.provider_config.image)}">
+                <td class="image-version-cell" title="${escapeHtml(fields(item.provider_config).image)}">
                     ${versionInfoHtml}
                 </td>
                 <td class="actions-cell">
-                    <button class="warning" data-appid="${item.id}">${t('common.edit')}</button>
-                    <button class="danger" data-appid="${item.id}" ${(item.held_by || []).length ? `disabled title="${escapeHtml(t('options.installedApps.heldBy', { names: item.held_by.join(', ') }))}"` : ''}>${(item.held_by || []).length ? '<i class="fas fa-lock"></i> ' : ''}${t('common.delete')}</button>
+                    <button class="warning" data-appid="${String(item.id)}">${t('common.edit')}</button>
+                    <button class="danger" data-appid="${String(item.id)}" ${heldBy.length ? `disabled title="${escapeHtml(t('options.installedApps.heldBy', { names: heldBy.join(', ') }))}"` : ''}>${heldBy.length ? '<i class="fas fa-lock"></i> ' : ''}${t('common.delete')}</button>
                 </td>
             </tr>`;
     },
@@ -3122,24 +3140,24 @@ const tableRenderConfig = {
 };
 
 // The installed apps whose rows are open to show what is built on them.
-const expandedApps = new Set();
+const expandedApps = new Set<unknown>();
 
-function renderTable(dataType) {
+function renderTable(dataType: DrawnTable): void {
   const state = tableStates[dataType];
   const cfg = tableRenderConfig[dataType];
-  const paginationEl = document.getElementById(`${dataType}-pagination`);
+  const paginationEl = $(`${dataType}-pagination`);
 
   const searchTerm = state.searchTerm.toLowerCase();
-  const sourceData = adminData[dataType] || [];
+  const sourceData = adminData[dataType];
   // Installed apps are a tree: a baked or laboratory app is listed under the app it is built on, and pages count the roots.
   const tree = dataType === 'installedApps';
   const known = new Set(sourceData.map((item) => item.id));
-  const parentOf = (item) => (tree && item.base_app_id && known.has(item.base_app_id) ? item.base_app_id : '');
-  const kidsOf = (item) => sourceData.filter((other) => parentOf(other) === item.id);
-  const matches = (item) => cfg.filter(item, searchTerm) || kidsOf(item).some(matches);
+  const parentOf = (item: Fields): unknown => (tree && item.base_app_id && known.has(item.base_app_id) ? item.base_app_id : '');
+  const kidsOf = (item: Fields): Fields[] => sourceData.filter((other) => parentOf(other) === item.id);
+  const matches = (item: Fields): boolean => cfg.filter(item, searchTerm) || kidsOf(item).some(matches);
   const roots = tree ? sourceData.filter((item) => !parentOf(item)) : sourceData;
   const filteredData = searchTerm ? roots.filter(tree ? matches : (item) => cfg.filter(item, searchTerm)) : roots;
-  const rows = (item, depth) => {
+  const rows = (item: Fields, depth: number): string => {
     const kids = searchTerm ? kidsOf(item).filter(matches) : kidsOf(item);
     const open = kids.length > 0 && (Boolean(searchTerm) || expandedApps.has(item.id));
     return cfg.row(item, depth, kids.length, open) + (open ? kids.map((kid) => rows(kid, depth + 1)).join('') : '');
@@ -3155,9 +3173,9 @@ function renderTable(dataType) {
   if (paginatedData.length > 0) {
     cfg.tbody.innerHTML = paginatedData.map((item) => (tree ? rows(item, 0) : cfg.row(item))).join('');
   } else {
-    const colspan = cfg.tbody.closest('table').querySelectorAll('thead th').length;
+    const colspan = cfg.tbody.closest('table')?.querySelectorAll('thead th').length;
     const placeholderKey = `options.placeholders.no${dataType.charAt(0).toUpperCase() + dataType.slice(1)}`;
-    cfg.tbody.innerHTML = `<tr class="empty-row"><td colspan="${colspan}" style="text-align:center; padding: 2rem;">${t(placeholderKey)}</td></tr>`;
+    cfg.tbody.innerHTML = `<tr class="empty-row"><td colspan="${String(colspan)}" style="text-align:center; padding: 2rem;">${t(placeholderKey)}</td></tr>`;
   }
 
   paginationEl.innerHTML = `
@@ -3170,7 +3188,7 @@ function renderTable(dataType) {
 // --- USER AND GROUP SETTINGS ---
 
 // Each switch with its label and the value that wins where a user's groups disagree.
-const SETTING_SWITCHES = [
+const SETTING_SWITCHES: [string, string, boolean][] = [
   ['active', 'options.users.activeAccount', false],
   ['admin', 'options.users.admin', false],
   ['persistent_storage', 'options.users.allowStorage', false],
@@ -3189,7 +3207,7 @@ const SETTING_SWITCHES = [
   ['dashboard_feeds', 'options.users.dashboardFeeds', false],
 ];
 // Each limit with its label and whether the server takes a whole number.
-const SETTING_LIMITS = [
+const SETTING_LIMITS: [string, string, boolean][] = [
   ['session_limit', 'options.users.sessionLimitLabel', true],
   ['storage_limit', 'options.users.storageLimit', true],
   ['session_cpus', 'options.users.sessionCpus', false],
@@ -3202,14 +3220,14 @@ const SETTING_LIMITS = [
 ];
 // The companion apps a key may be used from, as each names itself to the server.
 const APP_KEY_CLIENTS = ['chrome', 'firefox', 'android', 'ios', 'other'];
-const SETTING_LISTS = [
+const SETTING_LISTS: [string, string][] = [
   ['pools', 'options.users.pools'],
   ['pools_denied', 'options.users.poolsDenied'],
   ['sso_groups', 'options.groups.ssoGroups'],
 ];
 const PERIODS = ['day', 'week', 'month'];
 // What the server gives a user whose record leaves a setting out.
-const USER_DEFAULTS = {
+const USER_DEFAULTS: Fields = {
   active: true, admin: false, persistent_storage: true, public_sharing: false, gpu: true, gpu_share: true, vpn: true,
   home_migration: true, edit_templates: false, harden_container: false, harden_openbox: false,
   session_limit: -1, storage_limit: -1, session_cpus: -1, session_memory_mb: -1, session_hours: -1,
@@ -3221,37 +3239,53 @@ const USER_DEFAULTS = {
   dashboard_customize: true, dashboard_links: true, dashboard_feeds: true,
 };
 // The new-user form starts without a GPU, as it always has.
-const NEW_USER_SETTINGS = { ...USER_DEFAULTS, gpu: false };
+const NEW_USER_SETTINGS: Fields = { ...USER_DEFAULTS, gpu: false };
 // The group a user in no other group is judged by: the server lists it with the default settings and no file.
 const DEFAULT_GROUP = 'default';
 // Names no group file holds: the default group's, the `all` of access lists, and the older spelling of no group.
 const RESERVED_GROUPS = new Set([DEFAULT_GROUP, 'all', 'none']);
 
-const splitList = (value) => value.split(',').map((s) => s.trim()).filter(Boolean);
-const field = (prefix, name) => document.getElementById(`${prefix}-${name}`);
+const splitList = (value: string): string[] => value.split(',').map((s) => s.trim()).filter(Boolean);
 
-/** The groups a user's settings name; records written before `groups` name one in `group`. */
-function groupsOf(settings) {
-  const named = (settings.groups || []).filter((name) => !RESERVED_GROUPS.has(name));
+/**
+ * An element of a settings form.
+ * @param prefix The form: `newUser`, `editUser`, `newGroup`, or `editGroup`.
+ * @param name The setting.
+ * @param tag Its tag, lowercase, where the caller needs more than any element has.
+ * @returns The element.
+ */
+function field(prefix: string, name: string): HTMLElement;
+function field<K extends keyof HTMLElementTagNameMap>(prefix: string, name: string, tag: K): HTMLElementTagNameMap[K];
+function field<K extends keyof HTMLElementTagNameMap>(prefix: string, name: string, tag?: K): HTMLElement {
+  return tag === undefined ? $(`${prefix}-${name}`) : $(`${prefix}-${name}`, tag);
+}
+
+/**
+ * The groups a user's settings name; records written before `groups` name one in `group`.
+ * @param settings The user's settings.
+ * @returns The groups, none of them reserved.
+ */
+function groupsOf(settings: Fields): string[] {
+  const named = listOf(settings.groups).filter((name): name is string => typeof name === 'string' && !RESERVED_GROUPS.has(name));
   if (named.length) return named;
-  return settings.group && !RESERVED_GROUPS.has(settings.group) ? [settings.group] : [];
+  const group = stringOr(settings.group);
+  return group && !RESERVED_GROUPS.has(group) ? [group] : [];
 }
 
 /**
  * Build a settings form into `#<prefix>Settings`. A user's form holds a value
  * for every setting; a group's leaves each one unset until it is chosen.
- *
- * @param {string} prefix `newUser`, `editUser`, `newGroup`, or `editGroup`.
- * @param {'user'|'group'} kind
+ * @param prefix `newUser`, `editUser`, `newGroup`, or `editGroup`.
+ * @param kind `user` or `group`.
  */
-function buildSettingsForm(prefix, kind) {
+function buildSettingsForm(prefix: string, kind: string): void {
   const isGroup = kind === 'group';
   const notSet = escapeHtml(t('options.groups.notSet'));
-  const id = (name) => `${prefix}-${name}`;
-  const row = (name, label, control, extra = {}) => fieldHtml({ id: id(name), label: t(label), control, ...extra });
+  const id = (name: string): string => `${prefix}-${name}`;
+  const row = (name: string, label: string, control: string, extra: { description?: string; kind?: string } = {}): string => fieldHtml({ id: id(name), label: t(label), control, ...extra });
 
   const limits = SETTING_LIMITS.map(([name, label, whole]) => row(name, label,
-    `<input type="number" id="${id(name)}" step="${whole ? '1' : 'any'}" ${isGroup ? `placeholder="${notSet}"` : `value="${NEW_USER_SETTINGS[name]}"`}>`)).join('');
+    `<input type="number" id="${id(name)}" step="${whole ? '1' : 'any'}" ${isGroup ? `placeholder="${notSet}"` : `value="${String(NEW_USER_SETTINGS[name])}"`}>`)).join('');
   const period = row('allowance_period', 'options.users.allowancePeriod', `<select id="${id('allowance_period')}">
                 ${isGroup ? `<option value="" selected>${notSet}</option>` : ''}
                 ${PERIODS.map((p) => `<option value="${p}"${!isGroup && p === NEW_USER_SETTINGS.allowance_period ? ' selected' : ''}>${escapeHtml(t(`options.periods.${p}`))}</option>`).join('')}
@@ -3283,7 +3317,7 @@ function buildSettingsForm(prefix, kind) {
     control: `<select id="${id('groups')}" multiple size="4"></select><p class="description" id="${id('provider_groups')}" style="display: none;"></p>`,
   })}</div>`;
 
-  const host = document.getElementById(`${prefix}Settings`);
+  const host = $(`${prefix}Settings`);
   host.innerHTML = `
     <h5 class="field-group">${escapeHtml(t(isGroup ? 'options.groups.overrideTitle' : 'options.users.settingsTitle'))}</h5>
     <p class="description">${escapeHtml(t(isGroup ? 'options.groups.overrideHelp' : 'options.users.limitsHelp'))}</p>
@@ -3294,182 +3328,209 @@ function buildSettingsForm(prefix, kind) {
     <div class="field-list single">${clients}</div>`;
   markClampedDescriptions(host);
   if (isGroup) {
-    const mode = field(prefix, 'application_key_clients');
+    const mode = field(prefix, 'application_key_clients', 'select');
     mode.addEventListener('change', () => clientBoxesOf(prefix).forEach((box) => { box.disabled = !mode.value; }));
   }
 }
 
-const clientBoxesOf = (prefix) => APP_KEY_CLIENTS.map((client) => field(prefix, `application_key_clients-${client}`));
-const readClients = (prefix) => clientBoxesOf(prefix).filter((box) => box.checked).map((box) => box.value);
-const fillClients = (prefix, chosen) => clientBoxesOf(prefix).forEach((box) => { box.checked = chosen.includes(box.value); });
+const clientBoxesOf = (prefix: string): HTMLInputElement[] => APP_KEY_CLIENTS.map((client) => field(prefix, `application_key_clients-${client}`, 'input'));
+const readClients = (prefix: string): string[] => clientBoxesOf(prefix).filter((box) => box.checked).map((box) => box.value);
+const fillClients = (prefix: string, chosen: unknown[]): void => clientBoxesOf(prefix).forEach((box) => { box.checked = chosen.includes(box.value); });
 
-/** @returns {object} The user settings a form holds; a blank limit sets none. */
-function readUserSettings(prefix) {
-  const settings = {};
-  SETTING_SWITCHES.forEach(([name]) => { settings[name] = field(prefix, name).checked; });
+/**
+ * The user settings a form holds.
+ * @param prefix `newUser` or `editUser`.
+ * @returns The settings; a blank limit sets none.
+ */
+function readUserSettings(prefix: string): Fields {
+  const settings: Fields = {};
+  SETTING_SWITCHES.forEach(([name]) => { settings[name] = field(prefix, name, 'input').checked; });
   SETTING_LIMITS.forEach(([name, , whole]) => {
-    const value = parseFloat(field(prefix, name).value);
+    const value = parseFloat(field(prefix, name, 'input').value);
     settings[name] = Number.isFinite(value) ? (whole ? Math.trunc(value) : value) : -1;
   });
-  settings.allowance_period = field(prefix, 'allowance_period').value;
-  settings.groups = [...field(prefix, 'groups').selectedOptions].map((option) => option.value);
-  settings.group = settings.groups[0] || DEFAULT_GROUP;
-  settings.pools = splitList(field(prefix, 'pools').value);
-  settings.pools_denied = splitList(field(prefix, 'pools_denied').value);
-  settings.proot_catalog = field(prefix, 'proot_catalog').value || null;
-  settings.collaboration_profile = field(prefix, 'collaboration_profile').value || null;
+  settings.allowance_period = field(prefix, 'allowance_period', 'select').value;
+  const groups = [...field(prefix, 'groups', 'select').selectedOptions].map((option) => option.value);
+  settings.groups = groups;
+  settings.group = groups[0] || DEFAULT_GROUP;
+  settings.pools = splitList(field(prefix, 'pools', 'input').value);
+  settings.pools_denied = splitList(field(prefix, 'pools_denied', 'input').value);
+  settings.proot_catalog = field(prefix, 'proot_catalog', 'select').value || null;
+  settings.collaboration_profile = field(prefix, 'collaboration_profile', 'select').value || null;
   settings.application_key_clients = readClients(prefix);
   return settings;
 }
 
-function fillUserSettings(prefix, stored) {
-  const settings = { ...USER_DEFAULTS, ...stored };
-  SETTING_SWITCHES.forEach(([name]) => { field(prefix, name).checked = Boolean(settings[name]); });
-  SETTING_LIMITS.forEach(([name]) => { field(prefix, name).value = settings[name]; });
-  field(prefix, 'allowance_period').value = settings.allowance_period;
-  fillClients(prefix, settings.application_key_clients || []);
+function fillUserSettings(prefix: string, stored: unknown): void {
+  const settings = { ...USER_DEFAULTS, ...fields(stored) };
+  SETTING_SWITCHES.forEach(([name]) => { field(prefix, name, 'input').checked = Boolean(settings[name]); });
+  SETTING_LIMITS.forEach(([name]) => { field(prefix, name, 'input').value = inputText(settings[name]); });
+  field(prefix, 'allowance_period', 'select').value = inputText(settings.allowance_period);
+  fillClients(prefix, listOf(settings.application_key_clients));
   const groups = groupsOf(settings);
-  [...field(prefix, 'groups').options].forEach((option) => { option.selected = groups.includes(option.value); });
-  field(prefix, 'pools').value = (settings.pools || []).join(', ');
-  field(prefix, 'pools_denied').value = (settings.pools_denied || []).join(', ');
-  field(prefix, 'proot_catalog').value = settings.proot_catalog || '';
-  field(prefix, 'collaboration_profile').value = settings.collaboration_profile || '';
+  [...field(prefix, 'groups', 'select').options].forEach((option) => { option.selected = groups.includes(option.value); });
+  field(prefix, 'pools', 'input').value = listOf(settings.pools).join(', ');
+  field(prefix, 'pools_denied', 'input').value = listOf(settings.pools_denied).join(', ');
+  field(prefix, 'proot_catalog', 'select').value = String(settings.proot_catalog || '');
+  field(prefix, 'collaboration_profile', 'select').value = String(settings.collaboration_profile || '');
   const provided = field(prefix, 'provider_groups');
-  const named = settings.provider_groups || [];
+  const named = listOf(settings.provider_groups);
   provided.textContent = t('options.users.providerGroups', { groups: named.join(', ') });
   provided.style.display = named.length ? 'block' : 'none';
 }
 
-/** @returns {object} The group settings a form holds; null for each one the group leaves alone. */
-function readGroupSettings(prefix) {
-  const settings = {};
+/**
+ * The group settings a form holds.
+ * @param prefix `newGroup` or `editGroup`.
+ * @returns The settings; null for each one the group leaves alone.
+ */
+function readGroupSettings(prefix: string): Fields {
+  const settings: Fields = {};
   SETTING_SWITCHES.forEach(([name]) => {
-    const { value } = field(prefix, name);
+    const { value } = field(prefix, name, 'select');
     settings[name] = value === '' ? null : value === 'true';
   });
   SETTING_LIMITS.forEach(([name, , whole]) => {
-    const value = parseFloat(field(prefix, name).value);
+    const value = parseFloat(field(prefix, name, 'input').value);
     settings[name] = Number.isFinite(value) ? (whole ? Math.trunc(value) : value) : null;
   });
-  settings.allowance_period = field(prefix, 'allowance_period').value || null;
-  SETTING_LISTS.forEach(([name]) => { settings[name] = splitList(field(prefix, name).value); });
-  settings.proot_catalog = field(prefix, 'proot_catalog').value || null;
-  settings.collaboration_profile = field(prefix, 'collaboration_profile').value || null;
-  settings.application_key_clients = field(prefix, 'application_key_clients').value ? readClients(prefix) : null;
+  settings.allowance_period = field(prefix, 'allowance_period', 'select').value || null;
+  SETTING_LISTS.forEach(([name]) => { settings[name] = splitList(field(prefix, name, 'input').value); });
+  settings.proot_catalog = field(prefix, 'proot_catalog', 'select').value || null;
+  settings.collaboration_profile = field(prefix, 'collaboration_profile', 'select').value || null;
+  settings.application_key_clients = field(prefix, 'application_key_clients', 'select').value ? readClients(prefix) : null;
   return settings;
 }
 
-function fillGroupSettings(prefix, settings) {
-  SETTING_SWITCHES.forEach(([name]) => { field(prefix, name).value = typeof settings[name] === 'boolean' ? String(settings[name]) : ''; });
-  SETTING_LIMITS.forEach(([name]) => { field(prefix, name).value = typeof settings[name] === 'number' ? settings[name] : ''; });
-  field(prefix, 'allowance_period').value = settings.allowance_period || '';
-  SETTING_LISTS.forEach(([name]) => { field(prefix, name).value = (settings[name] || []).join(', '); });
-  field(prefix, 'proot_catalog').value = settings.proot_catalog || '';
-  field(prefix, 'collaboration_profile').value = settings.collaboration_profile || '';
+function fillGroupSettings(prefix: string, settings: Fields): void {
+  SETTING_SWITCHES.forEach(([name]) => {
+    const value = settings[name];
+    field(prefix, name, 'select').value = typeof value === 'boolean' ? String(value) : '';
+  });
+  SETTING_LIMITS.forEach(([name]) => {
+    const value = settings[name];
+    field(prefix, name, 'input').value = typeof value === 'number' ? String(value) : '';
+  });
+  field(prefix, 'allowance_period', 'select').value = String(settings.allowance_period || '');
+  SETTING_LISTS.forEach(([name]) => { field(prefix, name, 'input').value = listOf(settings[name]).join(', '); });
+  field(prefix, 'proot_catalog', 'select').value = String(settings.proot_catalog || '');
+  field(prefix, 'collaboration_profile', 'select').value = String(settings.collaboration_profile || '');
   const named = Array.isArray(settings.application_key_clients);
-  field(prefix, 'application_key_clients').value = named ? 'set' : '';
+  field(prefix, 'application_key_clients', 'select').value = named ? 'set' : '';
   clientBoxesOf(prefix).forEach((box) => { box.disabled = !named; });
-  fillClients(prefix, named ? settings.application_key_clients : APP_KEY_CLIENTS);
+  fillClients(prefix, named ? listOf(settings.application_key_clients) : APP_KEY_CLIENTS);
 }
 
 /**
  * The settings a user runs under, as the server works them out: a switch
  * takes its restricting value when any of the user's groups gives it that, a
  * limit the smallest any group sets, and what no group sets stays the user's.
+ * @param user The user as the server lists them.
+ * @returns The settings; none for a user without settings.
  */
-function calculateEffectiveSettings(user) {
+function calculateEffectiveSettings(user: Fields | null | undefined): Fields {
   if (!user || !user.settings) return {};
-  const base = { ...USER_DEFAULTS, ...user.settings };
-  const known = new Map(adminData.groups.filter((group) => !group.builtin).map((group) => [group.name, group.settings || {}]));
-  const brought = new Set(base.provider_groups || []);
+  const base: Fields = { ...USER_DEFAULTS, ...fields(user.settings) };
+  const known = new Map(adminData.groups.filter((group) => !group.builtin).map((group): [string, Fields] => [String(group.name), fields(group.settings)]));
+  const brought = new Set(listOf(base.provider_groups));
   const names = groupsOf(base).filter((name) => known.has(name));
   known.forEach((settings, name) => {
-    if (!names.includes(name) && (brought.has(name) || (settings.sso_groups || []).some((g) => brought.has(g)))) names.push(name);
+    if (!names.includes(name) && (brought.has(name) || listOf(settings.sso_groups).some((g) => brought.has(g)))) names.push(name);
   });
-  const members = names.map((name) => known.get(name));
-  const effective = { ...base, groups: names.length ? names : [DEFAULT_GROUP], group: names[0] || DEFAULT_GROUP };
+  const members = names.map((name) => known.get(name) ?? {});
+  const effective: Fields = { ...base, groups: names.length ? names : [DEFAULT_GROUP], group: names[0] || DEFAULT_GROUP };
   SETTING_SWITCHES.forEach(([key, , restricting]) => {
     const chosen = members.filter((g) => typeof g[key] === 'boolean').map((g) => g[key]);
     if (chosen.length) effective[key] = chosen.includes(restricting) ? restricting : !restricting;
   });
   SETTING_LIMITS.forEach(([key]) => {
-    const chosen = members.map((g) => g[key]).filter((value) => typeof value === 'number' && value >= 0);
+    const chosen = members.map((g) => g[key]).filter((value): value is number => typeof value === 'number' && value >= 0);
     if (!chosen.length) return;
     effective[key] = Math.min(...chosen);
     if (key === 'allowance_hours') {
-      effective.allowance_period = members.find((g) => g[key] === effective[key]).allowance_period || base.allowance_period;
+      effective.allowance_period = members.find((g) => g[key] === effective[key])?.allowance_period || base.allowance_period;
     }
   });
-  effective.pools = [...new Set([...members.flatMap((g) => g.pools || []), ...(base.pools || [])])].sort();
-  effective.pools_denied = [...new Set([...members.flatMap((g) => g.pools_denied || []), ...(base.pools_denied || [])])].sort();
+  effective.pools = [...new Set([...members.flatMap((g) => listOf(g.pools)), ...listOf(base.pools)])].sort();
+  effective.pools_denied = [...new Set([...members.flatMap((g) => listOf(g.pools_denied)), ...listOf(base.pools_denied)])].sort();
   // The apps a key may come from: the user's own, narrowed by every group that names any.
   effective.application_key_clients = members
     .filter((g) => Array.isArray(g.application_key_clients))
-    .reduce((kept, g) => kept.filter((c) => g.application_key_clients.includes(c)), [...(base.application_key_clients || [])])
+    .reduce((kept, g) => kept.filter((c) => listOf(g.application_key_clients).includes(c)), [...listOf(base.application_key_clients)])
     .sort();
   // A catalog is a choice: the user's own, else the first group's that makes one.
-  effective.proot_catalog = base.proot_catalog || (members.find((g) => g.proot_catalog) || {}).proot_catalog || null;
+  effective.proot_catalog = base.proot_catalog || members.find((g) => g.proot_catalog)?.proot_catalog || null;
   // Profiles bind like switches: every group's that names one, else the user's own.
   const profiles = members.map((g) => g.collaboration_profile).filter(Boolean);
   effective.collaboration_profiles = profiles.length ? profiles : (base.collaboration_profile ? [base.collaboration_profile] : []);
   return effective;
 }
 
-/** Refill the pickers of a named record on the user and group forms, keeping each one's choice. */
-function populateNamedDropdowns(setting, records) {
-  document.querySelectorAll(['newUser', 'editUser', 'newGroup', 'editGroup'].map((prefix) => `#${prefix}-${setting}`).join(', ')).forEach((select) => {
+/**
+ * Refill the pickers of a named record on the user and group forms, keeping each one's choice.
+ * @param setting The setting the pickers choose: `proot_catalog` or `collaboration_profile`.
+ * @param records The records to offer.
+ */
+function populateNamedDropdowns(setting: string, records: Named[]): void {
+  queryAll(document, ['newUser', 'editUser', 'newGroup', 'editGroup'].map((prefix) => `#${prefix}-${setting}`).join(', '), 'select').forEach((select) => {
     const chosen = select.value;
     const first = select.options[0];
     select.innerHTML = '';
     select.add(first);
-    (records || []).forEach((record) => select.add(new Option(record.name, record.id)));
+    records.forEach((record) => select.add(new Option(textOf(record.name), String(record.id))));
     select.value = chosen;
     if (select.value !== chosen) select.value = '';
   });
 }
 
-function populateCatalogDropdowns() {
+function populateCatalogDropdowns(): void {
   populateNamedDropdowns('proot_catalog', adminData.proot_catalogs);
   populateNamedDropdowns('collaboration_profile', adminData.collaboration_profiles);
 }
 
-function populateGroupDropdowns() {
-  document.querySelectorAll('#newUser-groups, #editUser-groups, #approve-groups').forEach((select) => {
+function populateGroupDropdowns(): void {
+  queryAll(document, '#newUser-groups, #editUser-groups, #approve-groups', 'select').forEach((select) => {
     const chosen = [...select.selectedOptions].map((option) => option.value);
     select.innerHTML = adminData.groups
       .filter((group) => !group.builtin)
-      .map((group) => `<option value="${escapeHtml(group.name)}"${chosen.includes(group.name) ? ' selected' : ''}>${escapeHtml(group.name)}</option>`)
+      .map((group) => `<option value="${escapeHtml(group.name)}"${chosen.includes(String(group.name)) ? ' selected' : ''}>${escapeHtml(group.name)}</option>`)
       .join('');
   });
 }
 
-/** Open a group's settings: a form for one with a file, a read-only view with the note for the built-in group. */
-function openGroupEditor(group) {
+/**
+ * Open a group's settings: a form for one with a file, a read-only view with the note for the built-in group.
+ * @param group The group as the server lists it.
+ */
+function openGroupEditor(group: Fields): void {
   const builtin = Boolean(group.builtin);
-  document.getElementById('group-edit-title').textContent = builtin
+  $('group-edit-title').textContent = builtin
     ? t('options.groups.defaultTitle')
     : t('options.modals.editGroupTitle', { groupName: group.name });
-  document.getElementById('editGroupName').value = group.name;
+  $('editGroupName', 'input').value = inputText(group.name);
   // Filling decides which client boxes are live, so the form is unlocked before it and locked whole after.
-  groupEditForm.querySelectorAll('input, select').forEach((control) => { control.disabled = false; });
-  fillGroupSettings('editGroup', group.settings || {});
-  if (builtin) groupEditForm.querySelectorAll('input, select').forEach((control) => { control.disabled = true; });
-  const note = document.getElementById('group-edit-note');
+  groupEditForm.querySelectorAll('input, select').forEach((control) => setDisabled(control, false));
+  fillGroupSettings('editGroup', fields(group.settings));
+  if (builtin) groupEditForm.querySelectorAll('input, select').forEach((control) => setDisabled(control, true));
+  const note = $('group-edit-note');
   note.textContent = builtin ? t('options.groups.defaultHelp') : '';
   note.style.display = builtin ? 'block' : 'none';
-  groupEditForm.querySelector('button[type="submit"]').style.display = builtin ? 'none' : '';
+  query(groupEditForm, 'button[type="submit"]').style.display = builtin ? 'none' : '';
   groupEditModal.style.display = 'block';
   markClampedDescriptions(groupEditModal);
 }
 
-/** Open the approval of a held user: the groups to place them in, with those the provider named as a hint. */
-function openApproval(user) {
+/**
+ * Open the approval of a held user: the groups to place them in, with those the provider named as a hint.
+ * @param user The user as the server lists them.
+ */
+function openApproval(user: Fields): void {
   const { username } = user;
-  document.getElementById('user-approve-title').textContent = t('options.users.approveTitle', { username });
-  document.getElementById('approveUsername').value = username;
-  [...document.getElementById('approve-groups').options].forEach((option) => { option.selected = false; });
-  const provided = document.getElementById('approve-provider-groups');
-  const named = (user.settings && user.settings.provider_groups) || [];
+  $('user-approve-title').textContent = t('options.users.approveTitle', { username });
+  $('approveUsername', 'input').value = inputText(username);
+  [...$('approve-groups', 'select').options].forEach((option) => { option.selected = false; });
+  const provided = $('approve-provider-groups');
+  const named = listOf(fields(user.settings).provider_groups);
   provided.textContent = t('options.users.providerGroups', { groups: named.join(', ') });
   provided.style.display = named.length ? 'block' : 'none';
   userApproveModal.style.display = 'block';
