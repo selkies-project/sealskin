@@ -125,6 +125,8 @@ pub struct App {
     pub running: crate::running::Running,
     /// The VPN profiles.
     pub vpn: crate::vpn::Profiles,
+    /// The Bakery's recipes.
+    pub bakery: crate::bakery::Recipes,
 }
 
 impl std::fmt::Debug for App {
@@ -520,6 +522,10 @@ impl App {
             ),
             running,
             vpn: crate::vpn::Profiles::load(Path::new(&settings.vpn_profiles_path)),
+            bakery: crate::bakery::Recipes::load(
+                Path::new(&settings.bakery_path),
+                Path::new(&settings.node_state_path),
+            ),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),

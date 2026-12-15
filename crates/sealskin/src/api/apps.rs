@@ -346,22 +346,7 @@ fn known_browser_policy(app: &Shared, policy: Option<&Value>) -> Result<Value, H
 
 /// The ids of the applications a Bakery recipe builds on.
 fn bake_recipes(app: &Shared) -> Vec<String> {
-    let path = std::path::Path::new(&app.settings.bakery_path).join("recipes.yml");
-    match crate::persistence::read_yaml(&path) {
-        Ok(Value::Object(document)) => document
-            .get("recipes")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|recipe| {
-                recipe
-                    .get("app_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+    app.bakery.ids()
 }
 
 /// The names of the applications that keep one from being deleted: the baked applications built
@@ -698,9 +683,6 @@ pub(super) async fn delete_app(
             ),
         ));
     }
-    if recipes.contains(&app_id) {
-        return Err(not_ported("delete a baked application's recipe"));
-    }
     if truthy(held.get("is_meta_app"))
         && let Some(template) = held
             .get("home_template_name")
@@ -730,6 +712,9 @@ pub(super) async fn delete_app(
     }
     catalog.remove_record(&app_id);
     catalog.save_installed();
+    if let Err(error) = app.bakery.forget(&app_id) {
+        return Err(super::accounts::internal(&error.to_string()));
+    }
     crate::app_icons::forget(
         std::path::Path::new(&app.settings.app_icons_path),
         &app_id,

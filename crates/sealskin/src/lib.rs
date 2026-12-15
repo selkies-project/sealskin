@@ -10,6 +10,7 @@ pub mod api;
 pub mod app_icons;
 pub mod application_keys;
 pub mod audit;
+pub mod bakery;
 pub mod branding;
 pub mod browser_policies;
 pub mod catalog;

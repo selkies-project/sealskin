@@ -202,6 +202,7 @@ pub fn router(app: Shared) -> Router {
         )
         .merge(manage::admin_routes())
         .merge(vpn::admin_routes())
+        .merge(bakery::admin_routes())
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -385,6 +386,7 @@ fn route_of(path: &str) -> Option<&'static str> {
         .iter()
         .chain(manage::routes())
         .chain(vpn::ROUTES)
+        .chain(bakery::ROUTES)
         .chain(sessions::ROUTES);
     all.find_map(|(pattern, methods)| {
         let (mut given, mut wanted) = (path.split('/'), pattern.split('/'));
@@ -471,6 +473,7 @@ mod accounts;
 mod applications;
 mod apps;
 mod auth;
+mod bakery;
 mod branding;
 mod credentials;
 mod dashboards;
