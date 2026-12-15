@@ -306,6 +306,14 @@ pub fn router(app: Shared) -> Router {
 /// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
 pub fn start_jobs(app: &Shared) {
     sessions::start_jobs(app);
+    let baked = app.clone();
+    tokio::spawn(async move {
+        crate::bakery::builds::reconcile(&baked).await;
+        loop {
+            tokio::time::sleep(crate::bakery::builds::PRUNE_INTERVAL).await;
+            crate::bakery::builds::prune(&baked).await;
+        }
+    });
     let polled = app.clone();
     tokio::spawn(async move {
         loop {

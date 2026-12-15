@@ -19,8 +19,11 @@
 //! ([`crate::vpn::gateways`]) and holds it until the session is registered; a launch that fails
 //! past that lets it go.
 //!
+//! An application with a Bakery recipe runs the image this node baked of it
+//! ([`crate::bakery::builds::image_for`]), waiting for the first build where there is none.
+//!
 //! Answered 501, after the refusals the Python server makes first: a collaboration profile that
-//! exists, a Bakery recipe, and files synced through the cluster's store (`files_sync` on).
+//! exists, and files synced through the cluster's store (`files_sync` on).
 
 use std::path::{Path, PathBuf};
 
@@ -284,7 +287,7 @@ where
 
 /// What [`launch_application`] takes.
 #[derive(Default)]
-pub(super) struct LaunchRequest {
+pub(in crate::api) struct LaunchRequest {
     pub application_id: String,
     pub home_name: Option<String>,
     pub env: spec::Env,
@@ -297,6 +300,9 @@ pub(super) struct LaunchRequest {
     pub timezone: Option<String>,
     pub vpn: Option<String>,
     pub vpn_endpoint: Option<String>,
+    /// An image the Bakery built on this node to run in place of the application's: a trial of a
+    /// draft.
+    pub baked_image: Option<String>,
 }
 
 fn optional(taken: &Map<String, Value>, name: &str) -> Option<String> {
@@ -870,7 +876,7 @@ async fn autostart_cache(
     clippy::too_many_lines,
     reason = "one launch, as the Python server runs it"
 )]
-pub(super) async fn launch_application(
+pub(in crate::api) async fn launch_application(
     app: &Shared,
     request: LaunchRequest,
     user: &SignedIn,
@@ -889,6 +895,7 @@ pub(super) async fn launch_application(
         timezone,
         vpn,
         vpn_endpoint,
+        baked_image,
     } = request;
     let username = user.username.as_str();
     let effective = &user.effective;
@@ -980,13 +987,22 @@ pub(super) async fn launch_application(
         Some(base_id) => app.catalog.read().await.app(base_id).cloned(),
         None => None,
     };
-    let baked = app
-        .bakery
-        .recipe_for(&installed, base.as_ref())
-        .is_some_and(|recipe| truthy(recipe.get("enabled")));
-    if baked {
-        return Err(not_ported("Baked images"));
-    }
+    let baked = match baked_image {
+        Some(tag) => Some(tag),
+        None => {
+            let recipe = app.bakery.recipe_for(&installed, base.as_ref());
+            let (running, at) = (app.clone(), followed.map(str::to_owned));
+            let step = move |stage: &str, detail: &[(&str, &str)]| {
+                running.running.step(at.as_deref(), stage, detail);
+            };
+            crate::bakery::builds::image_for(app, &installed, recipe, &step)
+                .await
+                .map_err(|(status, detail)| {
+                    app.running.finish(followed, Map::new(), &detail);
+                    HttpError::new(status, &detail)
+                })?
+        }
+    };
     let proot_catalog = app.proot.mount_path_for(effective);
     let policy = installed.get("browser_policy").and_then(Value::as_str);
     let policy_volumes = app.browser_policies.mounts_for(policy).map_err(|error| {
@@ -1048,10 +1064,13 @@ pub(super) async fn launch_application(
         }),
         policy_volumes,
     });
-    if let Some(Value::Object(config)) = built.app_config.get_mut("provider_config")
-        && let Some(Value::Object(overrides)) = config.get_mut("docker_overrides")
-    {
-        spec::cap_resources(overrides, effective);
+    if let Some(Value::Object(config)) = built.app_config.get_mut("provider_config") {
+        if let Some(tag) = &baked {
+            config.insert("image".into(), json!(tag));
+        }
+        if let Some(Value::Object(overrides)) = config.get_mut("docker_overrides") {
+            spec::cap_resources(overrides, effective);
+        }
     }
     if vpn_choice.is_some()
         && truthy(built.app_config["provider_config"]["docker_overrides"].get("network_mode"))
@@ -1103,9 +1122,11 @@ pub(super) async fn launch_application(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let image = installed["provider_config"]["image"]
-        .as_str()
-        .unwrap_or_default();
+    let image = baked.as_deref().unwrap_or_else(|| {
+        installed["provider_config"]["image"]
+            .as_str()
+            .unwrap_or_default()
+    });
     let mut vpn_record = Value::Null;
     let mut gateway: Option<Value> = None;
     let outcome = async {

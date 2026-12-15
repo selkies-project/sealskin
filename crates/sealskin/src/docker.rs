@@ -213,6 +213,83 @@ impl Client {
         serde_json::from_slice(&bytes).map_err(Failure::unreachable)
     }
 
+    /// A call under the API version with a body of the caller's kind, its answer's body read as
+    /// it arrives: each piece within `idle` of the one before.
+    ///
+    /// # Errors
+    ///
+    /// The engine's refusal, or no answer.
+    pub async fn stream(
+        &self,
+        method: Method,
+        path: &str,
+        body: Bytes,
+        headers: &[(&str, String)],
+        idle: Duration,
+    ) -> Result<Streamed, Failure> {
+        let target = format!("/v{}{path}", self.version);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(target)
+            .header("host", "localhost");
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        let request = request
+            .body(Full::new(body))
+            .map_err(Failure::unreachable)?;
+        let response = match &self.place {
+            Place::Unix(path) => {
+                let stream = tokio::net::UnixStream::connect(path)
+                    .await
+                    .map_err(Failure::unreachable)?;
+                opened(TokioIo::new(stream), request).await?
+            }
+            Place::Tcp(address) => {
+                let stream = tokio::net::TcpStream::connect(address)
+                    .await
+                    .map_err(Failure::unreachable)?;
+                opened(TokioIo::new(stream), request).await?
+            }
+        };
+        let status = response.status();
+        let mut body = response.into_body();
+        if !status.is_success() {
+            let bytes = body
+                .collect()
+                .await
+                .map_err(Failure::unreachable)?
+                .to_bytes();
+            let message = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|document| document["message"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
+            return Err(Failure {
+                status: Some(status),
+                message,
+            });
+        }
+        let (sender, receiver) = tokio::sync::mpsc::channel(16);
+        tokio::spawn(async move {
+            loop {
+                let piece = match tokio::time::timeout(idle, body.frame()).await {
+                    Err(_) => Err(Failure::unreachable("the engine went quiet")),
+                    Ok(None) => break,
+                    Ok(Some(Err(error))) => Err(Failure::unreachable(error)),
+                    Ok(Some(Ok(frame))) => match frame.into_data() {
+                        Ok(data) => Ok(data),
+                        Err(_) => continue,
+                    },
+                };
+                let failed = piece.is_err();
+                if sender.send(piece).await.is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Ok(Streamed(receiver))
+    }
+
     async fn send(
         &self,
         method: Method,
@@ -315,6 +392,37 @@ pub fn demux(bytes: &[u8], stdout: bool, stderr: bool) -> Vec<u8> {
         rest = &rest[8 + length..];
     }
     if rest.is_empty() { out } else { bytes.to_vec() }
+}
+
+/// The body of an answer as it arrives, piece by piece.
+pub struct Streamed(tokio::sync::mpsc::Receiver<Result<Bytes, Failure>>);
+
+impl Streamed {
+    /// The next piece, none once the answer ended.
+    ///
+    /// # Errors
+    ///
+    /// The connection failed, or the engine sent nothing for the idle time.
+    pub async fn next(&mut self) -> Option<Result<Bytes, Failure>> {
+        self.0.recv().await
+    }
+}
+
+async fn opened<T>(
+    io: TokioIo<T>,
+    request: Request<Full<Bytes>>,
+) -> Result<hyper::Response<hyper::body::Incoming>, Failure>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
+        .await
+        .map_err(Failure::unreachable)?;
+    tokio::spawn(connection);
+    sender
+        .send_request(request)
+        .await
+        .map_err(Failure::unreachable)
 }
 
 /// A value placed in a path of the Engine API as docker-py places it (`quote` keeping `/` and

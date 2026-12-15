@@ -2,10 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The Bakery's recipes and files, as the Python server's `routers/bakery.py` answers. Builds and
-//! what reads an image's distribution are not ported: where a route would reach a container
-//! engine that answers, it answers 501; with none it fails as the Python server's Docker client
-//! does.
+//! The Bakery's recipes, files, and builds on this node, as the Python server's
+//! `routers/bakery.py` answers ([`crate::bakery::builds`]). On an engine this server does not
+//! drive (Kubernetes, TLS) what would reach it answers 501; with none it fails as the Python
+//! server's Docker client does.
 
 use std::collections::HashMap;
 
@@ -17,7 +17,8 @@ use axum::routing::{get, post, put};
 use serde_json::{Map, Value, json};
 
 use super::{Admin, Document, HttpError, Shared, answer};
-use crate::bakery::{self, RecipeError};
+use crate::bakery::builds::{self, Refusal};
+use crate::bakery::{self, RecipeError, kits, render};
 use crate::form::{self, Field, Kind};
 use crate::server::App;
 
@@ -123,29 +124,42 @@ async fn recipe_of(
     Ok(recipe)
 }
 
-/// Where a recipe would be rendered against its application's image on this node: the
-/// application gone is refused as Python refuses it; an engine that answers is not driven yet;
-/// none fails as docker-py's client does.
-async fn plan_for(app: &App, recipe: &Map<String, Value>) -> Result<Response, HttpError> {
-    let app_id = recipe["app_id"].as_str().unwrap_or_default();
-    let Some(installed) = installed(app, app_id).await else {
-        return Err(bad("The recipe's application is not installed."));
-    };
-    base_of(app, &installed).await
+/// An engine this server does not drive yet, as a refusal.
+fn engine_unported(app: &App) -> Result<(), HttpError> {
+    crate::docker::unported(&app.settings.default_provider).map_or(Ok(()), |backend| {
+        Err(not_ported(&format!("ask {backend} for images")))
+    })
 }
 
-/// What a recipe of an application builds on, as far as this server reads it.
-async fn base_of(app: &App, installed: &Map<String, Value>) -> Result<Response, HttpError> {
-    if let Some(backend) = crate::docker::unported(&app.settings.default_provider) {
-        return Err(not_ported(&format!("ask {backend} for images")));
+/// A refusal of the Bakery's as the route answers it: `status` for what the recipe or its image
+/// lacks, Python's unhandled 500 for the engine.
+fn refused(refusal: Refusal, status: StatusCode) -> Response {
+    match refusal {
+        Refusal::Recipe(why) => HttpError::new(status, &why).into_response(),
+        Refusal::Engine(why) => super::apps::unhandled(&why),
     }
-    let image = installed["provider_config"]["image"]
-        .as_str()
-        .unwrap_or_default();
-    match crate::provider::local_image_info(image, &app.settings.image_mirrors).await {
-        Err(error) => Ok(super::apps::unhandled(&error.to_string())),
-        Ok(_) => Err(not_ported("read an image's distribution or build images")),
-    }
+}
+
+/// What a recipe of an application builds on, the image pulled where this node has none.
+async fn base_of(app: &App, installed: &Map<String, Value>) -> Result<Value, Response> {
+    engine_unported(app)?;
+    builds::base_of(app, installed, true)
+        .await
+        .map_err(|refusal| refused(refusal, StatusCode::BAD_GATEWAY))
+}
+
+/// Start a build of a recipe on this node, 400 for one that does not render.
+async fn start(
+    app: &Shared,
+    recipe: &Map<String, Value>,
+    published: bool,
+    fresh: bool,
+    username: &str,
+) -> Result<std::sync::Arc<builds::Build>, Response> {
+    engine_unported(app)?;
+    builds::start(app, recipe, published, fresh, username, true)
+        .await
+        .map_err(|refusal| refused(refusal, StatusCode::BAD_REQUEST))
 }
 
 fn status_view(
@@ -154,7 +168,12 @@ fn status_view(
     installed: Option<&Map<String, Value>>,
 ) -> Value {
     let app_id = recipe["app_id"].as_str().unwrap_or_default();
-    bakery::view(recipe, installed, &app.bakery.status_of(app_id))
+    let mut view = bakery::view(recipe, installed, &app.bakery.status_of(app_id));
+    if let Some(build) = app.bakes.current(app_id).filter(|build| !build.finished()) {
+        view["status"]["state"] = json!("building");
+        view["status"]["build"] = json!(build.id);
+    }
+    view
 }
 
 /// `GET /api/admin/bakery`: the recipes by their application's name, with this node's state of
@@ -193,10 +212,11 @@ pub(super) async fn base_image(
     State(app): State<Shared>,
     Path(app_id): Path<String>,
     Admin(_): Admin,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
     available(&app)?;
     let installed = app_of(&app, &app_id).await?;
-    base_of(&app, &installed).await
+    let base = base_of(&app, &installed).await?;
+    Ok(answer(StatusCode::OK, &base))
 }
 
 /// `POST /api/admin/bakery/preview/{app_id}`: a draft of a recipe rendered, not kept.
@@ -205,11 +225,44 @@ pub(super) async fn preview(
     Path(app_id): Path<String>,
     Admin(_): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
     available(&app)?;
-    recipe_of(&app, &app_id, &body).await?;
+    let recipe = recipe_of(&app, &app_id, &body).await?;
     let installed = app_of(&app, &app_id).await?;
-    base_of(&app, &installed).await
+    let base = base_of(&app, &installed).await?;
+    let field = |name: &str| base[name].as_str().unwrap_or_default();
+    let home = &app.settings.container_config_path;
+    let rendered = render::render(
+        &recipe,
+        field("image"),
+        field("family"),
+        false,
+        field("distro"),
+        home,
+    );
+    let family = match recipe["family"].as_str().unwrap_or_default() {
+        "" => field("family"),
+        chosen => chosen,
+    };
+    let mut preview = json!({
+        "dockerfile": rendered["dockerfile"],
+        "blocks": rendered["blocks"],
+        "problems": rendered["problems"],
+        "base": base,
+        "offers": kits::offers(family, field("distro")),
+    });
+    if recipe["mode"] == "guided" {
+        preview["portable"] = render::render(
+            &recipe,
+            field("image"),
+            field("family"),
+            true,
+            field("distro"),
+            home,
+        )["dockerfile"]
+            .clone();
+    }
+    Ok(answer(StatusCode::OK, &preview))
 }
 
 /// `POST /api/admin/bakery/files`: a chunked upload kept as a file recipes copy into their
@@ -280,20 +333,21 @@ pub(super) async fn search_packages(
     Path(app_id): Path<String>,
     Admin(_): Admin,
     Query(query): Query<HashMap<String, String>>,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
     query_bool(&query, "refresh")?;
     available(&app)?;
     let installed = app_of(&app, &app_id).await?;
-    base_of(&app, &installed).await
+    base_of(&app, &installed).await?;
+    Err(not_ported("search an image's packages").into_response())
 }
 
 /// `POST /api/admin/bakery/apps`: a baked application, a meta-app of an installed one with its
 /// recipe.
 pub(super) async fn bake_app(
     State(app): State<Shared>,
-    Admin(_): Admin,
+    Admin(user): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
     available(&app)?;
     let name = match body.get("name") {
         Some(Value::String(text)) => text.clone(),
@@ -308,12 +362,13 @@ pub(super) async fn bake_app(
     };
     let base = app_of(&app, &base_id).await?;
     if name.is_empty() {
-        return Err(bad("A baked application has a name."));
+        return Err(bad("A baked application has a name.").into_response());
     }
     if crate::users::truthy(base.get("is_meta_app")) {
         return Err(bad(
             "A baked application is built on an installed application, not on a baked or laboratory one.",
-        ));
+        )
+        .into_response());
     }
     let taken = app.catalog.read().await.apps().any(|other| {
         other["name"]
@@ -327,10 +382,69 @@ pub(super) async fn bake_app(
         return Err(HttpError::new(
             StatusCode::CONFLICT,
             &format!("An application named '{name}' exists already."),
-        ));
+        )
+        .into_response());
     }
+    // Checked against the base first, so a recipe that cannot be kept leaves no application behind.
     let draft = recipe_of(&app, base["id"].as_str().unwrap_or_default(), &body).await?;
-    plan_for(&app, &draft).await
+    engine_unported(&app)?;
+    let plan = builds::plan_for(&app, &draft, true)
+        .await
+        .map_err(|refusal| refused(refusal, StatusCode::BAD_REQUEST))?;
+    let errors = plan.errors();
+    if !errors.is_empty() {
+        return Err(bad(&errors.join(" ")).into_response());
+    }
+    let request = json!({
+        "name": name, "base_app_id": base["id"], "logo": text_of(body.get("logo")),
+        "users": ["all"], "groups": ["all"],
+    });
+    let made = super::apps::create_meta_app(
+        State(app.clone()),
+        Admin(user.clone()),
+        Document(request.as_object().cloned().unwrap_or_default()),
+    )
+    .await?;
+    let made: Value = axum::body::to_bytes(made.into_body(), 1 << 20)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let made_id = made["id"].as_str().unwrap_or_default().to_owned();
+    let mut recipe = draft;
+    recipe.insert("app_id".into(), json!(made_id));
+    recipe.insert("revision".into(), json!(1));
+    app.bakery
+        .write()
+        .insert(made_id.clone(), Value::Object(recipe.clone()));
+    let started = match start(&app, &recipe, true, false, "").await {
+        Ok(_) => {
+            let kept = app.bakery.write();
+            app.bakery
+                .save(&kept)
+                .map_err(|error| super::accounts::internal(&error.to_string()).into_response())
+        }
+        Err(refusal) => Err(refusal),
+    };
+    if let Err(refusal) = started {
+        app.bakery.write().shift_remove(&made_id);
+        let _ = super::apps::delete_app(State(app.clone()), Path(made_id), Admin(user)).await;
+        return Err(refusal);
+    }
+    let installed = installed(&app, &made_id).await;
+    Ok(answer(
+        StatusCode::CREATED,
+        &status_view(&app, &recipe, installed.as_ref()),
+    ))
+}
+
+/// Python's `str(value or "")` of a body's field.
+fn text_of(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(value) if crate::users::truthy(Some(value)) => crate::config_store::python_str(value),
+        _ => String::new(),
+    }
 }
 
 /// `PUT /api/admin/bakery/recipes/{app_id}`: a baked application's recipe replaced, and baked
@@ -340,7 +454,7 @@ pub(super) async fn save_recipe(
     Path(app_id): Path<String>,
     Admin(_): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
     available(&app)?;
     let existing = app
         .bakery
@@ -350,7 +464,7 @@ pub(super) async fn save_recipe(
     let revision = existing["revision"].as_i64().unwrap_or_default() + 1;
     recipe.insert("revision".into(), json!(revision));
     if recipe["enabled"] == json!(true) {
-        return plan_for(&app, &recipe).await;
+        start(&app, &recipe, true, false, "").await?;
     }
     {
         let mut kept = app.bakery.write();
@@ -397,11 +511,12 @@ pub(super) async fn rebuild(
     Path(app_id): Path<String>,
     Admin(_): Admin,
     Query(query): Query<HashMap<String, String>>,
-) -> Result<Response, HttpError> {
-    query_bool(&query, "fresh")?;
+) -> Result<Response, Response> {
+    let fresh = query_bool(&query, "fresh")?;
     available(&app)?;
     let recipe = app.bakery.get(&app_id).ok_or_else(no_recipe)?;
-    plan_for(&app, &recipe).await
+    let build = start(&app, &recipe, true, fresh, "").await?;
+    Ok(answer(StatusCode::OK, &build.view(0)))
 }
 
 /// `GET /api/admin/bakery/recipes/{app_id}/log`: the output of the last build of a saved recipe
@@ -424,65 +539,95 @@ pub(super) async fn recipe_log(
 pub(super) async fn try_build(
     State(app): State<Shared>,
     Path(app_id): Path<String>,
-    Admin(_): Admin,
+    Admin(user): Admin,
     Document(body): Document,
-) -> Result<Response, HttpError> {
+) -> Result<Response, Response> {
     available(&app)?;
     let recipe = recipe_of(&app, &app_id, &body).await?;
-    plan_for(&app, &recipe).await
+    let build = start(&app, &recipe, false, false, &user.username).await?;
+    Ok(answer(StatusCode::CREATED, &build.view(0)))
 }
 
-/// `GET /api/admin/bakery/builds/{build_id}`: a build's state and output; this server builds
-/// none, so it remembers none.
+/// `GET /api/admin/bakery/builds/{build_id}`: a build's state and the lines of its output past
+/// `after`.
 pub(super) async fn follow_build(
-    Path(_build_id): Path<String>,
+    State(app): State<Shared>,
+    Path(build_id): Path<String>,
     Admin(_): Admin,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, HttpError> {
-    if let Some(after) = query.get("after")
-        && after.trim().parse::<i64>().is_err()
-    {
-        return Err(super::apps::query_refusal(
-            "int_parsing",
-            "after",
-            "Input should be a valid integer, unable to parse string as an integer",
-        ));
-    }
-    Err(no_build())
+    let after = match query.get("after") {
+        None => 0,
+        Some(after) => after.trim().parse::<i64>().map_err(|_| {
+            super::apps::query_refusal(
+                "int_parsing",
+                "after",
+                "Input should be a valid integer, unable to parse string as an integer",
+            )
+        })?,
+    };
+    let build = app.bakes.get(&build_id).ok_or_else(no_build)?;
+    Ok(answer(StatusCode::OK, &build.view(after)))
 }
 
-/// `POST /api/admin/bakery/try`: a session of a build's application on the image the build made;
-/// this server remembers no build.
+/// `POST /api/admin/bakery/try`: a session of a build's application on the image the build made,
+/// with a home directory of its own.
 pub(super) async fn launch_trial(
     State(app): State<Shared>,
     Admin(user): Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
     let followed = app.running.begin(body.get("launch_id"), &user.username);
-    let refused = form::validate(
-        "TrialRequest",
-        &[
-            Field::required("build_id", Kind::Text),
-            Field::optional("language", Kind::Text),
-            Field::optional("timezone", Kind::Text),
-            Field::optional("selected_gpu", Kind::Text),
-            Field::with_default("wayland_mode", Kind::Bool, json!(true)),
-        ],
-        &body,
-    )
-    .map_or_else(
-        |why| {
+    let launched = async {
+        let taken = form::validate(
+            "TrialRequest",
+            &[
+                Field::required("build_id", Kind::Text),
+                Field::optional("language", Kind::Text),
+                Field::optional("timezone", Kind::Text),
+                Field::optional("selected_gpu", Kind::Text),
+                Field::with_default("wayland_mode", Kind::Bool, json!(true)),
+            ],
+            &body,
+        )
+        .map_err(|why| {
             HttpError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 &format!("Invalid request body: {why}"),
             )
-        },
-        |_| no_build(),
-    );
-    let detail = refused
-        .detail
-        .as_str()
-        .map_or_else(|| refused.detail.to_string(), str::to_owned);
-    app.running.finish(followed.as_deref(), Map::new(), &detail);
-    Err(refused)
+        })?;
+        let build = app
+            .bakes
+            .get(taken["build_id"].as_str().unwrap_or_default())
+            .ok_or_else(no_build)?;
+        if build.state() != "ready" {
+            return Err(HttpError::new(
+                StatusCode::CONFLICT,
+                "The build has no image to try.",
+            ));
+        }
+        let optional = |name: &str| taken.get(name).and_then(Value::as_str).map(str::to_owned);
+        let request = super::sessions::launch::LaunchRequest {
+            application_id: build.app_id.clone(),
+            home_name: Some("cleanroom".into()),
+            language: optional("language"),
+            selected_gpu: optional("selected_gpu"),
+            wayland: taken["wayland_mode"] != json!(false),
+            timezone: optional("timezone"),
+            baked_image: Some(build.tag.clone()),
+            ..super::sessions::launch::LaunchRequest::default()
+        };
+        super::sessions::launch::launch_application(&app, request, &user, followed.as_deref())
+            .await
+            .map(|result| answer(StatusCode::OK, &result))
+    }
+    .await;
+    if let Err(refused) = &launched {
+        let detail = refused
+            .detail
+            .as_str()
+            .map_or_else(|| refused.detail.to_string(), str::to_owned);
+        app.running.finish(followed.as_deref(), Map::new(), &detail);
+    }
+    launched
 }

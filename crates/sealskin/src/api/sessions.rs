@@ -24,7 +24,7 @@ use crate::users::truthy;
 
 mod admin;
 mod files;
-mod launch;
+pub(in crate::api) mod launch;
 mod own;
 mod pages;
 mod shares;

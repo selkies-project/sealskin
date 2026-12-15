@@ -463,6 +463,79 @@ impl Recipes {
         status
     }
 
+    /// Write this node's state of a recipe's image.
+    pub fn keep_status(&self, app_id: &str, status: &Map<String, Value>) {
+        let written = self
+            .state_path(&format!("{app_id}.yml"))
+            .ok_or_else(|| io::Error::other("not a file of the Bakery's state"))
+            .and_then(|path| persistence::write_yaml(&path, &Value::Object(status.clone())));
+        if let Err(error) = written {
+            log::warn!("Could not keep the Bakery state of '{app_id}': {error}");
+        }
+    }
+
+    /// Write the output of a saved recipe's build where the next start finds it.
+    pub fn keep_log(&self, app_id: &str, lines: &[String]) {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let written = self
+            .state_path(&format!("{app_id}.log"))
+            .ok_or_else(|| io::Error::other("not a file of the Bakery's state"))
+            .and_then(|path| {
+                if let Some(parent) = path.parent() {
+                    std::fs::DirBuilder::new()
+                        .recursive(true)
+                        .mode(0o700)
+                        .create(parent)?;
+                }
+                std::fs::write(&path, format!("{}\n", lines.join("\n")))
+            });
+        if let Err(error) = written {
+            log::warn!("Could not keep the build log of '{app_id}': {error}");
+        }
+    }
+
+    /// The bytes of a stored recipe file, none where the store has no such file.
+    #[must_use]
+    pub fn read_file(&self, digest: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.file_path(digest).ok()?).ok()
+    }
+
+    /// The names (hashes) of the files in the store.
+    #[must_use]
+    pub fn stored_files(&self) -> Vec<String> {
+        persistence::list_names(&self.directory.join(FILES_DIR))
+            .into_iter()
+            .filter(|name| is_sha256(name))
+            .collect()
+    }
+
+    /// Remove a stored file.
+    pub fn remove_file(&self, digest: &str) {
+        if let Ok(path) = self.file_path(digest)
+            && let Err(error) = std::fs::remove_file(path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("Could not remove the Bakery file {digest}: {error}");
+        }
+    }
+
+    /// Remove this node's state and last build output of the applications that have no recipe.
+    pub fn forget_states_except(&self, kept: &[String]) {
+        let Some(folder) = self.state_path("") else {
+            return;
+        };
+        for name in persistence::list_names(&folder) {
+            let stem = name
+                .strip_suffix(".yml")
+                .or_else(|| name.strip_suffix(".log"));
+            if let Some(stem) = stem
+                && !kept.iter().any(|kept| kept == stem)
+            {
+                let _ = std::fs::remove_file(folder.join(&name));
+            }
+        }
+    }
+
     /// The output of the last build of a saved recipe on this node.
     #[must_use]
     pub fn last_log(&self, app_id: &str) -> Vec<String> {
@@ -535,6 +608,7 @@ pub fn families() -> Value {
     )
 }
 
+pub mod builds;
 pub mod kits;
 pub mod render;
 

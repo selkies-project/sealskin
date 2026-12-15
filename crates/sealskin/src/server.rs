@@ -127,6 +127,8 @@ pub struct App {
     pub vpn: crate::vpn::Profiles,
     /// What this node holds of its VPN gateways besides its sessions' records.
     pub gateways: crate::vpn::gateways::Gateways,
+    /// What this node bakes: its builds and what it read of the images.
+    pub bakes: crate::bakery::builds::Bakes,
     /// The Bakery's recipes.
     pub bakery: crate::bakery::Recipes,
     /// The identity providers' flows and what they published.
@@ -552,6 +554,7 @@ impl App {
             running,
             vpn: crate::vpn::Profiles::load(Path::new(&settings.vpn_profiles_path)),
             gateways: crate::vpn::gateways::Gateways::default(),
+            bakes: crate::bakery::builds::Bakes::default(),
             sso_flows: crate::sso::provider::Flows::default(),
             bakery: crate::bakery::Recipes::load(
                 Path::new(&settings.bakery_path),
