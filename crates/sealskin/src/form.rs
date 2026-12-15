@@ -23,6 +23,14 @@ pub enum Kind {
     Text,
     /// `list[str]`.
     Texts,
+    /// `Any`.
+    Any,
+    /// `dict[str, Any]`.
+    Dict,
+    /// A nested model, by its fields.
+    Model(fn() -> Vec<Field>),
+    /// A list of a nested model.
+    Models(fn() -> Vec<Field>),
 }
 
 /// One field of a model.
@@ -42,6 +50,8 @@ pub struct Field {
     pub length: Option<(usize, usize)>,
     /// What a number must be above, and at most.
     pub range: Option<(f64, f64)>,
+    /// The model's own check of the value taken, which may change it, or why it is refused.
+    pub check: Option<fn(Value) -> Result<Value, String>>,
 }
 
 impl Field {
@@ -56,6 +66,7 @@ impl Field {
             pattern: None,
             length: None,
             range: None,
+            check: None,
         }
     }
 
@@ -70,6 +81,7 @@ impl Field {
             pattern: None,
             length: None,
             range: None,
+            check: None,
         }
     }
 
@@ -84,6 +96,7 @@ impl Field {
             pattern: None,
             length: None,
             range: None,
+            check: None,
         }
     }
 
@@ -98,6 +111,13 @@ impl Field {
     #[must_use]
     pub const fn above(mut self, floor: f64, most: f64) -> Self {
         self.range = Some((floor, most));
+        self
+    }
+
+    /// The field, its value passed through the model's own check.
+    #[must_use]
+    pub const fn checked(mut self, check: fn(Value) -> Result<Value, String>) -> Self {
+        self.check = Some(check);
         self
     }
 
@@ -176,6 +196,10 @@ fn coerce(kind: Kind, value: &Value) -> Result<Value, &'static str> {
         }
         (Kind::Texts, Value::Array(_)) => Err("Input should be a valid string"),
         (Kind::Texts, _) => Err("Input should be a valid list"),
+        (Kind::Any, _) => Ok(value.clone()),
+        (Kind::Dict, Value::Object(_)) => Ok(value.clone()),
+        (Kind::Dict, _) => Err("Input should be a valid dictionary"),
+        (Kind::Model(_) | Kind::Models(_), _) => unreachable!("nested models are taken by `take`"),
         (Kind::Text, _) => Err("Input should be a valid string"),
         (Kind::Bool, _) => Err("Input should be a valid boolean"),
         (Kind::Int, _) => Err("Input should be a valid integer"),
@@ -199,6 +223,11 @@ fn constrain(field: &Field, value: Value) -> Result<Value, &'static str> {
             return Err("String should have fewer characters");
         }
     }
+    if let (Some((_, most)), Value::Array(items)) = (field.length, &value)
+        && items.len() > most
+    {
+        return Err("List should have fewer items after validation");
+    }
     if let (Some((floor, most)), Some(number)) = (field.range, value.as_f64()) {
         if number <= floor {
             return Err("Input should be greater than the floor");
@@ -208,6 +237,98 @@ fn constrain(field: &Field, value: Value) -> Result<Value, &'static str> {
         }
     }
     Ok(value)
+}
+
+/// A value as a field takes it, nested models included; what was wrong goes into `errors` as
+/// `<loc>\n  <why>` lines.
+fn take(field: &Field, value: &Value, loc: &str, errors: &mut Vec<String>) -> Option<Value> {
+    let taken = match field.kind {
+        Kind::Model(fields) => match value {
+            Value::Object(body) => Value::Object(collect(&fields(), body, loc, errors)?),
+            _ => {
+                errors.push(format!(
+                    "{loc}\n  Input should be a valid dictionary or instance"
+                ));
+                return None;
+            }
+        },
+        Kind::Models(fields) => match value {
+            Value::Array(items) => {
+                let fields = fields();
+                let before = errors.len();
+                let taken: Vec<Value> = items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| match item {
+                        Value::Object(body) => {
+                            collect(&fields, body, &format!("{loc}.{index}"), errors)
+                                .map(Value::Object)
+                        }
+                        _ => {
+                            errors.push(format!(
+                                "{loc}.{index}\n  Input should be a valid dictionary or instance"
+                            ));
+                            None
+                        }
+                    })
+                    .collect();
+                if errors.len() > before {
+                    return None;
+                }
+                Value::Array(taken)
+            }
+            _ => {
+                errors.push(format!("{loc}\n  Input should be a valid list"));
+                return None;
+            }
+        },
+        kind => match coerce(kind, value) {
+            Ok(value) => value,
+            Err(why) => {
+                errors.push(format!("{loc}\n  {why}"));
+                return None;
+            }
+        },
+    };
+    let taken = constrain(field, taken).map_err(str::to_owned);
+    match taken.and_then(|value| field.check.map_or(Ok(value.clone()), |check| check(value))) {
+        Ok(value) => Some(value),
+        Err(why) => {
+            errors.push(format!("{loc}\n  {why}"));
+            None
+        }
+    }
+}
+
+/// The fields of a model taken from a body, or none where one was refused.
+fn collect(
+    fields: &[Field],
+    body: &Map<String, Value>,
+    prefix: &str,
+    errors: &mut Vec<String>,
+) -> Option<Map<String, Value>> {
+    let before = errors.len();
+    let mut taken = Map::new();
+    for field in fields {
+        let loc = if prefix.is_empty() {
+            field.name.to_owned()
+        } else {
+            format!("{prefix}.{}", field.name)
+        };
+        let value = match (body.get(field.name), &field.default) {
+            (None, Some(default)) => Some(default.clone()),
+            (None, None) => {
+                errors.push(format!("{loc}\n  Field required"));
+                None
+            }
+            (Some(Value::Null), _) if field.optional => Some(Value::Null),
+            (Some(value), _) => take(field, value, &loc, errors),
+        };
+        if let Some(value) = value {
+            taken.insert(field.name.into(), value);
+        }
+    }
+    (errors.len() == before).then_some(taken)
 }
 
 /// A body as a model takes it: its fields in order, defaults filling what it leaves out.
@@ -220,24 +341,8 @@ pub fn validate(
     fields: &[Field],
     body: &Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
-    let mut taken = Map::new();
     let mut errors = Vec::new();
-    for field in fields {
-        let given = body.get(field.name);
-        let result = match (given, &field.default) {
-            (None, Some(default)) => Ok(default.clone()),
-            (None, None) => Err("Field required"),
-            (Some(Value::Null), _) if field.optional => Ok(Value::Null),
-            (Some(value), _) => coerce(field.kind, value).and_then(|value| constrain(field, value)),
-        };
-        match result {
-            Ok(value) => {
-                taken.insert(field.name.into(), value);
-            }
-            Err(why) => errors.push(format!("{}\n  {why}", field.name)),
-        }
-    }
-    if errors.is_empty() {
+    if let Some(taken) = collect(fields, body, "", &mut errors) {
         return Ok(taken);
     }
     let count = errors.len();

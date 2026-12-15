@@ -1,0 +1,143 @@
+{
+ "page": "<!DOCTYPE html><html><head><title>SealSkin home</title><link rel=\"icon\" href=\"/ui/icons/icon128.png\"></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"icons/icon128.png\" alt=\"SealSkin\"></a><span class=\"wordmark\">SealSkin</span><h1 class=\"x\">SealSkin</h1><p>SealSkin</p></body></html>",
+ "cases": [
+  {
+   "record": {},
+   "logo": false,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>SealSkin home</title><link rel=\"icon\" href=\"/ui/icons/icon128.png\"><meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"icons/icon128.png\" alt=\"SealSkin\"></a><span class=\"wordmark\">SealSkin</span><h1 class=\"x\">SealSkin</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {},
+   "logo": true,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>SealSkin home</title><link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\"><meta name=\"application-name\" content=\"SealSkin\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;SealSkin&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"SealSkin\"></a><span class=\"wordmark\">SealSkin</span><h1 class=\"x\">SealSkin</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Acme Desk",
+    "logo_link": "",
+    "accent": "#336699"
+   },
+   "logo": false,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>Acme Desk home</title><link rel=\"icon\" href=\"/ui/icons/icon128.png\"><meta name=\"application-name\" content=\"Acme Desk\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Acme Desk&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#336699&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#336699;--accent-primary-hover:#4775a3;--accent-text:#7a9cbd;--accent-text-strong:#99b2cc;--accent-contrast:#ffffff;--accent-soft:rgba(51, 102, 153, 0.14);--accent-border:rgba(51, 102, 153, 0.5);--accent-glow:rgba(51, 102, 153, 0.35);--accent-gradient:linear-gradient(135deg, #336699 0%, #2a547d 100%);--brand-from:#668cb2;--brand-to:#336699}</style></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"icons/icon128.png\" alt=\"Acme Desk\"></a><span class=\"wordmark\">Acme Desk</span><h1 class=\"x\">Acme Desk</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Acme Desk",
+    "logo_link": "",
+    "accent": "#336699"
+   },
+   "logo": true,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>Acme Desk home</title><link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\"><meta name=\"application-name\" content=\"Acme Desk\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Acme Desk&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#336699&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#336699;--accent-primary-hover:#4775a3;--accent-text:#7a9cbd;--accent-text-strong:#99b2cc;--accent-contrast:#ffffff;--accent-soft:rgba(51, 102, 153, 0.14);--accent-border:rgba(51, 102, 153, 0.5);--accent-glow:rgba(51, 102, 153, 0.35);--accent-gradient:linear-gradient(135deg, #336699 0%, #2a547d 100%);--brand-from:#668cb2;--brand-to:#336699}</style></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"Acme Desk\"></a><span class=\"wordmark\">Acme Desk</span><h1 class=\"x\">Acme Desk</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Café <Ünïcode> & 'quotes' \"dq\" ✓ 🦭",
+    "accent": "#FFEE00",
+    "apps": [
+     {
+      "client": "ios",
+      "enabled": false
+     }
+    ]
+   },
+   "logo": false,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭 home</title><link rel=\"icon\" href=\"/ui/icons/icon128.png\"><meta name=\"application-name\" content=\"Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Caf\\u00e9 &lt;\\u00dcn\\u00efcode&gt; &amp; &#x27;quotes&#x27; \\&quot;dq\\&quot; \\u2713 \\ud83e\\uddad&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;#ffee00&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;}]}'><style>:root{--accent-primary:#ffee00;--accent-primary-hover:#fff01a;--accent-text:#fff459;--accent-text-strong:#fff680;--accent-contrast:#0d1117;--accent-soft:rgba(255, 238, 0, 0.14);--accent-border:rgba(255, 238, 0, 0.5);--accent-glow:rgba(255, 238, 0, 0.35);--accent-gradient:linear-gradient(135deg, #ffee00 0%, #d1c300 100%);--brand-from:#fff240;--brand-to:#ffee00}</style></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"icons/icon128.png\" alt=\"Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭\"></a><span class=\"wordmark\">Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭</span><h1 class=\"x\">Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Café <Ünïcode> & 'quotes' \"dq\" ✓ 🦭",
+    "accent": "#FFEE00",
+    "apps": [
+     {
+      "client": "ios",
+      "enabled": false
+     }
+    ]
+   },
+   "logo": true,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭 home</title><link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\"><meta name=\"application-name\" content=\"Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Caf\\u00e9 &lt;\\u00dcn\\u00efcode&gt; &amp; &#x27;quotes&#x27; \\&quot;dq\\&quot; \\u2713 \\ud83e\\uddad&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;#ffee00&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;}]}'><style>:root{--accent-primary:#ffee00;--accent-primary-hover:#fff01a;--accent-text:#fff459;--accent-text-strong:#fff680;--accent-contrast:#0d1117;--accent-soft:rgba(255, 238, 0, 0.14);--accent-border:rgba(255, 238, 0, 0.5);--accent-glow:rgba(255, 238, 0, 0.35);--accent-gradient:linear-gradient(135deg, #ffee00 0%, #d1c300 100%);--brand-from:#fff240;--brand-to:#ffee00}</style></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭\"></a><span class=\"wordmark\">Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭</span><h1 class=\"x\">Café &lt;Ünïcode&gt; &amp; &#x27;quotes&#x27; &quot;dq&quot; ✓ 🦭</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Acme",
+    "variants": [
+     {
+      "id": "school",
+      "label": "School",
+      "hosts": [
+       "portal.school.example"
+      ],
+      "name": "Campus <Desk>",
+      "accent": "#00aa55"
+     }
+    ]
+   },
+   "logo": false,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>Acme home</title><link rel=\"icon\" href=\"/ui/icons/icon128.png\"><meta name=\"application-name\" content=\"Acme\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Acme&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"icons/icon128.png\" alt=\"Acme\"></a><span class=\"wordmark\">Acme</span><h1 class=\"x\">Acme</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Acme",
+    "variants": [
+     {
+      "id": "school",
+      "label": "School",
+      "hosts": [
+       "portal.school.example"
+      ],
+      "name": "Campus <Desk>",
+      "accent": "#00aa55"
+     }
+    ]
+   },
+   "logo": false,
+   "brand": "school",
+   "page": "<!DOCTYPE html><html><head><title>Campus &lt;Desk&gt; home</title><link rel=\"icon\" href=\"/ui/icons/icon128.png\"><meta name=\"application-name\" content=\"Campus &lt;Desk&gt;\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Campus &lt;Desk&gt;&quot;,&quot;logo&quot;:&quot;&quot;,&quot;logoLink&quot;:&quot;&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#00aa55&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#00aa55;--accent-primary-hover:#1ab266;--accent-text:#59c890;--accent-text-strong:#80d4aa;--accent-contrast:#ffffff;--accent-soft:rgba(0, 170, 85, 0.14);--accent-border:rgba(0, 170, 85, 0.5);--accent-glow:rgba(0, 170, 85, 0.35);--accent-gradient:linear-gradient(135deg, #00aa55 0%, #008b46 100%);--brand-from:#40bf80;--brand-to:#00aa55}</style></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"icons/icon128.png\" alt=\"Campus &lt;Desk&gt;\"></a><span class=\"wordmark\">Campus &lt;Desk&gt;</span><h1 class=\"x\">Campus &lt;Desk&gt;</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Acme",
+    "variants": [
+     {
+      "id": "school",
+      "label": "School",
+      "hosts": [
+       "portal.school.example"
+      ],
+      "name": "Campus <Desk>",
+      "accent": "#00aa55"
+     }
+    ]
+   },
+   "logo": true,
+   "brand": "",
+   "page": "<!DOCTYPE html><html><head><title>Acme home</title><link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\"><meta name=\"application-name\" content=\"Acme\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Acme&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;https://github.com/selkies-project/sealskin&quot;,&quot;projectLink&quot;:true,&quot;accent&quot;:&quot;&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"Acme\"></a><span class=\"wordmark\">Acme</span><h1 class=\"x\">Acme</h1><p>SealSkin</p></body></html>"
+  },
+  {
+   "record": {
+    "name": "Acme",
+    "variants": [
+     {
+      "id": "school",
+      "label": "School",
+      "hosts": [
+       "portal.school.example"
+      ],
+      "name": "Campus <Desk>",
+      "accent": "#00aa55"
+     }
+    ]
+   },
+   "logo": true,
+   "brand": "school",
+   "page": "<!DOCTYPE html><html><head><title>Campus &lt;Desk&gt; home</title><link rel=\"icon\" href=\"/api/branding/logo?v=5e01cd26aa3d\"><meta name=\"application-name\" content=\"Campus &lt;Desk&gt;\"><meta name=\"sealskin-brand\" content='{&quot;name&quot;:&quot;Campus &lt;Desk&gt;&quot;,&quot;logo&quot;:&quot;/api/branding/logo?v=5e01cd26aa3d&quot;,&quot;logoLink&quot;:&quot;&quot;,&quot;projectLink&quot;:false,&quot;accent&quot;:&quot;#00aa55&quot;,&quot;apps&quot;:[{&quot;client&quot;:&quot;chrome&quot;,&quot;url&quot;:&quot;https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk&quot;},{&quot;client&quot;:&quot;firefox&quot;,&quot;url&quot;:&quot;https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/&quot;},{&quot;client&quot;:&quot;android&quot;,&quot;url&quot;:&quot;https://play.google.com/store/apps/details?id=io.linuxserver.sealskin&quot;},{&quot;client&quot;:&quot;ios&quot;,&quot;url&quot;:&quot;https://apps.apple.com/us/app/sealskin/id6758210210&quot;}]}'><style>:root{--accent-primary:#00aa55;--accent-primary-hover:#1ab266;--accent-text:#59c890;--accent-text-strong:#80d4aa;--accent-contrast:#ffffff;--accent-soft:rgba(0, 170, 85, 0.14);--accent-border:rgba(0, 170, 85, 0.5);--accent-glow:rgba(0, 170, 85, 0.35);--accent-gradient:linear-gradient(135deg, #00aa55 0%, #008b46 100%);--brand-from:#40bf80;--brand-to:#00aa55}</style></head><body><a class=\"project-link\"><img class=\"rail-logo\" src=\"/api/branding/logo?v=5e01cd26aa3d\" alt=\"Campus &lt;Desk&gt;\"></a><span class=\"wordmark\">Campus &lt;Desk&gt;</span><h1 class=\"x\">Campus &lt;Desk&gt;</h1><p>SealSkin</p></body></html>"
+  }
+ ]
+}

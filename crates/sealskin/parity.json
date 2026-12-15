@@ -8,7 +8,10 @@
     "application-keys.json": true,
     "auth-providers.json": true,
     "auth.json": true,
+    "branding-pages.json": true,
+    "branding.json": true,
     "handshake.json": true,
-    "homedirs.json": true
+    "homedirs.json": true,
+    "ui.json": 31
   }
 }

@@ -125,3 +125,12 @@ fn anchors_aliases_and_merges_are_read_as_pyyaml_reads_them() {
     assert_eq!(parse("").expect("empty"), Value::Null);
     assert_eq!(parse("---\n...\n").expect("empty document"), Value::Null);
 }
+
+#[test]
+fn comments_are_passed_over() {
+    let text = "# heading\nsettings: # trailing\n  # above\n  - name: A # after\n    default: 3\n# closing\n";
+    assert_eq!(
+        parse(text).expect("YAML"),
+        serde_json::json!({ "settings": [{ "name": "A", "default": 3 }] })
+    );
+}

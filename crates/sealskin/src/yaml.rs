@@ -82,11 +82,15 @@ struct Loader<'input> {
 }
 
 impl<'input> Loader<'input> {
+    /// The next event that is not a comment, which loading passes over.
     fn next(&mut self) -> Result<Option<Event<'input>>, Error> {
-        match self.events.next() {
-            None => Ok(None),
-            Some(Ok((event, _))) => Ok(Some(event)),
-            Some(Err(error)) => Err(Error(error.to_string())),
+        loop {
+            match self.events.next() {
+                None => return Ok(None),
+                Some(Ok((Event::Comment { .. }, _))) => {}
+                Some(Ok((event, _))) => return Ok(Some(event)),
+                Some(Err(error)) => return Err(Error(error.to_string())),
+            }
         }
     }
 

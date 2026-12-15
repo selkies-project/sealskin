@@ -9,11 +9,14 @@
 pub mod api;
 pub mod application_keys;
 pub mod audit;
+pub mod branding;
 pub mod e2ee;
 pub mod form;
 pub mod homes;
 pub mod jwt;
 pub mod keys;
+pub mod logos;
+pub mod mimetypes;
 pub mod persistence;
 pub mod quota;
 pub mod server;

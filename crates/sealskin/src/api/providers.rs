@@ -148,7 +148,7 @@ pub(super) async fn saml_logout(State(app): State<Shared>) -> HttpError {
 }
 
 /// Text in an XML attribute as Python's `quoteattr` writes it, quotes included.
-fn quoteattr(text: &str) -> String {
+pub(super) fn quoteattr(text: &str) -> String {
     let escaped = text
         .replace('&', "&amp;")
         .replace('>', "&gt;")

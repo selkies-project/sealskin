@@ -130,7 +130,7 @@ pub(super) fn with_cookie(mut response: Response, cookie: &str) -> Response {
 }
 
 /// The cookie of a sign-in: a root sign-in's outlives the browser, the others' end with it.
-fn session_cookie(token: &str, via: &str) -> String {
+pub(super) fn session_cookie(token: &str, via: &str) -> String {
     let max_age = if via == "root" {
         #[expect(clippy::cast_possible_truncation, reason = "a whole number of seconds")]
         let seconds = sso::ROOT_COOKIE_SECONDS as i64;

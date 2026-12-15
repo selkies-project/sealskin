@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use serde_json::{Map, Value, json};
 
 use crate::application_keys::{self, Keys};
+use crate::branding::Brand;
 use crate::e2ee::{Handshakes, Sessions};
 use crate::keys::ServerKey;
 use crate::persistence;
@@ -104,6 +105,8 @@ pub struct App {
     pub storage_usage: Arc<StorageUsage>,
     /// The web sign-ins.
     pub sign_ins: Mutex<SignIns>,
+    /// The brand the web app wears.
+    pub brand: RwLock<Brand>,
 }
 
 impl std::fmt::Debug for App {
@@ -473,6 +476,7 @@ impl App {
                 Path::new(&settings.cluster_path),
                 &settings.node_state_path,
             )),
+            brand: RwLock::new(Brand::load(Path::new(&settings.branding_path))),
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),
@@ -520,6 +524,12 @@ impl App {
                 None
             }
         }
+    }
+
+    /// The extensions the installed applications open.
+    #[must_use]
+    pub fn installed_extensions(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Whether a request came through this node's own proxy, which marks it with the secret.

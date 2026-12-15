@@ -32,7 +32,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -154,6 +154,16 @@ pub fn router(app: Shared) -> Router {
             "/api/admin/users/{username}/keys/{key_id}",
             delete(auth::revoke_user_key),
         )
+        .route(
+            "/api/admin/branding",
+            get(branding::read_brands)
+                .put(branding::write_branding)
+                .delete(branding::reset_branding),
+        )
+        .route(
+            "/api/admin/branding/{kind}",
+            post(branding::upload_picture).delete(branding::delete_picture),
+        )
         .layer(middleware::from_fn_with_state(
             app.clone(),
             accounts::announce_changes,
@@ -170,12 +180,31 @@ pub fn router(app: Shared) -> Router {
             delete(accounts::delete_my_home),
         )
         .route("/api/cluster", get(auth::my_cluster))
+        .route("/api/branding", get(branding::get_branding))
         .merge(admin_routes)
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
         .route("/api/handshake/exchange", post(exchange))
         .route("/api/ui/version", get(ui_version))
+        .route("/api/ui/template_schema", get(ui::get_template_schema))
+        .route("/", get(ui::web_app))
+        .route("/ui/", get(ui::web_app_moved).fallback(ui::ui_static))
+        .route(
+            "/ui/index.html",
+            get(ui::web_app_moved).fallback(ui::ui_static),
+        )
+        .route(
+            "/ui/manifest.webmanifest",
+            get(ui::manifest).fallback(ui::ui_static),
+        )
+        .route(
+            "/ui/opensearch.xml",
+            get(ui::opensearch).fallback(ui::ui_static),
+        )
+        .route("/ui/{*path}", any(ui::ui_static))
+        .route("/api/branding/logo", get(branding::logo))
+        .route("/api/branding/wallpaper", get(branding::wallpaper))
         .route("/api/auth/config", get(auth::sign_in_config))
         .route("/api/auth/proxy", get(auth::proxy_check))
         .route("/api/auth/key", post(auth::key_sign_in))
@@ -260,6 +289,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/users/{}/keys", "GET"),
     ("/api/admin/users/{}/keys/{}", "DELETE"),
     ("/api/cluster", "GET"),
+    ("/api/ui/template_schema", "GET"),
+    ("/ui/manifest.webmanifest", "GET"),
+    ("/ui/opensearch.xml", "GET"),
+    ("/", "GET"),
+    ("/ui/", "GET"),
+    ("/ui/index.html", "GET"),
+    ("/api/branding/logo", "GET"),
+    ("/api/branding/wallpaper", "GET"),
+    ("/api/branding", "GET"),
+    ("/api/admin/branding", "GET"),
+    ("/api/admin/branding/{}", "POST"),
 ];
 
 /// The first route whose path a request's is, a parameter taking any one segment that is not
@@ -278,15 +318,17 @@ fn route_of(path: &str) -> Option<&'static str> {
     })
 }
 
-/// A path nobody serves: 404, or, where the path less its final slash is a route's, a 307 there,
-/// as Starlette's `redirect_slashes` answers.
+/// A path nobody serves: 404, or, where the path with its final slash taken off or put on is a
+/// route's, a 307 there, as Starlette's `redirect_slashes` answers.
 async fn not_found(request: Request) -> Response {
     let path = request.uri().path();
     let scheme = scheme_of(&request);
-    if let Some(stripped) = path
-        .strip_suffix('/')
-        .filter(|stripped| route_of(stripped).is_some())
-    {
+    let other = match path.strip_suffix('/') {
+        Some(stripped) => stripped.to_owned(),
+        None => format!("{path}/"),
+    };
+    if path != "/" && route_of(&other).is_some() {
+        let stripped = other.as_str();
         let host = header_text(request.headers(), "host").unwrap_or_default();
         let query = request
             .uri()
@@ -345,12 +387,16 @@ fn forwarded_scheme(request: &Request) -> Option<String> {
 
 mod accounts;
 mod auth;
+mod branding;
 mod credentials;
 mod providers;
+mod ui;
 
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
 /// as a method no route takes, and `allow` names the methods of the first route on the path alone.
 async fn as_starlette(mut request: Request, next: Next) -> Response {
+    let original = ui::Original(request.method().clone());
+    request.extensions_mut().insert(original);
     if request.method() == Method::HEAD {
         // A method no route serves; hyper still answers the client's `HEAD` with no body.
         *request.method_mut() = Method::OPTIONS;
@@ -361,6 +407,7 @@ async fn as_starlette(mut request: Request, next: Next) -> Response {
     }
     let mut response = next.run(request).await;
     if response.headers().contains_key(header::ALLOW)
+        && response.extensions().get::<ui::Mounted>().is_none()
         && let Some(methods) = first
     {
         response
@@ -858,7 +905,7 @@ async fn bounded_body(request: Request) -> Result<Bytes, HttpError> {
 
 /// Python's `base64.b64decode(value, validate=True)`: the standard alphabet with its padding,
 /// whatever the unused bits of the last character.
-const STRICT: GeneralPurpose = GeneralPurpose::new(
+pub(crate) const STRICT: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new()
         .with_decode_allow_trailing_bits(true)

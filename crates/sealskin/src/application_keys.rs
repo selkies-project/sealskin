@@ -63,7 +63,7 @@ fn now() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-fn random_hex(bytes: usize) -> String {
+pub(crate) fn random_hex(bytes: usize) -> String {
     let mut data = vec![0; bytes];
     aws_lc_rs::rand::fill(&mut data).expect("the system's random source");
     data.iter().map(|byte| format!("{byte:02x}")).collect()
