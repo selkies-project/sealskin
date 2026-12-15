@@ -8,8 +8,10 @@
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:ci": "node --test --experimental-test-coverage --test-coverage-exclude='dist/**' --test-coverage-exclude='test/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test-reporter=junit --test-reporter-destination=junit.xml test/*.test.mjs",
-    "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p ../tests/parity/tsconfig.json",
+    "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 . && cd ../tests/parity && eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
+    "parity": "node --test ../tests/parity/*.test.ts",
+    "parity:record": "node ../tests/parity/record.ts",
     "watch": "node build.mjs --watch"
   },
   "devDependencies": {

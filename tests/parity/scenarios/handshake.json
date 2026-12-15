@@ -1,0 +1,448 @@
+{
+  "title": "The E2EE handshake and the sealed lane",
+  "steps": [
+    {
+      "name": "an opening with no body is answered in the first version",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/initiate"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "nonce": "<<base64>>",
+          "signature": "<<base64>>"
+        }
+      }
+    },
+    {
+      "name": "an opening that is not JSON is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/initiate",
+        "text": "{not json",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid handshake body."
+        }
+      }
+    },
+    {
+      "name": "an opening whose random is not 32 bytes is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/initiate",
+        "body": {
+          "client_random": "AAAA",
+          "kem": []
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid handshake body."
+        }
+      }
+    },
+    {
+      "name": "a version 2 opening is answered with a handshake id",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/initiate",
+        "body": {
+          "client_random": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "kem": []
+        }
+      },
+      "capture": {
+        "opened": "/handshake_id"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "nonce": "<<base64>>",
+          "signature": "<<base64>>",
+          "handshake_id": "<<base64>>"
+        }
+      }
+    },
+    {
+      "name": "a version 2 opening that offers ML-KEM-768 is answered with its key",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/initiate",
+        "body": {
+          "client_random": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "kem": [
+            "ML-KEM-768"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "nonce": "<<base64>>",
+          "signature": "<<base64>>",
+          "handshake_id": "<<base64>>",
+          "kem_public_key": "<<base64>>"
+        }
+      }
+    },
+    {
+      "name": "an exchange that is not JSON is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/exchange",
+        "text": "nothing",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid handshake body."
+        }
+      }
+    },
+    {
+      "name": "an exchange with a secret the server cannot unwrap is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/exchange",
+        "body": {
+          "handshake_id": "${opened}",
+          "encrypted_session_key": "AAAA"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The handshake was refused; start it again."
+        }
+      }
+    },
+    {
+      "name": "an exchange for a handshake never opened is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/exchange",
+        "body": {
+          "handshake_id": "AAAAAAAAAAAAAAAAAAAAAA==",
+          "encrypted_session_key": "AAAA"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The handshake was refused; start it again."
+        }
+      }
+    },
+    {
+      "name": "a first-version exchange with a key the server cannot unwrap is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/exchange",
+        "body": {
+          "encrypted_session_key": "AAAA"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Failed to decrypt session key"
+        }
+      }
+    },
+    {
+      "name": "a handshake body past its limit is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/handshake/initiate",
+        "text": "${fixture:big.txt}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 413,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Handshake body too large."
+        }
+      }
+    },
+    {
+      "name": "the client hand-shakes in the first version",
+      "as": "admin",
+      "handshake": {
+        "version": 1
+      },
+      "expect": {
+        "version": 1,
+        "kem": false
+      }
+    },
+    {
+      "name": "a first-version session is taken",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/status"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "is_admin": true,
+          "held": false,
+          "username": "admin",
+          "settings": {
+            "active": true,
+            "group": "default",
+            "groups": [],
+            "admin": true,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": true,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": -1,
+            "session_limit": -1,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "android",
+              "chrome",
+              "firefox",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "via": "key",
+          "key_files": true,
+          "sign_out_url": "",
+          "session_domain": "",
+          "session_isolation": true,
+          "clustered": false,
+          "node_id": "parity",
+          "allowance": null,
+          "provider_groups": [],
+          "expires": null,
+          "storage_used": null,
+          "gpus": [],
+          "vpns": [],
+          "cpu_model": "<<string>>",
+          "disk_total": "<<number>>",
+          "disk_used": "<<number>>",
+          "proxy_cert_expires_at": null
+        }
+      }
+    },
+    {
+      "name": "the client hand-shakes in version 2 over RSA alone",
+      "as": "admin",
+      "handshake": {
+        "kem": false
+      },
+      "expect": {
+        "version": 2,
+        "kem": false
+      }
+    },
+    {
+      "name": "a version 2 session is taken",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "the client hand-shakes in version 2 with ML-KEM-768",
+      "as": "admin",
+      "handshake": {
+        "kem": true
+      },
+      "expect": {
+        "version": 2,
+        "kem": true
+      }
+    },
+    {
+      "name": "a hybrid session is taken",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": []
+      }
+    },
+    {
+      "name": "a sealed route without a session is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a session without a token is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions",
+        "headers": {
+          "Authorization": ""
+        }
+      },
+      "expect": {
+        "status": 401,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Authorization header missing or invalid"
+        }
+      }
+    },
+    {
+      "name": "a token that is no token is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions",
+        "headers": {
+          "Authorization": "Bearer a.b.c"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Invalid token format."
+        }
+      }
+    },
+    {
+      "name": "a session the server does not hold is refused",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/sessions",
+        "headers": {
+          "X-Session-ID": "00000000000000000000000000000000"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Secure session required. Encryption key missing or invalid."
+        }
+      }
+    },
+    {
+      "name": "a body that is not this session's envelope is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/groups",
+        "text": "{\"iv\":\"AAAAAAAAAAAAAAAA\",\"ciphertext\":\"AAAAAAAAAAAAAAAAAAAAAAAA\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Failed to decrypt request"
+        }
+      }
+    }
+  ]
+}

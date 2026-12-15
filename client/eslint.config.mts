@@ -1,4 +1,6 @@
-// The TypeScript of the client, held to the rules Selkies' web core is.
+// The TypeScript of the client and of the parity harness, which lints with the
+// packages installed here (`tests/parity/eslint.config.mts` takes its rules
+// from this file).
 import js from '@eslint/js'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
@@ -12,6 +14,7 @@ const rulesOf = (preset: unknown): Rules =>
 /** The parser and plugin every typed file is read with. */
 export const parser = tseslint.parser
 export const plugins = { '@typescript-eslint': tseslint.plugin }
+export const nodeGlobals = globals.node
 
 // The modules ported from JavaScript: no `any`, where a value of unknown
 // shape is `unknown` and narrowed, the type-checked rules refusing the `any`
@@ -33,6 +36,16 @@ export const tsRules: Rules = {
   '@typescript-eslint/no-unsafe-return': 'error',
   '@typescript-eslint/no-unsafe-type-assertion': 'error',
   '@typescript-eslint/no-floating-promises': 'error',
+}
+
+// Code written as TypeScript from the start is held to the whole type-checked
+// preset, and to no type assertion that narrows.
+export const tsTypeChecked: Rules = {
+  ...js.configs.recommended.rules,
+  ...rulesOf(tseslint.configs.recommendedTypeChecked),
+  'no-empty': ['error', { allowEmptyCatch: true }],
+  '@typescript-eslint/no-unused-vars': ['error', { caughtErrors: 'none' }],
+  '@typescript-eslint/no-unsafe-type-assertion': 'error',
 }
 
 export default [

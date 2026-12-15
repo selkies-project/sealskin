@@ -1,0 +1,55 @@
+extension_groups:
+  disc_image_files: &disc_image_files
+    - iso
+    - chd
+
+apps:
+- id: "firefox"
+  name: "Firefox"
+  logo: "{{origin}}/store/logos/firefox.png"
+  url: "https://example.invalid/firefox"
+  provider: "docker"
+  provider_config:
+    image: "registry.invalid/parity/firefox:latest"
+    port: 3000
+    nvidia_support: true
+    dri3_support: true
+    type: "browser"
+    autostart: true
+    url_support: true
+    open_support: false
+    extensions:
+      - [html, htm]
+      - pdf
+- id: "flycast"
+  name: "Flycast"
+  logo: "{{origin}}/store/logos/missing.png"
+  url: "https://example.invalid/flycast"
+  provider: "docker"
+  provider_config:
+    image: "registry.invalid/parity/flycast:latest"
+    port: 3000
+    nvidia_support: true
+    dri3_support: false
+    type: "app"
+    autostart: false
+    url_support: false
+    open_support: true
+    extensions:
+      - cdi
+      - *disc_image_files
+- id: "webtop"
+  name: "Webtop"
+  logo: "{{origin}}/store/logos/firefox.png"
+  url: "https://example.invalid/webtop"
+  provider: "docker"
+  provider_config:
+    image: "registry.invalid/parity/webtop:latest"
+    port: 3000
+    nvidia_support: false
+    dri3_support: true
+    type: "desktop"
+    autostart: false
+    url_support: false
+    open_support: false
+    extensions: []
