@@ -741,24 +741,16 @@ impl App {
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
         log::info!("Populating initial image metadata cache...");
-        if let Some(backend) = crate::backend::unported(self) {
-            if catalog.apps().next().is_some() {
-                log::warn!(
-                    "The installed applications' images are not asked after: {backend} is not ported."
-                );
-            }
-        } else {
-            let mut images: Vec<String> = catalog
-                .apps()
-                .filter_map(|app| app["provider_config"]["image"].as_str().map(str::to_owned))
-                .collect();
-            images.sort();
-            images.dedup();
-            for image in images {
-                match crate::backend::local_image_info(self, &image).await {
-                    Ok(info) => self.running.record_image(&image, info.as_ref()),
-                    Err(error) => return Err(StartError(error)),
-                }
+        let mut images: Vec<String> = catalog
+            .apps()
+            .filter_map(|app| app["provider_config"]["image"].as_str().map(str::to_owned))
+            .collect();
+        images.sort();
+        images.dedup();
+        for image in images {
+            match crate::backend::local_image_info(self, &image).await {
+                Ok(info) => self.running.record_image(&image, info.as_ref()),
+                Err(error) => return Err(StartError(error)),
             }
         }
         log::info!("Image metadata cache populated.");
@@ -778,9 +770,6 @@ impl App {
             return crate::kubernetes::sessions::inspect_self(self, kube)
                 .await
                 .map_err(StartError);
-        }
-        if crate::docker::unported(&self.settings.default_provider).is_some() {
-            return Ok(());
         }
         let host = crate::provider::inspect_self(&self.settings.node_name)
             .await

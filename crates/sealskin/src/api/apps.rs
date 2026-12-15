@@ -5,8 +5,8 @@
 //! The app stores, the installed applications, meta-apps, and the application templates, as the
 //! Python server's `routers/admin.py` answers under `/api/admin/apps`.
 //!
-//! The image operations go through the container engine: with none answering they fail as the
-//! Python server's do; with one, or with a Kubernetes provider, they are not ported yet (501).
+//! The image operations go through the backend: the container engine, which fails as the Python
+//! server's does where none answers, or Kubernetes.
 
 use std::collections::HashMap;
 
@@ -117,18 +117,6 @@ pub(super) fn unhandled(what: &str) -> Response {
         "Internal Server Error",
     )
         .into_response()
-}
-
-fn not_ported(what: &str) -> HttpError {
-    HttpError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        &format!("This server does not {what} yet."),
-    )
-}
-
-/// The refusal where the image operations would reach a backend this server does not drive yet.
-fn engine_unported(app: &Shared) -> Option<HttpError> {
-    crate::backend::unported(app).map(|backend| not_ported(&format!("ask {backend} for images")))
 }
 
 fn validation(why: String) -> HttpError {
@@ -398,10 +386,6 @@ fn unresolved() -> HttpError {
 /// The pull an installed application's image gets in the background, its image status
 /// refreshed after (`docker_utils.pull_and_cache_image`).
 fn pull_in_background(app: &Shared, image: &str) {
-    if engine_unported(app).is_some() {
-        log::warn!("Background pull for image '{image}' not made: not ported.");
-        return;
-    }
     let newly = app
         .running
         .pulling
@@ -453,9 +437,6 @@ pub(super) async fn list_installed(
     State(app): State<Shared>,
     _admin: Admin,
 ) -> Result<Response, HttpError> {
-    if let Some(refused) = engine_unported(&app) {
-        return Err(refused);
-    }
     let recipes = bake_recipes(&app);
     let catalog = app.catalog.read().await;
     let images = app
@@ -747,9 +728,6 @@ pub(super) async fn check_update(
         .app(&app_id)
         .cloned()
         .ok_or_else(not_installed)?;
-    if let Some(refused) = engine_unported(&app) {
-        return Err(refused);
-    }
     let image = installed["provider_config"]["image"]
         .as_str()
         .unwrap_or_default()
@@ -798,9 +776,6 @@ pub(super) async fn pull_latest(
         .app(&app_id)
         .cloned()
         .ok_or_else(not_installed)?;
-    if let Some(refused) = engine_unported(&app) {
-        return Err(refused);
-    }
     let image = installed["provider_config"]["image"]
         .as_str()
         .unwrap_or_default()

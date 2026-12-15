@@ -76,7 +76,6 @@ async fn stop_mine(
     Param(session_id): Param<String>,
 ) -> Result<Response, HttpError> {
     mine(&app, &session_id, &user)?;
-    super::backend_unported(&app)?;
     stop_session(&app, &session_id).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -306,7 +305,6 @@ async fn open_url(
             "The session's application opens no addresses.",
         ));
     };
-    super::backend_unported(&app)?;
     let took = match crate::backend::open_url(&app, &instance, &url).await {
         Ok(took) => took,
         // docker-py's client raises past the route's refusals: Starlette's plain 500.

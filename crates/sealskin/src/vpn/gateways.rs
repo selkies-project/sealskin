@@ -1244,9 +1244,6 @@ pub async fn reconcile(app: &Arc<App>) {
         }
         return;
     }
-    if docker::unported(&app.settings.default_provider).is_some() {
-        return;
-    }
     let listed = match docker::client().await {
         Ok(client) => running_gateways(&client, &host(app).instance_name)
             .await

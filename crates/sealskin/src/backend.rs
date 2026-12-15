@@ -23,16 +23,6 @@ pub fn kube(app: &App) -> Option<Result<&crate::kubernetes::Kube, String>> {
         .then(|| crate::kubernetes::kube(app))
 }
 
-/// Why the backend in use is not one this server drives: an engine over TLS, or a `DOCKER_HOST`
-/// of another form; none on Kubernetes.
-#[must_use]
-pub fn unported(app: &App) -> Option<&'static str> {
-    if crate::kubernetes::selected(&app.settings.default_provider) {
-        return None;
-    }
-    crate::docker::unported(&app.settings.default_provider)
-}
-
 /// Every registry credential this node holds, as the Python server's `registry_auths` gathers
 /// them: a Kubernetes provider's pull secrets under the node's credentials file, the file's alone
 /// on Docker.

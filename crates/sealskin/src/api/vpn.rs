@@ -144,16 +144,6 @@ async fn view(app: &App, record: &Map<String, Value>) -> Value {
     vpn::view(record, tunnels, store_key(app))
 }
 
-/// The refusal where a profile's gateways are on an engine this server does not drive.
-fn gateways_unported(app: &App) -> Result<(), HttpError> {
-    crate::backend::unported(app).map_or(Ok(()), |backend| {
-        Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            &format!("This server does not list the VPN gateways of {backend} yet."),
-        ))
-    })
-}
-
 fn saved(app: &App, kept: &Map<String, Value>) -> Result<(), HttpError> {
     app.vpn
         .save(kept)
@@ -187,7 +177,6 @@ pub(super) async fn list_profiles(
     State(app): State<Shared>,
     Admin(_): Admin,
 ) -> Result<Response, HttpError> {
-    gateways_unported(&app)?;
     let records: Vec<Map<String, Value>> = app
         .vpn
         .read()
@@ -208,7 +197,6 @@ pub(super) async fn import_profiles(
     Admin(user): Admin,
     Document(body): Document,
 ) -> Result<Response, Response> {
-    gateways_unported(&app)?;
     let taken = model(
         "VpnImportRequest",
         &[
@@ -263,7 +251,6 @@ pub(super) async fn import_mesh(
     Admin(_): Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
-    gateways_unported(&app)?;
     let taken = model(
         "VpnMeshImport",
         &[
@@ -368,7 +355,6 @@ pub(super) async fn update_profile(
     Document(body): Document,
 ) -> Result<Response, Response> {
     record_of(&app, &profile_id)?;
-    gateways_unported(&app)?;
     let taken = model(
         "VpnProfileUpdate",
         &[
@@ -404,7 +390,6 @@ pub(super) async fn add_endpoints(
     Document(body): Document,
 ) -> Result<Response, Response> {
     record_of(&app, &profile_id)?;
-    gateways_unported(&app)?;
     let taken = model(
         "VpnEndpointsImport",
         &[

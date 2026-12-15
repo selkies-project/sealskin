@@ -2,11 +2,17 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The container engine where the Python server's `docker.from_env()` looks for one
-//! (`DOCKER_HOST`, the system's socket by default): whether it answers, as its `ping` finds it,
-//! and a [`Client`] of its Engine API over the socket, as docker-py's client asks it: the API
-//! version the engine names first, then every call under `/v<version>/`. Where nothing answers,
-//! every operation fails with [`UNREACHABLE`], as docker-py's client does.
+//! The container engine where the Python server's `docker.from_env()` looks for one: whether it
+//! answers, as its `ping` finds it, and a [`Client`] of its Engine API, as docker-py's client asks
+//! it: the API version the engine names first, then every call under `/v<version>/`. Where nothing
+//! answers, every operation fails with [`UNREACHABLE`], as docker-py's client does.
+//!
+//! The engine is where docker-py's `kwargs_from_env` and `parse_host` find it ([`Place::from_env`]):
+//! `DOCKER_HOST` a unix socket (the system's by default) or a TCP address, over TLS where it is
+//! `https://` or `DOCKER_TLS_VERIFY` or `DOCKER_CERT_PATH` asks for it, with the client
+//! certificate of `DOCKER_CERT_PATH` (`~/.docker` by default) and, under `DOCKER_TLS_VERIFY`, the
+//! engine's certificate checked against its `ca.pem` alone. `ssh://` fails as it does for the
+//! Python server, whose image has no paramiko.
 
 use std::time::Duration;
 
@@ -26,29 +32,275 @@ pub fn is_docker_provider(default_provider: &str) -> bool {
     !crate::kubernetes::selected(default_provider)
 }
 
-/// Why the engine the settings name is not one this server drives: none, on Kubernetes, an
-/// engine over TLS, or a `DOCKER_HOST` that is no unix socket or plain TCP address.
+/// Why the engine is not one this server drives: none but on Kubernetes.
 #[must_use]
 pub fn unported(default_provider: &str) -> Option<&'static str> {
-    if !is_docker_provider(default_provider) {
-        return Some("a Kubernetes provider");
-    }
-    if std::env::var("DOCKER_TLS_VERIFY").is_ok_and(|verify| !verify.is_empty()) {
-        return Some("a container engine over TLS");
-    }
-    let host = std::env::var("DOCKER_HOST").unwrap_or_default();
-    let spoken = host.is_empty()
-        || ["unix://", "tcp://", "http://"]
-            .iter()
-            .any(|scheme| host.starts_with(scheme));
-    (!spoken).then_some("a container engine at this DOCKER_HOST")
+    (!is_docker_provider(default_provider)).then_some("a Kubernetes provider")
 }
 
 /// Where the engine listens.
 #[derive(Clone, Debug)]
-enum Place {
+pub enum Place {
+    /// A unix socket's path.
     Unix(String),
-    Tcp(String),
+    /// A TCP address, `host:port`, and the TLS spoken over it where it is.
+    Tcp(String, Option<Tls>),
+}
+
+/// TLS to the engine: the client's configuration and the name the engine's certificate is
+/// checked against.
+#[derive(Clone, Debug)]
+pub struct Tls {
+    config: std::sync::Arc<rustls::ClientConfig>,
+    name: rustls_pki_types::ServerName<'static>,
+}
+
+/// A stream to the engine, whichever way it is reached.
+trait Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Stream for T {}
+
+/// What `urlsplit` takes as a scheme: a letter, then letters, digits, `+`, `-` or `.` before a
+/// colon.
+fn scheme_of(address: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = address.split_once(':')?;
+    let mut chars = scheme.chars();
+    let first = chars.next()?;
+    (first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+    .then_some((scheme, rest))
+}
+
+impl Place {
+    /// Where docker-py's `from_env` connects: `DOCKER_HOST` as `parse_host` reads it, TLS as
+    /// `kwargs_from_env` and `TLSConfig` set it up; `environment` names each variable's value.
+    ///
+    /// # Errors
+    ///
+    /// What docker-py raises for the address or the TLS files.
+    pub fn from_env(environment: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let cert_path = environment("DOCKER_CERT_PATH").filter(|path| !path.is_empty());
+        let verify = environment("DOCKER_TLS_VERIFY").is_some_and(|verify| !verify.is_empty());
+        let files = (cert_path.is_some() || verify).then(|| {
+            let folder = cert_path.map_or_else(
+                || std::path::Path::new(&environment("HOME").unwrap_or_default()).join(".docker"),
+                std::path::PathBuf::from,
+            );
+            (folder, verify)
+        });
+        let address = environment("DOCKER_HOST").unwrap_or_default();
+        if files.is_some() {
+            Tls::new("localhost", files.clone())?;
+            if address.is_empty() {
+                return Err(tls_refusal(
+                    "If using TLS, the base_url argument must be provided.",
+                ));
+            }
+        }
+        let address = address.trim();
+        if address.is_empty() || address == "unix://" {
+            return Ok(Self::Unix("/var/run/docker.sock".into()));
+        }
+        let invalid = || format!("Invalid bind address format: {address}");
+        let (mut proto, rest) = match scheme_of(address) {
+            Some((scheme, rest)) if scheme.chars().all(|c| c.is_ascii_alphabetic() || c == '+') => {
+                (scheme.to_lowercase(), rest.to_owned())
+            }
+            _ => ("tcp".to_owned(), format!("//{address}")),
+        };
+        let (netloc, path) = match rest.strip_prefix("//") {
+            Some(rest) => {
+                let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+                (rest[..end].to_owned(), rest[end..].to_owned())
+            }
+            None => (String::new(), rest),
+        };
+        if proto == "fd" {
+            return Err("fd protocol is not implemented".into());
+        }
+        // An `http://` or `https://` address says itself whether TLS is spoken.
+        let mut tls = files.is_some();
+        match proto.as_str() {
+            "http" | "https" => {
+                tls = proto == "https";
+                proto = "tcp".into();
+            }
+            "http+unix" => proto = "unix".into(),
+            _ => {}
+        }
+        if !["tcp", "unix", "npipe", "ssh"].contains(&proto.as_str()) {
+            return Err(format!("Invalid bind address protocol: {address}"));
+        }
+        if proto == "tcp" && netloc.is_empty() {
+            return Err(invalid());
+        }
+        let (userinfo, hostport) = netloc.rsplit_once('@').unwrap_or(("", &netloc));
+        if path.contains(['?', '#', ';']) || userinfo.contains(':') {
+            return Err(invalid());
+        }
+        let (host, port) = match hostport.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => (host, Some(port)),
+            _ => (hostport, None),
+        };
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        match proto.as_str() {
+            "ssh" if !path.is_empty() => Err(format!(
+                "Invalid bind address format: no path allowed for this protocol: {address}"
+            )),
+            "ssh" => Err("Install paramiko package to enable ssh:// support".into()),
+            "npipe" => Err("The npipe:// protocol is only supported on Windows".into()),
+            "unix" => {
+                let path = if host.is_empty() && netloc.is_empty() {
+                    path
+                } else {
+                    format!("{}/{path}", host.to_lowercase())
+                };
+                let path = path.trim_end_matches('/');
+                Ok(Self::Unix(if path.starts_with('/') {
+                    path.to_owned()
+                } else {
+                    format!("/{path}")
+                }))
+            }
+            _ => {
+                let port = port
+                    .filter(|port| !port.is_empty())
+                    .map(|port| {
+                        port.parse::<u16>()
+                            .map_err(|_| "Port could not be cast to integer value".to_owned())
+                    })
+                    .transpose()?
+                    .filter(|port| *port > 0)
+                    .ok_or_else(|| {
+                        format!("Invalid bind address format: port is required: {address}")
+                    })?;
+                let host = if host.is_empty() { "127.0.0.1" } else { host };
+                let place = if host.contains(':') {
+                    format!("[{host}]:{port}")
+                } else {
+                    format!("{host}:{port}")
+                };
+                let tls = if tls {
+                    Some(Tls::new(host, files)?)
+                } else {
+                    None
+                };
+                Ok(Self::Tcp(place, tls))
+            }
+        }
+    }
+
+    /// A stream to the engine, TLS spoken over it where it is.
+    async fn open(&self) -> Result<TokioIo<Box<dyn Stream>>, Failure> {
+        let stream: Box<dyn Stream> = match self {
+            Self::Unix(path) => Box::new(
+                tokio::net::UnixStream::connect(path)
+                    .await
+                    .map_err(Failure::unreachable)?,
+            ),
+            Self::Tcp(address, tls) => {
+                let stream = tokio::net::TcpStream::connect(address)
+                    .await
+                    .map_err(Failure::unreachable)?;
+                match tls {
+                    None => Box::new(stream),
+                    Some(tls) => Box::new(
+                        tokio_rustls::TlsConnector::from(tls.config.clone())
+                            .connect(tls.name.clone(), stream)
+                            .await
+                            .map_err(Failure::unreachable)?,
+                    ),
+                }
+            }
+        };
+        Ok(TokioIo::new(stream))
+    }
+
+    /// The `Host` a request names, as requests names it.
+    fn host(&self) -> &str {
+        match self {
+            Self::Unix(_) => "localhost",
+            Self::Tcp(address, _) => address,
+        }
+    }
+}
+
+/// docker-py's `TLSParameterError`.
+fn tls_refusal(why: &str) -> String {
+    format!(
+        "{why}. TLS configurations should map the Docker CLI client configurations. See https://docs.docker.com/engine/articles/https/ for API details."
+    )
+}
+
+impl Tls {
+    /// TLS to `host`: with `files` (the certificates' folder and whether to check the engine
+    /// against its `ca.pem`), as `TLSConfig` takes them; without, checked against the system's
+    /// roots, as an `https://` address alone is.
+    fn new(host: &str, files: Option<(std::path::PathBuf, bool)>) -> Result<Self, String> {
+        use rustls_pki_types::pem::PemObject as _;
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let algorithms = provider.signature_verification_algorithms;
+        let builder = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|error| error.to_string())?;
+        let config = match files {
+            None => {
+                let mut roots = rustls::RootCertStore::empty();
+                for certificate in rustls_native_certs::load_native_certs().certs {
+                    let _ = roots.add(certificate);
+                }
+                builder.with_root_certificates(roots).with_no_client_auth()
+            }
+            Some((folder, verify)) => {
+                let (cert, key, ca) = (
+                    folder.join("cert.pem"),
+                    folder.join("key.pem"),
+                    folder.join("ca.pem"),
+                );
+                if !cert.is_file() || !key.is_file() {
+                    return Err(tls_refusal(
+                        "Path to a certificate and key files must be provided through the client_cert param",
+                    ));
+                }
+                if verify && !ca.is_file() {
+                    return Err(tls_refusal(
+                        "Invalid CA certificate provided for `ca_cert`.",
+                    ));
+                }
+                let chain: Vec<_> = rustls_pki_types::CertificateDer::pem_file_iter(&cert)
+                    .map_err(|error| error.to_string())?
+                    .collect::<Result<_, _>>()
+                    .map_err(|error| error.to_string())?;
+                let private = rustls_pki_types::PrivateKeyDer::from_pem_file(&key)
+                    .map_err(|error| error.to_string())?;
+                let checked = if verify {
+                    let mut roots = rustls::RootCertStore::empty();
+                    for certificate in rustls_pki_types::CertificateDer::pem_file_iter(&ca)
+                        .map_err(|error| error.to_string())?
+                    {
+                        roots
+                            .add(certificate.map_err(|error| error.to_string())?)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    builder.with_root_certificates(roots)
+                } else {
+                    builder
+                        .dangerous()
+                        .with_custom_certificate_verifier(std::sync::Arc::new(
+                            crate::fetch::Unchecked(algorithms),
+                        ))
+                };
+                checked
+                    .with_client_auth_cert(chain, private)
+                    .map_err(|error| error.to_string())?
+            }
+        };
+        let name = rustls_pki_types::ServerName::try_from(host.to_owned())
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            config: std::sync::Arc::new(config),
+            name,
+        })
+    }
 }
 
 /// A refusal or failure of the engine: its status and message, none for no answer at all.
@@ -116,23 +368,8 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 
 impl Client {
     async fn connect() -> Result<Self, Failure> {
-        let host =
-            std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".into());
-        let place = if let Some(path) = host.strip_prefix("unix://") {
-            Place::Unix(path.to_owned())
-        } else if let Some(address) = host
-            .strip_prefix("tcp://")
-            .or_else(|| host.strip_prefix("http://"))
-        {
-            Place::Tcp(address.trim_end_matches('/').to_owned())
-        } else {
-            return Err(Failure::unreachable(format!(
-                "DOCKER_HOST {host} is not ported"
-            )));
-        };
-        if std::env::var("DOCKER_TLS_VERIFY").is_ok_and(|verify| !verify.is_empty()) {
-            return Err(Failure::unreachable("an engine over TLS is not ported"));
-        }
+        let place =
+            Place::from_env(|name| std::env::var(name).ok()).map_err(Failure::unreachable)?;
         let mut client = Self {
             place,
             version: String::new(),
@@ -227,27 +464,14 @@ impl Client {
         let mut request = Request::builder()
             .method(method)
             .uri(target)
-            .header("host", "localhost");
+            .header("host", self.place.host());
         for (name, value) in headers {
             request = request.header(*name, value);
         }
         let request = request
             .body(Full::new(body))
             .map_err(Failure::unreachable)?;
-        let response = match &self.place {
-            Place::Unix(path) => {
-                let stream = tokio::net::UnixStream::connect(path)
-                    .await
-                    .map_err(Failure::unreachable)?;
-                opened(TokioIo::new(stream), request).await?
-            }
-            Place::Tcp(address) => {
-                let stream = tokio::net::TcpStream::connect(address)
-                    .await
-                    .map_err(Failure::unreachable)?;
-                opened(TokioIo::new(stream), request).await?
-            }
-        };
+        let response = opened(self.place.open().await?, request).await?;
         let status = response.status();
         let mut body = response.into_body();
         if !status.is_success() {
@@ -297,7 +521,7 @@ impl Client {
         let mut request = Request::builder()
             .method(method)
             .uri(target)
-            .header("host", "localhost");
+            .header("host", self.place.host());
         if body.is_some() {
             request = request.header("content-type", "application/json");
         }
@@ -307,21 +531,7 @@ impl Client {
         let request = request
             .body(Full::new(Bytes::from(payload)))
             .map_err(Failure::unreachable)?;
-        let answer = match &self.place {
-            Place::Unix(path) => {
-                let stream = tokio::net::UnixStream::connect(path)
-                    .await
-                    .map_err(Failure::unreachable)?;
-                exchange(TokioIo::new(stream), request).await?
-            }
-            Place::Tcp(address) => {
-                let stream = tokio::net::TcpStream::connect(address)
-                    .await
-                    .map_err(Failure::unreachable)?;
-                exchange(TokioIo::new(stream), request).await?
-            }
-        };
-        let (status, bytes) = answer;
+        let (status, bytes) = exchange(self.place.open().await?, request).await?;
         if status.is_success() {
             return Ok(bytes);
         }
@@ -455,6 +665,184 @@ const PATH_KEPT: &percent_encoding::AsciiSet = &QUERY_KEPT.remove(b'/').remove(b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where `from_env` connects, as the table below writes docker-py's `APIClient`'s.
+    fn place_of(environment: &[(&str, &str)]) -> String {
+        let found = Place::from_env(|name| {
+            environment
+                .iter()
+                .find(|(named, _)| *named == name)
+                .map(|(_, value)| (*value).to_owned())
+        });
+        match found {
+            Ok(Place::Unix(path)) => format!("unix {path}"),
+            Ok(Place::Tcp(address, None)) => format!("http://{address}"),
+            Ok(Place::Tcp(address, Some(_))) => format!("https://{address}"),
+            Err(why) => format!("error {why}"),
+        }
+    }
+
+    #[test]
+    fn the_engine_is_found_where_docker_py_finds_it() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let certs = dir.path().join("certs");
+        std::fs::create_dir_all(&certs).expect("a folder");
+        let key = rcgen::KeyPair::generate().expect("a key");
+        let made = rcgen::CertificateParams::new(vec!["client".into()])
+            .expect("parameters")
+            .self_signed(&key)
+            .expect("a certificate");
+        for name in ["cert.pem", "ca.pem"] {
+            std::fs::write(certs.join(name), made.pem()).expect("written");
+        }
+        std::fs::write(certs.join("key.pem"), key.serialize_pem()).expect("written");
+        let (certs, none) = (
+            certs.to_string_lossy().into_owned(),
+            dir.path().to_string_lossy().into_owned(),
+        );
+        let tls_error = |why: &str| format!("error {}", tls_refusal(why));
+        // docker-py 7.2.0's APIClient from kwargs_from_env, for each DOCKER_HOST and environment.
+        let hosts = [
+            ("", "unix /var/run/docker.sock", "tls"),
+            ("unix:///run/x.sock", "unix /run/x.sock", "unix /run/x.sock"),
+            (
+                "unix://var/run/docker.sock",
+                "unix /var//run/docker.sock",
+                "unix /var//run/docker.sock",
+            ),
+            ("http+unix:///x/y.sock", "unix /x/y.sock", "unix /x/y.sock"),
+            (
+                "tcp://10.0.0.1:2375",
+                "http://10.0.0.1:2375",
+                "https://10.0.0.1:2375",
+            ),
+            (
+                "tcp://h.example:2376/",
+                "http://h.example:2376",
+                "https://h.example:2376",
+            ),
+            (
+                "http://10.0.0.1:2375",
+                "http://10.0.0.1:2375",
+                "http://10.0.0.1:2375",
+            ),
+            (
+                "https://h.example:2376",
+                "https://h.example:2376",
+                "https://h.example:2376",
+            ),
+            (
+                "10.0.0.1:2375",
+                "http://10.0.0.1:2375",
+                "https://10.0.0.1:2375",
+            ),
+            ("  tcp://h:5  ", "http://h:5", "https://h:5"),
+            (
+                "TCP://H.example:7",
+                "http://H.example:7",
+                "https://H.example:7",
+            ),
+            (
+                "tcp://:2375",
+                "http://127.0.0.1:2375",
+                "https://127.0.0.1:2375",
+            ),
+            (":2375", "http://127.0.0.1:2375", "https://127.0.0.1:2375"),
+            (
+                "tcp://[::1]:2376",
+                "http://[::1]:2376",
+                "https://[::1]:2376",
+            ),
+            (
+                "localhost:2375",
+                "error Invalid bind address protocol: localhost:2375",
+                "",
+            ),
+            (
+                "ftp://h:1",
+                "error Invalid bind address protocol: ftp://h:1",
+                "",
+            ),
+            (
+                "ssh://user@host",
+                "error Install paramiko package to enable ssh:// support",
+                "",
+            ),
+            (
+                "ssh://host/x",
+                "error Invalid bind address format: no path allowed for this protocol: ssh://host/x",
+                "",
+            ),
+            (
+                "npipe:////./pipe/x",
+                "error The npipe:// protocol is only supported on Windows",
+                "",
+            ),
+            ("fd://", "error fd protocol is not implemented", ""),
+            (
+                "tcp://h",
+                "error Invalid bind address format: port is required: tcp://h",
+                "",
+            ),
+            ("tcp://", "error Invalid bind address format: tcp://", ""),
+            (
+                "tcp://u:p@h:1",
+                "error Invalid bind address format: tcp://u:p@h:1",
+                "",
+            ),
+            (
+                "tcp://h:1?x=1",
+                "error Invalid bind address format: tcp://h:1?x=1",
+                "",
+            ),
+        ];
+        for (host, plain, tls) in hosts {
+            let tls = match tls {
+                "" => plain.to_owned(),
+                "tls" => tls_error("If using TLS, the base_url argument must be provided."),
+                tls => tls.to_owned(),
+            };
+            for (environment, expected) in [
+                (vec![], plain.to_owned()),
+                (
+                    vec![
+                        ("DOCKER_TLS_VERIFY", "1"),
+                        ("DOCKER_CERT_PATH", certs.as_str()),
+                    ],
+                    tls.clone(),
+                ),
+                (
+                    vec![
+                        ("DOCKER_TLS_VERIFY", ""),
+                        ("DOCKER_CERT_PATH", certs.as_str()),
+                    ],
+                    tls.clone(),
+                ),
+                (vec![("DOCKER_CERT_PATH", certs.as_str())], tls.clone()),
+                (
+                    vec![
+                        ("DOCKER_TLS_VERIFY", "0"),
+                        ("DOCKER_CERT_PATH", none.as_str()),
+                    ],
+                    tls_error(
+                        "Path to a certificate and key files must be provided through the client_cert param",
+                    ),
+                ),
+                (
+                    vec![("DOCKER_TLS_VERIFY", "1"), ("HOME", none.as_str())],
+                    tls_error(
+                        "Path to a certificate and key files must be provided through the client_cert param",
+                    ),
+                ),
+            ] {
+                let mut environment = environment;
+                if !host.is_empty() {
+                    environment.push(("DOCKER_HOST", host));
+                }
+                assert_eq!(place_of(&environment), expected, "{environment:?}");
+            }
+        }
+    }
 
     #[test]
     fn paths_and_queries_are_written_as_docker_py_writes_them() {

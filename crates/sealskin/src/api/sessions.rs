@@ -226,17 +226,6 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
     log::info!("[{session_id}] Session stopped and cleaned up successfully.");
 }
 
-/// The refusal where a session operation would reach a backend this server does not drive yet.
-pub(in crate::api) fn backend_unported(app: &Shared) -> Result<(), HttpError> {
-    match crate::backend::unported(app) {
-        Some(backend) => Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            &format!("Sessions on {backend} are not ported to this server yet."),
-        )),
-        None => Ok(()),
-    }
-}
-
 /// Python's `html.escape`, quotes included.
 pub(in crate::api) fn html_escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -257,9 +246,6 @@ const RECONCILE_SECONDS: u64 = 30;
 /// ([`crate::vpn::gateways::reconcile`]). Sessions past their limits are ended first
 /// ([`crate::quota::overdue`]).
 pub(super) async fn reconcile_sessions(app: &Shared) {
-    if crate::backend::unported(app).is_some() {
-        return;
-    }
     app.usage.tick(app);
     presence::watch(app, &crate::quota::watched(app)).await;
     for (session_id, reason) in crate::quota::overdue(app, presence::alone_seconds) {

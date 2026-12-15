@@ -1532,7 +1532,6 @@ pub(in crate::api) async fn launch_application(
             "This application is not open to this account.",
         ));
     }
-    super::backend_unported(app)?;
     let vpn_choice = match vpn.as_deref().filter(|vpn| !vpn.is_empty()) {
         Some(vpn) => {
             let kept = app.vpn.read();

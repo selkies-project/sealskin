@@ -80,9 +80,6 @@ async fn close_lab(
     Admin(user): Admin,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, HttpError> {
-    if lab_session(&app, &user.username).is_some() {
-        super::backend_unported(&app)?;
-    }
     let launch_id = query.get("progress_id").map(|id| json!(id));
     let followed = app.running.begin(launch_id.as_ref(), &user.username);
     let followed = followed.as_deref();
@@ -182,7 +179,6 @@ async fn stop_any(
     if !known {
         return Err(HttpError::new(StatusCode::NOT_FOUND, "Session not found."));
     }
-    super::backend_unported(&app)?;
     stop_session(&app, &session_id).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
