@@ -164,6 +164,21 @@ fn an_export_that_escapes_the_bundle_is_refused_whole() {
     let data = builder.into_inner().expect("an archive");
     let refused = unpack(&data, &bundle, "selkies").expect_err("refused");
     assert_eq!(refused, "The export places 'd/l/m' outside the bundle.");
+    // A link whose target climbs out through a name that does not exist yet.
+    let fresh = place.path().join("fresh");
+    std::fs::create_dir(&fresh).expect("a directory");
+    let mut builder = tar::Builder::new(Vec::new());
+    for (name, link) in [("d/l", ".."), ("d/l/leak", "n/../../x")] {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        builder
+            .append_link(&mut header, name, link)
+            .expect("appended");
+    }
+    let data = builder.into_inner().expect("an archive");
+    let refused = unpack(&data, &fresh, "selkies").expect_err("refused");
+    assert_eq!(refused, "The export places 'd/l/leak' outside the bundle.");
     assert!(
         !place.path().join("x").exists()
             && !place.path().parent().expect("a parent").join("x").exists()

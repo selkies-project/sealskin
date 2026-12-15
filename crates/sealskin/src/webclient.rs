@@ -201,29 +201,24 @@ fn set_times(path: &Path, mtime: u64) {
     }
 }
 
-/// Where a path lands as `os.path.realpath` resolves it: the links of the part that exists
-/// followed, the rest taken as written.
+/// Where a path lands as `os.path.realpath` resolves it: component by component, the links of what
+/// exists followed, `..` taken from what was resolved so far, a missing name kept as written.
 fn resolved(path: &Path) -> PathBuf {
-    let mut rest = Vec::new();
-    let mut existing = path.to_path_buf();
-    loop {
-        if let Ok(real) = existing.canonicalize() {
-            let joined = rest
-                .iter()
-                .rev()
-                .fold(real, |path: PathBuf, part: &std::ffi::OsString| {
-                    path.join(part)
-                });
-            return PathBuf::from(normpath(&joined.to_string_lossy()));
-        }
-        match (existing.file_name(), existing.parent()) {
-            (Some(name), Some(parent)) => {
-                rest.push(name.to_os_string());
-                existing = parent.to_path_buf();
+    use std::path::Component;
+    let mut place = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                place.pop();
             }
-            _ => return PathBuf::from(normpath(&path.to_string_lossy())),
+            Component::CurDir => {}
+            other => {
+                let next = place.join(other);
+                place = next.canonicalize().unwrap_or(next);
+            }
         }
     }
+    place
 }
 
 /// Unpack an export into `target`, refusing anything that would land outside it, as the data
