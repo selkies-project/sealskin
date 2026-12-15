@@ -329,24 +329,17 @@ pub(super) async fn approve_user(
     Ok(answer(StatusCode::OK, &user_view(&user, false, false)?))
 }
 
-/// What a deleted user leaves that this server cannot remove yet: running sessions, and files
-/// synced through the cluster's store.
+/// What a deleted user leaves that this server cannot remove yet: files synced through the
+/// cluster's store.
 fn unported_remains(app: &Shared, username: &str) -> Option<HttpError> {
-    let sessions = app
-        .sessions
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let running = sessions
-        .values()
-        .any(|session| session.get("username").and_then(Value::as_str) == Some(username));
     let synced = Path::new(&app.settings.node_state_path)
         .join("files")
         .join(format!("{username}.yml"))
         .exists();
-    (running || synced).then(|| {
+    synced.then(|| {
         HttpError::new(
             StatusCode::NOT_IMPLEMENTED,
-            "This server does not remove a user's sessions or synced files yet.",
+            "This server does not remove a user's synced files yet.",
         )
     })
 }
@@ -369,6 +362,17 @@ pub(super) async fn delete_user(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .end_sign_ins_of(&username);
+    let running: Vec<String> = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(_, session)| session.get("username").and_then(Value::as_str) == Some(&username))
+        .map(|(session_id, _)| session_id.clone())
+        .collect();
+    for session_id in running {
+        super::sessions::stop_session(&app, &session_id).await;
+    }
     if users::is_plain_name(&username) {
         let uploads = PathBuf::from(&app.settings.upload_dir).join(&username);
         if let Err(error) = std::fs::remove_dir_all(&uploads)

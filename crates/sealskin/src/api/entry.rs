@@ -137,9 +137,23 @@ pub(super) async fn manifest(
             "Application not found.",
         ));
     }
+    Ok(manifest_for(
+        &installed,
+        &params,
+        &format!("/app/{app_id}/icon.png"),
+    ))
+}
+
+/// An application with an address's options, described for installing it as a web app of its
+/// own, its icon served at `icon`.
+pub(super) fn manifest_for(
+    installed: &Map<String, Value>,
+    params: &[(String, String)],
+    icon: &str,
+) -> Response {
     let id = installed["id"].as_str().unwrap_or_default();
     let name = installed["name"].as_str().unwrap_or_default();
-    let start = address(id, &clean_options(&params));
+    let start = address(id, &clean_options(params));
     let mut response = answer(
         StatusCode::OK,
         &json!({
@@ -151,7 +165,7 @@ pub(super) async fn manifest(
             "display": "standalone",
             "background_color": "#0d1117",
             "theme_color": "#0d1117",
-            "icons": [{"src": format!("/app/{app_id}/icon.png"), "sizes": "512x512", "type": "image/png", "purpose": "any"}],
+            "icons": [{"src": icon, "sizes": "512x512", "type": "image/png", "purpose": "any"}],
         }),
     );
     response.headers_mut().insert(
@@ -161,7 +175,7 @@ pub(super) async fn manifest(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    Ok(response)
+    response
 }
 
 /// `GET /app/{app_id}/icon.png`: the application's uploaded icon, a redirect to the one its
@@ -172,6 +186,17 @@ pub(super) async fn icon(
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     let installed = installed(&app, &app_id).await?;
+    icon_response(&app, &installed, &headers)
+}
+
+/// An application's icon: its uploaded one, a redirect to the one its store names, or the
+/// brand's logo, else the UI's own icon.
+pub(super) fn icon_response(
+    app: &Shared,
+    installed: &Map<String, Value>,
+    headers: &HeaderMap,
+) -> Result<Response, HttpError> {
+    let app_id = installed["id"].as_str().unwrap_or_default();
     let logo = installed["logo"].as_str().unwrap_or_default();
     if logo.starts_with("http://")
         || logo.starts_with("https://")
@@ -185,7 +210,7 @@ pub(super) async fn icon(
     }
     let picture = logo
         .starts_with(app_icons::ROUTE)
-        .then(|| app_icons::read(std::path::Path::new(&app.settings.app_icons_path), &app_id))
+        .then(|| app_icons::read(std::path::Path::new(&app.settings.app_icons_path), app_id))
         .flatten()
         .filter(|picture| !picture.is_empty());
     if let Some(picture) = picture {
@@ -201,10 +226,10 @@ pub(super) async fn icon(
         )
             .into_response());
     }
-    if let Some(response) = super::branding::brand_logo(&app) {
+    if let Some(response) = super::branding::brand_logo(app) {
         return Ok(response);
     }
-    super::ui::fallback_icon(&app, &headers)
+    super::ui::fallback_icon(app, headers)
         .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "Icon not found."))
 }
 

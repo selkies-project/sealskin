@@ -342,3 +342,344 @@ async fn the_file_manager_makes_lists_and_deletes_inside_a_home() {
             .exists()
     );
 }
+
+const SID: &str = "3487533d-0e2d-47e1-a1a9-9620aee90512";
+
+/// Sessions written as the server keeps them, before the server starts.
+fn seed_sessions(state: &Path, sessions: &Value) {
+    let path = state.join("config/.config/sealskin/sessions.yml");
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+    crate::persistence::write_yaml(&path, sessions).expect("the sessions");
+}
+
+fn proxied(app: &Shared, host: &str, cookie: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut headers = vec![
+        ("x-sealskin-secret", app.proxy_secret.clone()),
+        ("host", host.to_owned()),
+    ];
+    if let Some(cookie) = cookie {
+        headers.push(("cookie", cookie.to_owned()));
+    }
+    headers
+}
+
+#[tokio::test]
+async fn the_first_exchange_settles_the_origin_and_a_room_stays_on_the_shared_one() {
+    let shared = "sealskin.example:8443";
+    let own = format!("{SID}.sealskin.example:8443");
+    for (first, other) in [(own.as_str(), shared), (shared, own.as_str())] {
+        let state = tempfile::tempdir().expect("a directory");
+        seed_sessions(
+            state.path(),
+            &json!({ SID: { "access_token": "tok", "ip": "10.0.0.2", "port": 3000, "custom_user": "u", "password": "p" } }),
+        );
+        let app = start_with(state.path(), &[]);
+        let cookie = format!("sealskin_session_token_{SID}=tok");
+        let exchange = format!("/{SID}/?access_token=tok");
+        let resolve = format!("/internal/resolve_session/{SID}");
+        let (status, headers, _) =
+            call_full(&app, "GET", &exchange, &proxied(&app, first, None), "").await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            headers
+                .get("location")
+                .and_then(|value| value.to_str().ok()),
+            Some(format!("/{SID}/").as_str())
+        );
+        let own_origin = app.sessions.read().expect("the sessions")[SID]["own_origin"].clone();
+        assert_eq!(own_origin, json!(first == own));
+        let (status, headers, _) = call_full(
+            &app,
+            "GET",
+            &resolve,
+            &proxied(&app, first, Some(&cookie)),
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers
+                .get("x-upstream-auth")
+                .and_then(|value| value.to_str().ok()),
+            Some("Basic dTpw")
+        );
+        let (status, _, _) =
+            call_full(&app, "GET", &exchange, &proxied(&app, other, None), "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = call_full(
+            &app,
+            "GET",
+            &resolve,
+            &proxied(&app, other, Some(&cookie)),
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ SID: { "access_token": "tok", "ip": "10.0.0.2", "port": 3000, "is_collaboration": true } }),
+    );
+    let app = start_with(state.path(), &[]);
+    let exchange = format!("/{SID}/?access_token=tok");
+    let (status, _, _) = call_full(&app, "GET", &exchange, &proxied(&app, &own, None), "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        app.sessions.read().expect("the sessions")[SID]
+            .get("own_origin")
+            .is_none()
+    );
+    let (status, _, _) = call_full(&app, "GET", &exchange, &proxied(&app, shared, None), "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        app.sessions.read().expect("the sessions")[SID]["own_origin"],
+        json!(false)
+    );
+}
+
+#[tokio::test]
+async fn forward_auth_accepts_each_token_and_nothing_else() {
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ SID: {
+            "ip": "10.0.0.2", "port": 3000, "access_token": "access", "is_collaboration": true,
+            "controller_token": "controller", "viewers": [{"token": "viewer"}],
+        } }),
+    );
+    let app = start_with(state.path(), &[]);
+    let headers = proxied(&app, "sealskin.example", None);
+    let resolve = format!("/internal/resolve_session/{SID}");
+    for query in ["?access_token=access", "?token=controller", "?token=viewer"] {
+        let (status, _, _) =
+            call_full(&app, "GET", &format!("{resolve}{query}"), &headers, "").await;
+        assert_eq!(status, StatusCode::OK, "{query}");
+    }
+    for query in [
+        "",
+        "?access_token=wrong",
+        "?token=wrong",
+        "?access_token=%C3%A9",
+        "?token=%C3%A9",
+    ] {
+        let (status, _, _) =
+            call_full(&app, "GET", &format!("{resolve}{query}"), &headers, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{query}");
+    }
+    for query in [
+        "",
+        "?access_token=wrong",
+        "?access_token=%C3%A9",
+        "?token=controller",
+    ] {
+        let (status, _, _) = call_full(&app, "GET", &format!("/{SID}/{query}"), &headers, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{query}");
+    }
+    let (status, _, _) = call_full(&app, "GET", &format!("{resolve}?token=viewer"), &[], "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not through the proxy");
+}
+
+#[tokio::test]
+async fn a_session_pages_manifest_and_icons_answer_its_cookies_alone() {
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ SID: {
+            "access_token": "access", "provider_app_id": "absent", "is_collaboration": true,
+            "controller_token": "controller", "viewers": [{"token": "viewer"}],
+        } }),
+    );
+    let app = start_with(state.path(), &[]);
+    let own = format!("sealskin_session_token_{SID}");
+    let collab = format!("collab_token_{SID}");
+    let paths: Vec<String> = ["manifest.json", "icon.png", "icon-512.png", "favicon.ico"]
+        .iter()
+        .map(|name| format!("/{SID}/{name}"))
+        .collect();
+    let refused = [
+        String::new(),
+        format!("{own}=wrong"),
+        format!("{collab}=wrong"),
+        "sealskin_session_token=access".to_owned(),
+        format!("{own}=controller"),
+    ];
+    for cookie in &refused {
+        for path in &paths {
+            let (status, _, _) =
+                call_full(&app, "GET", path, &[("cookie", cookie.clone())], "").await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path} {cookie}");
+        }
+    }
+    for cookie in [
+        format!("{own}=access"),
+        format!("{collab}=controller"),
+        format!("{collab}=viewer"),
+    ] {
+        for path in &paths {
+            let (status, _, answer) =
+                call_full(&app, "GET", path, &[("cookie", cookie.clone())], "").await;
+            // Past the cookie, the application the session shows is gone.
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path} {cookie}");
+            assert_eq!(answer["detail"], "Application not found.");
+        }
+    }
+    let (status, _, _) = call_full(&app, "POST", &paths[0], &[], "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _, _) = call_full(&app, "GET", "/not-a-session/manifest.json", &[], "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn deleting_a_user_ends_their_sessions_uploads_and_shares() {
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ "s1": { "username": "carol" }, "s2": { "username": "dave" } }),
+    );
+    seed_share(state.path(), "sh-carol", None, None);
+    seed_share(state.path(), "sh-dave", None, None);
+    let path = state.path().join("storage/public_shares_metadata_path");
+    let mut shares = crate::persistence::read_yaml(&path).expect("the shares");
+    shares["sh-carol"]["owner_username"] = json!("carol");
+    shares["sh-dave"]["owner_username"] = json!("dave");
+    crate::persistence::write_yaml(&path, &shares).expect("the shares");
+    let (app, headers) = signed_in(state.path()).await;
+    let (status, answer) = post(
+        &app,
+        &headers,
+        "/api/admin/users",
+        json!({ "username": "carol", "settings": { "active": true, "group": "default" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let upload = Path::new(&app.settings.upload_dir).join("carol/u1");
+    std::fs::create_dir_all(&upload).expect("an upload");
+    let (status, _, _) = call_full(&app, "DELETE", "/api/admin/users/carol", &headers, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let sessions = app.sessions.read().expect("the sessions").clone();
+    assert!(!sessions.contains_key("s1") && sessions.contains_key("s2"));
+    assert!(!upload.exists());
+    let kept = app.running.shares.lock().expect("the shares").clone();
+    assert!(!kept.contains_key("sh-carol") && kept.contains_key("sh-dave"));
+    assert!(
+        !state
+            .path()
+            .join("storage/public_storage_path/sh-carol")
+            .exists()
+    );
+}
+
+/// A container that answers its screenshot with a picture of `width` by `height`, or refuses
+/// with 501 where `width` is 0; the requests it saw, their first lines and `Authorization`.
+async fn container(
+    width: u32,
+    height: u32,
+) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    let mut png = Vec::new();
+    if width > 0 {
+        image::RgbImage::from_pixel(width, height, image::Rgb([40, 80, 120]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("a picture");
+    }
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0u8; 8192];
+            let read = stream.read(&mut request).await.unwrap_or_default();
+            let text = String::from_utf8_lossy(&request[..read]).into_owned();
+            let line = text.lines().next().unwrap_or_default().to_owned();
+            let auth = text
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("authorization: ")
+                        .or_else(|| line.strip_prefix("Authorization: "))
+                })
+                .unwrap_or_default()
+                .to_owned();
+            kept.lock().expect("seen").push((line, auth));
+            let head = if png.is_empty() {
+                "HTTP/1.1 501 Not Implemented\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    .to_owned()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    png.len()
+                )
+            };
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&png).await;
+        }
+    });
+    (port, seen)
+}
+
+#[tokio::test]
+async fn a_thumbnail_is_the_shrunk_screenshot_asked_with_the_sessions_credentials() {
+    let (port, seen) = container(1600, 900).await;
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ SID: {
+            "username": "admin", "ip": "127.0.0.1", "port": port, "custom_user": "u", "password": "p",
+            "master_token": "m", "controller_token": "c",
+        } }),
+    );
+    let (app, headers) = signed_in(state.path()).await;
+    let path = format!("/api/sessions/{SID}/screenshot");
+    let (status, _, first) = call_full(&app, "GET", &path, &headers, "").await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert!(
+        first["image"]
+            .as_str()
+            .is_some_and(|image| image.starts_with("data:image/jpeg;base64,"))
+    );
+    assert_eq!(
+        (first["width"].as_u64(), first["height"].as_u64()),
+        (Some(640), Some(360))
+    );
+    {
+        let seen = seen.lock().expect("seen");
+        // In a room the basic login owns the Authorization header, so the controller token rides the query.
+        assert_eq!(
+            seen[0].0,
+            format!("GET /{SID}/api/screenshot?token=c HTTP/1.1")
+        );
+        assert!(seen[0].1.starts_with("Basic "));
+    }
+    let (_, _, again) = call_full(&app, "GET", &path, &headers, "").await;
+    assert_eq!(
+        again, first,
+        "within the fresh window every page gets the same capture"
+    );
+    let (_, _, fresh) = call_full(&app, "GET", &format!("{path}?fresh=true"), &headers, "").await;
+    assert_eq!(fresh["width"], 640);
+    assert_eq!(seen.lock().expect("seen").len(), 2);
+}
+
+#[tokio::test]
+async fn a_container_without_screenshots_is_left_alone_for_a_while() {
+    let (port, seen) = container(0, 0).await;
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ SID: { "username": "admin", "ip": "127.0.0.1", "port": port, "custom_user": "u", "password": "p" } }),
+    );
+    let (app, headers) = signed_in(state.path()).await;
+    let path = format!("/api/sessions/{SID}/screenshot");
+    for _ in 0..2 {
+        let (status, _, answer) = call_full(&app, "GET", &path, &headers, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            answer["detail"],
+            "The session has no screenshot to show yet."
+        );
+    }
+    assert_eq!(seen.lock().expect("seen").len(), 1);
+}

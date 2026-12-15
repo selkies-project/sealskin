@@ -12,6 +12,8 @@
 //! those the proxy and anyone reach, and [`ROUTES`] their paths in the order the Python server
 //! registers them, for the methods Starlette's `allow` names.
 
+use std::path::{Path, PathBuf};
+
 use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -20,7 +22,11 @@ use super::{HttpError, Shared, SignedIn};
 use crate::form::{self, Field};
 use crate::users::truthy;
 
+mod admin;
 mod files;
+mod launch;
+mod own;
+mod pages;
 mod shares;
 mod uploads;
 
@@ -32,6 +38,15 @@ pub(super) use shares::forget_owner;
 /// The paths of the routes, `{}` for a segment a parameter takes and `{uuid}` for one a UUID
 /// does, each with the methods of the first route the Python server registers on it.
 pub(super) const ROUTES: &[(&str, &str)] = &[
+    ("/api/launch/progress/{}", "GET"),
+    ("/api/admin/lab", "GET"),
+    ("/api/admin/launch/meta_customize", "POST"),
+    ("/api/admin/sessions", "GET"),
+    ("/api/admin/sessions/{}", "DELETE"),
+    ("/api/sessions/{}", "DELETE"),
+    ("/api/sessions/{}/screenshot", "GET"),
+    ("/api/sessions/{}/open_url", "POST"),
+    ("/api/sessions/{}/send_file", "POST"),
     ("/api/upload/initiate", "POST"),
     ("/api/upload/chunk", "POST"),
     ("/api/upload/to_storage", "POST"),
@@ -45,20 +60,153 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("/api/files/share", "POST"),
     ("/api/files/shares", "GET"),
     ("/api/files/share/{}", "DELETE"),
+    ("/internal/route/{}", "GET"),
+    ("/internal/resolve_session/{}", "GET"),
+    ("/{uuid}/manifest.json", "GET"),
+    ("/{uuid}/icon.png", "GET"),
+    ("/{uuid}/icon-512.png", "GET"),
+    ("/{uuid}/favicon.ico", "GET"),
+    ("/{uuid}/", "GET"),
     ("/public/download/{}", "GET"),
     ("/public/{}", "GET"),
 ];
 
 /// The routes a key-file client reaches sealed.
-pub(super) fn sealed() -> Router<Shared> {
-    uploads::routes()
+pub(super) fn sealed(app: &Shared) -> Router<Shared> {
+    let admin = admin::routes().layer(axum::middleware::from_fn_with_state(
+        app.clone(),
+        super::accounts::announce_changes,
+    ));
+    launch::routes()
+        .merge(own::routes())
+        .merge(uploads::routes())
         .merge(files::routes())
         .merge(shares::routes())
+        .merge(admin)
 }
 
 /// The routes reached unsealed: the proxy's, a session's pages, and the public shares.
 pub(super) fn open() -> Router<Shared> {
-    shares::public_routes()
+    pages::routes().merge(shares::public_routes())
+}
+
+/// Where cleanroom sessions keep their storage.
+pub(in crate::api) fn ephemeral_base(app: &Shared) -> PathBuf {
+    Path::new(&app.settings.storage_path).join("sealskin_ephemeral")
+}
+
+/// Write the sessions' records.
+pub(in crate::api) async fn save_sessions(app: &Shared) {
+    let _turn = app.running.saving.lock().await;
+    let snapshot = Value::Object(
+        app.sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
+    );
+    let path = PathBuf::from(&app.settings.sessions_db_path);
+    let written =
+        tokio::task::spawn_blocking(move || crate::persistence::write_yaml(&path, &snapshot)).await;
+    match written {
+        Ok(Ok(())) => log::debug!("Saved the sessions to disk."),
+        Ok(Err(error)) => log::error!("Failed to save sessions to disk: {error}"),
+        Err(error) => log::error!("Failed to save sessions to disk: {error}"),
+    }
+}
+
+/// Stop every container of a session and remove its cleanroom storage, as `stop_session` does.
+pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
+    log::info!("[{session_id}] Stopping session...");
+    let removed = app
+        .sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .shift_remove(session_id);
+    let Some(Value::Object(session)) = removed else {
+        log::warn!("Attempted to stop session {session_id}, but it was not found in the database.");
+        return;
+    };
+    let field = |name: &str| {
+        session
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    crate::audit::record(
+        &app.settings.node_state_path,
+        "stop",
+        field("username"),
+        &[
+            ("session", json!(session_id)),
+            (
+                "app",
+                session.get("app_name").cloned().unwrap_or(Value::Null),
+            ),
+        ],
+    );
+    let entries = session.get("container_registry").and_then(Value::as_object);
+    let mut registry: Vec<(String, String)> = entries
+        .into_iter()
+        .flatten()
+        .map(|(app_id, entry)| {
+            let instance = entry["instance_id"].as_str().unwrap_or_default();
+            (app_id.clone(), instance.to_owned())
+        })
+        .collect();
+    if registry.is_empty() && session.contains_key("provider_app_id") {
+        registry.push((
+            field("provider_app_id").to_owned(),
+            field("instance_id").to_owned(),
+        ));
+    }
+    for (app_id, instance_id) in &registry {
+        if let Err(error) = crate::provider::stop(instance_id).await {
+            log::error!("[{session_id}] Failed to stop container for app {app_id}: {error}");
+        }
+    }
+    save_sessions(app).await;
+    let has_vpn = |entry: Option<&Value>| entry.is_some_and(|vpn| !vpn.is_null());
+    let vpns = entries
+        .into_iter()
+        .flatten()
+        .any(|(_, entry)| has_vpn(entry.get("vpn")))
+        || has_vpn(session.get("vpn"));
+    if vpns {
+        log::error!("[{session_id}] The session's VPN gateway is not released: not ported.");
+    }
+    let ephemeral = ephemeral_base(app);
+    let mut paths = vec![
+        field("host_mount_path").to_owned(),
+        field("shared_files_path").to_owned(),
+    ];
+    paths.extend(
+        session
+            .get("cleanroom_homes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(str::to_owned)),
+    );
+    let mut seen = std::collections::HashSet::new();
+    for path in paths {
+        let inside = Path::new(&path).starts_with(&ephemeral) && Path::new(&path) != ephemeral;
+        if inside && seen.insert(path.clone()) {
+            // Deleting a cleanroom home on network storage takes long; nobody waits for it.
+            tokio::task::spawn_blocking(move || {
+                let _ = std::fs::remove_dir_all(&path);
+            });
+        }
+    }
+    log::info!("[{session_id}] Session stopped and cleaned up successfully.");
+}
+
+/// Python's `html.escape`, quotes included.
+pub(in crate::api) fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#x27;")
 }
 
 /// Start the jobs of sessions and shares: expired shares removed every

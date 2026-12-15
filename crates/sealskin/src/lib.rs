@@ -31,6 +31,7 @@ pub mod persistence;
 pub mod pillow;
 pub mod pod_overlays;
 pub mod prootapps;
+pub mod provider;
 pub mod quota;
 pub mod running;
 pub mod server;

@@ -354,23 +354,14 @@ fn expired_page() -> Response {
 /// The password prompt, 401 with what was wrong where something was.
 fn password_page(share_id: &str, error: &str) -> Response {
     let page = PASSWORD_PAGE
-        .replace("{{SHARE_ID}}", &python_html_escape(share_id))
-        .replace("{{ERROR_MESSAGE}}", &python_html_escape(error));
+        .replace("{{SHARE_ID}}", &super::html_escape(share_id))
+        .replace("{{ERROR_MESSAGE}}", &super::html_escape(error));
     let status = if error.is_empty() {
         StatusCode::OK
     } else {
         StatusCode::UNAUTHORIZED
     };
     html(status, page)
-}
-
-/// Python's `html.escape` with quotes.
-fn python_html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#x27;")
 }
 
 /// A share's record, or 404.

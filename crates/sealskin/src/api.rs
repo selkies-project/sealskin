@@ -222,7 +222,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/app_icon/{app_id}", get(applications::app_icon))
         .merge(manage::user_routes())
         .merge(admin_routes)
-        .merge(sessions::sealed())
+        .merge(sessions::sealed(&app))
         .layer(middleware::from_fn_with_state(app.clone(), sealed));
     let routes = Router::new()
         .route("/api/handshake/initiate", post(initiate))
