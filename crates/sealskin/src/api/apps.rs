@@ -420,6 +420,7 @@ fn pull_in_background(app: &Shared, image: &str) {
                     entry.insert("last_checked_at".into(), json!(crate::running::now()));
                 }
                 log::info!("Background pull for '{image}' completed successfully.");
+                crate::webclient::export_quietly(&app, &image).await;
             }
             Err(error) => log::error!("Background pull for image '{image}' failed: {error}"),
         }
@@ -812,6 +813,7 @@ pub(super) async fn pull_latest(
             .await
             .map_err(|error| error.to_string())?;
         app.running.record_image(&image, info.as_ref());
+        crate::webclient::export_quietly(&app, &image).await;
         Ok::<_, String>(info)
     }
     .await;

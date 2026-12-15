@@ -11,10 +11,13 @@
 //! ([`crate::provider::launch`]). What fails past the checks is told as an internal error, and the
 //! cleanroom storage the launch made goes with it.
 //!
+//! The image's web client is exported once per digest ([`crate::webclient`]) and the session
+//! served from this node's copy; a web sign-in's session without `session_isolation` is refused
+//! where there is none.
+//!
 //! Answered 501, after the refusals the Python server makes first: a VPN profile that exists, a
-//! collaboration profile that does, a Bakery recipe, files synced through the cluster's store
-//! (`files_sync` on), and a web sign-in's launch that needs this node's copy of the
-//! application's web client (no `session_isolation`).
+//! collaboration profile that does, a Bakery recipe, and files synced through the cluster's store
+//! (`files_sync` on).
 
 use std::path::{Path, PathBuf};
 
@@ -1124,16 +1127,24 @@ pub(super) async fn launch_application(
             return Err(HttpError::new(status, &detail));
         }
     };
-    if native && !app.settings.session_isolation {
-        if let Err(error) = provider::stop(&instance.instance_id).await {
-            log::error!(
-                "Could not remove the instance of a refused launch {}: {error}",
-                instance.instance_id
-            );
-        }
-        return Err(not_ported("Copies of an application's web client"));
-    }
     app.running.step(followed, "client", &[]);
+    let image = installed["provider_config"]["image"]
+        .as_str()
+        .unwrap_or_default();
+    let required = native && !app.settings.session_isolation;
+    let web_root = match crate::webclient::root_for_session(app, image, &built.env, required).await
+    {
+        Ok(root) => root,
+        Err(detail) => {
+            if let Err(error) = provider::stop(&instance.instance_id).await {
+                log::error!(
+                    "Could not remove the instance of a refused launch {}: {error}",
+                    instance.instance_id
+                );
+            }
+            return Err(HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, &detail));
+        }
+    };
     let now = crate::running::now();
     let home_text = home.to_string_lossy().into_owned();
     let mut session = json!({
@@ -1155,7 +1166,7 @@ pub(super) async fn launch_application(
         "gpu_exclusive": gpu.is_some() && !effective.get("gpu_share").is_none_or(|share| truthy(Some(share))),
         "native": native,
         "lab": forced_rw_mount.is_some() && native,
-        "web_root": null,
+        "web_root": web_root,
         "home_name": home_name.clone().unwrap_or_default(),
         "language": language.clone().unwrap_or_default(),
         "selected_gpu": selected_gpu.clone().unwrap_or_default(),

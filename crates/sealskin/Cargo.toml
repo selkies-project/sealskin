@@ -66,6 +66,8 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 time = "0.3"
 # The collaboration rooms' sockets
 tokio-websockets = { version = "0.13", default-features = false, features = ["server", "aws_lc_rs"] }
+# The web client an application image keeps, as the engine's archive of it gives it
+tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }

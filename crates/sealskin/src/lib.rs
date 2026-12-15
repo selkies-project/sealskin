@@ -47,5 +47,6 @@ pub mod storage_usage;
 pub mod store;
 pub mod users;
 pub mod vpn;
+pub mod webclient;
 pub mod widgets;
 pub mod yaml;

@@ -1200,6 +1200,81 @@ async fn run_container(
     Ok(id)
 }
 
+/// `path` of an image as the engine's archive of it, from a container of the image that never
+/// starts (docker-py's `containers.create`, then `get_archive`), labelled as an instance of this
+/// server so a leaked one goes with the orphans, and removed after.
+///
+/// # Errors
+///
+/// No engine, an image it cannot make a container of, or no such directory in it.
+pub async fn export_web_client(
+    image: &str,
+    path: &str,
+    image_mirrors: &str,
+    instance_name: &str,
+) -> Result<Vec<u8>, String> {
+    let other = |why: &dyn std::fmt::Display| {
+        format!("Docker could not export '{path}' from '{image}': {why}")
+    };
+    let client = client().await.map_err(|error| other(&error))?;
+    let mut labels = Map::new();
+    labels.insert(MANAGED_BY_LABEL.into(), json!("sealskin"));
+    labels.insert(INSTANCE_LABEL.into(), json!(instance_name));
+    labels.insert("app.kubernetes.io/component".into(), json!("web-export"));
+    let mut options = Map::new();
+    options.insert(
+        "image".into(),
+        json!(crate::registries::mirror(image, image_mirrors)),
+    );
+    options.insert("entrypoint".into(), json!(["true"]));
+    options.insert("network_disabled".into(), json!(true));
+    options.insert("labels".into(), Value::Object(labels));
+    let (_, body) = create_body(&options).map_err(|why| other(&why))?;
+    let exported = async {
+        let created = client
+            .call(Method::POST, "/containers/create", Some(&body))
+            .await?;
+        let id = escaped(created["Id"].as_str().unwrap_or_default());
+        let archive = async {
+            client
+                .call(Method::GET, &format!("/containers/{id}/json"), None)
+                .await?;
+            client
+                .raw(
+                    Method::GET,
+                    &format!("/containers/{id}/archive?{}", query(&[("path", path)])),
+                    None,
+                    std::time::Duration::from_secs(60),
+                )
+                .await
+        }
+        .await;
+        if let Err(failure) = client
+            .call(
+                Method::DELETE,
+                &format!(
+                    "/containers/{id}?{}",
+                    query(&[("v", "True"), ("link", "False"), ("force", "True")])
+                ),
+                None,
+            )
+            .await
+        {
+            log::warn!("Could not remove the export container of '{image}': {failure}");
+        }
+        archive
+    }
+    .await;
+    match exported {
+        Ok(bytes) => Ok(bytes.to_vec()),
+        Err(failure) if failure.not_found() => Err(format!(
+            "'{path}' is not in image '{image}': {}",
+            failure.message
+        )),
+        Err(failure) => Err(other(&failure)),
+    }
+}
+
 /// Remove the container a launch created under `name` and could not start, where it never ran
 /// and carries the session's label.
 async fn remove_unstarted(client: &Client, name: &str, session_id: &str) {
