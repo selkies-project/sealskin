@@ -659,3 +659,19 @@ async fn a_provider_flow_this_server_never_started_is_refused_and_a_configured_o
         (StatusCode::SEE_OTHER, Some("/#sso-error=expired"))
     );
 }
+
+#[tokio::test]
+async fn a_body_that_is_no_json_is_refused_before_the_caller_is_signed_in() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let typed = [("content-type", "application/json".to_owned())];
+    let (code, refused) = call(&app, "POST", "/api/keys", &typed, "{bad").await;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused["detail"].is_array(), "{refused}");
+    let (code, _) = call(&app, "POST", "/api/keys", &typed, r#"{"name": ""}"#).await;
+    assert_eq!(
+        code,
+        StatusCode::UNAUTHORIZED,
+        "a model's refusal waits for the sign-in"
+    );
+}

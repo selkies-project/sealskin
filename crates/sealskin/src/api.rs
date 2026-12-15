@@ -282,6 +282,7 @@ fn route_of(path: &str) -> Option<&'static str> {
 /// as Starlette's `redirect_slashes` answers.
 async fn not_found(request: Request) -> Response {
     let path = request.uri().path();
+    let scheme = scheme_of(&request);
     if let Some(stripped) = path
         .strip_suffix('/')
         .filter(|stripped| route_of(stripped).is_some())
@@ -292,7 +293,8 @@ async fn not_found(request: Request) -> Response {
             .query()
             .map(|query| format!("?{query}"))
             .unwrap_or_default();
-        if let Ok(location) = HeaderValue::from_str(&format!("http://{host}{stripped}{query}")) {
+        if let Ok(location) = HeaderValue::from_str(&format!("{scheme}://{host}{stripped}{query}"))
+        {
             return (
                 StatusCode::TEMPORARY_REDIRECT,
                 [(header::LOCATION, location)],
@@ -301,6 +303,44 @@ async fn not_found(request: Request) -> Response {
         }
     }
     HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+/// The scheme a request arrived with: `X-Forwarded-Proto` where the loopback proxy sends it, as
+/// uvicorn's `proxy_headers` believes it from `127.0.0.1` and `::1` alone, `http` otherwise.
+#[derive(Clone)]
+struct Scheme(String);
+
+fn scheme_of(request: &Request) -> String {
+    request
+        .extensions()
+        .get::<Scheme>()
+        .map_or_else(|| "http".to_owned(), |scheme| scheme.0.clone())
+}
+
+/// The scheme [`Scheme`] gives a request from its peer and headers.
+fn forwarded_scheme(request: &Request) -> Option<String> {
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()?
+        .0
+        .ip();
+    let peer = match peer {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(peer, std::net::IpAddr::V4),
+        v4 => v4,
+    };
+    if !matches!(peer.to_string().as_str(), "127.0.0.1" | "::1") {
+        return None;
+    }
+    let value = request
+        .headers()
+        .get_all("x-forwarded-proto")
+        .iter()
+        .next_back()?
+        .to_str()
+        .ok()?
+        .trim()
+        .to_owned();
+    matches!(value.as_str(), "http" | "https" | "ws" | "wss").then_some(value)
 }
 
 mod accounts;
@@ -316,6 +356,9 @@ async fn as_starlette(mut request: Request, next: Next) -> Response {
         *request.method_mut() = Method::OPTIONS;
     }
     let first = route_of(request.uri().path());
+    if let Some(scheme) = forwarded_scheme(&request) {
+        request.extensions_mut().insert(Scheme(scheme));
+    }
     let mut response = next.run(request).await;
     if response.headers().contains_key(header::ALLOW)
         && let Some(methods) = first

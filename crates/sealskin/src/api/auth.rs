@@ -10,8 +10,8 @@
 //! cannot spread. A body is taken as FastAPI takes a model, a refusal of it answered 422 with the
 //! list of what was wrong.
 
-use axum::body::Bytes;
-use axum::extract::{FromRequestParts, Path as Param, State};
+use axum::body::{Bytes, to_bytes};
+use axum::extract::{FromRequestParts, Path as Param, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -32,28 +32,66 @@ const PROXY_MARK: &str = "proxy-check";
 /// What a check request holds in the sign-in headers; no user or group has this name.
 const FORGED: &str = "sealskin forged";
 
-/// A body as FastAPI takes a model: 422 with the list of what was wrong.
+/// A body's JSON as FastAPI reads it before anything else runs: none for an empty body, text for
+/// a body of another type, and 422 for JSON that does not parse.
+pub(super) fn json_first(headers: &HeaderMap, body: &Bytes) -> Result<Option<Value>, HttpError> {
+    if body.is_empty() {
+        return Ok(None);
+    }
+    let media = header_text(headers, "content-type")
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let json = media.is_empty()
+        || media
+            .strip_prefix("application/")
+            .is_some_and(|subtype| subtype == "json" || subtype.ends_with("+json"));
+    if !json {
+        return Ok(Some(Value::String(
+            String::from_utf8_lossy(body).into_owned(),
+        )));
+    }
+    serde_json::from_slice(body)
+        .map(Some)
+        .map_err(|error| refusal("json_invalid", format!("JSON decode error: {error}")))
+}
+
+fn refusal(kind: &str, message: String) -> HttpError {
+    HttpError {
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        detail: json!([{ "type": kind, "loc": ["body"], "msg": message }]),
+    }
+}
+
+/// A body FastAPI read as a model takes it: 422 with the list of what was wrong.
+pub(super) fn model_of(
+    document: Option<Value>,
+    model: &str,
+    fields: &[Field],
+) -> Result<Map<String, Value>, HttpError> {
+    match document {
+        None => Err(refusal("missing", "Field required".into())),
+        Some(Value::Object(document)) => {
+            form::validate(model, fields, &document).map_err(|why| refusal("value_error", why))
+        }
+        Some(_) => Err(refusal(
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from".into(),
+        )),
+    }
+}
+
+/// A body as FastAPI takes a model on a route with no dependencies.
 pub(super) fn model_body(
+    headers: &HeaderMap,
     body: &Bytes,
     model: &str,
     fields: &[Field],
 ) -> Result<Map<String, Value>, HttpError> {
-    let refusal = |kind: &str, message: String| HttpError {
-        status: StatusCode::UNPROCESSABLE_ENTITY,
-        detail: json!([{ "type": kind, "loc": ["body"], "msg": message }]),
-    };
-    if body.is_empty() {
-        return Err(refusal("missing", "Field required".into()));
-    }
-    let document: Value = serde_json::from_slice(body)
-        .map_err(|error| refusal("json_invalid", format!("JSON decode error: {error}")))?;
-    let Value::Object(document) = document else {
-        return Err(refusal(
-            "model_attributes_type",
-            "Input should be a valid dictionary or object to extract fields from".into(),
-        ));
-    };
-    form::validate(model, fields, &document).map_err(|why| refusal("value_error", why))
+    model_of(json_first(headers, body)?, model, fields)
 }
 
 /// A date as an HTTP header writes it.
@@ -222,6 +260,7 @@ pub(super) async fn key_sign_in(
     body: Bytes,
 ) -> Result<Response, HttpError> {
     let request = model_body(
+        &headers,
         &body,
         "KeySignInRequest",
         &[Field::required("key", Kind::Text).length(0, 512)],
@@ -343,11 +382,16 @@ pub(super) async fn list_keys(State(app): State<Shared>, WebUser(user): WebUser)
 /// `POST /api/keys`: a key for the caller, returned with the server's address this once.
 pub(super) async fn make_key(
     State(app): State<Shared>,
-    WebUser(user): WebUser,
-    body: Bytes,
+    request: Request,
 ) -> Result<Response, HttpError> {
-    let request = model_body(
-        &body,
+    let (mut parts, body) = request.into_parts();
+    let body = to_bytes(body, usize::MAX)
+        .await
+        .map_err(|_| refusal("json_invalid", "The body could not be read.".into()))?;
+    let document = json_first(&parts.headers, &body)?;
+    let WebUser(user) = WebUser::from_request_parts(&mut parts, &app).await?;
+    let request = model_of(
+        document,
         "ApplicationKeyCreateRequest",
         &[
             Field::required("name", Kind::Text).length(1, 60),

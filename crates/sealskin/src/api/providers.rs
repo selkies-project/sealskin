@@ -13,7 +13,7 @@
 //! configured, and answered 501 where one is: the exchanges with a provider are not ported yet.
 
 use axum::body::Bytes;
-use axum::extract::{Query, State};
+use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -167,12 +167,13 @@ fn quoteattr(text: &str) -> String {
 
 /// `GET /api/auth/saml/metadata`: what an administrator registers this server with at the
 /// provider, at `public_url` or the address the browser used.
-pub(super) async fn saml_metadata(State(app): State<Shared>, headers: HeaderMap) -> Response {
+pub(super) async fn saml_metadata(State(app): State<Shared>, request: Request) -> Response {
     let public = app.settings.public_url.trim_end_matches('/');
     let base = if public.is_empty() {
         format!(
-            "http://{}",
-            header_text(&headers, "host").unwrap_or_default()
+            "{}://{}",
+            super::scheme_of(&request),
+            header_text(request.headers(), "host").unwrap_or_default()
         )
     } else {
         public.to_owned()
@@ -209,6 +210,7 @@ pub(super) async fn register(
     body: Bytes,
 ) -> Result<Response, HttpError> {
     model_body(
+        &headers,
         &body,
         "SignInRegistrationRequest",
         &[Field::required("grant", Kind::Text).length(0, 128)],

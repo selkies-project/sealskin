@@ -89,9 +89,12 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         Ok(listener) => listener,
         Err(_) => tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await?,
     };
-    let served = axum::serve(listener, sealskin::api::router(app))
-        .with_graceful_shutdown(shutdown())
-        .await;
+    let served = axum::serve(
+        listener,
+        sealskin::api::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await;
     stop_caddy(caddy.as_ref());
     log::info!("All services shut down.");
     Ok(served?)
