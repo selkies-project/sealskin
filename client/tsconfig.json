@@ -19,5 +19,5 @@
       "capacitor-blob-writer": ["../mobile/node_modules/capacitor-blob-writer"]
     }
   },
-  "include": ["src/lib/**/*.ts", "src/shell/**/*.ts", "src/ui/sw.ts", "src/ui/receive.ts", "src/ui/widget-frame.ts"]
+  "include": ["src/lib/**/*.ts", "src/shell/**/*.ts", "src/ui/sw.ts", "src/ui/receive.ts", "src/ui/widget-frame.ts", "src/ui/upload.ts"]
 }

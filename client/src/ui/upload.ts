@@ -1,23 +1,24 @@
 /**
  * Stand-alone file picker. The chosen File is handed to the shell as a launch
  * context (structured clone carries the File) and the shell opens the popup.
+ * @module
  */
 
 import { bridge } from '../lib/bridge.ts';
 import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
 import { announce, addMobileBackButton } from '../lib/dom.ts';
+import { byId } from '../lib/elements.ts';
 
-let t;
-let selectedFile = null;
+let selectedFile: File | null = null;
 
-const dropZone = document.getElementById('file-drop-zone');
-const fileInput = document.getElementById('file-input');
-const uploadPrompt = document.getElementById('upload-prompt');
-const uploadConfirm = document.getElementById('upload-confirm');
-const selectedFilenameEl = document.getElementById('selected-filename');
-const confirmUploadBtn = document.getElementById('confirm-upload-btn');
+const dropZone = byId('file-drop-zone');
+const fileInput = byId('file-input', 'input');
+const uploadPrompt = byId('upload-prompt');
+const uploadConfirm = byId('upload-confirm');
+const selectedFilenameEl = byId('selected-filename');
+const confirmUploadBtn = byId('confirm-upload-btn', 'button');
 
-function resetForm() {
+function resetForm(): void {
   selectedFile = null;
   uploadConfirm.style.display = 'none';
   uploadPrompt.style.display = 'block';
@@ -25,7 +26,7 @@ function resetForm() {
   confirmUploadBtn.disabled = false;
 }
 
-function processFile(file) {
+function processFile(file: File | undefined): void {
   if (!file) return;
   selectedFile = file;
   selectedFilenameEl.textContent = file.name;
@@ -34,7 +35,7 @@ function processFile(file) {
   dropZone.style.cursor = 'default';
 }
 
-async function triggerUpload() {
+async function triggerUpload(): Promise<void> {
   if (!selectedFile) return;
   confirmUploadBtn.disabled = true;
   try {
@@ -46,15 +47,15 @@ async function triggerUpload() {
   }
 }
 
-async function init() {
+async function init(): Promise<void> {
   const info = await announce();
-  t = await loadTranslator(info.locale);
+  const t = await loadTranslator(info.locale);
 
   const header = document.querySelector('header');
   if (info.shell === 'mobile') {
     document.body.classList.add('mobile-scroll-layout');
     const desc = header && header.querySelector('[data-i18n="upload.description"]');
-    if (desc) desc.style.display = 'none';
+    if (desc instanceof HTMLElement) desc.style.display = 'none';
   }
   if (info.shell === 'mobile' && header) {
     addMobileBackButton(header, () => window.history.back()).style.fontSize = '1.5rem';
@@ -64,9 +65,9 @@ async function init() {
 
   uploadPrompt.addEventListener('click', () => fileInput.click());
 
-  fileInput.addEventListener('change', (e) => {
-    if (e.target.files.length > 0) processFile(e.target.files[0]);
-    e.target.value = '';
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files.length > 0) processFile(fileInput.files[0]);
+    fileInput.value = '';
   });
 
   ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((eventName) => {
@@ -84,7 +85,7 @@ async function init() {
     dropZone.addEventListener(eventName, () => dropZone.classList.remove('dragover'));
   });
   dropZone.addEventListener('drop', (e) => {
-    if (uploadPrompt.style.display !== 'none' && e.dataTransfer.files.length > 0) {
+    if (uploadPrompt.style.display !== 'none' && e.dataTransfer && e.dataTransfer.files.length > 0) {
       processFile(e.dataTransfer.files[0]);
     }
   });
@@ -92,4 +93,4 @@ async function init() {
   confirmUploadBtn.addEventListener('click', triggerUpload);
 }
 
-init();
+void init();
