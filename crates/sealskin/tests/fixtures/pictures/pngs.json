@@ -1,0 +1,30 @@
+{
+  "gray-alpha.png": {
+    "length": 22437,
+    "sha256": "cfa3dece7fd7999e44e1dc31aa8b47beb954b2a981371c6833660ad04f41acb6"
+  },
+  "palette.png": {
+    "length": 26782,
+    "sha256": "c6a334f8cd05118532b55f5dc2133972cdb12d2703c09052bd675999804b206b"
+  },
+  "rgb.bmp": {
+    "length": 19899,
+    "sha256": "5c0c92b41d7a56bef1976352b026f468a5716ca7fcb515d2579ac21dd5fa65d6"
+  },
+  "rgb.gif": {
+    "length": 34698,
+    "sha256": "c7c08d14f9a537cf24b5d4ab1183541e017166be0f46993b24b77c4cc1a98255"
+  },
+  "rgba.png": {
+    "length": 34257,
+    "sha256": "0c19101026ccd3050de11fcf163ee01ab594f8dd3e3953a2459ad73705f701a9"
+  },
+  "small.png": {
+    "length": 3036,
+    "sha256": "6650f1fe80a09f88edccb02b9018eb7dbe6ef7f6b05c08c606e153892710a0c6"
+  },
+  "thin.png": {
+    "length": 106,
+    "sha256": "b5a541d1f6f17671b74ba565c97ca65d2c717c794808c18323934322b78aab9e"
+  }
+}

@@ -407,6 +407,32 @@ mod tests {
     }
 
     #[test]
+    fn every_format_an_upload_may_be_is_kept_as_pillow_keeps_it() {
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pictures");
+        let expected: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(folder.join("pngs.json")).expect("the fixture"))
+                .expect("JSON");
+        let expected = expected.as_object().expect("an object");
+        assert_eq!(expected.len(), 7);
+        for (name, kept) in expected {
+            let data = std::fs::read(folder.join(name)).expect("a picture");
+            let png = crate::logos::to_png(&data, 192).expect("a PNG");
+            let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &png);
+            let hex: String = hash
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(
+                (serde_json::json!(png.len()), serde_json::json!(hex)),
+                (kept["length"].clone(), kept["sha256"].clone()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn the_checksum_is_png_s() {
         assert_eq!(crc32(b"IEND"), 0xae42_6082);
     }
