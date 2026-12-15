@@ -56,7 +56,7 @@ pub(crate) async fn listener(
                     |(_, status, kind, body)| (*status, *kind, body.clone()),
                 );
             let location = if status == 302 {
-                String::from_utf8_lossy(&body).into_owned()
+                String::from_utf8_lossy(&body).replace("{port}", &port.to_string())
             } else {
                 String::new()
             };
@@ -313,6 +313,64 @@ async fn the_nodes_own_address_may_be_inside_and_a_long_answer_is_refused() {
         .cloned()
         .expect("a request");
     assert_eq!(last, ("/status".to_owned(), None));
+}
+
+#[tokio::test]
+async fn a_typed_address_keeps_its_headers_on_its_host_and_drops_them_off_it() {
+    let (port, seen) = listener(vec![
+        ("/same", 302, "text/plain", b"/end".to_vec()),
+        (
+            "/away",
+            302,
+            "text/plain",
+            b"http://localhost:{port}/end".to_vec(),
+        ),
+        ("/end", 200, "text/plain", b"done".to_vec()),
+    ])
+    .await;
+    let options = Typed {
+        method: "POST".into(),
+        headers: vec![("Authorization".into(), "Bearer s3cret".into())],
+        body: Some("{}".into()),
+        ..Typed::get(false, 1000, Duration::from_secs(5))
+    };
+    for path in ["same", "away"] {
+        let fetched = typed(&format!("http://127.0.0.1:{port}/{path}"), options.clone())
+            .await
+            .expect("fetched");
+        assert_eq!(
+            (fetched.status, fetched.body.as_slice()),
+            (200, b"done".as_slice())
+        );
+        assert_eq!(fetched.media_type, "text/plain");
+    }
+    let bearer = Some("Bearer s3cret".to_owned());
+    assert_eq!(
+        *seen.lock().expect("the notes"),
+        [
+            ("/same".to_owned(), bearer.clone()),
+            ("/end".to_owned(), bearer.clone()),
+            ("/away".to_owned(), bearer),
+            ("/end".to_owned(), None),
+        ]
+    );
+    let refused = typed(
+        &format!("http://127.0.0.1:{port}/away"),
+        Typed::get(true, 1000, Duration::from_secs(5)),
+    )
+    .await
+    .expect_err("an inside host");
+    assert_eq!(
+        refused.0,
+        "127.0.0.1 does not resolve to an address of the public internet."
+    );
+    let missing = typed(
+        "http://127.0.0.1:1/",
+        Typed::get(false, 1000, Duration::from_secs(5)),
+    )
+    .await
+    .expect_err("no listener");
+    assert_eq!(missing.0, "The address could not be fetched: ConnectError.");
 }
 
 #[test]

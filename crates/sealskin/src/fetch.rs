@@ -466,81 +466,6 @@ fn split(url: &url::Url) -> Result<(String, u16), Refused> {
     Ok((host, url.port_or_known_default().unwrap_or(80)))
 }
 
-/// `GET` an address somebody other than the node chose, from a public host alone at every hop,
-/// as `netguard.fetch(..., public_only=True)`.
-///
-/// # Errors
-///
-/// An address that may not be fetched, a longer answer, too many redirects, or a failed exchange.
-pub async fn public(url: &str, most: usize, timeout: Duration) -> Result<Answer, Refused> {
-    let exchange = async {
-        let mut url = url::Url::parse(url)
-            .map_err(|_| Refused("The address is not a web address.".into()))?;
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            hyper::header::USER_AGENT,
-            HeaderValue::from_static(USER_AGENT),
-        );
-        headers.insert(hyper::header::ACCEPT, HeaderValue::from_static("*/*"));
-        headers.insert(
-            hyper::header::ACCEPT_ENCODING,
-            HeaderValue::from_static("identity"),
-        );
-        for _ in 0..=PUBLIC_REDIRECTS {
-            let (host, port) = split(&url)?;
-            let refused = || {
-                Refused(format!(
-                    "{host} does not resolve to an address of the public internet."
-                ))
-            };
-            let addresses: Vec<IpAddr> = match host.parse::<IpAddr>() {
-                Ok(address) => vec![address],
-                Err(_) => tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map_err(|_| refused())?
-                    .map(|address| address.ip())
-                    .collect(),
-            };
-            if addresses.is_empty() || !addresses.iter().all(|address| is_public(*address)) {
-                return Err(refused());
-            }
-            let response = send_with(
-                connector(Pinned(
-                    addresses
-                        .iter()
-                        .map(|address| SocketAddr::new(*address, 0))
-                        .collect(),
-                )),
-                &url,
-                &headers,
-            )
-            .await
-            .map_err(|error| Refused(format!("The address could not be fetched: {error}.")))?;
-            if let Some(next) = redirect(response.status().as_u16(), response.headers(), &url) {
-                url = next;
-                continue;
-            }
-            let encoding = response
-                .headers()
-                .get("content-encoding")
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("identity")
-                .trim()
-                .to_lowercase();
-            if !encoding.is_empty() && encoding != "identity" {
-                return Err(Refused(
-                    "The answer is compressed, which was not asked for.".into(),
-                ));
-            }
-            return read(response, &url, Some(most)).await.map_err(Refused);
-        }
-        Err(Refused("The address redirects too many times.".into()))
-    };
-    tokio::time::timeout(timeout, exchange)
-        .await
-        .map_err(|_| Refused(format!("No answer within {} seconds.", timeout.as_secs())))?
-}
-
 /// How [`typed`] fetches an address somebody typed.
 #[derive(Clone, Debug)]
 pub struct Typed {
@@ -650,6 +575,28 @@ fn typed_split(url: &str) -> Result<(url::Url, String, u16), Refused> {
 /// failed exchange.
 pub async fn typed(url: &str, options: Typed) -> Result<Fetched, Refused> {
     let started = std::time::Instant::now();
+    let answer = guarded(url, options).await?;
+    let media_type = answer.media_type();
+    Ok(Fetched {
+        status: answer.status,
+        body: answer.body,
+        media_type,
+        seconds: started.elapsed().as_secs_f64(),
+    })
+}
+
+/// `GET` an address somebody other than the node chose, from a public host alone at every hop,
+/// as `netguard.fetch(..., public_only=True)`.
+///
+/// # Errors
+///
+/// An address that may not be fetched, a longer answer, too many redirects, or a failed exchange.
+pub async fn public(url: &str, most: usize, timeout: Duration) -> Result<Answer, Refused> {
+    guarded(url, Typed::get(true, most, timeout)).await
+}
+
+/// The one guard of [`typed`] and [`public`].
+async fn guarded(url: &str, options: Typed) -> Result<Answer, Refused> {
     let defaults = || {
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -747,7 +694,7 @@ pub async fn typed(url: &str, options: Typed) -> Result<Fetched, Refused> {
                     "The answer is compressed, which was not asked for.".into(),
                 ));
             }
-            let answer = read(response, &parsed, Some(options.most))
+            return read(response, &parsed, Some(options.most))
                 .await
                 .map_err(|why| {
                     if why.starts_with("The answer is longer") {
@@ -755,14 +702,7 @@ pub async fn typed(url: &str, options: Typed) -> Result<Fetched, Refused> {
                     } else {
                         Refused("The address could not be fetched: ReadError.".into())
                     }
-                })?;
-            let media_type = answer.media_type();
-            return Ok(Fetched {
-                status: answer.status,
-                body: answer.body,
-                media_type,
-                seconds: started.elapsed().as_secs_f64(),
-            });
+                });
         }
         Err(Refused("The address redirects too many times.".into()))
     };
