@@ -55,7 +55,7 @@ export interface SharedEdit {
   isNew: boolean;
 }
 
-/** What `board.js` lends: the page's state and its windows. */
+/** What `board.ts` lends: the page's state and its windows. */
 export interface AdminCore {
   t: Translator;
   /** What the home page lends the dashboard, as far as these tools reach it. */
@@ -132,7 +132,7 @@ function control(root: ParentNode, name: string): Control {
 
 /**
  * Give the home page its administrator's tools.
- * @param core What `board.js` lends: the page's state and its windows.
+ * @param core What `board.ts` lends: the page's state and its windows.
  */
 export function attachAdmin(core: AdminCore): void {
   const { t, host, openWindow, closeWindow, field, input, select } = core;

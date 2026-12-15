@@ -18,7 +18,7 @@ import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { gpuLabel } from '../lib/gpus.ts';
-import { openBakery, editBaked } from './bakery.js';
+import { openBakery, editBaked } from './bakery.ts';
 import { openBrowserPolicies } from './browser-policies.ts';
 import { openCollaborationProfiles } from './collaboration-profiles.ts';
 import {

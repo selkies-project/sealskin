@@ -974,7 +974,7 @@ async function start(): Promise<void> {
     connect,
     streamDownload: (await worker) && streamsTransfer() ? streamDownload : undefined,
     onPageChange: showDestination,
-    // The rail folds away while a session grows out of its card in the frame (see home.js).
+    // The rail folds away while a session grows out of its card in the frame (see home.ts).
     onLeave: (leaving) => document.body.classList.toggle('leaving', leaving),
   });
   hooks.openPopup = () => hostApi?.openPage('home');

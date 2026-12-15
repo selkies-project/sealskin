@@ -6,7 +6,7 @@
  * its corner launches at once with the options last used.
  *
  * Between the search box and the page's end sits the dashboard
- * (`board.js`): a grid of tiles an administrator laid out and the user
+ * (`board.ts`): a grid of tiles an administrator laid out and the user
  * rearranges, among them the running sessions and the catalog of
  * applications. The page is the user's own besides: an application starred
  * as a favorite becomes a tile of the dashboard, hidden
@@ -35,7 +35,7 @@
  * row with the launching page's checklist of stages (`launch-view.ts`), and the
  * web app goes to the session when it is ready; asked to open in a new tab,
  * the launch takes a tab at the click, which shows `launching.html` until
- * then. The launch logic mirrors `popup.js`, which the extension and the
+ * then. The launch logic mirrors `popup.ts`, which the extension and the
  * mobile app keep. The drawer's copy-link control writes the application's
  * address with the options chosen, `/app/<app id>/?<options>`, which opens
  * the same session again from a bookmark or an installed web app.
@@ -53,7 +53,7 @@ import { createLaunchView } from '../lib/launch-view.ts';
 import { autoHomeName, bestHome, homeAllowed, nodesFor } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { readLayout } from '../lib/board-model.ts';
-import { createBoard } from './board.js';
+import { createBoard } from './board.ts';
 import { attachAdmin } from './board-admin.ts';
 
 const RECENT_MAX = 8;
