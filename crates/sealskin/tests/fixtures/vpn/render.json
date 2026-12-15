@@ -1,0 +1,169 @@
+[
+ {
+  "record": {
+   "id": "p-wg",
+   "name": "Office",
+   "kind": "wireguard",
+   "secret": {
+    "template": "[Interface]\nPrivateKey = placeholder-not-a-key\nAddress = 10.64.1.2/32, fd00::2/128\nDNS = 10.64.0.1, fd00::1, resolver.example, 1.1.1.1\nMTU = 1380\n",
+    "preshared_keys": {
+     "e-1": "placeholder-shared"
+    }
+   }
+  },
+  "endpoint": {
+   "id": "e-1",
+   "host": "vpn.example.com",
+   "port": 51820,
+   "proto": "udp",
+   "public_key": "placeholder-public",
+   "allowed_ips": "0.0.0.0/0, ::/0"
+  },
+  "gateway_ip": "10.230.0.2",
+  "node_addresses": [],
+  "files": {
+   "resolv.conf": "nameserver 10.230.0.2\n",
+   "wg0.conf": "[Interface]\nPrivateKey = placeholder-not-a-key\n\n[Peer]\nPublicKey = placeholder-public\nPresharedKey = placeholder-shared\nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n",
+   "env": "KIND=wireguard\nENDPOINT_HOST=vpn.example.com\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\nDNS_UPSTREAM='10.64.0.1 1.1.1.1'\nWG_ADDRESS='10.64.1.2/32, fd00::2/128'\nWG_MTU=1380\n"
+  }
+ },
+ {
+  "record": {
+   "id": "p-wg",
+   "name": "Office",
+   "kind": "wireguard",
+   "secret": {
+    "template": "[Interface]\nPrivateKey = placeholder-not-a-key\nAddress = 10.64.1.2/32, fd00::2/128\nDNS = 10.64.0.1, fd00::1, resolver.example, 1.1.1.1\nMTU = 1380\n",
+    "preshared_keys": {
+     "e-1": "placeholder-shared"
+    }
+   }
+  },
+  "endpoint": {
+   "id": "e-2",
+   "host": "198.51.100.7",
+   "port": 443,
+   "proto": "udp",
+   "public_key": "placeholder-public-2"
+  },
+  "gateway_ip": "10.230.1.2",
+  "node_addresses": [],
+  "files": {
+   "resolv.conf": "nameserver 10.230.1.2\n",
+   "wg0.conf": "[Interface]\nPrivateKey = placeholder-not-a-key\n\n[Peer]\nPublicKey = placeholder-public-2\nEndpoint = 198.51.100.7:443\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n",
+   "env": "KIND=wireguard\nENDPOINT_HOST=198.51.100.7\nENDPOINT_PORT=443\nENDPOINT_PROTO=udp\nDNS_UPSTREAM='10.64.0.1 1.1.1.1'\nWG_ADDRESS='10.64.1.2/32, fd00::2/128'\nWG_MTU=1380\n"
+  }
+ },
+ {
+  "record": {
+   "id": "p-ovpn",
+   "name": "Provider",
+   "kind": "openvpn",
+   "secret": {
+    "template": "client\ndev tun\nauth-user-pass\ndhcp-option DNS 10.8.0.1\ndhcp-option DNS not-an-address\ndhcp-option DNS 10.8.0.2\nverb 3\n",
+    "username": "it's me",
+    "password": "a b$c"
+   }
+  },
+  "endpoint": {
+   "id": "e-1",
+   "host": "nl 1.example.net",
+   "port": 1194,
+   "proto": "tcp"
+  },
+  "gateway_ip": "10.230.2.2",
+  "node_addresses": [],
+  "files": {
+   "resolv.conf": "nameserver 10.230.2.2\n",
+   "client.ovpn": "client\ndev tun\nauth-user-pass\ndhcp-option DNS 10.8.0.1\ndhcp-option DNS not-an-address\ndhcp-option DNS 10.8.0.2\nverb 3\n",
+   "auth.txt": "it's me\na b$c\n",
+   "env": "KIND=openvpn\nENDPOINT_HOST='nl 1.example.net'\nENDPOINT_PORT=1194\nENDPOINT_PROTO=tcp\nDNS_UPSTREAM='10.8.0.1 10.8.0.2'\nWG_ADDRESS=''\nWG_MTU=''\n"
+  }
+ },
+ {
+  "record": {
+   "id": "p-plain",
+   "name": "Plain",
+   "kind": "openvpn",
+   "secret": {
+    "template": "client\nremote-cert-tls server\n"
+   }
+  },
+  "endpoint": {
+   "id": "e-1",
+   "host": "ovpn.example",
+   "port": 1194,
+   "proto": "udp"
+  },
+  "gateway_ip": "10.230.3.2",
+  "node_addresses": [],
+  "files": {
+   "resolv.conf": "nameserver 10.230.3.2\n",
+   "client.ovpn": "client\nremote-cert-tls server\n",
+   "env": "KIND=openvpn\nENDPOINT_HOST=ovpn.example\nENDPOINT_PORT=1194\nENDPOINT_PROTO=udp\nDNS_UPSTREAM=''\nWG_ADDRESS=''\nWG_MTU=''\n"
+  }
+ },
+ {
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "Sealskin Lab",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh",
+   "host": "",
+   "port": 0,
+   "proto": ""
+  },
+  "gateway_ip": "10.230.4.2",
+  "node_addresses": [
+   "192.0.2.10",
+   " 192.0.2.10",
+   "fe80::1",
+   "not-an-address",
+   "198.51.100.1",
+   "192.0.2.10"
+  ],
+  "files": {
+   "resolv.conf": "nameserver 10.230.4.2\n",
+   "join.key": "placeholder-join\n",
+   "env": "KIND=tailscale\nENDPOINT_HOST=''\nENDPOINT_PORT=0\nENDPOINT_PROTO=''\nDNS_UPSTREAM=''\nWG_ADDRESS=''\nWG_MTU=''\nCONTROL_URL=https://control.example/\nMESH_HOSTNAME=sealskin-lab-east-1-957466\nMESH_TAGS=tag:sealskin,tag:lab\nMESH_DIRECT=0\nMESH_EGRESS=direct\nMESH_EXIT_NODE=''\nMESH_RESOLVER=100.100.100.100\nNODE_ADDRESSES=192.0.2.10,198.51.100.1\n"
+  }
+ },
+ {
+  "record": {
+   "id": "p-exit",
+   "name": "Exit",
+   "kind": "tailscale",
+   "mesh_egress": "exit",
+   "mesh_exit_node": "exit-1",
+   "secret": {
+    "join_key": "placeholder-join-2"
+   }
+  },
+  "endpoint": {
+   "id": "mesh",
+   "host": "",
+   "port": 0,
+   "proto": ""
+  },
+  "gateway_ip": "10.230.5.2",
+  "node_addresses": [
+   "192.0.2.10"
+  ],
+  "files": {
+   "resolv.conf": "nameserver 10.230.5.2\n",
+   "join.key": "placeholder-join-2\n",
+   "env": "KIND=tailscale\nENDPOINT_HOST=''\nENDPOINT_PORT=0\nENDPOINT_PROTO=''\nDNS_UPSTREAM=''\nWG_ADDRESS=''\nWG_MTU=''\nCONTROL_URL=''\nMESH_HOSTNAME=sealskin-east-1-99077f\nMESH_TAGS=''\nMESH_DIRECT=1\nMESH_EGRESS=exit\nMESH_EXIT_NODE=exit-1\nMESH_RESOLVER=100.100.100.100\nNODE_ADDRESSES=192.0.2.10\n"
+  }
+ }
+]

@@ -1,0 +1,188 @@
+[
+ {
+  "node_id": "east-1",
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "Sealskin Lab",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "957466a60b7f",
+  "hostname": "sealskin-lab-east-1-957466"
+ },
+ {
+  "node_id": "east-1",
+  "record": {
+   "id": "p-exit",
+   "name": "Exit",
+   "kind": "tailscale",
+   "mesh_egress": "exit",
+   "mesh_exit_node": "exit-1",
+   "secret": {
+    "join_key": "placeholder-join-2"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "99077f2f4bfc",
+  "hostname": "sealskin-east-1-99077f"
+ },
+ {
+  "node_id": "east-1",
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "957466a60b7f",
+  "hostname": "sealskin-east-1-957466"
+ },
+ {
+  "node_id": "sealskin-lab-east",
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "Sealskin Lab",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "957466a60b7f",
+  "hostname": "sealskin-lab-east-957466"
+ },
+ {
+  "node_id": "sealskin-lab-east",
+  "record": {
+   "id": "p-exit",
+   "name": "Exit",
+   "kind": "tailscale",
+   "mesh_egress": "exit",
+   "mesh_exit_node": "exit-1",
+   "secret": {
+    "join_key": "placeholder-join-2"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "99077f2f4bfc",
+  "hostname": "sealskin-lab-east-99077f"
+ },
+ {
+  "node_id": "sealskin-lab-east",
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "957466a60b7f",
+  "hostname": "sealskin-lab-east-957466"
+ },
+ {
+  "node_id": "sealskin-lab",
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "Sealskin Lab",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "957466a60b7f",
+  "hostname": "sealskin-lab-957466"
+ },
+ {
+  "node_id": "sealskin-lab",
+  "record": {
+   "id": "p-exit",
+   "name": "Exit",
+   "kind": "tailscale",
+   "mesh_egress": "exit",
+   "mesh_exit_node": "exit-1",
+   "secret": {
+    "join_key": "placeholder-join-2"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "99077f2f4bfc",
+  "hostname": "sealskin-lab-99077f"
+ },
+ {
+  "node_id": "sealskin-lab",
+  "record": {
+   "id": "p-mesh",
+   "name": "Mesh",
+   "kind": "tailscale",
+   "control_url": "https://control.example/",
+   "mesh_prefix": "",
+   "mesh_tags": "tag:sealskin,tag:lab",
+   "mesh_direct": false,
+   "mesh_egress": "direct",
+   "mesh_exit_node": "",
+   "secret": {
+    "join_key": "placeholder-join"
+   }
+  },
+  "endpoint": {
+   "id": "mesh"
+  },
+  "key": "957466a60b7f",
+  "hostname": "sealskin-lab-957466"
+ }
+]
