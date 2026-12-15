@@ -380,7 +380,8 @@ pub fn describe() -> serde_json::Value {
 #[derive(Default)]
 pub struct FileStore {
     lock: Mutex<()>,
-    /// Each file's time, size, and content hash, so a file is hashed again only once it changed.
+    /// Each file's time, size, and content hash, so a listing hashes a file again only once it
+    /// changed.
     tags: Mutex<std::collections::HashMap<PathBuf, (i128, u64, String)>>,
 }
 
@@ -436,7 +437,9 @@ impl FileStore {
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let current = self.tag(&path);
+        // A condition is checked against the content itself: two writes of one size within a
+        // tick of the file system's clock leave the same time behind.
+        let current = read(&path).map(|held| tag_of(&held));
         if (if_absent && current.is_some())
             || if_match.is_some_and(|tag| current.as_deref() != Some(tag))
         {
@@ -473,7 +476,7 @@ impl FileStore {
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(current) = self.tag(&path) else {
+        let Some(current) = read(&path).map(|held| tag_of(&held)) else {
             return Ok(());
         };
         if if_match.is_some_and(|tag| tag != current) {
