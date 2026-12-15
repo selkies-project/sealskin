@@ -663,11 +663,11 @@ impl Brand {
 
     /// The file stem of a brand's picture.
     fn stem(&self, kind: &str, brand: &str) -> Result<String, Refused> {
-        if !IMAGE_LIMITS.iter().any(|(known, _)| *known == kind) {
+        let Some((kind, _)) = IMAGE_LIMITS.iter().find(|(known, _)| *known == kind) else {
             return Err(refused(400, "The picture is a logo or a wallpaper."));
-        }
+        };
         if brand.is_empty() {
-            return Ok(kind.to_owned());
+            return Ok((*kind).to_owned());
         }
         let variant = self
             .variant(brand)
