@@ -2,22 +2,105 @@
  * File manager page. Served by the server, framed by a shell; privileged
  * actions (streaming download, native file open, opening the popup) go
  * through the bridge.
+ * @module
  */
 
-import { bridge } from '../lib/bridge.ts';
+import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch } from '../lib/api.ts';
-import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
+import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
+import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { confirmDialog } from '../lib/modal.ts';
+import { fields, isElement, isTag, listOf, messageOf, numberOr, recordsOf, type Fields } from '../lib/narrow.ts';
 import {
   announce, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
   addMobileSafeArea, addMobileBackButton,
 } from '../lib/dom.ts';
 
-let t;
-let info;
+/** A file or a folder of a home, as `GET /api/files/list` lists it. */
+interface Item {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  /** Bytes. */
+  size: number;
+  /** Seconds since the epoch. */
+  mtime: number;
+}
+
+/** A public share, as `GET /api/files/shares` lists it. */
+interface Share {
+  share_id: string;
+  original_filename: string;
+  /** Its address under the server's. */
+  url: string;
+  size_bytes: number;
+  created_at: number;
+  expiry_timestamp: number | null;
+  has_password: boolean;
+}
+
+/** A file on its way up, as the upload window shows it. */
+interface Upload {
+  file: File;
+  displayName: string;
+  /** `pending`, `initiating`, `uploading`, `finalizing`, `completed`, or `error`. */
+  status: string;
+  /** Percent. */
+  progress: number;
+}
+
+/** Where the homes live in a cluster, from `/api/cluster`. */
+interface Cluster {
+  /** Each home's node, by the home's name. */
+  homes: Fields;
+  nodes: Fields[];
+}
+
+/**
+ * A listed file or folder, field by field.
+ * @param value The entry as the server sent it.
+ * @returns The item.
+ */
+const itemOf = (value: Fields): Item => ({ name: String(value.name), path: String(value.path), is_dir: Boolean(value.is_dir), size: Number(value.size), mtime: Number(value.mtime) });
+
+/**
+ * A listed share, field by field.
+ * @param value The entry as the server sent it.
+ * @returns The share.
+ */
+const shareOf = (value: Fields): Share => ({
+  share_id: String(value.share_id),
+  original_filename: String(value.original_filename),
+  url: String(value.url),
+  size_bytes: Number(value.size_bytes),
+  created_at: Number(value.created_at),
+  expiry_timestamp: numberOr(value.expiry_timestamp) ?? null,
+  has_password: Boolean(value.has_password),
+});
+
+let t: Translator;
+let info: HelloInfo;
 
 // --- STATE MANAGEMENT ---
-const state = {
+const state: {
+  config: PublicConfig | null;
+  currentHome: string | null;
+  currentPath: string;
+  currentPage: number;
+  perPage: number;
+  selectedItems: Set<string>;
+  selectedShares: Set<string>;
+  homeDirs: string[];
+  currentFileList: Item[];
+  publicShares: Share[];
+  fileToShare: { home: string | null; path: string } | null;
+  sharingAllowed: boolean;
+  isLoading: boolean;
+  currentView: string;
+  uploadQueue: Map<string, Upload>;
+  /** The `/api/cluster` answer in a cluster: which node holds each home. */
+  cluster: Cluster | null;
+} = {
   config: null,
   currentHome: null,
   currentPath: '/',
@@ -33,96 +116,96 @@ const state = {
   isLoading: false,
   currentView: 'files',
   uploadQueue: new Map(),
-  /** The `/api/cluster` answer in a cluster: which node holds each home. */
   cluster: null,
 };
 
 // --- DOM ELEMENTS ---
-const homeDirNav = document.getElementById('homedir-nav');
-const breadcrumbNav = document.getElementById('breadcrumb-nav');
-const fileListBody = document.getElementById('file-list-body');
-const filesView = document.getElementById('files-view');
-const sharesView = document.getElementById('shares-view');
-const sharesListBody = document.getElementById('shares-list-body');
-const filesSearchInput = document.getElementById('files-search-input');
-const sharesSearchInput = document.getElementById('shares-search-input');
-const newFolderBtn = document.getElementById('new-folder-btn');
-const uploadFileBtn = document.getElementById('upload-file-btn');
-const fileUploadInput = document.getElementById('file-upload-input');
-const uploadFolderBtn = document.getElementById('upload-folder-btn');
-const folderUploadInput = document.getElementById('folder-upload-input');
-const selectAllCheckbox = document.getElementById('select-all-check');
-const deleteSelectedBtn = document.getElementById('delete-selected-btn');
-const deleteSelectedSharesBtn = document.getElementById('delete-selected-shares-btn');
-const selectionCountSharesSpan = document.getElementById('selection-count-shares');
-const selectAllSharesCheckbox = document.getElementById('select-all-shares-check');
-const selectionCountSpan = document.getElementById('selection-count');
-const paginationControls = document.getElementById('pagination-controls');
-const fileManagerFooter = document.getElementById('file-manager-footer');
-const newFolderModal = document.getElementById('new-folder-modal');
-const newFolderForm = document.getElementById('new-folder-form');
-const fileContentArea = document.querySelector('.file-content-area');
-const shareFileModal = document.getElementById('share-file-modal');
-const shareFileInfo = document.getElementById('share-file-info');
-const shareFileForm = document.getElementById('share-file-form');
-const dropZoneOverlay = document.getElementById('drop-zone-overlay');
-const uploadProgressModal = document.getElementById('upload-progress-modal');
-const uploadProgressList = document.getElementById('upload-progress-list');
-const uploadModalFooter = document.getElementById('upload-modal-footer');
-const closeUploadModalBtn = document.getElementById('close-upload-modal-btn');
+const homeDirNav = byId('homedir-nav');
+const breadcrumbNav = byId('breadcrumb-nav');
+const fileListBody = byId('file-list-body');
+const filesView = byId('files-view');
+const sharesView = byId('shares-view');
+const sharesListBody = byId('shares-list-body');
+const filesSearchInput = byId('files-search-input', 'input');
+const sharesSearchInput = byId('shares-search-input', 'input');
+const newFolderBtn = byId('new-folder-btn');
+const uploadFileBtn = byId('upload-file-btn');
+const fileUploadInput = byId('file-upload-input', 'input');
+const uploadFolderBtn = byId('upload-folder-btn');
+const folderUploadInput = byId('folder-upload-input', 'input');
+const selectAllCheckbox = byId('select-all-check', 'input');
+const deleteSelectedBtn = byId('delete-selected-btn');
+const deleteSelectedSharesBtn = byId('delete-selected-shares-btn');
+const selectionCountSharesSpan = byId('selection-count-shares');
+const selectAllSharesCheckbox = byId('select-all-shares-check', 'input');
+const selectionCountSpan = byId('selection-count');
+const paginationControls = byId('pagination-controls');
+const fileManagerFooter = byId('file-manager-footer');
+const newFolderModal = byId('new-folder-modal');
+const newFolderForm = byId('new-folder-form', 'form');
+const fileContentArea = query(document, '.file-content-area');
+const shareFileModal = byId('share-file-modal');
+const shareFileInfo = byId('share-file-info');
+const shareFileForm = byId('share-file-form', 'form');
+const dropZoneOverlay = byId('drop-zone-overlay');
+const uploadProgressModal = byId('upload-progress-modal');
+const uploadProgressList = byId('upload-progress-list');
+const uploadModalFooter = byId('upload-modal-footer');
+const closeUploadModalBtn = byId('close-upload-modal-btn');
 
 const SPECIAL_HOME = '_sealskin_shared_files';
 
-const displayStatus = (message, isError = false) => showToast(message, isError, 5000);
+const displayStatus = (message: string, isError = false): void => showToast(message, isError, 5000);
 
-function shareBaseUrl() {
-  return `https://${state.config.serverIp}:${state.config.sessionPort}`;
+function shareBaseUrl(): string {
+  const config = state.config ?? {};
+  return `https://${String(config.serverIp)}:${String(config.sessionPort)}`;
 }
 
 // --- API CALLS ---
 
-async function fetchHomeDirs() {
+async function fetchHomeDirs(): Promise<string[]> {
   try {
-    const data = await secureFetch('/api/homedirs', { method: 'GET' });
-    state.homeDirs = data.home_dirs;
+    const data = fields(await secureFetch('/api/homedirs', { method: 'GET' }));
+    state.homeDirs = listOf(data.home_dirs).filter((dir) => typeof dir === 'string');
     return state.homeDirs;
   } catch (error) {
-    displayStatus(t('files.status.homeDirLoadFailed', { error: error.message }), true);
+    displayStatus(t('files.status.homeDirLoadFailed', { error: messageOf(error) }), true);
     return [];
   }
 }
 
-async function fetchFiles() {
+async function fetchFiles(): Promise<void> {
   if (!state.currentHome || state.isLoading) return;
   setLoading(true);
   try {
     const params = new URLSearchParams({
       path: state.currentPath,
-      page: state.currentPage,
-      per_page: state.perPage,
+      page: String(state.currentPage),
+      per_page: String(state.perPage),
     });
-    const data = await secureFetch(`/api/files/list/${state.currentHome}?${params.toString()}`, { method: 'GET' });
-    state.currentFileList = data.items;
+    const data = fields(await secureFetch(`/api/files/list/${state.currentHome}?${params.toString()}`, { method: 'GET' }));
+    state.currentFileList = recordsOf(data.items).map(itemOf);
     renderFileList();
     renderPagination(data);
     updateSelectionUI();
   } catch (error) {
-    displayStatus(t('files.status.filesLoadFailed', { error: error.message }), true);
+    displayStatus(t('files.status.filesLoadFailed', { error: messageOf(error) }), true);
     fileListBody.innerHTML = `<tr class="empty-row"><td colspan="4">${t('files.placeholders.errorLoading')}</td></tr>`;
   } finally {
     setLoading(false);
   }
 }
 
-async function fetchPublicShares() {
+async function fetchPublicShares(): Promise<void> {
   if (state.isLoading) return;
   setLoading(true, 'shares');
   try {
     const data = await secureFetch('/api/files/shares', { method: 'GET' });
-    state.publicShares = data || [];
+    state.publicShares = recordsOf(data).map(shareOf);
     renderPublicShares();
   } catch (error) {
-    displayStatus(t('files.status.sharesLoadFailed', { error: error.message }), true);
+    displayStatus(t('files.status.sharesLoadFailed', { error: messageOf(error) }), true);
     sharesListBody.innerHTML = `<tr class="empty-row"><td colspan="7">${t('files.placeholders.errorLoading')}</td></tr>`;
   } finally {
     setLoading(false, 'shares');
@@ -131,16 +214,20 @@ async function fetchPublicShares() {
 
 // --- RENDER FUNCTIONS ---
 
-/** The name of the node that holds a home directory, or '' outside a cluster or for a home with no record. */
-function holderName(dir) {
+/**
+ * The name of the node that holds a home directory.
+ * @param dir The home.
+ * @returns The node's name, or '' outside a cluster or for a home with no record.
+ */
+function holderName(dir: string): string {
   const { cluster } = state;
   const id = cluster && cluster.homes[dir];
-  if (!id) return '';
+  if (!cluster || !id) return '';
   const node = cluster.nodes.find((n) => n.id === id);
-  return node ? node.name || node.id : id;
+  return String(node ? node.name || node.id : id);
 }
 
-function renderSidebar() {
+function renderSidebar(): void {
   homeDirNav.innerHTML = '';
 
   const normalHomeDirs = state.homeDirs.filter((d) => d !== SPECIAL_HOME).sort();
@@ -151,7 +238,7 @@ function renderSidebar() {
   specialBtn.dataset.homedir = SPECIAL_HOME;
   specialBtn.dataset.view = 'files';
   // In a cluster each directory is tagged with where it lives; the tag's tooltip says what that means.
-  const chip = (label, help) => `<span class="node-chip" title="${escapeHtml(help)}">${escapeHtml(label)}</span>`;
+  const chip = (label: string, help: string): string => `<span class="node-chip" title="${escapeHtml(help)}">${escapeHtml(label)}</span>`;
   specialBtn.innerHTML = `<i class="fas fa-star fa-fw"></i> <span>${t('files.sidebar.sharedFiles')}</span>${clustered ? chip(t('files.sidebar.allNodes'), t('files.sidebar.sharedHelp')) : ''}`;
   homeDirNav.appendChild(specialBtn);
 
@@ -171,7 +258,7 @@ function renderSidebar() {
   }
 }
 
-function renderBreadcrumbs() {
+function renderBreadcrumbs(): void {
   const parts = state.currentPath.split('/').filter(Boolean);
   let path = '/';
   breadcrumbNav.innerHTML = `
@@ -187,7 +274,7 @@ function renderBreadcrumbs() {
     `;
 }
 
-function renderFileList() {
+function renderFileList(): void {
   const searchTerm = filesSearchInput.value.toLowerCase();
   const items = searchTerm
     ? state.currentFileList.filter((item) => item.name.toLowerCase().includes(searchTerm))
@@ -231,7 +318,7 @@ function renderFileList() {
   }).join('');
 }
 
-function renderPublicShares() {
+function renderPublicShares(): void {
   const searchTerm = sharesSearchInput.value.toLowerCase();
   const filteredShares = searchTerm
     ? state.publicShares.filter((s) => s.original_filename.toLowerCase().includes(searchTerm) || s.share_id.toLowerCase().includes(searchTerm))
@@ -268,8 +355,8 @@ function renderPublicShares() {
   }).join('');
 }
 
-function renderPagination(data) {
-  const { page, per_page, total } = data;
+function renderPagination(data: Fields): void {
+  const [page, per_page, total] = [Number(data.page), Number(data.per_page), Number(data.total)];
   if (total <= per_page) {
     paginationControls.innerHTML = '';
     fileManagerFooter.style.display = 'none';
@@ -284,11 +371,11 @@ function renderPagination(data) {
     `;
 }
 
-function updateSelectionUI() {
+function updateSelectionUI(): void {
   const count = state.selectedItems.size;
   if (count > 0) {
     deleteSelectedBtn.style.display = 'inline-flex';
-    selectionCountSpan.textContent = count;
+    selectionCountSpan.textContent = String(count);
   } else {
     deleteSelectedBtn.style.display = 'none';
   }
@@ -297,11 +384,11 @@ function updateSelectionUI() {
   selectAllCheckbox.indeterminate = count > 0 && count < totalRows;
 }
 
-function updateSelectionUIShares() {
+function updateSelectionUIShares(): void {
   const count = state.selectedShares.size;
   if (count > 0) {
     deleteSelectedSharesBtn.style.display = 'inline-flex';
-    selectionCountSharesSpan.textContent = count;
+    selectionCountSharesSpan.textContent = String(count);
   } else {
     deleteSelectedSharesBtn.style.display = 'none';
   }
@@ -312,7 +399,7 @@ function updateSelectionUIShares() {
 
 // --- LOGIC & EVENT HANDLERS ---
 
-function setLoading(isLoading, view = 'files') {
+function setLoading(isLoading: boolean, view = 'files'): void {
   state.isLoading = isLoading;
   const body = view === 'files' ? fileListBody : sharesListBody;
   const colSpan = view === 'files' ? 5 : 7;
@@ -321,7 +408,7 @@ function setLoading(isLoading, view = 'files') {
   }
 }
 
-function switchView(view, homeDir = null) {
+function switchView(view: string, homeDir: string | null = null): void {
   state.currentView = view;
 
   filesView.classList.remove('active');
@@ -334,12 +421,12 @@ function switchView(view, homeDir = null) {
     changeDirectory('/');
   } else if (view === 'shares') {
     sharesView.classList.add('active');
-    fetchPublicShares();
+    void fetchPublicShares();
   }
   renderSidebar();
 }
 
-function changeDirectory(path) {
+function changeDirectory(path: string): void {
   if (path.startsWith('/Desktop/files')) {
     state.currentHome = SPECIAL_HOME;
     renderSidebar();
@@ -350,42 +437,42 @@ function changeDirectory(path) {
   }
   state.currentPage = 1;
   state.selectedItems.clear();
-  if (filesSearchInput.value) state.fileSearchTerm = '';
   renderBreadcrumbs();
-  fetchFiles();
+  void fetchFiles();
 }
 
-function handleItemClick(e) {
-  const row = e.target.closest('tr');
+function handleItemClick(e: Event): void {
+  const row = closestTo(e, 'tr');
   if (!row || row.classList.contains('empty-row')) return;
 
-  const path = row.dataset.path;
+  const path = row.dataset.path || '';
   const isDir = row.dataset.isDir === 'true';
-  const checkbox = row.querySelector('input[type="checkbox"]');
+  const checkbox = query(row, 'input[type="checkbox"]', 'input');
 
-  if (e.target.closest('.open-btn')) {
-    const filename = e.target.closest('.open-btn').dataset.filename;
-    bridge.setContext({ action: 'server-file', filename }, true).catch((err) => {
-      displayStatus(`Error: ${err.message}`, true);
+  const opener = closestTo(e, '.open-btn');
+  if (opener) {
+    const filename = opener.dataset.filename;
+    bridge.setContext({ action: 'server-file', filename }, true).catch((err: unknown) => {
+      displayStatus(`Error: ${messageOf(err)}`, true);
     });
     return;
   }
 
-  if (e.target.closest('.share-btn')) {
-    const filename = row.querySelector('.file-item-name span').textContent;
+  if (closestTo(e, '.share-btn')) {
+    const filename = query(row, '.file-item-name span').textContent;
     state.fileToShare = { home: state.currentHome, path };
     shareFileInfo.innerHTML = t('files.modals.share.sharingFile', { filename: escapeHtml(filename) });
     shareFileModal.style.display = 'block';
     return;
   }
 
-  if (e.target.tagName === 'INPUT' && e.target.type === 'checkbox') return;
+  if (isTag(e.target, 'input') && e.target.type === 'checkbox') return;
 
-  if (e.target.closest('.file-item-name')) {
+  if (closestTo(e, '.file-item-name')) {
     if (isDir) {
       changeDirectory(path);
-    } else {
-      downloadFile(state.currentHome, path);
+    } else if (state.currentHome) {
+      void downloadFile(state.currentHome, path);
     }
   } else if (!checkbox.disabled) {
     checkbox.checked = !checkbox.checked;
@@ -393,29 +480,34 @@ function handleItemClick(e) {
   }
 }
 
-/** Fetch every chunk of a file through the API and assemble a Blob. */
-async function fetchFileAsBlob(home, path) {
+/**
+ * Fetch every chunk of a file through the API and assemble a Blob.
+ * @param home The home the file is in.
+ * @param path Its path there.
+ * @returns The file's bytes.
+ */
+async function fetchFileAsBlob(home: string, path: string): Promise<Blob> {
   let chunkIndex = 0;
   let isLastChunk = false;
-  const chunks = [];
+  const chunks: BlobPart[] = [];
   while (!isLastChunk) {
-    const params = new URLSearchParams({ path, chunk_index: chunkIndex });
-    const response = await secureFetch(`/api/files/download/chunk/${home}?${params.toString()}`, { method: 'GET' });
+    const params = new URLSearchParams({ path, chunk_index: String(chunkIndex) });
+    const response = fields(await secureFetch(`/api/files/download/chunk/${home}?${params.toString()}`, { method: 'GET' }));
     if (response.chunk_data_b64) {
-      const binaryString = atob(response.chunk_data_b64);
+      const binaryString = atob(String(response.chunk_data_b64));
       const bytes = new Uint8Array(binaryString.length);
       for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
       chunks.push(bytes);
     }
-    isLastChunk = response.is_last_chunk;
+    isLastChunk = Boolean(response.is_last_chunk);
     chunkIndex++;
   }
   return new Blob(chunks, { type: 'application/octet-stream' });
 }
 
-async function downloadFile(home, path) {
-  const filename = path.split('/').pop();
-  const caps = info.capabilities || {};
+async function downloadFile(home: string, path: string): Promise<void> {
+  const filename = path.split('/').pop() ?? '';
+  const caps = fields(info.capabilities);
 
   if (caps.streamDownload) {
     // The Chrome extension and the web app: a service worker streams the chunks straight into a download.
@@ -423,8 +515,8 @@ async function downloadFile(home, path) {
       await bridge.downloadFile(home, path, filename);
       return;
     } catch (error) {
-      if (error.message !== 'no-stream-worker') {
-        displayStatus(t('files.status.downloadFailed', { error: error.message }), true);
+      if (messageOf(error) !== 'no-stream-worker') {
+        displayStatus(t('files.status.downloadFailed', { error: messageOf(error) }), true);
         return;
       }
     }
@@ -441,11 +533,11 @@ async function downloadFile(home, path) {
     downloadBlob(blob, filename);
     displayStatus(t('files.status.downloadSuccess') || 'Download complete');
   } catch (error) {
-    displayStatus(t('files.status.downloadFailed', { error: error.message }), true);
+    displayStatus(t('files.status.downloadFailed', { error: messageOf(error) }), true);
   }
 }
 
-async function handleDeleteSelected() {
+async function handleDeleteSelected(): Promise<void> {
   let pathsToDelete = Array.from(state.selectedItems);
   if (state.currentHome !== SPECIAL_HOME) {
     const protectedPaths = ['/Desktop', '/Desktop/files'];
@@ -467,39 +559,39 @@ async function handleDeleteSelected() {
     });
     displayStatus(t('files.status.deleteSuccess'));
     state.selectedItems.clear();
-    fetchFiles();
+    void fetchFiles();
   } catch (error) {
-    displayStatus(t('files.status.deleteFailed', { error: error.message }), true);
+    displayStatus(t('files.status.deleteFailed', { error: messageOf(error) }), true);
   }
 }
 
-async function handleShareFormSubmit(e) {
+async function handleShareFormSubmit(e: Event): Promise<void> {
   e.preventDefault();
   if (!state.fileToShare) return;
 
-  const password = document.getElementById('share-password').value;
-  const expiry = document.getElementById('share-expiry').value;
+  const password = byId('share-password', 'input').value;
+  const expiry = byId('share-expiry', 'input').value;
 
-  const payload = { home_dir: state.fileToShare.home, path: state.fileToShare.path };
+  const payload: Fields = { home_dir: state.fileToShare.home, path: state.fileToShare.path };
   if (password) payload.password = password;
   if (expiry) payload.expiry_hours = parseInt(expiry, 10);
 
   try {
-    const response = await secureFetch('/api/files/share', { method: 'POST', body: JSON.stringify(payload) });
-    navigator.clipboard.writeText(`${shareBaseUrl()}${response.url}`);
+    const response = fields(await secureFetch('/api/files/share', { method: 'POST', body: JSON.stringify(payload) }));
+    void navigator.clipboard.writeText(`${shareBaseUrl()}${String(response.url)}`);
     displayStatus(t('files.status.shareCreated'));
     switchView('shares');
-    sharesSearchInput.value = response.share_id;
+    sharesSearchInput.value = inputText(response.share_id);
     sharesSearchInput.dispatchEvent(new Event('input'));
   } catch (error) {
-    displayStatus(t('files.status.shareCreateFailed', { error: error.message }), true);
+    displayStatus(t('files.status.shareCreateFailed', { error: messageOf(error) }), true);
   } finally {
     shareFileModal.style.display = 'none';
     shareFileForm.reset();
   }
 }
 
-async function handleDeleteSelectedShares() {
+async function handleDeleteSelectedShares(): Promise<void> {
   const shareIdsToDelete = Array.from(state.selectedShares);
   displayStatus(t('files.status.deletingItems', { count: shareIdsToDelete.length }));
   try {
@@ -509,31 +601,49 @@ async function handleDeleteSelectedShares() {
     updateSelectionUIShares();
     await fetchPublicShares();
   } catch (error) {
-    displayStatus(t('files.status.deleteFailed', { error: error.message }), true);
+    displayStatus(t('files.status.deleteFailed', { error: messageOf(error) }), true);
   }
+}
+
+/**
+ * Whether a dropped entry is a file, as its `isFile` says; the typings leave the entry's kind to that flag.
+ * @param entry The entry.
+ * @returns True for a file's entry.
+ */
+function isFileEntry(entry: FileSystemEntry): entry is FileSystemFileEntry {
+  return entry.isFile;
+}
+
+/**
+ * Whether a dropped entry is a folder, as its `isDirectory` says.
+ * @param entry The entry.
+ * @returns True for a folder's entry.
+ */
+function isDirectoryEntry(entry: FileSystemEntry): entry is FileSystemDirectoryEntry {
+  return entry.isDirectory;
 }
 
 // --- UPLOAD LOGIC ---
 const CHUNK_SIZE = 2 * 1024 * 1024;
 
-async function uploadFile(file, home, path, displayName) {
+async function uploadFile(file: File, home: string | null, path: string, displayName?: string): Promise<void> {
   const uploadId = `${file.name}-${file.size}-${Date.now()}`;
   state.uploadQueue.set(uploadId, { file, displayName: displayName || file.name, status: 'pending', progress: 0 });
   updateUploadModal();
 
   try {
     updateUploadStatus(uploadId, 'initiating', 0);
-    const { upload_id: serverUploadId } = await secureFetch('/api/upload/initiate', {
+    const serverUploadId = fields(await secureFetch('/api/upload/initiate', {
       method: 'POST',
       body: JSON.stringify({ filename: file.name, total_size: file.size }),
-    });
+    })).upload_id;
 
     const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
     for (let i = 0; i < totalChunks; i++) {
       const chunk = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size));
-      const chunkDataB64 = await new Promise((resolve, reject) => {
+      const chunkDataB64 = await new Promise<string | undefined>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
         reader.onerror = reject;
         reader.readAsDataURL(chunk);
       });
@@ -561,7 +671,7 @@ async function uploadFile(file, home, path, displayName) {
   }
 }
 
-function updateUploadModal() {
+function updateUploadModal(): void {
   if (state.uploadQueue.size === 0) {
     uploadProgressModal.style.display = 'none';
     return;
@@ -569,7 +679,7 @@ function updateUploadModal() {
   uploadProgressModal.style.display = 'block';
 
   const uploads = Array.from(state.uploadQueue.entries());
-  const statusOrder = { pending: 0, initiating: 1, uploading: 2, finalizing: 3, completed: 4, error: 5 };
+  const statusOrder: Record<string, number> = { pending: 0, initiating: 1, uploading: 2, finalizing: 3, completed: 4, error: 5 };
   uploads.sort(([, a], [, b]) => statusOrder[a.status] - statusOrder[b.status]);
 
   uploadProgressList.innerHTML = uploads.map(([id, upload]) => {
@@ -589,42 +699,42 @@ function updateUploadModal() {
   checkAllUploadsDone();
 }
 
-function updateUploadStatus(uploadId, status, progress) {
-  if (!state.uploadQueue.has(uploadId)) return;
+function updateUploadStatus(uploadId: string, status: string, progress: number): void {
   const upload = state.uploadQueue.get(uploadId);
+  if (!upload) return;
   upload.status = status;
   upload.progress = progress;
 
   const itemEl = uploadProgressList.querySelector(`[data-upload-id="${CSS.escape(uploadId)}"]`);
   if (itemEl) {
-    itemEl.querySelector('.status').textContent = t(`files.uploadStatus.${status}`);
-    itemEl.querySelector('progress').value = progress;
+    query(itemEl, '.status').textContent = t(`files.uploadStatus.${status}`);
+    query(itemEl, 'progress', 'progress').value = progress;
     const statusClass = status === 'error' ? 'error' : (status === 'completed' ? 'success' : '');
-    itemEl.querySelector('.status').className = `status ${statusClass}`;
+    query(itemEl, '.status').className = `status ${statusClass}`;
   } else {
     updateUploadModal();
   }
 }
 
-function checkAllUploadsDone() {
+function checkAllUploadsDone(): void {
   const allDone = [...state.uploadQueue.values()].every((u) => u.status === 'completed' || u.status === 'error');
   if (allDone) {
     uploadModalFooter.style.display = 'flex';
-    fetchFiles();
+    void fetchFiles();
   } else {
     uploadModalFooter.style.display = 'none';
   }
 }
 
-async function handleFolderUpload(files) {
+async function handleFolderUpload(files: File[] | FileList): Promise<void> {
   if (files.length === 0) return;
   state.uploadQueue.clear();
 
   displayStatus(t('files.status.preparingUpload', { count: files.length }));
 
-  const creationPromises = new Map();
-  const uploadTasks = [];
-  const ensureTrailingSlash = (path) => (path.endsWith('/') ? path : path + '/');
+  const creationPromises = new Map<string, Promise<unknown>>();
+  const uploadTasks: Promise<void>[] = [];
+  const ensureTrailingSlash = (path: string): string => (path.endsWith('/') ? path : path + '/');
 
   for (const file of files) {
     const task = (async () => {
@@ -645,8 +755,8 @@ async function handleFolderUpload(files) {
             const promise = secureFetch(`/api/files/create_folder/${state.currentHome}`, {
               method: 'POST',
               body: JSON.stringify({ path: parentForThisPart, folder_name: part }),
-            }).catch((e) => {
-              if (!e.message.includes('already exists')) throw e;
+            }).catch((e: unknown) => {
+              if (!(messageOf(e) ?? '').includes('already exists')) throw e;
             });
             creationPromises.set(simplePathKey, promise);
           }
@@ -654,7 +764,7 @@ async function handleFolderUpload(files) {
         }
       }
 
-      uploadFile(file, state.currentHome, serverPathForFile, file.webkitRelativePath);
+      void uploadFile(file, state.currentHome, serverPathForFile, file.webkitRelativePath);
     })();
     uploadTasks.push(task);
   }
@@ -662,25 +772,25 @@ async function handleFolderUpload(files) {
   try {
     await Promise.all(uploadTasks);
   } catch (error) {
-    displayStatus(t('files.status.uploadPrepFailed', { error: error.message }), true);
+    displayStatus(t('files.status.uploadPrepFailed', { error: messageOf(error) }), true);
   }
 }
 
 // --- INITIALIZATION ---
 
-async function init() {
+async function init(): Promise<void> {
   info = await announce();
   t = await loadTranslator(info.locale);
 
   if (info.shell === 'mobile') addMobileSafeArea();
   if (info.shell === 'mobile') {
     const header = document.querySelector('.sidebar-header');
-    if (header) addMobileBackButton(header, () => window.history.back());
+    if (header instanceof HTMLElement) addMobileBackButton(header, () => window.history.back());
   }
 
   applyTranslations(document.body, t, { html: true });
   document.title = t('files.title');
-  document.getElementById('new-folder-name').title = t('files.modals.newFolder.nameTitle');
+  byId('new-folder-name').title = t('files.modals.newFolder.nameTitle');
 
   const config = info.config;
   if (!config || !config.serverIp) {
@@ -689,27 +799,28 @@ async function init() {
   }
   state.config = config;
 
-  state.sharingAllowed = config.userSettings?.is_admin || config.userSettings?.public_sharing === true;
+  const settings = fields(config.userSettings);
+  state.sharingAllowed = Boolean(settings.is_admin) || settings.public_sharing === true;
 
   const actionsHeader = document.querySelector('#file-list-table .col-actions');
-  if (actionsHeader) {
+  if (actionsHeader instanceof HTMLElement) {
     actionsHeader.style.display = state.sharingAllowed ? 'table-cell' : 'none';
   }
 
   if (!state.sharingAllowed) {
     const sharesNavLink = document.querySelector('.nav-link[data-view="shares"]');
     const navContainer = sharesNavLink?.closest('.sidebar-nav');
-    if (navContainer) {
+    if (navContainer instanceof HTMLElement) {
       navContainer.style.display = 'none';
       const separator = navContainer.previousElementSibling;
-      if (separator && separator.classList.contains('nav-separator')) separator.style.display = 'none';
+      if (separator instanceof HTMLElement && separator.classList.contains('nav-separator')) separator.style.display = 'none';
     }
   }
 
   // Where each home lives, in a cluster: the sidebar tags say so.
   try {
-    const mine = await secureFetch('/api/cluster', { method: 'GET' });
-    state.cluster = mine && mine.clustered ? mine : null;
+    const mine = fields(await secureFetch('/api/cluster', { method: 'GET' }));
+    state.cluster = mine.clustered ? { homes: fields(mine.homes), nodes: recordsOf(mine.nodes) } : null;
   } catch (error) {
     state.cluster = null;
   }
@@ -718,7 +829,7 @@ async function init() {
   if (homeDirs.length > 0 || config.username === 'admin') {
     const urlParams = new URLSearchParams(window.location.search);
     const homeFromUrl = urlParams.get('home');
-    state.currentHome = homeDirs.includes(homeFromUrl) ? homeFromUrl : (homeDirs.includes('Desktop') ? 'Desktop' : homeDirs[0]);
+    state.currentHome = homeFromUrl !== null && homeDirs.includes(homeFromUrl) ? homeFromUrl : (homeDirs.includes('Desktop') ? 'Desktop' : (homeDirs[0] ?? null));
     switchView('files', state.currentHome);
   } else {
     renderSidebar();
@@ -726,12 +837,12 @@ async function init() {
   }
 
   // Event Listeners
-  document.getElementById('homedir-sidebar').addEventListener('click', (e) => {
-    const button = e.target.closest('.nav-link');
+  byId('homedir-sidebar').addEventListener('click', (e) => {
+    const button = closestTo(e, '.nav-link');
     if (!button) return;
     if (button.dataset.view === 'files') {
       if (button.dataset.homedir !== state.currentHome || state.currentView !== 'files') {
-        switchView('files', button.dataset.homedir);
+        switchView('files', button.dataset.homedir ?? null);
       }
     } else if (button.dataset.view === 'shares') {
       switchView('shares');
@@ -742,29 +853,30 @@ async function init() {
 
   breadcrumbNav.addEventListener('click', (e) => {
     e.preventDefault();
-    const link = e.target.closest('.breadcrumb-item');
-    if (link && !link.classList.contains('active')) changeDirectory(link.dataset.path);
+    const link = closestTo(e, '.breadcrumb-item');
+    if (link && !link.classList.contains('active')) changeDirectory(link.dataset.path ?? '/');
   });
 
   fileListBody.addEventListener('click', handleItemClick);
   fileListBody.addEventListener('change', (e) => {
-    if (e.target.type === 'checkbox') {
-      const path = e.target.dataset.path;
-      const row = e.target.closest('tr');
-      if (e.target.checked) {
+    const box = e.target;
+    if (isTag(box, 'input') && box.type === 'checkbox') {
+      const path = box.dataset.path ?? '';
+      const row = box.closest('tr');
+      if (box.checked) {
         state.selectedItems.add(path);
-        row.classList.add('selected');
+        row?.classList.add('selected');
       } else {
         state.selectedItems.delete(path);
-        row.classList.remove('selected');
+        row?.classList.remove('selected');
       }
       updateSelectionUI();
     }
   });
 
   selectAllCheckbox.addEventListener('change', (e) => {
-    const isChecked = e.target.checked;
-    document.querySelectorAll('#file-list-body input[type="checkbox"]:not(:disabled)').forEach((checkbox) => {
+    const isChecked = checkedIn(e);
+    queryAll(document, '#file-list-body input[type="checkbox"]:not(:disabled)', 'input').forEach((checkbox) => {
       if (checkbox.checked !== isChecked) {
         checkbox.checked = isChecked;
         checkbox.dispatchEvent(new Event('change', { bubbles: true }));
@@ -773,94 +885,96 @@ async function init() {
   });
 
   sharesListBody.addEventListener('change', (e) => {
-    if (e.target.type === 'checkbox') {
-      const shareId = e.target.dataset.shareId;
-      const row = e.target.closest('tr');
-      if (e.target.checked) {
+    const box = e.target;
+    if (isTag(box, 'input') && box.type === 'checkbox') {
+      const shareId = box.dataset.shareId ?? '';
+      const row = box.closest('tr');
+      if (box.checked) {
         state.selectedShares.add(shareId);
-        row.classList.add('selected');
+        row?.classList.add('selected');
       } else {
         state.selectedShares.delete(shareId);
-        row.classList.remove('selected');
+        row?.classList.remove('selected');
       }
       updateSelectionUIShares();
     }
   });
 
   sharesListBody.addEventListener('click', (e) => {
-    const row = e.target.closest('tr');
+    const row = closestTo(e, 'tr');
     if (!row || row.classList.contains('empty-row')) return;
-    const copyBtn = e.target.closest('.copy-url-btn');
+    const copyBtn = closestTo(e, '.copy-url-btn');
     if (copyBtn) {
-      navigator.clipboard.writeText(copyBtn.dataset.url);
+      void navigator.clipboard.writeText(copyBtn.dataset.url ?? '');
       displayStatus(t('files.status.urlCopied'));
       return;
     }
-    const checkbox = row.querySelector('input[type="checkbox"]');
-    if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON' && !e.target.closest('button')) {
+    const checkbox = query(row, 'input[type="checkbox"]', 'input');
+    const tag = isElement(e.target) ? e.target.tagName : '';
+    if (tag !== 'INPUT' && tag !== 'BUTTON' && !closestTo(e, 'button')) {
       checkbox.checked = !checkbox.checked;
       checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     }
   });
 
   selectAllSharesCheckbox.addEventListener('change', (e) => {
-    const isChecked = e.target.checked;
-    document.querySelectorAll('#shares-list-body input[type="checkbox"]').forEach((checkbox) => {
+    const isChecked = checkedIn(e);
+    queryAll(document, '#shares-list-body input[type="checkbox"]', 'input').forEach((checkbox) => {
       checkbox.checked = isChecked;
       checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     });
   });
 
   paginationControls.addEventListener('click', (e) => {
-    const button = e.target.closest('button');
+    const button = closestTo(e, 'button', 'button');
     if (button && !button.disabled) {
-      state.currentPage = parseInt(button.dataset.page, 10);
-      fetchFiles();
+      state.currentPage = parseInt(button.dataset.page ?? '', 10);
+      void fetchFiles();
     }
   });
 
   newFolderBtn.addEventListener('click', () => { newFolderModal.style.display = 'block'; });
   newFolderForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const folderName = document.getElementById('new-folder-name').value;
+    const folderName = byId('new-folder-name', 'input').value;
     try {
       await secureFetch(`/api/files/create_folder/${state.currentHome}`, {
         method: 'POST',
         body: JSON.stringify({ path: state.currentPath, folder_name: folderName }),
       });
       displayStatus(t('files.status.folderCreated', { folderName }));
-      fetchFiles();
+      void fetchFiles();
     } catch (error) {
-      displayStatus(t('files.status.folderCreateFailed', { error: error.message }), true);
+      displayStatus(t('files.status.folderCreateFailed', { error: messageOf(error) }), true);
     }
     newFolderModal.style.display = 'none';
     newFolderForm.reset();
   });
 
-  const confirmDelete = (count) => confirmDialog(t, {
+  const confirmDelete = (count: number): Promise<boolean> => confirmDialog(t, {
     title: t('files.modals.confirmDelete.title'),
     message: t('files.modals.confirmDelete.message', { count }),
     confirm: t('common.delete'),
     danger: true,
   });
   deleteSelectedBtn.addEventListener('click', async () => {
-    if (await confirmDelete(state.selectedItems.size)) handleDeleteSelected();
+    if (await confirmDelete(state.selectedItems.size)) void handleDeleteSelected();
   });
   deleteSelectedSharesBtn.addEventListener('click', async () => {
-    if (await confirmDelete(state.selectedShares.size)) handleDeleteSelectedShares();
+    if (await confirmDelete(state.selectedShares.size)) void handleDeleteSelectedShares();
   });
 
   uploadFileBtn.addEventListener('click', () => fileUploadInput.click());
-  fileUploadInput.addEventListener('change', (e) => {
+  fileUploadInput.addEventListener('change', () => {
     state.uploadQueue.clear();
-    for (const file of e.target.files) uploadFile(file, state.currentHome, state.currentPath);
-    e.target.value = '';
+    for (const file of fileUploadInput.files ?? []) void uploadFile(file, state.currentHome, state.currentPath);
+    fileUploadInput.value = '';
   });
 
   uploadFolderBtn.addEventListener('click', () => folderUploadInput.click());
-  folderUploadInput.addEventListener('change', (e) => {
-    handleFolderUpload(e.target.files);
-    e.target.value = '';
+  folderUploadInput.addEventListener('change', () => {
+    void handleFolderUpload(folderUploadInput.files ?? []);
+    folderUploadInput.value = '';
   });
 
   shareFileForm.addEventListener('submit', handleShareFormSubmit);
@@ -875,21 +989,23 @@ async function init() {
   ['dragleave', 'drop'].forEach((eventName) => fileContentArea.addEventListener(eventName, () => dropZoneOverlay.classList.remove('visible')));
 
   fileContentArea.addEventListener('drop', async (e) => {
-    const items = e.dataTransfer.items;
+    const items = e.dataTransfer?.items;
     if (!items) return;
 
-    const getFile = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+    const getFile = (entry: FileSystemFileEntry): Promise<File> => new Promise((resolve, reject) => entry.file(resolve, reject));
 
-    const traverseFileTree = async (entry, path = '') => {
-      const files = [];
-      if (entry.isFile) {
+    const traverseFileTree = async (entry: FileSystemEntry | null, path = ''): Promise<File[]> => {
+      const files: File[] = [];
+      // An item that is no file, such as dragged text, has no entry.
+      if (!entry) return files;
+      if (isFileEntry(entry)) {
         const file = await getFile(entry);
         Object.defineProperty(file, 'webkitRelativePath', { value: path + file.name });
         files.push(file);
-      } else if (entry.isDirectory) {
+      } else if (isDirectoryEntry(entry)) {
         const dirReader = entry.createReader();
-        const allEntries = [];
-        const readBatch = () => new Promise((resolve, reject) => {
+        const allEntries: FileSystemEntry[] = [];
+        const readBatch = (): Promise<void> => new Promise((resolve, reject) => {
           dirReader.readEntries((entries) => {
             if (entries.length > 0) {
               allEntries.push(...entries);
@@ -911,11 +1027,11 @@ async function init() {
       Array.from(items).map((item) => traverseFileTree(item.webkitGetAsEntry())),
     )).flat();
 
-    if (allFiles.length > 0) handleFolderUpload(allFiles);
+    if (allFiles.length > 0) void handleFolderUpload(allFiles);
   });
 
-  document.querySelectorAll('.close-button').forEach((btn) => {
-    btn.addEventListener('click', () => { document.getElementById(btn.dataset.modalId).style.display = 'none'; });
+  queryAll(document, '.close-button').forEach((btn) => {
+    btn.addEventListener('click', () => { byId(btn.dataset.modalId ?? '').style.display = 'none'; });
   });
 
   closeUploadModalBtn.addEventListener('click', () => {
@@ -925,4 +1041,4 @@ async function init() {
   sharesSearchInput.addEventListener('input', renderPublicShares);
 }
 
-init();
+void init();
