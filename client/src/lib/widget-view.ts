@@ -19,6 +19,9 @@ export const WIDGET_ICONS: Readonly<Record<string, string>> = {
   api: 'fa-chart-bar', monitor: 'fa-heartbeat', text: 'fa-bullhorn', frame: 'fa-code', embed: 'fa-window-maximize',
 };
 const FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
+// A frame widget's later answers go over the channel its page was handed, which ends with that page
+// wherever the frame is taken next.
+const framePorts = new WeakMap<HTMLIFrameElement, MessagePort>();
 const webLink = (value: unknown): string => (/^https?:\/\/\S+$/i.test(String(value || '')) ? String(value) : '');
 const linked = (label: unknown, href: unknown): string => (webLink(href)
   ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`
@@ -193,7 +196,7 @@ function clock(body: HTMLElement, data: Fields, locale: string): void {
 function frame(body: HTMLElement, data: Fields, theme: unknown): void {
   const shown = body.querySelector('iframe.w-frame');
   if (isTag(shown, 'iframe') && shown.dataset.html === data.html && shown.contentWindow) {
-    shown.contentWindow.postMessage({ type: 'sealskin-widget-data', data: data.data }, '*');
+    framePorts.get(shown)?.postMessage(data.data);
     return;
   }
   body.innerHTML = '';
@@ -213,7 +216,10 @@ function frame(body: HTMLElement, data: Fields, theme: unknown): void {
     if (event.origin !== 'null' || event.source !== holder.contentWindow) return;
     if (!isRecord(event.data) || event.data.type !== 'sealskin-widget-ready') return;
     window.removeEventListener('message', ready);
-    holder.contentWindow?.postMessage({ type: 'sealskin-widget', html: data.html, data: data.data, theme }, '*');
+    const channel = new MessageChannel();
+    framePorts.set(holder, channel.port1);
+    // No target origin names an opaque one; until this message the frame holds widget-frame.html alone.
+    holder.contentWindow?.postMessage({ type: 'sealskin-widget', html: data.html, data: data.data, theme }, '*', [channel.port2]);
   };
   window.addEventListener('message', ready);
   holder.src = 'widget-frame.html';
