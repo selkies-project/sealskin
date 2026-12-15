@@ -542,6 +542,9 @@ async fn find_session(app: &Shared, session_id: &str) -> Option<String> {
     known(app)
 }
 
+/// The folder of a user's shared files, which every node keeps.
+const SHARED_FILES: &str = "_sealskin_shared_files";
+
 /// What a request is about that may be on another node, as the Python server's `routing`
 /// dependencies read it.
 enum About {
@@ -657,7 +660,14 @@ pub(in crate::api) async fn send_on(
         Ok(user) => user,
         Err(refused) => return refused.into_response(),
     };
-    if stays_here(&app, &user) {
+    // The caller's own home routes refuse an account without persistent storage before they are
+    // sent anywhere; the user's shared files are answered here.
+    let own_home = matches!(&about, About::Home(_) | About::NewHome(None));
+    let shared_files = matches!(&about, About::Home(Some(name)) if name == SHARED_FILES);
+    if stays_here(&app, &user)
+        || shared_files
+        || (own_home && !users::truthy(user.effective.get("persistent_storage")))
+    {
         return next
             .run(Request::from_parts(parts, axum::body::Body::from(body)))
             .await;

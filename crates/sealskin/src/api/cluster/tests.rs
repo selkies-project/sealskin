@@ -1012,3 +1012,136 @@ fn a_key_outside_the_shared_objects_is_refused_and_a_write_is_conditional() {
         .expect("deleted");
     assert!(files.get(&settings, "cluster/a.yml").is_none());
 }
+
+/// What another node last told this one: its roles, four CPUs, and `sessions`.
+fn status(app: &Shared, node_id: &str, sessions: Vec<Value>) {
+    let roles = app.cluster.node(node_id).expect("its record")["roles"].clone();
+    app.cluster.peers().insert(
+        node_id.to_owned(),
+        cluster::Peer {
+            seen: cluster::now(),
+            missed: 0,
+            status: Some(json!({ "roles": roles, "cpus": 4, "sessions": sessions, "gpus": [] })),
+            error: String::new(),
+        },
+    );
+}
+
+fn effective(extra: Value) -> Map<String, Value> {
+    let mut settings = crate::users::default_user_settings();
+    if let Value::Object(extra) = extra {
+        settings.extend(extra);
+    }
+    settings
+}
+
+#[tokio::test]
+async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    let (charlie, _) = other_node(&app, "charlie", &["runtime"], true);
+    let mut record = app.cluster.node(&charlie).expect("its record");
+    record.insert("pool".into(), json!("gpu"));
+    persistence::write_yaml(&app.cluster.node_file(&charlie), &Value::Object(record))
+        .expect("written");
+    cluster::apply_registry(&app);
+    let busy = (0..3)
+        .map(|n| json!({ "session_id": n.to_string(), "username": "x", "gpu": false }))
+        .collect();
+    status(&app, &bravo, busy);
+    status(&app, &charlie, Vec::new());
+    let plain = effective(json!({}));
+    let alice = ("alice", false, &plain);
+    let choose = |user, home, pool, node| cluster::choose_node(&app, user, home, pool, node);
+    assert_eq!(
+        choose(alice, None, None, None),
+        Ok("east".to_owned()),
+        "this node on a tie"
+    );
+    let cluster_path = Path::new(&app.settings.cluster_path);
+    crate::homes::record_home(cluster_path, "alice", "work", Some(&bravo)).expect("recorded");
+    assert_eq!(choose(alice, Some("work"), None, None), Ok(bravo.clone()));
+    assert_eq!(
+        choose(alice, Some("work"), None, Some(&bravo)),
+        Ok(bravo.clone())
+    );
+    let (refused, detail) = choose(alice, Some("work"), None, Some("east")).expect_err("refused");
+    assert!(refused == 409 && detail.contains("work"), "{detail}");
+    app.cluster.peers().get_mut(&bravo).expect("heard").missed = cluster::MISSED_POLLS;
+    assert_eq!(
+        choose(alice, Some("work"), None, None).map_err(|e| e.0),
+        Err(503)
+    );
+    persistence::write_yaml(
+        &app.cluster.pool_file("gpu"),
+        &json!({ "restricted": true, "groups": ["render"] }),
+    )
+    .expect("written");
+    cluster::apply_registry(&app);
+    status(&app, &charlie, Vec::new());
+    assert_eq!(
+        choose(alice, None, Some("gpu"), None).map_err(|e| e.0),
+        Err(403)
+    );
+    let render = effective(json!({ "groups": ["render"] }));
+    assert_eq!(
+        choose(("alice", false, &render), None, Some("gpu"), None),
+        Ok(charlie.clone())
+    );
+    let denied = effective(json!({ "groups": ["render"], "pools_denied": ["gpu"] }));
+    assert_eq!(
+        choose(("alice", false, &denied), None, None, None),
+        Ok("east".to_owned())
+    );
+    let full = json!({ "max_sessions": 1, "roles": ["runtime"], "cpus": 4, "sessions": [{ "session_id": "f" }] });
+    app.cluster.peers().get_mut(&charlie).expect("heard").status = Some(full);
+    assert_eq!(
+        choose(("alice", false, &render), None, Some("gpu"), None),
+        Err((
+            503,
+            "No node open to this account has room for the session.".to_owned()
+        )),
+        "a full node is passed over"
+    );
+}
+
+#[tokio::test]
+async fn the_session_limit_counts_sessions_on_every_node() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status(
+        &app,
+        &bravo,
+        vec![json!({ "session_id": "1", "username": "alice", "gpu": false })],
+    );
+    assert_eq!(cluster::sessions_of(&app, "alice").len(), 1);
+    app.cluster.peers().get_mut(&bravo).expect("heard").missed = cluster::MISSED_POLLS;
+    assert_eq!(
+        cluster::sessions_of(&app, "alice").len(),
+        1,
+        "one away still counts"
+    );
+}
+
+#[tokio::test]
+async fn a_request_another_node_sent_on_is_verified_once_and_answered_here() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    app.users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .create_user("alice", None, &crate::users::default_user_settings())
+        .expect("a user");
+    std::fs::create_dir_all(Path::new(&app.settings.storage_path).join("alice/work/saves"))
+        .expect("a home");
+    let (front, key) = other_node(&app, "charlie", &["frontend"], true);
+    let act =
+        json!({ "username": "alice", "provider_groups": [], "is_admin": false, "via": "oidc" });
+    let path = "/api/files/list/work?path=/";
+    let token = signed(&app, &front, &key, "GET", path, b"", Some(act));
+    let (status, _, answer) = call_full(&app, "GET", path, &on_peer(&app, token), "").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.to_string().contains("saves"), "{answer}");
+}

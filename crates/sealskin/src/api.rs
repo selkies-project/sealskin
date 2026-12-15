@@ -1047,11 +1047,22 @@ fn key_user(app: &App, headers: &HeaderMap) -> Result<SignedIn, HttpError> {
 #[derive(Clone, Default)]
 struct Caller(Arc<Mutex<Option<String>>>);
 
+/// The user a request another node sent on acts as, once its peer token is verified.
+#[derive(Clone)]
+struct Forwarded(SignedIn);
+
 impl FromRequestParts<Shared> for SignedIn {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
-        let user = credentials::verify_token(app, parts)?;
+        // A peer token is good once: the user it gave is kept for the rest of the request.
+        let user = match parts.extensions.get::<Forwarded>() {
+            Some(Forwarded(user)) => user.clone(),
+            None => credentials::verify_token(app, parts)?,
+        };
+        if user.forwarded {
+            parts.extensions.insert(Forwarded(user.clone()));
+        }
         if let Some(Caller(slot)) = parts.extensions.get::<Caller>().filter(|_| !user.forwarded) {
             *slot
                 .lock()

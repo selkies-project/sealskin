@@ -223,7 +223,7 @@ async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Resu
     }
     let given = |name: &str| optional(body, name).filter(|value| !value.is_empty());
     if given("selected_gpu").is_some() && truthy(user.effective.get("gpu")) {
-        return Err(not_ported("Placing a launch with a GPU across nodes"));
+        return Err(not_ported("Launches with a GPU on a cluster"));
     }
     let home = launch_home(app, body, user).await;
     let chosen = crate::cluster::choose_node(
@@ -240,7 +240,7 @@ async fn place(app: &Shared, user: &SignedIn, body: &Map<String, Value>) -> Resu
         )
     })?;
     if chosen != app.cluster.node_id {
-        return Err(not_ported("Sending a launch to another node"));
+        return Err(not_ported("Launches placed on another node"));
     }
     Ok(())
 }
