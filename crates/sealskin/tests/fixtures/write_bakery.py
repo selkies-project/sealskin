@@ -3,8 +3,9 @@
 `bakery/render.json` pairs recipes (as `BakeRecipe.model_dump()`, every field present) with the
 image, family, `portable` and `distro` they were rendered for and what `bakery.render` made of them;
 `bakery/scripts.json` holds `join_script` cases, `os-release` texts with `parse_os_release` and
-`family_of`, and `bakekits.offers` per family and distribution. Run from the repository root with the
-server's Python: `python crates/sealskin/tests/fixtures/write_bakery.py`.
+`family_of`, and `bakekits.offers` per family and distribution; `bakery/packages.json` what each
+family's index script prints with `parse_index` of it, and searches with `search_index`. Run from the
+repository root with the server's Python: `python crates/sealskin/tests/fixtures/write_bakery.py`.
 """
 
 import json
@@ -196,6 +197,35 @@ with open(os.path.join(HERE, "scripts.json"), "w", encoding="utf-8") as handle:
                 {"family": family, "distro": distro, "offers": bakekits.offers(family, distro)}
                 for family, distro in (("debian", "ubuntu"), ("debian", "debian"), ("debian", "mint"), ("alpine", ""),
                                        ("arch", ""), ("fedora", ""), ("", ""))
+            ],
+        },
+        handle,
+        indent=1,
+    )
+    handle.write("\n")
+INDEXES = {
+    "debian": "jq - lightweight and flexible command-line JSON processor\nvim - Vi IMproved - enhanced vi editor\n"
+              "vim-tiny - Vi IMproved - enhanced vi editor - compact version\nlibjq1 - lightweight JSON library\n"
+              "jq - a second line for jq\nbad name! - refused\nno separator here\n\r\npython3-jq - Python bindings for jq\n"
+              "g++ - GNU C++ compiler\x0clibc6:amd64 - GNU C Library\u2028caf\u00e9 - an \u00c9clair of a package\n",
+    "alpine": "jq-1.7.1-r0 - A lightweight and flexible command-line JSON processor\nvim-9.1.0-r1 - Improved vi-style text editor\n"
+              "py3-foo-2.0_rc1-r3 - foo for Python\nbusybox-1.36.1-r29 - Size optimized toolbox\nodd - not versioned\n",
+    "arch": "extra/jq 1.7.1-1 [installed]\n    Command-line JSON processor\ncore/vim 9.1-1\n    Vi Improved, a text editor\n"
+            "extra/vim 9.1-2\n    another description\n\tA tab-led line\nmultilib/lib32-glibc 2.40-1\n"
+            "    GNU C Library (32-bit)\nlonely\n",
+    "fedora": "jq - Command-line JSON processor\nvim-enhanced - A version of the VIM editor which includes recent enhancements\n"
+              "vim-minimal - A minimal version of the VIM editor\nperl(Foo::Bar) - not a package name\n",
+}
+QUERIES = ["jq", "vim", "VI editor", "json proc", "", "   ", "zzz", "\u00e9clair", "lib", "e"]
+with open(os.path.join(HERE, "packages.json"), "w", encoding="utf-8") as handle:
+    indexes = {family: bakery.parse_index(family, output) for family, output in INDEXES.items()}
+    json.dump(
+        {
+            "indexes": [{"family": family, "output": output, "entries": indexes[family]} for family, output in INDEXES.items()],
+            "searches": [
+                {"family": family, "query": query, "results": bakery.search_index(indexes[family], query)}
+                for family in INDEXES
+                for query in QUERIES
             ],
         },
         handle,

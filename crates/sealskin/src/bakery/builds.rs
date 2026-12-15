@@ -156,6 +156,8 @@ impl Build {
 /// it read, the stored files it saw no recipe name, and the one build slot.
 #[derive(Default)]
 pub struct Bakes {
+    /// The package lists of the images searched.
+    pub indexes: super::packages::Indexes,
     builds: Mutex<HashMap<String, Arc<Build>>>,
     releases: Mutex<HashMap<String, Map<String, Value>>>,
     unused: Mutex<HashMap<String, f64>>,
@@ -990,6 +992,7 @@ pub async fn prune(app: &Arc<App>) {
     }
     app.bakery.forget_states_except(&ids);
     prune_files(app);
+    super::packages::prune(app);
 }
 
 /// Remove the files this node has seen no recipe name for [`UNUSED_FILE_SECONDS`]: a file

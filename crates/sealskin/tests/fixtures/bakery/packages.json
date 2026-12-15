@@ -1,0 +1,488 @@
+{
+ "indexes": [
+  {
+   "family": "debian",
+   "output": "jq - lightweight and flexible command-line JSON processor\nvim - Vi IMproved - enhanced vi editor\nvim-tiny - Vi IMproved - enhanced vi editor - compact version\nlibjq1 - lightweight JSON library\njq - a second line for jq\nbad name! - refused\nno separator here\n\r\npython3-jq - Python bindings for jq\ng++ - GNU C++ compiler\flibc6:amd64 - GNU C Library\u2028caf\u00e9 - an \u00c9clair of a package\n",
+   "entries": [
+    [
+     "g++",
+     "GNU C++ compiler"
+    ],
+    [
+     "jq",
+     "lightweight and flexible command-line JSON processor"
+    ],
+    [
+     "libc6:amd64",
+     "GNU C Library"
+    ],
+    [
+     "libjq1",
+     "lightweight JSON library"
+    ],
+    [
+     "python3-jq",
+     "Python bindings for jq"
+    ],
+    [
+     "vim",
+     "Vi IMproved - enhanced vi editor"
+    ],
+    [
+     "vim-tiny",
+     "Vi IMproved - enhanced vi editor - compact version"
+    ]
+   ]
+  },
+  {
+   "family": "alpine",
+   "output": "jq-1.7.1-r0 - A lightweight and flexible command-line JSON processor\nvim-9.1.0-r1 - Improved vi-style text editor\npy3-foo-2.0_rc1-r3 - foo for Python\nbusybox-1.36.1-r29 - Size optimized toolbox\nodd - not versioned\n",
+   "entries": [
+    [
+     "busybox",
+     "Size optimized toolbox"
+    ],
+    [
+     "jq",
+     "A lightweight and flexible command-line JSON processor"
+    ],
+    [
+     "odd",
+     "not versioned"
+    ],
+    [
+     "py3-foo",
+     "foo for Python"
+    ],
+    [
+     "vim",
+     "Improved vi-style text editor"
+    ]
+   ]
+  },
+  {
+   "family": "arch",
+   "output": "extra/jq 1.7.1-1 [installed]\n    Command-line JSON processor\ncore/vim 9.1-1\n    Vi Improved, a text editor\nextra/vim 9.1-2\n    another description\n\tA tab-led line\nmultilib/lib32-glibc 2.40-1\n    GNU C Library (32-bit)\nlonely\n",
+   "entries": [
+    [
+     "jq",
+     "Command-line JSON processor"
+    ],
+    [
+     "lib32-glibc",
+     "GNU C Library (32-bit)"
+    ],
+    [
+     "lonely",
+     ""
+    ],
+    [
+     "vim",
+     "Vi Improved, a text editor"
+    ]
+   ]
+  },
+  {
+   "family": "fedora",
+   "output": "jq - Command-line JSON processor\nvim-enhanced - A version of the VIM editor which includes recent enhancements\nvim-minimal - A minimal version of the VIM editor\nperl(Foo::Bar) - not a package name\n",
+   "entries": [
+    [
+     "jq",
+     "Command-line JSON processor"
+    ],
+    [
+     "vim-enhanced",
+     "A version of the VIM editor which includes recent enhancements"
+    ],
+    [
+     "vim-minimal",
+     "A minimal version of the VIM editor"
+    ]
+   ]
+  }
+ ],
+ "searches": [
+  {
+   "family": "debian",
+   "query": "jq",
+   "results": [
+    {
+     "name": "jq",
+     "description": "lightweight and flexible command-line JSON processor"
+    },
+    {
+     "name": "libjq1",
+     "description": "lightweight JSON library"
+    },
+    {
+     "name": "python3-jq",
+     "description": "Python bindings for jq"
+    }
+   ]
+  },
+  {
+   "family": "debian",
+   "query": "vim",
+   "results": [
+    {
+     "name": "vim",
+     "description": "Vi IMproved - enhanced vi editor"
+    },
+    {
+     "name": "vim-tiny",
+     "description": "Vi IMproved - enhanced vi editor - compact version"
+    }
+   ]
+  },
+  {
+   "family": "debian",
+   "query": "VI editor",
+   "results": [
+    {
+     "name": "vim",
+     "description": "Vi IMproved - enhanced vi editor"
+    },
+    {
+     "name": "vim-tiny",
+     "description": "Vi IMproved - enhanced vi editor - compact version"
+    }
+   ]
+  },
+  {
+   "family": "debian",
+   "query": "json proc",
+   "results": [
+    {
+     "name": "jq",
+     "description": "lightweight and flexible command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "debian",
+   "query": "",
+   "results": []
+  },
+  {
+   "family": "debian",
+   "query": "   ",
+   "results": []
+  },
+  {
+   "family": "debian",
+   "query": "zzz",
+   "results": []
+  },
+  {
+   "family": "debian",
+   "query": "\u00e9clair",
+   "results": []
+  },
+  {
+   "family": "debian",
+   "query": "lib",
+   "results": [
+    {
+     "name": "libjq1",
+     "description": "lightweight JSON library"
+    },
+    {
+     "name": "libc6:amd64",
+     "description": "GNU C Library"
+    }
+   ]
+  },
+  {
+   "family": "debian",
+   "query": "e",
+   "results": [
+    {
+     "name": "jq",
+     "description": "lightweight and flexible command-line JSON processor"
+    },
+    {
+     "name": "g++",
+     "description": "GNU C++ compiler"
+    },
+    {
+     "name": "vim",
+     "description": "Vi IMproved - enhanced vi editor"
+    },
+    {
+     "name": "libjq1",
+     "description": "lightweight JSON library"
+    },
+    {
+     "name": "vim-tiny",
+     "description": "Vi IMproved - enhanced vi editor - compact version"
+    }
+   ]
+  },
+  {
+   "family": "alpine",
+   "query": "jq",
+   "results": [
+    {
+     "name": "jq",
+     "description": "A lightweight and flexible command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "alpine",
+   "query": "vim",
+   "results": [
+    {
+     "name": "vim",
+     "description": "Improved vi-style text editor"
+    }
+   ]
+  },
+  {
+   "family": "alpine",
+   "query": "VI editor",
+   "results": [
+    {
+     "name": "vim",
+     "description": "Improved vi-style text editor"
+    }
+   ]
+  },
+  {
+   "family": "alpine",
+   "query": "json proc",
+   "results": [
+    {
+     "name": "jq",
+     "description": "A lightweight and flexible command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "alpine",
+   "query": "",
+   "results": []
+  },
+  {
+   "family": "alpine",
+   "query": "   ",
+   "results": []
+  },
+  {
+   "family": "alpine",
+   "query": "zzz",
+   "results": []
+  },
+  {
+   "family": "alpine",
+   "query": "\u00e9clair",
+   "results": []
+  },
+  {
+   "family": "alpine",
+   "query": "lib",
+   "results": []
+  },
+  {
+   "family": "alpine",
+   "query": "e",
+   "results": [
+    {
+     "name": "jq",
+     "description": "A lightweight and flexible command-line JSON processor"
+    },
+    {
+     "name": "odd",
+     "description": "not versioned"
+    },
+    {
+     "name": "vim",
+     "description": "Improved vi-style text editor"
+    },
+    {
+     "name": "busybox",
+     "description": "Size optimized toolbox"
+    }
+   ]
+  },
+  {
+   "family": "arch",
+   "query": "jq",
+   "results": [
+    {
+     "name": "jq",
+     "description": "Command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "arch",
+   "query": "vim",
+   "results": [
+    {
+     "name": "vim",
+     "description": "Vi Improved, a text editor"
+    }
+   ]
+  },
+  {
+   "family": "arch",
+   "query": "VI editor",
+   "results": [
+    {
+     "name": "vim",
+     "description": "Vi Improved, a text editor"
+    }
+   ]
+  },
+  {
+   "family": "arch",
+   "query": "json proc",
+   "results": [
+    {
+     "name": "jq",
+     "description": "Command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "arch",
+   "query": "",
+   "results": []
+  },
+  {
+   "family": "arch",
+   "query": "   ",
+   "results": []
+  },
+  {
+   "family": "arch",
+   "query": "zzz",
+   "results": []
+  },
+  {
+   "family": "arch",
+   "query": "\u00e9clair",
+   "results": []
+  },
+  {
+   "family": "arch",
+   "query": "lib",
+   "results": [
+    {
+     "name": "lib32-glibc",
+     "description": "GNU C Library (32-bit)"
+    }
+   ]
+  },
+  {
+   "family": "arch",
+   "query": "e",
+   "results": [
+    {
+     "name": "lonely",
+     "description": ""
+    },
+    {
+     "name": "jq",
+     "description": "Command-line JSON processor"
+    },
+    {
+     "name": "vim",
+     "description": "Vi Improved, a text editor"
+    }
+   ]
+  },
+  {
+   "family": "fedora",
+   "query": "jq",
+   "results": [
+    {
+     "name": "jq",
+     "description": "Command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "fedora",
+   "query": "vim",
+   "results": [
+    {
+     "name": "vim-minimal",
+     "description": "A minimal version of the VIM editor"
+    },
+    {
+     "name": "vim-enhanced",
+     "description": "A version of the VIM editor which includes recent enhancements"
+    }
+   ]
+  },
+  {
+   "family": "fedora",
+   "query": "VI editor",
+   "results": [
+    {
+     "name": "vim-minimal",
+     "description": "A minimal version of the VIM editor"
+    },
+    {
+     "name": "vim-enhanced",
+     "description": "A version of the VIM editor which includes recent enhancements"
+    }
+   ]
+  },
+  {
+   "family": "fedora",
+   "query": "json proc",
+   "results": [
+    {
+     "name": "jq",
+     "description": "Command-line JSON processor"
+    }
+   ]
+  },
+  {
+   "family": "fedora",
+   "query": "",
+   "results": []
+  },
+  {
+   "family": "fedora",
+   "query": "   ",
+   "results": []
+  },
+  {
+   "family": "fedora",
+   "query": "zzz",
+   "results": []
+  },
+  {
+   "family": "fedora",
+   "query": "\u00e9clair",
+   "results": []
+  },
+  {
+   "family": "fedora",
+   "query": "lib",
+   "results": []
+  },
+  {
+   "family": "fedora",
+   "query": "e",
+   "results": [
+    {
+     "name": "vim-enhanced",
+     "description": "A version of the VIM editor which includes recent enhancements"
+    },
+    {
+     "name": "jq",
+     "description": "Command-line JSON processor"
+    },
+    {
+     "name": "vim-minimal",
+     "description": "A minimal version of the VIM editor"
+    }
+   ]
+  }
+ ]
+}

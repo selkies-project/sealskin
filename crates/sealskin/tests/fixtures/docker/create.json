@@ -502,5 +502,94 @@
     "app.kubernetes.io/managed-by": "sealskin-vpn-helper"
    }
   }
+ },
+ {
+  "options": {
+   "image": "lscr.io/linuxserver/firefox:latest",
+   "entrypoint": [
+    "/bin/sh",
+    "-c"
+   ],
+   "command": [
+    "apt-get update >/dev/null 2>&1; apt-cache search ."
+   ],
+   "detach": true,
+   "network": "sealskin",
+   "labels": {
+    "app.kubernetes.io/managed-by": "sealskin-bakery"
+   }
+  },
+  "params": {
+   "name": null
+  },
+  "body": {
+   "Tty": false,
+   "OpenStdin": false,
+   "StdinOnce": false,
+   "AttachStdin": false,
+   "AttachStdout": false,
+   "AttachStderr": false,
+   "Cmd": [
+    "apt-get update >/dev/null 2>&1; apt-cache search ."
+   ],
+   "Image": "lscr.io/linuxserver/firefox:latest",
+   "NetworkDisabled": false,
+   "Entrypoint": [
+    "/bin/sh",
+    "-c"
+   ],
+   "HostConfig": {
+    "NetworkMode": "sealskin"
+   },
+   "NetworkingConfig": {
+    "sealskin": null
+   },
+   "Labels": {
+    "app.kubernetes.io/managed-by": "sealskin-bakery"
+   }
+  }
+ },
+ {
+  "options": {
+   "image": "alpine:3",
+   "entrypoint": [
+    "/bin/sh",
+    "-c"
+   ],
+   "command": [
+    "apk update >/dev/null 2>&1; apk search -v"
+   ],
+   "detach": true,
+   "network": null,
+   "labels": {
+    "app.kubernetes.io/managed-by": "sealskin-bakery"
+   }
+  },
+  "params": {
+   "name": null
+  },
+  "body": {
+   "Tty": false,
+   "OpenStdin": false,
+   "StdinOnce": false,
+   "AttachStdin": false,
+   "AttachStdout": false,
+   "AttachStderr": false,
+   "Cmd": [
+    "apk update >/dev/null 2>&1; apk search -v"
+   ],
+   "Image": "alpine:3",
+   "NetworkDisabled": false,
+   "Entrypoint": [
+    "/bin/sh",
+    "-c"
+   ],
+   "HostConfig": {
+    "NetworkMode": "default"
+   },
+   "Labels": {
+    "app.kubernetes.io/managed-by": "sealskin-bakery"
+   }
+  }
  }
 ]

@@ -334,11 +334,22 @@ pub(super) async fn search_packages(
     Admin(_): Admin,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, Response> {
-    query_bool(&query, "refresh")?;
+    let refresh = query_bool(&query, "refresh")?;
     available(&app)?;
     let installed = app_of(&app, &app_id).await?;
-    base_of(&app, &installed).await?;
-    Err(not_ported("search an image's packages").into_response())
+    engine_unported(&app)?;
+    let asked: String = query
+        .get("q")
+        .map(String::as_str)
+        .unwrap_or_default()
+        .chars()
+        .take(80)
+        .collect();
+    let family = query.get("family").map(String::as_str).unwrap_or_default();
+    match crate::bakery::packages::packages(&app, &installed, &asked, family, refresh).await {
+        Ok(found) => Ok(answer(StatusCode::OK, &found)),
+        Err(why) => Err(super::apps::unhandled(&why)),
+    }
 }
 
 /// `POST /api/admin/bakery/apps`: a baked application, a meta-app of an installed one with its

@@ -1259,6 +1259,108 @@ async fn run_container(
     Ok(id)
 }
 
+/// What the Bakery's throwaway containers are labeled with.
+pub const BAKERY_VALUE: &str = "sealskin-bakery";
+
+/// The Python provider's `run_once`: `script` run by `/bin/sh -c` in a detached container of
+/// `image` (docker-py's `containers.run(detach=True)`: created, pulling the image where the engine
+/// has none, inspected, started) on `network`, waited on for `timeout`, its standard output read,
+/// and removed by force whatever happened; the exit code and what it printed.
+///
+/// # Errors
+///
+/// `Docker could not run '<image>': <why>` where the engine refused or did not answer in time.
+pub async fn run_script(
+    client: &Client,
+    (image, script): (&str, &str),
+    network: Option<&str>,
+    timeout: std::time::Duration,
+    registry_auth_path: &str,
+) -> Result<(i64, String), String> {
+    let failed = |why: &dyn std::fmt::Display| format!("Docker could not run '{image}': {why}");
+    let mut options = Map::new();
+    options.insert("image".into(), json!(image));
+    options.insert("entrypoint".into(), json!(["/bin/sh", "-c"]));
+    options.insert("command".into(), json!([script]));
+    options.insert("detach".into(), json!(true));
+    options.insert("network".into(), json!(network));
+    options.insert("labels".into(), json!({ MANAGED_BY_LABEL: BAKERY_VALUE }));
+    let (_, body) = create_body(&options).map_err(|why| failed(&why))?;
+    let created = match client
+        .call(Method::POST, "/containers/create", Some(&body))
+        .await
+    {
+        Err(failure) if failure.not_found() => {
+            pull(client, image, registry_auth_path)
+                .await
+                .map_err(|failure| failed(&failure))?;
+            client
+                .call(Method::POST, "/containers/create", Some(&body))
+                .await
+        }
+        other => other,
+    }
+    .map_err(|failure| failed(&failure))?;
+    let id = escaped(created["Id"].as_str().unwrap_or_default());
+    let ran = async {
+        client
+            .call(Method::GET, &format!("/containers/{id}/json"), None)
+            .await?;
+        client
+            .call(Method::POST, &format!("/containers/{id}/start"), None)
+            .await?;
+        let waited = client
+            .raw(
+                Method::POST,
+                &format!("/containers/{id}/wait"),
+                None,
+                timeout,
+            )
+            .await?;
+        let code = serde_json::from_slice::<Value>(&waited)
+            .ok()
+            .and_then(|waited| waited["StatusCode"].as_i64())
+            .unwrap_or(1);
+        let path = format!(
+            "/containers/{id}/logs?{}",
+            query(&[
+                ("stderr", "0"),
+                ("stdout", "1"),
+                ("timestamps", "0"),
+                ("follow", "0"),
+                ("tail", "all"),
+            ])
+        );
+        let logs = client
+            .raw(Method::GET, &path, None, std::time::Duration::from_secs(60))
+            .await?;
+        let container = client
+            .call(Method::GET, &format!("/containers/{id}/json"), None)
+            .await?;
+        let out = if container["Config"]["Tty"].as_bool() == Some(true) {
+            logs.to_vec()
+        } else {
+            docker::demux(&logs, true, false)
+        };
+        Ok::<_, docker::Failure>((code, String::from_utf8_lossy(&out).into_owned()))
+    }
+    .await;
+    if let Err(failure) = client
+        .call(
+            Method::DELETE,
+            &format!(
+                "/containers/{id}?{}",
+                query(&[("v", "True"), ("link", "False"), ("force", "True")])
+            ),
+            None,
+        )
+        .await
+    {
+        log::warn!("Could not remove the throwaway container of '{image}': {failure}");
+    }
+    ran.map_err(|failure| failed(&failure))
+}
+
 /// Point a container's default route at its VPN gateway: the gateway image run in the container's
 /// network namespace with `NET_ADMIN`, which the container itself never gets; the route outlives
 /// the helper.

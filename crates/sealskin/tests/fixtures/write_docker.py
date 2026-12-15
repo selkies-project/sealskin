@@ -64,6 +64,15 @@ CASES = [
         "image": "ghcr.io/selkies-project/sealskin-vpn:latest", "command": ["addresses"], "network_mode": "host",
         "labels": {"app.kubernetes.io/managed-by": "sealskin-vpn-helper"},
     },
+    {
+        "image": "lscr.io/linuxserver/firefox:latest", "entrypoint": ["/bin/sh", "-c"],
+        "command": ["apt-get update >/dev/null 2>&1; apt-cache search ."], "detach": True, "network": "sealskin",
+        "labels": {"app.kubernetes.io/managed-by": "sealskin-bakery"},
+    },
+    {
+        "image": "alpine:3", "entrypoint": ["/bin/sh", "-c"], "command": ["apk update >/dev/null 2>&1; apk search -v"],
+        "detach": True, "network": None, "labels": {"app.kubernetes.io/managed-by": "sealskin-bakery"},
+    },
 ]
 
 

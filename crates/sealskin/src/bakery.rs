@@ -610,6 +610,7 @@ pub fn families() -> Value {
 
 pub mod builds;
 pub mod kits;
+pub mod packages;
 pub mod render;
 
 impl Recipes {
