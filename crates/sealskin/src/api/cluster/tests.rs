@@ -6,7 +6,6 @@
 //! `test_cluster.py`, `test_store.py`, and `test_peer_pq_certificate.py` hold them.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -1249,6 +1248,7 @@ fn gpu((device, driver): (&str, &str)) -> crate::server::Gpu {
         device: device.into(),
         driver: driver.into(),
         model: None,
+        offered: None,
     }
 }
 
@@ -1259,8 +1259,8 @@ fn gpu_status((device, driver): (&str, &str)) -> Value {
 
 /// A server whose node offers `gpus`.
 fn start_with_gpus(state: &Path, gpus: Vec<crate::server::Gpu>) -> Shared {
-    let mut app = start(state);
-    Arc::get_mut(&mut app).expect("held once").gpus = gpus;
+    let app = start(state);
+    *app.gpus.write().expect("not poisoned") = gpus;
     app
 }
 

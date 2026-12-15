@@ -239,7 +239,7 @@ pub(super) async fn management_data(
             "server_public_key": app.key.public_pem(),
             "api_port": app.settings.api_port,
             "session_port": app.settings.session_port,
-            "gpus": app.gpus,
+            "gpus": crate::kubernetes::gpus::listed(&app).await,
             "proot_catalogs": app.proot.names(),
             "proot_remote": app.settings.proot_apps_remote,
             "browser_policies": app.browser_policies.names(),

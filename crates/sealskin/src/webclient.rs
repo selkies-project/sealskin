@@ -308,17 +308,31 @@ async fn export(app: &App, image: &str, digest: &str) -> Result<PathBuf, String>
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .instance_name
         .clone();
-    let data = tokio::time::timeout(
-        EXPORT_TIMEOUT,
-        crate::provider::export_web_client(
-            image,
-            &settings.web_client_path,
-            &settings.image_mirrors,
-            &instance,
-        ),
-    )
-    .await
-    .map_err(|_| "the export took too long".to_owned())??;
+    let exported = async {
+        match crate::backend::kube(app) {
+            Some(kube) => {
+                crate::kubernetes::images::export_web_client(
+                    app,
+                    kube?,
+                    image,
+                    &settings.web_client_path,
+                )
+                .await
+            }
+            None => {
+                crate::provider::export_web_client(
+                    image,
+                    &settings.web_client_path,
+                    &settings.image_mirrors,
+                    &instance,
+                )
+                .await
+            }
+        }
+    };
+    let data = tokio::time::timeout(EXPORT_TIMEOUT, exported)
+        .await
+        .map_err(|_| "the export took too long".to_owned())??;
     let staging = tempfile::Builder::new()
         .prefix(".export-")
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -365,19 +379,10 @@ async fn export(app: &App, image: &str, digest: &str) -> Result<PathBuf, String>
 /// The digest of the image sessions of `image` run now, pulling it where none is known; recorded
 /// where an installed application runs it.
 async fn digest(app: &App, image: &str) -> Result<Option<String>, String> {
-    let mirrors = &app.settings.image_mirrors;
-    let mut info = crate::provider::local_image_info(image, mirrors)
-        .await
-        .map_err(|error| error.to_string())?;
+    let mut info = crate::backend::local_image_info(app, image).await?;
     if info.is_none() {
-        let client = crate::docker::client().await?;
-        let reference = crate::registries::mirror(image, mirrors);
-        crate::provider::pull(&client, &reference, &app.settings.registry_auth_path)
-            .await
-            .map_err(|failure| failure.to_string())?;
-        info = crate::provider::local_image_info(image, mirrors)
-            .await
-            .map_err(|error| error.to_string())?;
+        crate::backend::pull(app, image).await?;
+        info = crate::backend::local_image_info(app, image).await?;
     }
     let installed = app
         .catalog

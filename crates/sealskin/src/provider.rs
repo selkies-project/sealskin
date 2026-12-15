@@ -1181,10 +1181,19 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         );
     }
     let port = config["port"].clone();
+    let current_ip = || async {
+        client
+            .call(
+                Method::GET,
+                &format!("/containers/{}/json", escaped(&container_id)),
+                None,
+            )
+            .await
+            .map(|container| container_ip(&container, &host.address).filter(|ip| !ip.is_empty()))
+            .map_err(|failure| failure.to_string())
+    };
     let ready = wait_until_ready(
-        &client,
-        &container_id,
-        &host.address,
+        current_ip,
         &port,
         &spec.env,
         room.as_ref(),
@@ -1539,21 +1548,24 @@ pub(crate) async fn post_json(
 }
 
 /// Poll the instance's web endpoint until it answers, then let its stream route come up, or seed
-/// a room's tokens; the instance's address.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the readiness check's inputs, as the Python server passes them"
-)]
-async fn wait_until_ready(
-    client: &Client,
-    container_id: &str,
-    host_address: &str,
+/// a room's tokens; the instance's address. `current_ip` tells where the instance answers now,
+/// none while it has no address, and fails where the backend cannot be asked.
+///
+/// # Errors
+///
+/// 504 for an instance that never answers.
+pub(crate) async fn wait_until_ready<F, Fut>(
+    mut current_ip: F,
     port: &Value,
     env: &Map<String, Value>,
     room: Option<&Room>,
     session_id: &str,
     step: &Step,
-) -> Result<String, LaunchError> {
+) -> Result<String, LaunchError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<String>, String>>,
+{
     use base64::Engine as _;
     step("waiting", &[]);
     let text = |name: &str| env.get(name).and_then(Value::as_str);
@@ -1572,15 +1584,8 @@ async fn wait_until_ready(
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(READY_SECONDS);
     let mut passed = false;
     while tokio::time::Instant::now() < deadline {
-        let container = client
-            .call(
-                Method::GET,
-                &format!("/containers/{}/json", escaped(container_id)),
-                None,
-            )
-            .await;
-        let ip = match container {
-            Ok(container) => container_ip(&container, host_address).filter(|ip| !ip.is_empty()),
+        let ip = match current_ip().await {
+            Ok(ip) => ip,
             Err(failure) => {
                 log::warn!("[{session_id}] Error during readiness check: {failure}");
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;

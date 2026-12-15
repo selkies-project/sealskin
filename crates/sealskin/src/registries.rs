@@ -104,7 +104,7 @@ pub fn mirror(image: &str, image_mirrors: &str) -> String {
     format!("{replacement}/{repository}{separator}{reference}")
 }
 
-fn host_of(key: &str) -> String {
+pub(crate) fn host_of(key: &str) -> String {
     let key = key.trim();
     let key = key
         .strip_prefix("https://")

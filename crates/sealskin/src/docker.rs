@@ -19,19 +19,15 @@ use serde_json::Value;
 /// What the Python server's Docker client raises where no engine answers.
 pub const UNREACHABLE: &str = "Failed to connect to Docker daemon.";
 
-/// Whether the Docker provider is the one the server runs sessions with: `docker`, or `auto`
-/// outside a Kubernetes pod.
+/// Whether the Docker provider is the one the server runs sessions with: any backend but
+/// Kubernetes ([`crate::kubernetes::selected`]).
 #[must_use]
 pub fn is_docker_provider(default_provider: &str) -> bool {
-    match default_provider {
-        "docker" => true,
-        "auto" => std::env::var_os("KUBERNETES_SERVICE_HOST").is_none(),
-        _ => false,
-    }
+    !crate::kubernetes::selected(default_provider)
 }
 
-/// Why the backend the settings name is not one this server drives yet: a Kubernetes provider,
-/// an engine over TLS, or a `DOCKER_HOST` that is no unix socket or plain TCP address.
+/// Why the engine the settings name is not one this server drives: none, on Kubernetes, an
+/// engine over TLS, or a `DOCKER_HOST` that is no unix socket or plain TCP address.
 #[must_use]
 pub fn unported(default_provider: &str) -> Option<&'static str> {
     if !is_docker_provider(default_provider) {

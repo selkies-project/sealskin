@@ -307,10 +307,10 @@ async fn open_url(
         ));
     };
     super::backend_unported(&app)?;
-    let took = match crate::provider::open_url(&instance, &url).await {
+    let took = match crate::backend::open_url(&app, &instance, &url).await {
         Ok(took) => took,
         // docker-py's client raises past the route's refusals: Starlette's plain 500.
-        Err(error) => return Ok(super::super::apps::unhandled(&error.to_string())),
+        Err(error) => return Ok(super::super::apps::unhandled(&error)),
     };
     if !took {
         return Err(HttpError::new(

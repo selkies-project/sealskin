@@ -1146,11 +1146,11 @@ async fn stop_container_in_session(app: &Shared, session_id: &str, app_id: &str)
         .get("instance_id")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if let Some(backend) = crate::docker::unported(&app.settings.default_provider) {
+    if let Some(backend) = crate::backend::unported(app) {
         log::error!("[{session_id}] Could not stop '{app_id}': {backend} is not ported.");
         return;
     }
-    if let Err(error) = crate::provider::stop(instance).await {
+    if let Err(error) = crate::backend::stop(app, instance).await {
         log::error!("[{session_id}] Could not stop the container of '{app_id}': {error}");
         return;
     }

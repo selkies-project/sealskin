@@ -65,11 +65,12 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 time = "0.3"
 # The collaboration rooms' sockets
-tokio-websockets = { version = "0.13", default-features = false, features = ["server", "aws_lc_rs"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["server", "client", "getrandom", "aws_lc_rs"] }
+# The Kubernetes API's exec channel over TLS to the API server
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 # The web client an application image keeps, as the engine's archive of it gives it
 tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 tower = { version = "0.5", features = ["util"] }

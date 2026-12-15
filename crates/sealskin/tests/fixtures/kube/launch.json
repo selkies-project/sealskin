@@ -1,0 +1,2551 @@
+[
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-0",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "metadata": {
+     "name": "sealskin-0",
+     "uid": "pod-uid",
+     "labels": {
+      "app.kubernetes.io/name": "sealskin",
+      "pod-template-hash": "5d4f"
+     },
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "ReplicaSet",
+       "name": "sealskin-5d4f",
+       "uid": "rs-uid",
+       "controller": true
+      }
+     ]
+    },
+    "spec": {
+     "nodeName": "node-a",
+     "containers": [
+      {
+       "name": "sealskin",
+       "volumeMounts": [
+        {
+         "name": "config",
+         "mountPath": "/config"
+        },
+        {
+         "name": "storage",
+         "mountPath": "/storage/",
+         "subPath": "data"
+        },
+        {
+         "name": "token",
+         "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"
+        }
+       ]
+      }
+     ],
+     "volumes": [
+      {
+       "name": "config",
+       "persistentVolumeClaim": {
+        "claimName": "config"
+       }
+      },
+      {
+       "name": "storage",
+       "persistentVolumeClaim": {
+        "claimName": "storage"
+       }
+      },
+      {
+       "name": "token",
+       "projected": {
+        "sources": []
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/persistentvolumeclaims/storage",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "spec": {
+     "accessModes": [
+      "ReadWriteMany"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/persistentvolumeclaims/config",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "spec": {
+     "accessModes": [
+      "ReadWriteOnce"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/apis/apps/v1/namespaces/team-a/replicasets/sealskin-5d4f",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "metadata": {
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "controller": true
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates?labelSelector=sealskin.app%2Fgpu",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": [
+     {
+      "metadata": {
+       "labels": {
+        "sealskin.app/gpu": "amdgpu"
+       },
+       "name": "radeon"
+      },
+      "template": {
+       "spec": {
+        "nodeSelector": {
+         "amd.com/gpu.product-name": "W7900"
+        },
+        "containers": [
+         {
+          "name": "app",
+          "image": "x",
+          "resources": {
+           "limits": {
+            "amd.com/gpu": "1"
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates/sealskin-session",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "template": {
+     "metadata": {
+      "labels": {
+       "team": "a"
+      },
+      "annotations": {
+       "note": "x"
+      }
+     },
+     "spec": {
+      "nodeSelector": {
+       "pool": "desktops"
+      },
+      "tolerations": [
+       {
+        "key": "desktops",
+        "operator": "Exists"
+       }
+      ],
+      "containers": [
+       {
+        "name": "sidecar",
+        "image": "proxy"
+       },
+       {
+        "name": "app",
+        "image": "placeholder",
+        "resources": {
+         "requests": {
+          "cpu": "2"
+         }
+        },
+        "env": [
+         {
+          "name": "SITE",
+          "value": "1"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates/cad-workstation",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "template": {
+     "metadata": {
+      "labels": {
+       "example.com/profile": "cad"
+      }
+     },
+     "spec": {
+      "nodeSelector": {
+       "workload-type": "cad"
+      },
+      "restartPolicy": "Always",
+      "containers": [
+       {
+        "name": "app",
+        "image": "x"
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates/radeon",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "metadata": {
+     "labels": {
+      "sealskin.app/gpu": "amdgpu"
+     }
+    },
+    "template": {
+     "spec": {
+      "nodeSelector": {
+       "amd.com/gpu.product-name": "W7900"
+      },
+      "containers": [
+       {
+        "name": "app",
+        "image": "x",
+        "resources": {
+         "limits": {
+          "amd.com/gpu": "1"
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "target": "/api/v1/namespaces/team-a/pods",
+  "content_type": "application/json",
+  "authorization": "Bearer t0k3n",
+  "body": {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "labels": {
+     "team": "a",
+     "tier": "desktop",
+     "example.com/profile": "cad",
+     "extra": "1",
+     "app.kubernetes.io/name": "sealskin",
+     "app.kubernetes.io/component": "session",
+     "app.kubernetes.io/managed-by": "sealskin",
+     "app.kubernetes.io/instance": "sealskin",
+     "sealskin.app/session": "11111111-2222-3333-4444-555555555555"
+    },
+    "annotations": {
+     "note": "x",
+     "container.apparmor.security.beta.kubernetes.io/app": "unconfined"
+    },
+    "generateName": "sealskin-11111111-",
+    "ownerReferences": [
+     {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "name": "sealskin",
+      "uid": "dep-uid",
+      "blockOwnerDeletion": false
+     }
+    ]
+   },
+   "spec": {
+    "nodeSelector": {
+     "pool": "desktops",
+     "workload-type": "cad-gpu",
+     "amd.com/gpu.product-name": "W7900",
+     "kubernetes.io/os": "linux"
+    },
+    "tolerations": [
+     {
+      "key": "desktops",
+      "operator": "Exists"
+     },
+     {
+      "key": "sealskin",
+      "operator": "Exists"
+     }
+    ],
+    "imagePullSecrets": [
+     {
+      "name": "regcred"
+     }
+    ],
+    "restartPolicy": "Never",
+    "automountServiceAccountToken": false,
+    "enableServiceLinks": false,
+    "terminationGracePeriodSeconds": 5,
+    "hostAliases": [
+     {
+      "ip": "10.0.0.1",
+      "hostnames": [
+       "a.test",
+       "b.test"
+      ]
+     }
+    ],
+    "dnsPolicy": "None",
+    "dnsConfig": {
+     "nameservers": [
+      "1.1.1.1"
+     ]
+    },
+    "securityContext": {
+     "sysctls": [
+      {
+       "name": "net.ipv4.ping_group_range",
+       "value": "0 2147483647"
+      }
+     ],
+     "supplementalGroups": [
+      44
+     ]
+    },
+    "volumes": [
+     {
+      "name": "sealskin-0",
+      "persistentVolumeClaim": {
+       "claimName": "storage"
+      }
+     },
+     {
+      "name": "sealskin-1",
+      "emptyDir": {
+       "medium": "Memory",
+       "sizeLimit": "2Gi"
+      }
+     },
+     {
+      "name": "sealskin-2",
+      "hostPath": {
+       "path": "/srv/models"
+      }
+     },
+     {
+      "name": "sealskin-3",
+      "emptyDir": {
+       "medium": "Memory",
+       "sizeLimit": "64Mi"
+      }
+     },
+     {
+      "name": "sealskin-4",
+      "hostPath": {
+       "path": "/dev/dri/renderD128"
+      }
+     }
+    ],
+    "containers": [
+     {
+      "name": "app",
+      "image": "lscr.io/linuxserver/firefox:latest",
+      "resources": {
+       "requests": {
+        "cpu": "500m",
+        "ephemeral-storage": "4Gi"
+       },
+       "limits": {
+        "cpu": "1500m",
+        "ephemeral-storage": "4800Mi",
+        "amd.com/gpu": "1",
+        "memory": "4Gi"
+       }
+      },
+      "env": [
+       {
+        "name": "SITE",
+        "value": "1"
+       },
+       {
+        "name": "SUBFOLDER",
+        "value": "/s/"
+       },
+       {
+        "name": "PASSWORD",
+        "value": "p"
+       }
+      ],
+      "imagePullPolicy": "Always",
+      "ports": [
+       {
+        "name": "http",
+        "containerPort": 3000
+       }
+      ],
+      "volumeMounts": [
+       {
+        "name": "sealskin-0",
+        "mountPath": "/config",
+        "subPath": "data/alice/work"
+       },
+       {
+        "name": "sealskin-0",
+        "mountPath": "/config/Desktop/files",
+        "subPath": "data/alice/_sealskin_shared_files"
+       },
+       {
+        "name": "sealskin-1",
+        "mountPath": "/dev/shm"
+       },
+       {
+        "name": "sealskin-2",
+        "mountPath": "/models",
+        "readOnly": true
+       },
+       {
+        "name": "sealskin-3",
+        "mountPath": "/scratch"
+       },
+       {
+        "name": "sealskin-4",
+        "mountPath": "/dev/dri/renderD128"
+       }
+      ],
+      "securityContext": {
+       "seccompProfile": {
+        "type": "Unconfined"
+       },
+       "appArmorProfile": {
+        "type": "Unconfined"
+       },
+       "allowPrivilegeEscalation": false,
+       "capabilities": {
+        "add": [
+         "SYS_NICE"
+        ]
+       }
+      }
+     },
+     {
+      "name": "sidecar",
+      "image": "proxy"
+     }
+    ]
+   }
+  },
+  "answer": {
+   "status": 201,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+     "labels": {
+      "team": "a",
+      "tier": "desktop",
+      "example.com/profile": "cad",
+      "extra": "1",
+      "app.kubernetes.io/name": "sealskin",
+      "app.kubernetes.io/component": "session",
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "11111111-2222-3333-4444-555555555555"
+     },
+     "annotations": {
+      "note": "x",
+      "container.apparmor.security.beta.kubernetes.io/app": "unconfined"
+     },
+     "generateName": "sealskin-11111111-",
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "blockOwnerDeletion": false
+      }
+     ],
+     "name": "sealskin-11111111-x1y2z",
+     "uid": "uid-sealskin-11111111-x1y2z"
+    },
+    "spec": {
+     "nodeSelector": {
+      "pool": "desktops",
+      "workload-type": "cad-gpu",
+      "amd.com/gpu.product-name": "W7900",
+      "kubernetes.io/os": "linux"
+     },
+     "tolerations": [
+      {
+       "key": "desktops",
+       "operator": "Exists"
+      },
+      {
+       "key": "sealskin",
+       "operator": "Exists"
+      }
+     ],
+     "imagePullSecrets": [
+      {
+       "name": "regcred"
+      }
+     ],
+     "restartPolicy": "Never",
+     "automountServiceAccountToken": false,
+     "enableServiceLinks": false,
+     "terminationGracePeriodSeconds": 5,
+     "hostAliases": [
+      {
+       "ip": "10.0.0.1",
+       "hostnames": [
+        "a.test",
+        "b.test"
+       ]
+      }
+     ],
+     "dnsPolicy": "None",
+     "dnsConfig": {
+      "nameservers": [
+       "1.1.1.1"
+      ]
+     },
+     "securityContext": {
+      "sysctls": [
+       {
+        "name": "net.ipv4.ping_group_range",
+        "value": "0 2147483647"
+       }
+      ],
+      "supplementalGroups": [
+       44
+      ]
+     },
+     "volumes": [
+      {
+       "name": "sealskin-0",
+       "persistentVolumeClaim": {
+        "claimName": "storage"
+       }
+      },
+      {
+       "name": "sealskin-1",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "2Gi"
+       }
+      },
+      {
+       "name": "sealskin-2",
+       "hostPath": {
+        "path": "/srv/models"
+       }
+      },
+      {
+       "name": "sealskin-3",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "64Mi"
+       }
+      },
+      {
+       "name": "sealskin-4",
+       "hostPath": {
+        "path": "/dev/dri/renderD128"
+       }
+      }
+     ],
+     "containers": [
+      {
+       "name": "app",
+       "image": "lscr.io/linuxserver/firefox:latest",
+       "resources": {
+        "requests": {
+         "cpu": "500m",
+         "ephemeral-storage": "4Gi"
+        },
+        "limits": {
+         "cpu": "1500m",
+         "ephemeral-storage": "4800Mi",
+         "amd.com/gpu": "1",
+         "memory": "4Gi"
+        }
+       },
+       "env": [
+        {
+         "name": "SITE",
+         "value": "1"
+        },
+        {
+         "name": "SUBFOLDER",
+         "value": "/s/"
+        },
+        {
+         "name": "PASSWORD",
+         "value": "p"
+        }
+       ],
+       "imagePullPolicy": "Always",
+       "ports": [
+        {
+         "name": "http",
+         "containerPort": 3000
+        }
+       ],
+       "volumeMounts": [
+        {
+         "name": "sealskin-0",
+         "mountPath": "/config",
+         "subPath": "data/alice/work"
+        },
+        {
+         "name": "sealskin-0",
+         "mountPath": "/config/Desktop/files",
+         "subPath": "data/alice/_sealskin_shared_files"
+        },
+        {
+         "name": "sealskin-1",
+         "mountPath": "/dev/shm"
+        },
+        {
+         "name": "sealskin-2",
+         "mountPath": "/models",
+         "readOnly": true
+        },
+        {
+         "name": "sealskin-3",
+         "mountPath": "/scratch"
+        },
+        {
+         "name": "sealskin-4",
+         "mountPath": "/dev/dri/renderD128"
+        }
+       ],
+       "securityContext": {
+        "seccompProfile": {
+         "type": "Unconfined"
+        },
+        "appArmorProfile": {
+         "type": "Unconfined"
+        },
+        "allowPrivilegeEscalation": false,
+        "capabilities": {
+         "add": [
+          "SYS_NICE"
+         ]
+        }
+       }
+      },
+      {
+       "name": "sidecar",
+       "image": "proxy"
+      }
+     ]
+    },
+    "status": {
+     "phase": "Running",
+     "podIP": "fd00::5"
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-11111111-x1y2z",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+     "labels": {
+      "team": "a",
+      "tier": "desktop",
+      "example.com/profile": "cad",
+      "extra": "1",
+      "app.kubernetes.io/name": "sealskin",
+      "app.kubernetes.io/component": "session",
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "11111111-2222-3333-4444-555555555555"
+     },
+     "annotations": {
+      "note": "x",
+      "container.apparmor.security.beta.kubernetes.io/app": "unconfined"
+     },
+     "generateName": "sealskin-11111111-",
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "blockOwnerDeletion": false
+      }
+     ],
+     "name": "sealskin-11111111-x1y2z",
+     "uid": "uid-sealskin-11111111-x1y2z"
+    },
+    "spec": {
+     "nodeSelector": {
+      "pool": "desktops",
+      "workload-type": "cad-gpu",
+      "amd.com/gpu.product-name": "W7900",
+      "kubernetes.io/os": "linux"
+     },
+     "tolerations": [
+      {
+       "key": "desktops",
+       "operator": "Exists"
+      },
+      {
+       "key": "sealskin",
+       "operator": "Exists"
+      }
+     ],
+     "imagePullSecrets": [
+      {
+       "name": "regcred"
+      }
+     ],
+     "restartPolicy": "Never",
+     "automountServiceAccountToken": false,
+     "enableServiceLinks": false,
+     "terminationGracePeriodSeconds": 5,
+     "hostAliases": [
+      {
+       "ip": "10.0.0.1",
+       "hostnames": [
+        "a.test",
+        "b.test"
+       ]
+      }
+     ],
+     "dnsPolicy": "None",
+     "dnsConfig": {
+      "nameservers": [
+       "1.1.1.1"
+      ]
+     },
+     "securityContext": {
+      "sysctls": [
+       {
+        "name": "net.ipv4.ping_group_range",
+        "value": "0 2147483647"
+       }
+      ],
+      "supplementalGroups": [
+       44
+      ]
+     },
+     "volumes": [
+      {
+       "name": "sealskin-0",
+       "persistentVolumeClaim": {
+        "claimName": "storage"
+       }
+      },
+      {
+       "name": "sealskin-1",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "2Gi"
+       }
+      },
+      {
+       "name": "sealskin-2",
+       "hostPath": {
+        "path": "/srv/models"
+       }
+      },
+      {
+       "name": "sealskin-3",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "64Mi"
+       }
+      },
+      {
+       "name": "sealskin-4",
+       "hostPath": {
+        "path": "/dev/dri/renderD128"
+       }
+      }
+     ],
+     "containers": [
+      {
+       "name": "app",
+       "image": "lscr.io/linuxserver/firefox:latest",
+       "resources": {
+        "requests": {
+         "cpu": "500m",
+         "ephemeral-storage": "4Gi"
+        },
+        "limits": {
+         "cpu": "1500m",
+         "ephemeral-storage": "4800Mi",
+         "amd.com/gpu": "1",
+         "memory": "4Gi"
+        }
+       },
+       "env": [
+        {
+         "name": "SITE",
+         "value": "1"
+        },
+        {
+         "name": "SUBFOLDER",
+         "value": "/s/"
+        },
+        {
+         "name": "PASSWORD",
+         "value": "p"
+        }
+       ],
+       "imagePullPolicy": "Always",
+       "ports": [
+        {
+         "name": "http",
+         "containerPort": 3000
+        }
+       ],
+       "volumeMounts": [
+        {
+         "name": "sealskin-0",
+         "mountPath": "/config",
+         "subPath": "data/alice/work"
+        },
+        {
+         "name": "sealskin-0",
+         "mountPath": "/config/Desktop/files",
+         "subPath": "data/alice/_sealskin_shared_files"
+        },
+        {
+         "name": "sealskin-1",
+         "mountPath": "/dev/shm"
+        },
+        {
+         "name": "sealskin-2",
+         "mountPath": "/models",
+         "readOnly": true
+        },
+        {
+         "name": "sealskin-3",
+         "mountPath": "/scratch"
+        },
+        {
+         "name": "sealskin-4",
+         "mountPath": "/dev/dri/renderD128"
+        }
+       ],
+       "securityContext": {
+        "seccompProfile": {
+         "type": "Unconfined"
+        },
+        "appArmorProfile": {
+         "type": "Unconfined"
+        },
+        "allowPrivilegeEscalation": false,
+        "capabilities": {
+         "add": [
+          "SYS_NICE"
+         ]
+        }
+       }
+      },
+      {
+       "name": "sidecar",
+       "image": "proxy"
+      }
+     ]
+    },
+    "status": {
+     "phase": "Running",
+     "podIP": "fd00::5"
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates/sealskin-session",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "template": {
+     "metadata": {
+      "labels": {
+       "team": "a"
+      },
+      "annotations": {
+       "note": "x"
+      }
+     },
+     "spec": {
+      "nodeSelector": {
+       "pool": "desktops"
+      },
+      "tolerations": [
+       {
+        "key": "desktops",
+        "operator": "Exists"
+       }
+      ],
+      "containers": [
+       {
+        "name": "sidecar",
+        "image": "proxy"
+       },
+       {
+        "name": "app",
+        "image": "placeholder",
+        "resources": {
+         "requests": {
+          "cpu": "2"
+         }
+        },
+        "env": [
+         {
+          "name": "SITE",
+          "value": "1"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "target": "/api/v1/namespaces/team-a/secrets",
+  "content_type": "application/json",
+  "authorization": "Bearer t0k3n",
+  "body": {
+   "apiVersion": "v1",
+   "kind": "Secret",
+   "metadata": {
+    "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+    "labels": {
+     "app.kubernetes.io/managed-by": "sealskin",
+     "app.kubernetes.io/instance": "sealskin",
+     "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+    },
+    "ownerReferences": [
+     {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "name": "sealskin",
+      "uid": "dep-uid",
+      "blockOwnerDeletion": false
+     }
+    ]
+   },
+   "type": "Opaque",
+   "stringData": {
+    "SPOKE_PRIVATE_KEY": "private-key",
+    "SPOKE_PRESHARED_KEY": "preshared-key"
+   }
+  },
+  "answer": {
+   "status": 201,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "metadata": {
+     "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+     "labels": {
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+     },
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "blockOwnerDeletion": false
+      }
+     ]
+    },
+    "type": "Opaque",
+    "stringData": {
+     "SPOKE_PRIVATE_KEY": "private-key",
+     "SPOKE_PRESHARED_KEY": "preshared-key"
+    }
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "target": "/api/v1/namespaces/team-a/pods",
+  "content_type": "application/json",
+  "authorization": "Bearer t0k3n",
+  "body": {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "labels": {
+     "team": "a",
+     "tier": "desktop",
+     "app.kubernetes.io/name": "sealskin",
+     "app.kubernetes.io/component": "session",
+     "app.kubernetes.io/managed-by": "sealskin",
+     "app.kubernetes.io/instance": "sealskin",
+     "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+    },
+    "annotations": {
+     "note": "x"
+    },
+    "generateName": "sealskin-66666666-",
+    "ownerReferences": [
+     {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "name": "sealskin",
+      "uid": "dep-uid",
+      "blockOwnerDeletion": false
+     }
+    ]
+   },
+   "spec": {
+    "nodeSelector": {
+     "pool": "desktops",
+     "gpu": "l40s",
+     "kubernetes.io/os": "linux"
+    },
+    "tolerations": [
+     {
+      "key": "desktops",
+      "operator": "Exists"
+     },
+     {
+      "key": "sealskin",
+      "operator": "Exists"
+     }
+    ],
+    "imagePullSecrets": [
+     {
+      "name": "regcred"
+     }
+    ],
+    "restartPolicy": "Never",
+    "automountServiceAccountToken": false,
+    "enableServiceLinks": false,
+    "terminationGracePeriodSeconds": 5,
+    "runtimeClassName": "nvidia",
+    "volumes": [
+     {
+      "name": "sealskin-0",
+      "emptyDir": {
+       "medium": "Memory",
+       "sizeLimit": "1Gi"
+      }
+     }
+    ],
+    "containers": [
+     {
+      "name": "app",
+      "image": "lscr.io/linuxserver/firefox:latest",
+      "resources": {
+       "requests": {
+        "cpu": "1",
+        "ephemeral-storage": "4Gi"
+       },
+       "limits": {
+        "cpu": "1200m",
+        "ephemeral-storage": "4800Mi",
+        "nvidia.com/gpu": 1
+       }
+      },
+      "env": [
+       {
+        "name": "SITE",
+        "value": "1"
+       },
+       {
+        "name": "TZ",
+        "value": "Etc/UTC"
+       },
+       {
+        "name": "NVIDIA_DRIVER_CAPABILITIES",
+        "value": "all"
+       }
+      ],
+      "imagePullPolicy": "Always",
+      "ports": [
+       {
+        "name": "http",
+        "containerPort": 3000
+       }
+      ],
+      "volumeMounts": [
+       {
+        "name": "sealskin-0",
+        "mountPath": "/dev/shm"
+       }
+      ]
+     },
+     {
+      "name": "sidecar",
+      "image": "proxy"
+     }
+    ],
+    "initContainers": [
+     {
+      "name": "vpn",
+      "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+      "args": [
+       "spoke"
+      ],
+      "restartPolicy": "Always",
+      "env": [
+       {
+        "name": "SPOKE_PRIVATE_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+          "key": "SPOKE_PRIVATE_KEY"
+         }
+        }
+       },
+       {
+        "name": "SPOKE_ADDRESS",
+        "value": "10.231.4.5/32"
+       },
+       {
+        "name": "HUB_PUBLIC_KEY",
+        "value": "h"
+       },
+       {
+        "name": "HUB_ENDPOINT",
+        "value": "10.96.0.50:51820"
+       },
+       {
+        "name": "HUB_ADDRESS",
+        "value": "10.231.0.1"
+       },
+       {
+        "name": "LOCAL_CIDRS",
+        "value": "10.0.0.0/8"
+       },
+       {
+        "name": "SPOKE_PRESHARED_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+          "key": "SPOKE_PRESHARED_KEY"
+         }
+        }
+       }
+      ],
+      "securityContext": {
+       "capabilities": {
+        "add": [
+         "NET_ADMIN"
+        ]
+       }
+      },
+      "startupProbe": {
+       "exec": {
+        "command": [
+         "/usr/local/bin/sealskin-vpn",
+         "health"
+        ]
+       },
+       "periodSeconds": 2,
+       "failureThreshold": 60
+      }
+     }
+    ],
+    "dnsPolicy": "None",
+    "dnsConfig": {
+     "nameservers": [
+      "10.231.0.1"
+     ]
+    }
+   }
+  },
+  "answer": {
+   "status": 403,
+   "json": {
+    "message": "pod rejected: RuntimeClass \"nvidia\" not found"
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "target": "/api/v1/namespaces/team-a/pods",
+  "content_type": "application/json",
+  "authorization": "Bearer t0k3n",
+  "body": {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "labels": {
+     "team": "a",
+     "tier": "desktop",
+     "app.kubernetes.io/name": "sealskin",
+     "app.kubernetes.io/component": "session",
+     "app.kubernetes.io/managed-by": "sealskin",
+     "app.kubernetes.io/instance": "sealskin",
+     "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+    },
+    "annotations": {
+     "note": "x"
+    },
+    "generateName": "sealskin-66666666-",
+    "ownerReferences": [
+     {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "name": "sealskin",
+      "uid": "dep-uid",
+      "blockOwnerDeletion": false
+     }
+    ]
+   },
+   "spec": {
+    "nodeSelector": {
+     "pool": "desktops",
+     "gpu": "l40s",
+     "kubernetes.io/os": "linux"
+    },
+    "tolerations": [
+     {
+      "key": "desktops",
+      "operator": "Exists"
+     },
+     {
+      "key": "sealskin",
+      "operator": "Exists"
+     }
+    ],
+    "imagePullSecrets": [
+     {
+      "name": "regcred"
+     }
+    ],
+    "restartPolicy": "Never",
+    "automountServiceAccountToken": false,
+    "enableServiceLinks": false,
+    "terminationGracePeriodSeconds": 5,
+    "volumes": [
+     {
+      "name": "sealskin-0",
+      "emptyDir": {
+       "medium": "Memory",
+       "sizeLimit": "1Gi"
+      }
+     }
+    ],
+    "containers": [
+     {
+      "name": "app",
+      "image": "lscr.io/linuxserver/firefox:latest",
+      "resources": {
+       "requests": {
+        "cpu": "1",
+        "ephemeral-storage": "4Gi"
+       },
+       "limits": {
+        "cpu": "1200m",
+        "ephemeral-storage": "4800Mi",
+        "nvidia.com/gpu": 1
+       }
+      },
+      "env": [
+       {
+        "name": "SITE",
+        "value": "1"
+       },
+       {
+        "name": "TZ",
+        "value": "Etc/UTC"
+       },
+       {
+        "name": "NVIDIA_DRIVER_CAPABILITIES",
+        "value": "all"
+       }
+      ],
+      "imagePullPolicy": "Always",
+      "ports": [
+       {
+        "name": "http",
+        "containerPort": 3000
+       }
+      ],
+      "volumeMounts": [
+       {
+        "name": "sealskin-0",
+        "mountPath": "/dev/shm"
+       }
+      ]
+     },
+     {
+      "name": "sidecar",
+      "image": "proxy"
+     }
+    ],
+    "initContainers": [
+     {
+      "name": "vpn",
+      "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+      "args": [
+       "spoke"
+      ],
+      "restartPolicy": "Always",
+      "env": [
+       {
+        "name": "SPOKE_PRIVATE_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+          "key": "SPOKE_PRIVATE_KEY"
+         }
+        }
+       },
+       {
+        "name": "SPOKE_ADDRESS",
+        "value": "10.231.4.5/32"
+       },
+       {
+        "name": "HUB_PUBLIC_KEY",
+        "value": "h"
+       },
+       {
+        "name": "HUB_ENDPOINT",
+        "value": "10.96.0.50:51820"
+       },
+       {
+        "name": "HUB_ADDRESS",
+        "value": "10.231.0.1"
+       },
+       {
+        "name": "LOCAL_CIDRS",
+        "value": "10.0.0.0/8"
+       },
+       {
+        "name": "SPOKE_PRESHARED_KEY",
+        "valueFrom": {
+         "secretKeyRef": {
+          "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+          "key": "SPOKE_PRESHARED_KEY"
+         }
+        }
+       }
+      ],
+      "securityContext": {
+       "capabilities": {
+        "add": [
+         "NET_ADMIN"
+        ]
+       }
+      },
+      "startupProbe": {
+       "exec": {
+        "command": [
+         "/usr/local/bin/sealskin-vpn",
+         "health"
+        ]
+       },
+       "periodSeconds": 2,
+       "failureThreshold": 60
+      }
+     }
+    ],
+    "dnsPolicy": "None",
+    "dnsConfig": {
+     "nameservers": [
+      "10.231.0.1"
+     ]
+    }
+   }
+  },
+  "answer": {
+   "status": 201,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+     "labels": {
+      "team": "a",
+      "tier": "desktop",
+      "app.kubernetes.io/name": "sealskin",
+      "app.kubernetes.io/component": "session",
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+     },
+     "annotations": {
+      "note": "x"
+     },
+     "generateName": "sealskin-66666666-",
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "blockOwnerDeletion": false
+      }
+     ],
+     "name": "sealskin-66666666-x1y2z",
+     "uid": "uid-sealskin-66666666-x1y2z"
+    },
+    "spec": {
+     "nodeSelector": {
+      "pool": "desktops",
+      "gpu": "l40s",
+      "kubernetes.io/os": "linux"
+     },
+     "tolerations": [
+      {
+       "key": "desktops",
+       "operator": "Exists"
+      },
+      {
+       "key": "sealskin",
+       "operator": "Exists"
+      }
+     ],
+     "imagePullSecrets": [
+      {
+       "name": "regcred"
+      }
+     ],
+     "restartPolicy": "Never",
+     "automountServiceAccountToken": false,
+     "enableServiceLinks": false,
+     "terminationGracePeriodSeconds": 5,
+     "volumes": [
+      {
+       "name": "sealskin-0",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "1Gi"
+       }
+      }
+     ],
+     "containers": [
+      {
+       "name": "app",
+       "image": "lscr.io/linuxserver/firefox:latest",
+       "resources": {
+        "requests": {
+         "cpu": "1",
+         "ephemeral-storage": "4Gi"
+        },
+        "limits": {
+         "cpu": "1200m",
+         "ephemeral-storage": "4800Mi",
+         "nvidia.com/gpu": 1
+        }
+       },
+       "env": [
+        {
+         "name": "SITE",
+         "value": "1"
+        },
+        {
+         "name": "TZ",
+         "value": "Etc/UTC"
+        },
+        {
+         "name": "NVIDIA_DRIVER_CAPABILITIES",
+         "value": "all"
+        }
+       ],
+       "imagePullPolicy": "Always",
+       "ports": [
+        {
+         "name": "http",
+         "containerPort": 3000
+        }
+       ],
+       "volumeMounts": [
+        {
+         "name": "sealskin-0",
+         "mountPath": "/dev/shm"
+        }
+       ]
+      },
+      {
+       "name": "sidecar",
+       "image": "proxy"
+      }
+     ],
+     "initContainers": [
+      {
+       "name": "vpn",
+       "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+       "args": [
+        "spoke"
+       ],
+       "restartPolicy": "Always",
+       "env": [
+        {
+         "name": "SPOKE_PRIVATE_KEY",
+         "valueFrom": {
+          "secretKeyRef": {
+           "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+           "key": "SPOKE_PRIVATE_KEY"
+          }
+         }
+        },
+        {
+         "name": "SPOKE_ADDRESS",
+         "value": "10.231.4.5/32"
+        },
+        {
+         "name": "HUB_PUBLIC_KEY",
+         "value": "h"
+        },
+        {
+         "name": "HUB_ENDPOINT",
+         "value": "10.96.0.50:51820"
+        },
+        {
+         "name": "HUB_ADDRESS",
+         "value": "10.231.0.1"
+        },
+        {
+         "name": "LOCAL_CIDRS",
+         "value": "10.0.0.0/8"
+        },
+        {
+         "name": "SPOKE_PRESHARED_KEY",
+         "valueFrom": {
+          "secretKeyRef": {
+           "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+           "key": "SPOKE_PRESHARED_KEY"
+          }
+         }
+        }
+       ],
+       "securityContext": {
+        "capabilities": {
+         "add": [
+          "NET_ADMIN"
+         ]
+        }
+       },
+       "startupProbe": {
+        "exec": {
+         "command": [
+          "/usr/local/bin/sealskin-vpn",
+          "health"
+         ]
+        },
+        "periodSeconds": 2,
+        "failureThreshold": 60
+       }
+      }
+     ],
+     "dnsPolicy": "None",
+     "dnsConfig": {
+      "nameservers": [
+       "10.231.0.1"
+      ]
+     }
+    },
+    "status": {
+     "phase": "Running",
+     "podIP": "fd00::5"
+    }
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "target": "/api/v1/namespaces/team-a/secrets/sealskin-spoke-66666666-7777-8888-9999-000000000000",
+  "content_type": "application/merge-patch+json",
+  "authorization": "Bearer t0k3n",
+  "body": {
+   "metadata": {
+    "ownerReferences": [
+     {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "name": "sealskin-66666666-x1y2z",
+      "uid": "uid-sealskin-66666666-x1y2z"
+     }
+    ]
+   }
+  },
+  "answer": {
+   "status": 200,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "metadata": {
+     "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+     "labels": {
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+     },
+     "ownerReferences": [
+      {
+       "apiVersion": "v1",
+       "kind": "Pod",
+       "name": "sealskin-66666666-x1y2z",
+       "uid": "uid-sealskin-66666666-x1y2z"
+      }
+     ]
+    },
+    "type": "Opaque",
+    "stringData": {
+     "SPOKE_PRIVATE_KEY": "private-key",
+     "SPOKE_PRESHARED_KEY": "preshared-key"
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-66666666-x1y2z",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+     "labels": {
+      "team": "a",
+      "tier": "desktop",
+      "app.kubernetes.io/name": "sealskin",
+      "app.kubernetes.io/component": "session",
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+     },
+     "annotations": {
+      "note": "x"
+     },
+     "generateName": "sealskin-66666666-",
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "blockOwnerDeletion": false
+      }
+     ],
+     "name": "sealskin-66666666-x1y2z",
+     "uid": "uid-sealskin-66666666-x1y2z"
+    },
+    "spec": {
+     "nodeSelector": {
+      "pool": "desktops",
+      "gpu": "l40s",
+      "kubernetes.io/os": "linux"
+     },
+     "tolerations": [
+      {
+       "key": "desktops",
+       "operator": "Exists"
+      },
+      {
+       "key": "sealskin",
+       "operator": "Exists"
+      }
+     ],
+     "imagePullSecrets": [
+      {
+       "name": "regcred"
+      }
+     ],
+     "restartPolicy": "Never",
+     "automountServiceAccountToken": false,
+     "enableServiceLinks": false,
+     "terminationGracePeriodSeconds": 5,
+     "volumes": [
+      {
+       "name": "sealskin-0",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "1Gi"
+       }
+      }
+     ],
+     "containers": [
+      {
+       "name": "app",
+       "image": "lscr.io/linuxserver/firefox:latest",
+       "resources": {
+        "requests": {
+         "cpu": "1",
+         "ephemeral-storage": "4Gi"
+        },
+        "limits": {
+         "cpu": "1200m",
+         "ephemeral-storage": "4800Mi",
+         "nvidia.com/gpu": 1
+        }
+       },
+       "env": [
+        {
+         "name": "SITE",
+         "value": "1"
+        },
+        {
+         "name": "TZ",
+         "value": "Etc/UTC"
+        },
+        {
+         "name": "NVIDIA_DRIVER_CAPABILITIES",
+         "value": "all"
+        }
+       ],
+       "imagePullPolicy": "Always",
+       "ports": [
+        {
+         "name": "http",
+         "containerPort": 3000
+        }
+       ],
+       "volumeMounts": [
+        {
+         "name": "sealskin-0",
+         "mountPath": "/dev/shm"
+        }
+       ]
+      },
+      {
+       "name": "sidecar",
+       "image": "proxy"
+      }
+     ],
+     "initContainers": [
+      {
+       "name": "vpn",
+       "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+       "args": [
+        "spoke"
+       ],
+       "restartPolicy": "Always",
+       "env": [
+        {
+         "name": "SPOKE_PRIVATE_KEY",
+         "valueFrom": {
+          "secretKeyRef": {
+           "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+           "key": "SPOKE_PRIVATE_KEY"
+          }
+         }
+        },
+        {
+         "name": "SPOKE_ADDRESS",
+         "value": "10.231.4.5/32"
+        },
+        {
+         "name": "HUB_PUBLIC_KEY",
+         "value": "h"
+        },
+        {
+         "name": "HUB_ENDPOINT",
+         "value": "10.96.0.50:51820"
+        },
+        {
+         "name": "HUB_ADDRESS",
+         "value": "10.231.0.1"
+        },
+        {
+         "name": "LOCAL_CIDRS",
+         "value": "10.0.0.0/8"
+        },
+        {
+         "name": "SPOKE_PRESHARED_KEY",
+         "valueFrom": {
+          "secretKeyRef": {
+           "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+           "key": "SPOKE_PRESHARED_KEY"
+          }
+         }
+        }
+       ],
+       "securityContext": {
+        "capabilities": {
+         "add": [
+          "NET_ADMIN"
+         ]
+        }
+       },
+       "startupProbe": {
+        "exec": {
+         "command": [
+          "/usr/local/bin/sealskin-vpn",
+          "health"
+         ]
+        },
+        "periodSeconds": 2,
+        "failureThreshold": 60
+       }
+      }
+     ],
+     "dnsPolicy": "None",
+     "dnsConfig": {
+      "nameservers": [
+       "10.231.0.1"
+      ]
+     }
+    },
+    "status": {
+     "phase": "Running",
+     "podIP": "fd00::5"
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-11111111-x1y2z",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+     "labels": {
+      "team": "a",
+      "tier": "desktop",
+      "example.com/profile": "cad",
+      "extra": "1",
+      "app.kubernetes.io/name": "sealskin",
+      "app.kubernetes.io/component": "session",
+      "app.kubernetes.io/managed-by": "sealskin",
+      "app.kubernetes.io/instance": "sealskin",
+      "sealskin.app/session": "11111111-2222-3333-4444-555555555555"
+     },
+     "annotations": {
+      "note": "x",
+      "container.apparmor.security.beta.kubernetes.io/app": "unconfined"
+     },
+     "generateName": "sealskin-11111111-",
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "blockOwnerDeletion": false
+      }
+     ],
+     "name": "sealskin-11111111-x1y2z",
+     "uid": "uid-sealskin-11111111-x1y2z",
+     "creationTimestamp": "2026-09-26T00:00:00.123456789Z"
+    },
+    "spec": {
+     "nodeSelector": {
+      "pool": "desktops",
+      "workload-type": "cad-gpu",
+      "amd.com/gpu.product-name": "W7900",
+      "kubernetes.io/os": "linux"
+     },
+     "tolerations": [
+      {
+       "key": "desktops",
+       "operator": "Exists"
+      },
+      {
+       "key": "sealskin",
+       "operator": "Exists"
+      }
+     ],
+     "imagePullSecrets": [
+      {
+       "name": "regcred"
+      }
+     ],
+     "restartPolicy": "Never",
+     "automountServiceAccountToken": false,
+     "enableServiceLinks": false,
+     "terminationGracePeriodSeconds": 5,
+     "hostAliases": [
+      {
+       "ip": "10.0.0.1",
+       "hostnames": [
+        "a.test",
+        "b.test"
+       ]
+      }
+     ],
+     "dnsPolicy": "None",
+     "dnsConfig": {
+      "nameservers": [
+       "1.1.1.1"
+      ]
+     },
+     "securityContext": {
+      "sysctls": [
+       {
+        "name": "net.ipv4.ping_group_range",
+        "value": "0 2147483647"
+       }
+      ],
+      "supplementalGroups": [
+       44
+      ]
+     },
+     "volumes": [
+      {
+       "name": "sealskin-0",
+       "persistentVolumeClaim": {
+        "claimName": "storage"
+       }
+      },
+      {
+       "name": "sealskin-1",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "2Gi"
+       }
+      },
+      {
+       "name": "sealskin-2",
+       "hostPath": {
+        "path": "/srv/models"
+       }
+      },
+      {
+       "name": "sealskin-3",
+       "emptyDir": {
+        "medium": "Memory",
+        "sizeLimit": "64Mi"
+       }
+      },
+      {
+       "name": "sealskin-4",
+       "hostPath": {
+        "path": "/dev/dri/renderD128"
+       }
+      }
+     ],
+     "containers": [
+      {
+       "name": "app",
+       "image": "lscr.io/linuxserver/firefox:latest",
+       "resources": {
+        "requests": {
+         "cpu": "500m",
+         "ephemeral-storage": "4Gi"
+        },
+        "limits": {
+         "cpu": "1500m",
+         "ephemeral-storage": "4800Mi",
+         "amd.com/gpu": "1",
+         "memory": "4Gi"
+        }
+       },
+       "env": [
+        {
+         "name": "SITE",
+         "value": "1"
+        },
+        {
+         "name": "SUBFOLDER",
+         "value": "/s/"
+        },
+        {
+         "name": "PASSWORD",
+         "value": "p"
+        }
+       ],
+       "imagePullPolicy": "Always",
+       "ports": [
+        {
+         "name": "http",
+         "containerPort": 3000
+        }
+       ],
+       "volumeMounts": [
+        {
+         "name": "sealskin-0",
+         "mountPath": "/config",
+         "subPath": "data/alice/work"
+        },
+        {
+         "name": "sealskin-0",
+         "mountPath": "/config/Desktop/files",
+         "subPath": "data/alice/_sealskin_shared_files"
+        },
+        {
+         "name": "sealskin-1",
+         "mountPath": "/dev/shm"
+        },
+        {
+         "name": "sealskin-2",
+         "mountPath": "/models",
+         "readOnly": true
+        },
+        {
+         "name": "sealskin-3",
+         "mountPath": "/scratch"
+        },
+        {
+         "name": "sealskin-4",
+         "mountPath": "/dev/dri/renderD128"
+        }
+       ],
+       "securityContext": {
+        "seccompProfile": {
+         "type": "Unconfined"
+        },
+        "appArmorProfile": {
+         "type": "Unconfined"
+        },
+        "allowPrivilegeEscalation": false,
+        "capabilities": {
+         "add": [
+          "SYS_NICE"
+         ]
+        }
+       }
+      },
+      {
+       "name": "sidecar",
+       "image": "proxy"
+      }
+     ]
+    },
+    "status": {
+     "phase": "Running",
+     "podIP": "fd00::5"
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods?labelSelector=app.kubernetes.io%2Fmanaged-by%3Dsealskin%2Capp.kubernetes.io%2Finstance%3Dsealskin",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": [
+     {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+       "labels": {
+        "team": "a",
+        "tier": "desktop",
+        "example.com/profile": "cad",
+        "extra": "1",
+        "app.kubernetes.io/name": "sealskin",
+        "app.kubernetes.io/component": "session",
+        "app.kubernetes.io/managed-by": "sealskin",
+        "app.kubernetes.io/instance": "sealskin",
+        "sealskin.app/session": "11111111-2222-3333-4444-555555555555"
+       },
+       "annotations": {
+        "note": "x",
+        "container.apparmor.security.beta.kubernetes.io/app": "unconfined"
+       },
+       "generateName": "sealskin-11111111-",
+       "ownerReferences": [
+        {
+         "apiVersion": "apps/v1",
+         "kind": "Deployment",
+         "name": "sealskin",
+         "uid": "dep-uid",
+         "blockOwnerDeletion": false
+        }
+       ],
+       "name": "sealskin-11111111-x1y2z",
+       "uid": "uid-sealskin-11111111-x1y2z",
+       "creationTimestamp": "2026-09-26T00:00:00.123456789Z"
+      },
+      "spec": {
+       "nodeSelector": {
+        "pool": "desktops",
+        "workload-type": "cad-gpu",
+        "amd.com/gpu.product-name": "W7900",
+        "kubernetes.io/os": "linux"
+       },
+       "tolerations": [
+        {
+         "key": "desktops",
+         "operator": "Exists"
+        },
+        {
+         "key": "sealskin",
+         "operator": "Exists"
+        }
+       ],
+       "imagePullSecrets": [
+        {
+         "name": "regcred"
+        }
+       ],
+       "restartPolicy": "Never",
+       "automountServiceAccountToken": false,
+       "enableServiceLinks": false,
+       "terminationGracePeriodSeconds": 5,
+       "hostAliases": [
+        {
+         "ip": "10.0.0.1",
+         "hostnames": [
+          "a.test",
+          "b.test"
+         ]
+        }
+       ],
+       "dnsPolicy": "None",
+       "dnsConfig": {
+        "nameservers": [
+         "1.1.1.1"
+        ]
+       },
+       "securityContext": {
+        "sysctls": [
+         {
+          "name": "net.ipv4.ping_group_range",
+          "value": "0 2147483647"
+         }
+        ],
+        "supplementalGroups": [
+         44
+        ]
+       },
+       "volumes": [
+        {
+         "name": "sealskin-0",
+         "persistentVolumeClaim": {
+          "claimName": "storage"
+         }
+        },
+        {
+         "name": "sealskin-1",
+         "emptyDir": {
+          "medium": "Memory",
+          "sizeLimit": "2Gi"
+         }
+        },
+        {
+         "name": "sealskin-2",
+         "hostPath": {
+          "path": "/srv/models"
+         }
+        },
+        {
+         "name": "sealskin-3",
+         "emptyDir": {
+          "medium": "Memory",
+          "sizeLimit": "64Mi"
+         }
+        },
+        {
+         "name": "sealskin-4",
+         "hostPath": {
+          "path": "/dev/dri/renderD128"
+         }
+        }
+       ],
+       "containers": [
+        {
+         "name": "app",
+         "image": "lscr.io/linuxserver/firefox:latest",
+         "resources": {
+          "requests": {
+           "cpu": "500m",
+           "ephemeral-storage": "4Gi"
+          },
+          "limits": {
+           "cpu": "1500m",
+           "ephemeral-storage": "4800Mi",
+           "amd.com/gpu": "1",
+           "memory": "4Gi"
+          }
+         },
+         "env": [
+          {
+           "name": "SITE",
+           "value": "1"
+          },
+          {
+           "name": "SUBFOLDER",
+           "value": "/s/"
+          },
+          {
+           "name": "PASSWORD",
+           "value": "p"
+          }
+         ],
+         "imagePullPolicy": "Always",
+         "ports": [
+          {
+           "name": "http",
+           "containerPort": 3000
+          }
+         ],
+         "volumeMounts": [
+          {
+           "name": "sealskin-0",
+           "mountPath": "/config",
+           "subPath": "data/alice/work"
+          },
+          {
+           "name": "sealskin-0",
+           "mountPath": "/config/Desktop/files",
+           "subPath": "data/alice/_sealskin_shared_files"
+          },
+          {
+           "name": "sealskin-1",
+           "mountPath": "/dev/shm"
+          },
+          {
+           "name": "sealskin-2",
+           "mountPath": "/models",
+           "readOnly": true
+          },
+          {
+           "name": "sealskin-3",
+           "mountPath": "/scratch"
+          },
+          {
+           "name": "sealskin-4",
+           "mountPath": "/dev/dri/renderD128"
+          }
+         ],
+         "securityContext": {
+          "seccompProfile": {
+           "type": "Unconfined"
+          },
+          "appArmorProfile": {
+           "type": "Unconfined"
+          },
+          "allowPrivilegeEscalation": false,
+          "capabilities": {
+           "add": [
+            "SYS_NICE"
+           ]
+          }
+         }
+        },
+        {
+         "name": "sidecar",
+         "image": "proxy"
+        }
+       ]
+      },
+      "status": {
+       "phase": "Running",
+       "podIP": "fd00::5"
+      }
+     },
+     {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+       "labels": {
+        "team": "a",
+        "tier": "desktop",
+        "app.kubernetes.io/name": "sealskin",
+        "app.kubernetes.io/component": "session",
+        "app.kubernetes.io/managed-by": "sealskin",
+        "app.kubernetes.io/instance": "sealskin",
+        "sealskin.app/session": "66666666-7777-8888-9999-000000000000"
+       },
+       "annotations": {
+        "note": "x"
+       },
+       "generateName": "sealskin-66666666-",
+       "ownerReferences": [
+        {
+         "apiVersion": "apps/v1",
+         "kind": "Deployment",
+         "name": "sealskin",
+         "uid": "dep-uid",
+         "blockOwnerDeletion": false
+        }
+       ],
+       "name": "sealskin-66666666-x1y2z",
+       "uid": "uid-sealskin-66666666-x1y2z",
+       "creationTimestamp": "2026-09-26T00:00:00.123456789Z"
+      },
+      "spec": {
+       "nodeSelector": {
+        "pool": "desktops",
+        "gpu": "l40s",
+        "kubernetes.io/os": "linux"
+       },
+       "tolerations": [
+        {
+         "key": "desktops",
+         "operator": "Exists"
+        },
+        {
+         "key": "sealskin",
+         "operator": "Exists"
+        }
+       ],
+       "imagePullSecrets": [
+        {
+         "name": "regcred"
+        }
+       ],
+       "restartPolicy": "Never",
+       "automountServiceAccountToken": false,
+       "enableServiceLinks": false,
+       "terminationGracePeriodSeconds": 5,
+       "volumes": [
+        {
+         "name": "sealskin-0",
+         "emptyDir": {
+          "medium": "Memory",
+          "sizeLimit": "1Gi"
+         }
+        }
+       ],
+       "containers": [
+        {
+         "name": "app",
+         "image": "lscr.io/linuxserver/firefox:latest",
+         "resources": {
+          "requests": {
+           "cpu": "1",
+           "ephemeral-storage": "4Gi"
+          },
+          "limits": {
+           "cpu": "1200m",
+           "ephemeral-storage": "4800Mi",
+           "nvidia.com/gpu": 1
+          }
+         },
+         "env": [
+          {
+           "name": "SITE",
+           "value": "1"
+          },
+          {
+           "name": "TZ",
+           "value": "Etc/UTC"
+          },
+          {
+           "name": "NVIDIA_DRIVER_CAPABILITIES",
+           "value": "all"
+          }
+         ],
+         "imagePullPolicy": "Always",
+         "ports": [
+          {
+           "name": "http",
+           "containerPort": 3000
+          }
+         ],
+         "volumeMounts": [
+          {
+           "name": "sealskin-0",
+           "mountPath": "/dev/shm"
+          }
+         ]
+        },
+        {
+         "name": "sidecar",
+         "image": "proxy"
+        }
+       ],
+       "initContainers": [
+        {
+         "name": "vpn",
+         "image": "ghcr.io/selkies-project/sealskin-vpn:latest",
+         "args": [
+          "spoke"
+         ],
+         "restartPolicy": "Always",
+         "env": [
+          {
+           "name": "SPOKE_PRIVATE_KEY",
+           "valueFrom": {
+            "secretKeyRef": {
+             "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+             "key": "SPOKE_PRIVATE_KEY"
+            }
+           }
+          },
+          {
+           "name": "SPOKE_ADDRESS",
+           "value": "10.231.4.5/32"
+          },
+          {
+           "name": "HUB_PUBLIC_KEY",
+           "value": "h"
+          },
+          {
+           "name": "HUB_ENDPOINT",
+           "value": "10.96.0.50:51820"
+          },
+          {
+           "name": "HUB_ADDRESS",
+           "value": "10.231.0.1"
+          },
+          {
+           "name": "LOCAL_CIDRS",
+           "value": "10.0.0.0/8"
+          },
+          {
+           "name": "SPOKE_PRESHARED_KEY",
+           "valueFrom": {
+            "secretKeyRef": {
+             "name": "sealskin-spoke-66666666-7777-8888-9999-000000000000",
+             "key": "SPOKE_PRESHARED_KEY"
+            }
+           }
+          }
+         ],
+         "securityContext": {
+          "capabilities": {
+           "add": [
+            "NET_ADMIN"
+           ]
+          }
+         },
+         "startupProbe": {
+          "exec": {
+           "command": [
+            "/usr/local/bin/sealskin-vpn",
+            "health"
+           ]
+          },
+          "periodSeconds": 2,
+          "failureThreshold": 60
+         }
+        }
+       ],
+       "dnsPolicy": "None",
+       "dnsConfig": {
+        "nameservers": [
+         "10.231.0.1"
+        ]
+       }
+      },
+      "status": {
+       "phase": "Running",
+       "podIP": "fd00::5"
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-66666666-x1y2z?gracePeriodSeconds=5",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "message": "gone"
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-66666666-x1y2z",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 404,
+   "json": {
+    "message": "pods \"sealskin-66666666-x1y2z\" not found"
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-66666666-x1y2z",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 404,
+   "json": {
+    "message": "pods \"sealskin-66666666-x1y2z\" not found"
+   }
+  }
+ }
+]

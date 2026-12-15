@@ -128,8 +128,7 @@ fn not_ported(what: &str) -> HttpError {
 
 /// The refusal where the image operations would reach a backend this server does not drive yet.
 fn engine_unported(app: &Shared) -> Option<HttpError> {
-    crate::docker::unported(&app.settings.default_provider)
-        .map(|backend| not_ported(&format!("ask {backend} for images")))
+    crate::backend::unported(app).map(|backend| not_ported(&format!("ask {backend} for images")))
 }
 
 fn validation(why: String) -> HttpError {
@@ -435,14 +434,8 @@ fn pull_in_background(app: &Shared, image: &str) {
 
 /// Pull an image through its mirror and record what its local copy is now.
 async fn pull_and_record(app: &Shared, image: &str) -> Result<Option<Value>, String> {
-    let client = crate::docker::client().await?;
-    let reference = crate::registries::mirror(image, &app.settings.image_mirrors);
-    crate::provider::pull(&client, &reference, &app.settings.registry_auth_path)
-        .await
-        .map_err(|failure| failure.to_string())?;
-    let info = crate::provider::local_image_info(image, &app.settings.image_mirrors)
-        .await
-        .map_err(|error| error.to_string())?;
+    crate::backend::pull(app, image).await?;
+    let info = crate::backend::local_image_info(app, image).await?;
     app.running.record_image(image, info.as_ref());
     Ok(info)
 }
@@ -745,20 +738,13 @@ pub(super) async fn check_update(
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let settings = &app.settings;
-    let local = match crate::provider::local_image_info(&image, &settings.image_mirrors).await {
+    let local = match crate::backend::local_image_info(&app, &image).await {
         Ok(local) => local,
-        Err(error) => return Ok(unhandled(&error.to_string())),
+        Err(error) => return Ok(unhandled(&error)),
     };
-    let remote = match crate::provider::remote_image_digest(
-        &image,
-        &settings.image_mirrors,
-        &settings.registry_auth_path,
-    )
-    .await
-    {
+    let remote = match crate::backend::remote_image_digest(&app, &image).await {
         Ok(remote) => remote,
-        Err(error) => return Ok(unhandled(&error.to_string())),
+        Err(error) => return Ok(unhandled(&error)),
     };
     let Some(remote) = remote else {
         return Err(HttpError::new(
@@ -804,15 +790,9 @@ pub(super) async fn pull_latest(
         .unwrap_or_default()
         .to_owned();
     let pulled = async {
-        let client = crate::docker::client().await?;
-        let reference = crate::registries::mirror(&image, &app.settings.image_mirrors);
-        crate::provider::pull(&client, &reference, &app.settings.registry_auth_path)
-            .await
-            .map_err(|failure| failure.to_string())?;
+        crate::backend::pull(&app, &image).await?;
         catalog::refresh_autostart_for_app(&app.catalog, &installed).await;
-        let info = crate::provider::local_image_info(&image, &app.settings.image_mirrors)
-            .await
-            .map_err(|error| error.to_string())?;
+        let info = crate::backend::local_image_info(&app, &image).await?;
         app.running.record_image(&image, info.as_ref());
         crate::webclient::export_quietly(&app, &image).await;
         crate::bakery::builds::base_pulled(&app, &image).await;

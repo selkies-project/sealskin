@@ -1,0 +1,161 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The backend sessions run on, as the Python server's `get_provider` picks it: pods in the
+//! server's namespace ([`crate::kubernetes`]) where `default_provider` is `kubernetes`, or `auto`
+//! inside a pod; else containers of the engine [`crate::docker`] reaches ([`crate::provider`]).
+//! The operations every backend has are answered here for the one in use.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::server::App;
+
+/// The client of the namespace where sessions run on Kubernetes, none where they run on Docker.
+///
+/// # Errors
+///
+/// The pod's service account cannot be read.
+pub fn kube(app: &App) -> Option<Result<&crate::kubernetes::Kube, String>> {
+    crate::kubernetes::selected(&app.settings.default_provider)
+        .then(|| crate::kubernetes::kube(app))
+}
+
+/// Why the backend in use is not one this server drives: an engine over TLS, or a `DOCKER_HOST`
+/// of another form; none on Kubernetes.
+#[must_use]
+pub fn unported(app: &App) -> Option<&'static str> {
+    if crate::kubernetes::selected(&app.settings.default_provider) {
+        return None;
+    }
+    crate::docker::unported(&app.settings.default_provider)
+}
+
+/// Stop and remove an instance; a missing one is not an error.
+///
+/// # Errors
+///
+/// What the backend answered.
+pub async fn stop(app: &App, instance_id: &str) -> Result<(), String> {
+    match kube(app) {
+        Some(kube) => {
+            crate::kubernetes::sessions::stop(kube?, instance_id).await;
+            Ok(())
+        }
+        None => crate::provider::stop(instance_id)
+            .await
+            .map_err(|error| error.to_string()),
+    }
+}
+
+/// Whether an instance runs.
+///
+/// # Errors
+///
+/// The backend could not be asked.
+pub async fn is_running(app: &App, instance_id: &str) -> Result<bool, String> {
+    match kube(app) {
+        Some(kube) => crate::kubernetes::sessions::is_running(kube?, instance_id)
+            .await
+            .map_err(|error| error.to_string()),
+        None => crate::provider::is_running(instance_id)
+            .await
+            .map_err(|error| error.to_string()),
+    }
+}
+
+/// This server's instances with their creation times.
+///
+/// # Errors
+///
+/// The backend could not be asked.
+pub async fn managed_instances(app: &App, instance: &str) -> Result<HashMap<String, f64>, String> {
+    match kube(app) {
+        Some(kube) => crate::kubernetes::sessions::managed_instances(kube?, instance)
+            .await
+            .map_err(|error| error.to_string()),
+        None => crate::provider::managed_instances(instance)
+            .await
+            .map_err(|error| error.to_string()),
+    }
+}
+
+/// Seconds an unreferenced instance may belong to a launch still in progress.
+#[must_use]
+pub fn orphan_grace(app: &App) -> f64 {
+    if crate::kubernetes::selected(&app.settings.default_provider) {
+        crate::kubernetes::sessions::ORPHAN_GRACE
+    } else {
+        crate::provider::ORPHAN_GRACE
+    }
+}
+
+/// Hand a running session an address; whether it took it.
+///
+/// # Errors
+///
+/// No engine to ask.
+pub async fn open_url(app: &App, instance_id: &str, url: &str) -> Result<bool, String> {
+    match kube(app) {
+        Some(kube) => Ok(crate::kubernetes::sessions::open_url(kube?, instance_id, url).await),
+        None => crate::provider::open_url(instance_id, url)
+            .await
+            .map_err(|error| error.to_string()),
+    }
+}
+
+/// What sessions of an image run: its id, short id, and digests, none where there is no copy (on
+/// Kubernetes, no pinned digest).
+///
+/// # Errors
+///
+/// No engine to ask.
+pub async fn local_image_info(app: &App, image: &str) -> Result<Option<Value>, String> {
+    match kube(app) {
+        Some(_) => Ok(crate::kubernetes::images::local_image_info(app, image)),
+        None => crate::provider::local_image_info(image, &app.settings.image_mirrors)
+            .await
+            .map_err(|error| error.to_string()),
+    }
+}
+
+/// The digest the registry serves for an image now, none where it cannot be told.
+///
+/// # Errors
+///
+/// No engine to ask.
+pub async fn remote_image_digest(app: &App, image: &str) -> Result<Option<String>, String> {
+    match kube(app) {
+        Some(kube) => Ok(crate::kubernetes::images::registry_digest(app, kube?, image).await),
+        None => crate::provider::remote_image_digest(
+            image,
+            &app.settings.image_mirrors,
+            &app.settings.registry_auth_path,
+        )
+        .await
+        .map_err(|error| error.to_string()),
+    }
+}
+
+/// Fetch an image where sessions run it: a pull through its mirror on Docker, the registry's
+/// digest pinned on Kubernetes.
+///
+/// # Errors
+///
+/// The pull or the registry failed.
+pub async fn pull(app: &App, image: &str) -> Result<(), String> {
+    match kube(app) {
+        Some(kube) => crate::kubernetes::images::pull(app, kube?, image)
+            .await
+            .map(|_| ()),
+        None => {
+            let client = crate::docker::client().await?;
+            let reference = crate::registries::mirror(image, &app.settings.image_mirrors);
+            crate::provider::pull(&client, &reference, &app.settings.registry_auth_path)
+                .await
+                .map_err(|failure| failure.to_string())
+        }
+    }
+}

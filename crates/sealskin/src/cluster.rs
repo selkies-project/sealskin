@@ -774,6 +774,8 @@ pub fn local_status(app: &App) -> Value {
             .collect();
     let gpus: Vec<Value> = app
         .gpus
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .map(|gpu| json!({ "device": gpu.device, "name": gpu.model, "driver": gpu.driver, "type": gpu.kind() }))
         .collect();

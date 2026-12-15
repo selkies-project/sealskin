@@ -170,7 +170,7 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
         ));
     }
     for (app_id, instance_id) in &registry {
-        if let Err(error) = crate::provider::stop(instance_id).await {
+        if let Err(error) = crate::backend::stop(app, instance_id).await {
             log::error!("[{session_id}] Failed to stop container for app {app_id}: {error}");
         }
     }
@@ -220,7 +220,7 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
 
 /// The refusal where a session operation would reach a backend this server does not drive yet.
 pub(in crate::api) fn backend_unported(app: &Shared) -> Result<(), HttpError> {
-    match crate::docker::unported(&app.settings.default_provider) {
+    match crate::backend::unported(app) {
         Some(backend) => Err(HttpError::new(
             StatusCode::NOT_IMPLEMENTED,
             &format!("Sessions on {backend} are not ported to this server yet."),
@@ -244,10 +244,11 @@ const RECONCILE_SECONDS: u64 = 30;
 /// Stop sessions whose instance ended and remove instances no session references, as
 /// `reconcile_sessions` does: an instance of another app in a room is dropped from its session
 /// when it ends, a backend that cannot be asked skips the pass, and an unreferenced instance is
-/// left alone for [`crate::provider::ORPHAN_GRACE`], while a launch may still own it. The VPN
-/// gateways are kept in step with the sessions after ([`crate::vpn::gateways::reconcile`]).
+/// left alone for the backend's grace ([`crate::backend::orphan_grace`]), while a launch may still
+/// own it. The VPN gateways are kept in step with the sessions after
+/// ([`crate::vpn::gateways::reconcile`]).
 pub(super) async fn reconcile_sessions(app: &Shared) {
-    if crate::docker::unported(&app.settings.default_provider).is_some() {
+    if crate::backend::unported(app).is_some() {
         return;
     }
     let instance_name = app
@@ -260,7 +261,7 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
     let mut referenced = std::collections::HashSet::new();
     let mut changed = false;
     let pass = async {
-        let owned = crate::provider::managed_instances(&instance_name).await?;
+        let owned = crate::backend::managed_instances(app, &instance_name).await?;
         let snapshot = app
             .sessions
             .read()
@@ -281,13 +282,13 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
                 .collect();
             referenced.extend(registry.iter().map(|(_, id)| id.clone()));
             referenced.insert(instance.clone());
-            if instance.is_empty() || !crate::provider::is_running(&instance).await? {
+            if instance.is_empty() || !crate::backend::is_running(app, &instance).await? {
                 log::info!("[{session_id}] Session instance ended; stopping the session.");
                 stop_session(app, session_id).await;
                 continue;
             }
             for (app_id, entry) in registry {
-                if entry != instance && !crate::provider::is_running(&entry).await? {
+                if entry != instance && !crate::backend::is_running(app, &entry).await? {
                     log::info!("[{session_id}] Instance of app {app_id} ended.");
                     if let Some(Value::Object(registry)) = app
                         .sessions
@@ -302,7 +303,7 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
                 }
             }
         }
-        Ok::<_, crate::provider::Error>(owned)
+        Ok::<_, String>(owned)
     }
     .await;
     let owned = match pass {
@@ -315,11 +316,11 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
     if changed {
         save_sessions(app).await;
     }
-    let cutoff = crate::running::now() - crate::provider::ORPHAN_GRACE;
+    let cutoff = crate::running::now() - crate::backend::orphan_grace(app);
     for (instance, created) in owned {
         if !referenced.contains(&instance) && created < cutoff {
             log::info!("Removing instance {instance}, which no session references.");
-            if let Err(error) = crate::provider::stop(&instance).await {
+            if let Err(error) = crate::backend::stop(app, &instance).await {
                 log::error!("Could not remove instance {instance}: {error}");
             }
         }

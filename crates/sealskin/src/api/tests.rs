@@ -24,7 +24,7 @@ fn start(state: &Path) -> Shared {
 }
 
 /// A server as [`start`] makes one, with settings of the test's own.
-pub(super) fn start_with(state: &Path, own: &[(&str, &str)]) -> Shared {
+pub(crate) fn start_with(state: &Path, own: &[(&str, &str)]) -> Shared {
     let config = state.join("config/.config/sealskin");
     std::fs::create_dir_all(state.join("config/ssl")).expect("a directory");
     std::fs::copy(

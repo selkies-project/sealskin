@@ -73,6 +73,10 @@ pub struct Gpu {
     pub driver: String,
     /// Its model, where the node names it.
     pub model: Option<String>,
+    /// What a launch takes of a GPU offered on Kubernetes (its option, PodTemplate, or resource
+    /// and node selector), as the provider offers it.
+    #[serde(skip)]
+    pub offered: Option<Map<String, Value>>,
 }
 
 impl Gpu {
@@ -110,8 +114,10 @@ pub struct App {
     pub node_name: String,
     /// The sessions recorded, by id.
     pub sessions: RwLock<Map<String, Value>>,
-    /// The GPUs this node offers.
-    pub gpus: Vec<Gpu>,
+    /// The GPUs this node offers, which a Kubernetes provider reads again as they change.
+    pub gpus: RwLock<Vec<Gpu>>,
+    /// The client of the namespace sessions run in, on Kubernetes.
+    pub kube: std::sync::OnceLock<crate::kubernetes::Kube>,
     /// The CPU's model, from `/proc/cpuinfo`.
     pub cpu_model: Option<String>,
     /// The version of this tree.
@@ -334,6 +340,20 @@ fn public_port(url: &str) -> i64 {
 /// The render nodes under `/sys/class/drm` this node offers: those `node_gpus` names, where it
 /// names any. NVIDIA's carry their device index in the order they are found.
 fn scan_gpus(node_gpus: &str) -> Vec<Gpu> {
+    let named: Vec<&str> = node_gpus
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    render_nodes()
+        .into_iter()
+        .filter(|gpu| named.is_empty() || named.contains(&gpu.device.as_str()))
+        .collect()
+}
+
+/// The render nodes under `/sys/class/drm`, in their order.
+#[must_use]
+pub fn render_nodes() -> Vec<Gpu> {
     let root = Path::new("/sys/class/drm");
     let Ok(entries) = std::fs::read_dir(root) else {
         log::info!("No DRM devices found. No GPUs will be available.");
@@ -349,11 +369,6 @@ fn scan_gpus(node_gpus: &str) -> Vec<Gpu> {
         })
         .collect();
     devices.sort();
-    let named: Vec<&str> = node_gpus
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .collect();
     devices
         .into_iter()
         .filter_map(|(_, name)| {
@@ -363,9 +378,9 @@ fn scan_gpus(node_gpus: &str) -> Vec<Gpu> {
                 device: format!("/dev/dri/{name}"),
                 driver,
                 model: None,
+                offered: None,
             })
         })
-        .filter(|gpu| named.is_empty() || named.contains(&gpu.device.as_str()))
         .collect()
 }
 
@@ -589,7 +604,8 @@ impl App {
             keys: Mutex::new(keys),
             proxy_secret: application_keys::token_urlsafe(32),
             sessions: RwLock::new(sessions),
-            gpus,
+            gpus: RwLock::new(gpus),
+            kube: std::sync::OnceLock::new(),
             cpu_model: cpu_model(),
             version: VERSION.trim(),
             sign_ins: Mutex::new(SignIns::load(
@@ -710,7 +726,7 @@ impl App {
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
         log::info!("Populating initial image metadata cache...");
-        if let Some(backend) = crate::docker::unported(&self.settings.default_provider) {
+        if let Some(backend) = crate::backend::unported(self) {
             if catalog.apps().next().is_some() {
                 log::warn!(
                     "The installed applications' images are not asked after: {backend} is not ported."
@@ -724,10 +740,9 @@ impl App {
             images.sort();
             images.dedup();
             for image in images {
-                match crate::provider::local_image_info(&image, &self.settings.image_mirrors).await
-                {
+                match crate::backend::local_image_info(self, &image).await {
                     Ok(info) => self.running.record_image(&image, info.as_ref()),
-                    Err(error) => return Err(StartError(error.to_string())),
+                    Err(error) => return Err(StartError(error)),
                 }
             }
         }
@@ -736,12 +751,22 @@ impl App {
     }
 
     /// What the engine shows of the server's own container, which a Docker provider maps its
-    /// sessions' paths and network by.
+    /// sessions' paths and network by; on Kubernetes, the server's own pod, whose volumes and
+    /// owner its session pods take, and the GPUs sessions may request.
     ///
     /// # Errors
     ///
-    /// Another container runs under this server's name.
+    /// Another container runs under this server's name, or the server's pod cannot be read.
     pub async fn inspect_self(&self) -> Result<(), StartError> {
+        if let Some(kube) = crate::backend::kube(self) {
+            let kube = kube.map_err(StartError)?;
+            crate::kubernetes::sessions::inspect_self(self, kube)
+                .await
+                .map_err(StartError)?;
+            return crate::kubernetes::gpus::detect(self, kube)
+                .await
+                .map_err(|error| StartError(error.to_string()));
+        }
         if crate::docker::unported(&self.settings.default_provider).is_some() {
             return Ok(());
         }

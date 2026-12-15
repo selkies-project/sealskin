@@ -1,0 +1,317 @@
+[
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/pods/sealskin-0",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "metadata": {
+     "name": "sealskin-0",
+     "uid": "pod-uid",
+     "labels": {
+      "app.kubernetes.io/name": "sealskin",
+      "pod-template-hash": "5d4f"
+     },
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "ReplicaSet",
+       "name": "sealskin-5d4f",
+       "uid": "rs-uid",
+       "controller": true
+      }
+     ]
+    },
+    "spec": {
+     "nodeName": "node-a",
+     "containers": [
+      {
+       "name": "sealskin",
+       "volumeMounts": [
+        {
+         "name": "config",
+         "mountPath": "/config"
+        },
+        {
+         "name": "storage",
+         "mountPath": "/storage/",
+         "subPath": "data"
+        },
+        {
+         "name": "token",
+         "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"
+        }
+       ]
+      }
+     ],
+     "volumes": [
+      {
+       "name": "config",
+       "persistentVolumeClaim": {
+        "claimName": "config"
+       }
+      },
+      {
+       "name": "storage",
+       "persistentVolumeClaim": {
+        "claimName": "storage"
+       }
+      },
+      {
+       "name": "token",
+       "projected": {
+        "sources": []
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/persistentvolumeclaims/storage",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "spec": {
+     "accessModes": [
+      "ReadWriteMany"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/persistentvolumeclaims/config",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "spec": {
+     "accessModes": [
+      "ReadWriteOnce"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/apis/apps/v1/namespaces/team-a/replicasets/sealskin-5d4f",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "metadata": {
+     "ownerReferences": [
+      {
+       "apiVersion": "apps/v1",
+       "kind": "Deployment",
+       "name": "sealskin",
+       "uid": "dep-uid",
+       "controller": true
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates?labelSelector=sealskin.app%2Fgpu",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": []
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates/sealskin-session",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 404,
+   "json": {
+    "message": "not found"
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/resourcequotas",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": [
+     {
+      "spec": {
+       "hard": {
+        "requests.nvidia.com/h100": "0"
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/nodes",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": [
+     {
+      "metadata": {
+       "labels": {
+        "nvidia.com/gpu.product": "NVIDIA-L4"
+       }
+      },
+      "status": {
+       "allocatable": {
+        "nvidia.com/gpu": "4",
+        "cpu": "32"
+       }
+      }
+     },
+     {
+      "metadata": {
+       "labels": {}
+      },
+      "status": {
+       "allocatable": {
+        "gpu.intel.com/i915": "1"
+       }
+      }
+     },
+     {
+      "metadata": {
+       "labels": {}
+      },
+      "status": {
+       "allocatable": {
+        "nvidia.com/h100": "8"
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "target": "/apis/resource.k8s.io/v1/deviceclasses",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": [
+     {
+      "metadata": {
+       "name": "gpu.nvidia.com"
+      },
+      "spec": {
+       "extendedResourceName": "nvidia.com/gpu"
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "OFFERED",
+  "gpus": [
+   {
+    "device": "gpu.intel.com/i915",
+    "driver": "i915",
+    "type": "dri3",
+    "resource": "gpu.intel.com/i915",
+    "node_selector": {}
+   },
+   {
+    "device": "nvidia.com/gpu",
+    "driver": "nvidia",
+    "type": "nvidia",
+    "resource": "nvidia.com/gpu",
+    "node_selector": {}
+   },
+   {
+    "device": "nvidia.com/gpu/NVIDIA-L4",
+    "driver": "nvidia",
+    "type": "nvidia",
+    "resource": "nvidia.com/gpu",
+    "node_selector": {
+     "nvidia.com/gpu.product": "NVIDIA-L4"
+    }
+   }
+  ]
+ },
+ {
+  "method": "GET",
+  "target": "/api/v1/namespaces/team-a/podtemplates?labelSelector=sealskin.app%2Fgpu",
+  "content_type": null,
+  "authorization": "Bearer t0k3n",
+  "body": null,
+  "answer": {
+   "status": 200,
+   "json": {
+    "items": [
+     {
+      "metadata": {
+       "labels": {
+        "sealskin.app/gpu": "amdgpu"
+       },
+       "name": "radeon"
+      },
+      "template": {
+       "spec": {}
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "OFFERED",
+  "gpus": [
+   {
+    "device": "arc",
+    "driver": "xe",
+    "option": "arc",
+    "type": "dri3"
+   },
+   {
+    "device": "radeon",
+    "driver": "amdgpu",
+    "template": "radeon",
+    "type": "dri3"
+   }
+  ]
+ }
+]

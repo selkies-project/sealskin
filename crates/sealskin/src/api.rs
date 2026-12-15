@@ -1429,7 +1429,7 @@ async fn admin_status(
         Value::Null
     };
     let gpus = if truthy(user.effective.get("gpu")) {
-        json!(app.gpus)
+        json!(crate::kubernetes::gpus::listed(&app).await)
     } else {
         json!([])
     };
@@ -1577,4 +1577,4 @@ async fn my_sessions(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

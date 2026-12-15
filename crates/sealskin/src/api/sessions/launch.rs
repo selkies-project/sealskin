@@ -7,8 +7,8 @@
 //!
 //! A launch is checked against the user's limits (`routing.place_launch`, followed for its
 //! progress where the request names it), then its home and shared files are settled, its GPU
-//! chosen, its spec built ([`crate::launch`]), and the Docker provider starts its container
-//! ([`crate::provider::launch`]). What fails past the checks is told as an internal error, and the
+//! chosen, its spec built ([`crate::launch`]), and the backend starts its container
+//! ([`crate::provider::launch`]) or pod ([`crate::kubernetes::sessions::launch`]). What fails past the checks is told as an internal error, and the
 //! cleanroom storage the launch made goes with it.
 //!
 //! The image's web client is exported once per digest ([`crate::webclient`]) and the session
@@ -884,8 +884,13 @@ fn ensure_template(app: &Shared, installed: &Map<String, Value>, template: &Path
 fn available_gpus(app: &Shared) -> Vec<Value> {
     let mut nvidia = 0;
     app.gpus
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .map(|gpu| {
+            if let Some(offered) = &gpu.offered {
+                return Value::Object(offered.clone());
+            }
             let mut found = json!({ "device": gpu.device, "driver": gpu.driver });
             if let Some(model) = &gpu.model {
                 found["model"] = json!(model);
@@ -1184,6 +1189,12 @@ pub(in crate::api) async fn launch_application(
         forced_rw_mount.as_deref(),
     )
     .await?;
+    if selected_gpu.as_deref().is_some_and(|gpu| !gpu.is_empty())
+        && let Some(Ok(kube)) = crate::backend::kube(app)
+        && let Err(error) = crate::kubernetes::gpus::refresh(app, kube).await
+    {
+        log::error!("[{session_id}] The GPU options were not read again: {error}");
+    }
     let gpu = validate_gpu(app, selected_gpu.as_deref(), effective, &installed)?;
     let ephemeral = ephemeral_base(app);
     let under_ephemeral = |path: &Path| path.starts_with(&ephemeral) && path != ephemeral;
@@ -1356,17 +1367,32 @@ pub(in crate::api) async fn launch_application(
             });
             gateway = Some(info);
         }
-        let instance = provider::launch(provider::Launch {
+        let room = master.as_ref().map(|master| provider::Room {
+            master_token: master.clone(),
+            initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null, "mk_control": true } }),
+        });
+        let instance = if let Some(kube) = crate::backend::kube(app) {
+            crate::kubernetes::sessions::launch(
+                app,
+                kube.map_err(provider::LaunchError::Failed)?,
+                crate::kubernetes::sessions::Launch {
+                    session_id: &session_id,
+                    spec: &built,
+                    room,
+                    step: &step,
+                    vpn: gateway.as_ref(),
+                },
+            )
+            .await?
+        } else {
+            provider::launch(provider::Launch {
             session_id: &session_id,
             spec: &built,
             network: gateway
                 .as_ref()
                 .and_then(|info| info["network"].as_str().map(str::to_owned))
                 .or_else(|| host.network.clone()),
-            room: master.as_ref().map(|master| provider::Room {
-                master_token: master.clone(),
-                initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null, "mk_control": true } }),
-            }),
+            room,
             host: host.clone(),
             image_mirrors: &app.settings.image_mirrors,
             registry_auth_path: &app.settings.registry_auth_path,
@@ -1380,13 +1406,14 @@ pub(in crate::api) async fn launch_application(
                 ),
             }),
         })
-        .await?;
+        .await?
+        };
         app.running.step(followed, "client", &[]);
         let required = native && !app.settings.session_isolation;
         match crate::webclient::root_for_session(app, image, &built.env, required).await {
             Ok(root) => Ok((instance, root)),
             Err(detail) => {
-                if let Err(error) = provider::stop(&instance.instance_id).await {
+                if let Err(error) = crate::backend::stop(app, &instance.instance_id).await {
                     log::error!(
                         "Could not remove the instance of a refused launch {}: {error}",
                         instance.instance_id

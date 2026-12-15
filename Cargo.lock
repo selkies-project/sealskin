@@ -1794,6 +1794,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "getrandom 0.4.4",
  "http",
  "httparse",
  "simdutf8",
