@@ -3,11 +3,7 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "target": "ES2022",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
@@ -18,31 +14,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": []
   },
-  "include": [
-    "src/lib/narrow.ts",
-    "src/lib/webcrypto-kem.d.ts",
-    "src/lib/build-defines.d.ts",
-    "src/lib/shell-globals.d.ts",
-    "src/lib/e2ee.ts",
-    "src/lib/crypto-utils.ts",
-    "src/lib/i18n.ts",
-    "src/lib/format.ts",
-    "src/lib/timezone.ts",
-    "src/lib/api-error.ts",
-    "src/lib/platform.ts",
-    "src/lib/proxy-check.ts",
-    "src/lib/homes.ts",
-    "src/lib/gpus.ts",
-    "src/lib/languages.ts",
-    "src/lib/session-origin.ts",
-    "src/lib/qr.ts",
-    "src/lib/context-store.ts",
-    "src/lib/modal.ts",
-    "src/lib/bridge.ts",
-    "src/lib/host-bridge.ts",
-    "src/lib/api.ts",
-    "src/lib/launch-answer.ts",
-    "src/lib/launch-view.ts",
-    "src/lib/dom.ts"
-  ]
+  "include": ["src/lib/**/*.ts"]
 }

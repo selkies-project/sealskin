@@ -19,7 +19,40 @@
  * A link is checked here as the server checks an administrator's
  * (`dashboards.check_link`): `http`, `https`, or a scheme the server lists,
  * and never one a browser runs inside the page.
+ * @module
  */
+
+import { fields, isRecord, listOf, type Fields } from './narrow.ts';
+
+/** Where a tile sits on the grid, and its size, in cells. */
+export interface Place {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A tile of a page: its place, its id and kind, and whatever its kind adds. */
+export type Tile = Fields & Place & { id: string; kind: string };
+
+/** The link schemes the server allows, or nothing for `http` and `https` alone. */
+type Schemes = readonly string[] | null | undefined;
+
+/** A dashboard as the server sends it. */
+export interface Board {
+  id?: unknown;
+  name?: unknown;
+  /** A locked dashboard is shown as sent. */
+  locked?: unknown;
+  tiles?: Fields[];
+}
+
+/** The user's layout of a dashboard, as kept. */
+export interface SavedBoard {
+  tiles?: unknown;
+  /** The ids of the dashboard's tiles the user took off. */
+  gone?: unknown;
+}
 
 export const LAYOUT_VERSION = 3;
 export const COLUMNS = 12;
@@ -29,7 +62,7 @@ export const KINDS = ['app', 'link', 'bundle', 'widget', 'heading', 'apps'];
 export const BANDS = ['apps'];
 export const HEADING_SCALES = ['s', 'm', 'l'];
 export const OPEN_MODES = ['tab', 'same', 'isolated'];
-export const LOOK = { style: ['solid', 'glass', 'flat'], density: ['compact', 'normal', 'roomy'], width: ['normal', 'wide'] };
+export const LOOK: Readonly<Record<string, string[]>> = { style: ['solid', 'glass', 'flat'], density: ['compact', 'normal', 'roomy'], width: ['normal', 'wide'] };
 // Schemes a browser runs or reads inside the page that holds the link.
 const NEVER = new Set(['javascript', 'data', 'vbscript', 'blob', 'file', 'about', 'view-source', 'filesystem', 'chrome', 'chrome-extension', 'moz-extension', 'resource', 'jar', 'ws', 'wss']);
 const WEB = ['http', 'https'];
@@ -39,22 +72,25 @@ export const PACK_ICON = /^(di|sh|si|mdi)-[a-z0-9][a-z0-9-]{0,60}$/;
 const ICON_DATA = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 export const ICON_DATA_MAX = 90000;
 const ID = /^[A-Za-z0-9_-]{1,48}$/;
+const VPN_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** `value` where it is one of `choices`, else undefined. */
+const oneOf = (value: unknown, choices: readonly string[]): string | undefined => choices.find((choice) => choice === value);
 
 /** A random id for something the user made. */
-export function newId(prefix = 'u') {
+export function newId(prefix = 'u'): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return `${prefix}-${[...bytes].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 12)}`;
 }
 
 /**
  * Check a link a tile may carry.
- *
- * @param {string} url
- * @param {string[]} schemes The schemes the server allows.
- * @param {boolean} [webOnly] Take `http` and `https` alone.
- * @returns {string|null} The link trimmed, or null for one that is refused.
+ * @param url The link.
+ * @param schemes The schemes the server allows.
+ * @param webOnly Take `http` and `https` alone.
+ * @returns The link trimmed, or null for one that is refused.
  */
-export function checkLink(url, schemes, webOnly = false) {
+export function checkLink(url: unknown, schemes: Schemes, webOnly = false): string | null {
   const text = String(url || '').trim();
   if (!text || text.length > 2000 || [...text].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) return null;
   const match = /^([a-z][a-z0-9+.-]*):/i.exec(text);
@@ -72,11 +108,11 @@ const INSIDE_SUFFIXES = ['.lan', '.local', '.internal', '.intranet', '.corp', '.
  * loopback, or link-local address, a bare host name, or a name under a
  * suffix such networks use. Such an address is reached from anywhere only
  * through a session, whose browser is inside the server's network.
- *
- * @param {string} url
+ * @param url The address.
+ * @returns True for an address of an internal network.
  */
-export function insideAddress(url) {
-  let host;
+export function insideAddress(url: string): boolean {
+  let host: string;
   try {
     const parsed = new URL(url);
     if (!/^https?:$/.test(parsed.protocol)) return false;
@@ -94,7 +130,7 @@ export function insideAddress(url) {
 }
 
 /** A typed address as a link: `example.org` becomes `https://example.org`. */
-export function typedLink(text, schemes, webOnly = false) {
+export function typedLink(text: unknown, schemes: Schemes, webOnly = false): string | null {
   const value = String(text || '').trim();
   if (!value) return null;
   // `nas.lan:5000` is a host and a port, not a scheme.
@@ -102,15 +138,16 @@ export function typedLink(text, schemes, webOnly = false) {
   return checkLink(schemed ? value : `https://${value}`, schemes, webOnly);
 }
 
-const clamp = (value, low, high, fallback) => {
+const clamp = (value: unknown, low: number, high: number, fallback: number): number => {
   const number = Math.round(Number(value));
   return Number.isFinite(number) ? Math.min(high, Math.max(low, number)) : fallback;
 };
-const text = (value, max) => String(value == null ? '' : value).slice(0, max);
+const text = (value: unknown, max: number): string => String(value == null ? '' : value).slice(0, max);
+const isBand = (kind: unknown): boolean => BANDS.some((band) => band === kind);
 
 /** A tile's place held to the grid; the catalog runs its whole width on one row. */
-export function placed(tile, from = tile) {
-  if (BANDS.includes(tile.kind)) return Object.assign(tile, { x: 0, y: clamp(from.y, 0, MAX_ROW, 0), w: COLUMNS, h: 1 });
+export function placed<T extends Fields>(tile: T, from: Fields = tile): T & Place {
+  if (isBand(tile.kind)) return Object.assign(tile, { x: 0, y: clamp(from.y, 0, MAX_ROW, 0), w: COLUMNS, h: 1 });
   const x = clamp(from.x, 0, COLUMNS - 1, 0);
   return Object.assign(tile, { x, y: clamp(from.y, 0, MAX_ROW, 0), w: Math.min(COLUMNS - x, clamp(from.w, 1, COLUMNS, 1)), h: clamp(from.h, 1, MAX_H, 1) });
 }
@@ -118,57 +155,67 @@ export function placed(tile, from = tile) {
 /**
  * A tile of the user's own as kept, or null for one that does not hold up:
  * what the browser stored is read back as carefully as a stranger's file.
- *
- * @param {object} tile
- * @param {string[]} schemes
+ * @param tile The tile as stored.
+ * @param schemes The link schemes the server allows.
+ * @returns The tile, or null.
  */
-export function ownTile(tile, schemes) {
-  if (!tile || typeof tile !== 'object' || !KINDS.includes(tile.kind) || !ID.test(tile.id || '')) return null;
+export function ownTile(tile: unknown, schemes: Schemes): Tile | null {
+  if (!isRecord(tile)) return null;
+  const kind = oneOf(tile.kind, KINDS);
+  if (kind === undefined || !ID.test(String(tile.id || ''))) return null;
   const icon = String(tile.icon || '');
-  const kept = placed({
-    id: tile.id,
-    kind: tile.kind,
+  const iconData = tile.iconData;
+  const name = text(tile.name, 80);
+  const kept: Tile = placed<Fields & { id: string; kind: string }>({
+    id: String(tile.id),
+    kind,
     own: true,
-    name: text(tile.name, 80),
+    name,
     icon: FA_ICON.test(icon) || PACK_ICON.test(icon) ? icon : '',
-    iconData: ICON_DATA.test(tile.iconData || '') && tile.iconData.length <= ICON_DATA_MAX ? tile.iconData : '',
+    iconData: typeof iconData === 'string' && ICON_DATA.test(iconData) && iconData.length <= ICON_DATA_MAX ? iconData : '',
     description: text(tile.description, 200),
   }, tile);
-  if (tile.kind === 'app') {
+  if (kind === 'app') {
     if (!tile.app) return null;
     kept.app = text(tile.app, 200);
     if (tile.favorite) kept.favorite = true;
-  } else if (tile.kind === 'link') {
-    kept.open = OPEN_MODES.includes(tile.open) ? tile.open : 'tab';
-    kept.url = checkLink(tile.url, schemes, kept.open !== 'tab');
+  } else if (kind === 'link') {
+    const open = oneOf(tile.open, OPEN_MODES) ?? 'tab';
+    const url = checkLink(tile.url, schemes, open !== 'tab');
+    kept.open = open;
+    kept.url = url;
     kept.app = text(tile.app, 200);
-    if (kept.open === 'isolated' && /^[A-Za-z0-9_-]{1,64}$/.test(tile.vpn || '')) {
+    if (open === 'isolated' && typeof tile.vpn === 'string' && VPN_ID.test(tile.vpn)) {
       kept.vpn = tile.vpn;
-      kept.vpn_endpoint = /^[A-Za-z0-9_-]{1,64}$/.test(tile.vpn_endpoint || '') ? tile.vpn_endpoint : '';
+      kept.vpn_endpoint = typeof tile.vpn_endpoint === 'string' && VPN_ID.test(tile.vpn_endpoint) ? tile.vpn_endpoint : '';
     }
-    if (!kept.url || !kept.name) return null;
-  } else if (tile.kind === 'bundle') {
-    kept.urls = (Array.isArray(tile.urls) ? tile.urls : []).map((url) => checkLink(url, schemes, true)).filter(Boolean).slice(0, 20);
-    if (!kept.urls.length || !kept.name) return null;
-  } else if (tile.kind === 'widget') {
+    if (!url || !name) return null;
+  } else if (kind === 'bundle') {
+    const urls = listOf(tile.urls).map((url) => checkLink(url, schemes, true)).filter(Boolean).slice(0, 20);
+    kept.urls = urls;
+    if (!urls.length || !name) return null;
+  } else if (kind === 'widget') {
     if (tile.widget) kept.widget = text(tile.widget, 48);
     else if (typeof tile.type === 'string') Object.assign(kept, { type: tile.type, config: tile.config && typeof tile.config === 'object' ? tile.config : {} });
     else return null;
-  } else if (tile.kind === 'heading') {
-    if (!kept.name) return null;
-    kept.scale = HEADING_SCALES.includes(tile.scale) ? tile.scale : 'm';
+  } else if (kind === 'heading') {
+    if (!name) return null;
+    kept.scale = oneOf(tile.scale, HEADING_SCALES) ?? 'm';
   }
   return kept;
 }
 
-const copy = (value) => JSON.parse(JSON.stringify(value));
+const copy = (value: unknown): unknown => {
+  const copied: unknown = JSON.parse(JSON.stringify(value));
+  return copied;
+};
 
 // --- The grid ---------------------------------------------------------------------
 
-const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const overlap = (a: Place, b: Place): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** The first free place for a tile of a size, looking row by row from `fromRow`. */
-export function firstFit(tiles, w, h, fromRow = 0) {
+export function firstFit(tiles: readonly Place[], w: number, h: number, fromRow = 0): { x: number; y: number } {
   for (let y = fromRow; y <= MAX_ROW; y++) {
     for (let x = 0; x + w <= COLUMNS; x++) {
       const spot = { x, y, w, h };
@@ -182,12 +229,12 @@ export function firstFit(tiles, w, h, fromRow = 0) {
  * Make room for a tile that was put down or resized: it keeps its place,
  * and whatever it now covers moves down below it, as does whatever those
  * then cover. A tile nothing reaches stays where it was arranged.
- *
- * @param {object[]} tiles Every tile of the page; changed in place.
- * @param {object} moved The tile that keeps its place.
+ * @param tiles Every tile of the page; changed in place.
+ * @param moved The tile that keeps its place.
+ * @returns `tiles`.
  */
-export function settle(tiles, moved) {
-  const still = [moved];
+export function settle<T extends Place>(tiles: T[], moved: T): T[] {
+  const still: Place[] = [moved];
   tiles.filter((tile) => tile !== moved).sort((a, b) => a.y - b.y || a.x - b.x).forEach((tile) => {
     for (let hit = still.find((other) => overlap(tile, other)); hit && tile.y < MAX_ROW; hit = still.find((other) => overlap(tile, other))) {
       tile.y = Math.min(MAX_ROW, hit.y + hit.h);
@@ -198,8 +245,8 @@ export function settle(tiles, moved) {
 }
 
 /** Close the empty rows of a page: every tile rises as far as it can without passing another. */
-export function tidy(tiles) {
-  const done = [];
+export function tidy<T extends Place>(tiles: T[]): T[] {
+  const done: Place[] = [];
   [...tiles].sort((a, b) => a.y - b.y || a.x - b.x).forEach((tile) => {
     let y = tile.y;
     while (y > 0 && !done.some((other) => overlap({ ...tile, y: y - 1 }, other))) y--;
@@ -212,20 +259,19 @@ export function tidy(tiles) {
 /**
  * The places tiles take on a grid narrower than they were arranged for, as
  * a phone's: in reading order, each as wide as fits, where it first fits.
- *
- * @param {object[]} tiles
- * @param {number} columns
- * @returns {Map<string, {x: number, y: number, w: number, h: number}>} Places by tile id.
+ * @param tiles The page's tiles.
+ * @param columns The width of the narrower grid.
+ * @returns Places by tile id.
  */
-export function reflow(tiles, columns) {
-  const taken = [];
-  const places = new Map();
+export function reflow(tiles: readonly Tile[], columns: number): Map<string, Place> {
+  const taken: Place[] = [];
+  const places = new Map<string, Place>();
   let floor = 0;
   [...tiles].sort((a, b) => a.y - b.y || a.x - b.x).forEach((tile) => {
-    const band = BANDS.includes(tile.kind);
+    const band = isBand(tile.kind);
     // One cell stays one cell; anything wider takes its share of the narrower grid, twice over, so a widget stays readable.
     const wide = band || tile.kind === 'heading' ? columns : (tile.w === 1 ? 1 : Math.min(columns, Math.ceil((tile.w * columns) / (COLUMNS / 2))));
-    let spot = null;
+    let spot: Place | null = null;
     for (let y = floor; !spot; y++) {
       for (let x = 0; x + wide <= columns && !spot; x++) {
         const candidate = { x, y, w: wide, h: tile.h };
@@ -241,20 +287,21 @@ export function reflow(tiles, columns) {
 }
 
 /** The tiles of a page kept as sections of ordered tiles, each given a place in reading order. */
-export function fromSections(sections) {
-  const tiles = [];
+export function fromSections(sections: unknown): Fields[] {
+  const tiles: Fields[] = [];
   let row = 0;
-  (Array.isArray(sections) ? sections : []).forEach((section) => {
-    if (!section || typeof section !== 'object') return;
+  listOf(sections).forEach((section) => {
+    if (!isRecord(section)) return;
     if (section.kind === 'sessions') return;
-    if (BANDS.includes(section.kind)) {
+    if (isBand(section.kind)) {
       tiles.push({ id: section.kind, kind: section.kind, y: row++ });
       return;
     }
     if (section.name) tiles.push({ id: newId('u'), kind: 'heading', name: section.name, x: 0, y: row++, w: COLUMNS, h: 1 });
     let column = 0;
     let height = 0;
-    (Array.isArray(section.tiles) ? section.tiles : []).forEach((tile) => {
+    listOf(section.tiles).forEach((entry) => {
+      const tile = fields(entry);
       const w = clamp(tile.w, 1, COLUMNS, 1);
       const h = clamp(tile.h, 1, MAX_H, 1);
       if (column + w > COLUMNS) {
@@ -276,20 +323,20 @@ export function fromSections(sections) {
 /**
  * Lay the user's layout of a dashboard over the dashboard as the server
  * sends it now.
- *
- * @param {object} board The dashboard: `{id, name, locked, tiles}`.
- * @param {object|null} saved The user's layout of it, or nothing.
- * @param {string[]} schemes The link schemes the server allows.
- * @returns {object[]} The page's tiles.
+ * @param board The dashboard: `{id, name, locked, tiles}`.
+ * @param saved The user's layout of it, or nothing.
+ * @param schemes The link schemes the server allows.
+ * @returns The page's tiles.
  */
-export function resolveBoard(board, saved, schemes) {
-  const sent = copy(board.tiles || []).filter((tile) => KINDS.includes(tile.kind)).map((tile) => placed(tile));
+export function resolveBoard(board: Board, saved: SavedBoard | null | undefined, schemes: Schemes): (Fields & Place)[] {
+  const sent = listOf(copy(board.tiles || [])).filter(isRecord).filter((tile) => oneOf(tile.kind, KINDS) !== undefined).map((tile) => placed(tile));
   if (board.locked || !saved || !Array.isArray(saved.tiles)) return sent;
-  const known = new Map(sent.map((tile) => [tile.id, tile]));
-  const gone = new Set(saved.gone || []);
-  const seen = new Set();
-  const tiles = saved.tiles.map((entry) => {
-    if (entry && entry.ref) {
+  const known = new Map<unknown, Fields & Place>(sent.map((tile) => [tile.id, tile]));
+  const gone = new Set<unknown>(listOf(saved.gone || []));
+  const seen = new Set<unknown>();
+  const entries: unknown[] = saved.tiles;
+  const tiles = entries.map((entry): (Fields & Place) | null => {
+    if (isRecord(entry) && entry.ref) {
       const tile = known.get(entry.ref);
       if (!tile || seen.has(entry.ref)) return null;
       seen.add(entry.ref);
@@ -299,7 +346,7 @@ export function resolveBoard(board, saved, schemes) {
     if (!own || seen.has(own.id) || known.has(own.id)) return null;
     seen.add(own.id);
     return own;
-  }).filter(Boolean);
+  }).filter((tile) => tile !== null);
   // What the administrator added since goes where they put it, or to the first free place from there.
   sent.forEach((tile) => {
     if (seen.has(tile.id) || gone.has(tile.id)) return;
@@ -312,12 +359,12 @@ export function resolveBoard(board, saved, schemes) {
 /**
  * The user's layout of a dashboard, to keep: where its tiles sit, the
  * user's own, and what the dashboard has that the page no longer shows.
- *
- * @param {object} board The dashboard as sent.
- * @param {object[]} tiles The page's tiles.
+ * @param board The dashboard as sent.
+ * @param tiles The page's tiles.
+ * @returns The layout to keep.
  */
-export function snapshot(board, tiles) {
-  const shown = new Set();
+export function snapshot(board: Board, tiles: readonly (Fields & Place)[]): { tiles: Fields[]; gone: unknown[] } {
+  const shown = new Set<unknown>();
   return {
     tiles: tiles.map((tile) => {
       if (tile.own) return tile;
@@ -329,26 +376,29 @@ export function snapshot(board, tiles) {
 }
 
 /** A page of the user's own, as kept: every tile is theirs. */
-export function ownBoard(board, schemes) {
-  if (!board || typeof board !== 'object' || !ID.test(board.id || '')) return null;
-  const seen = new Set();
-  const bands = new Set();
-  const source = Array.isArray(board.tiles) ? board.tiles : fromSections(board.sections);
+export function ownBoard(board: unknown, schemes: Schemes): { id: string; name: string; own: true; tiles: Tile[] } | null {
+  if (!isRecord(board) || !ID.test(String(board.id || ''))) return null;
+  const seen = new Set<string>();
+  const bands = new Set<string>();
+  const source: unknown[] = Array.isArray(board.tiles) ? board.tiles : fromSections(board.sections);
   const tiles = source.map((tile) => ownTile(tile, schemes)).filter((tile) => {
     if (!tile || seen.has(tile.id) || bands.has(tile.kind)) return false;
     seen.add(tile.id);
-    if (BANDS.includes(tile.kind)) bands.add(tile.kind);
+    if (isBand(tile.kind)) bands.add(tile.kind);
     return true;
-  });
-  return { id: board.id, name: text(board.name, 60) || 'Page', own: true, tiles };
+  }).filter((tile) => tile !== null);
+  return { id: String(board.id), name: text(board.name, 60) || 'Page', own: true, tiles };
 }
 
 /** A look as kept: only the choices there are; a choice left out is the dashboard's to make. */
-export function readLook(kept = {}) {
-  const look = {};
-  Object.entries(LOOK).forEach(([name, choices]) => { if (choices.includes(kept[name])) look[name] = kept[name]; });
+export function readLook(kept: Fields = {}): Fields {
+  const look: Fields = {};
+  Object.entries(LOOK).forEach(([name, choices]) => {
+    const choice = oneOf(kept[name], choices);
+    if (choice !== undefined) look[name] = choice;
+  });
   if (typeof kept.labels === 'boolean') look.labels = kept.labels;
-  if (/^#[0-9a-f]{6}$/i.test(kept.accent || '')) look.accent = kept.accent.toLowerCase();
+  if (typeof kept.accent === 'string' && /^#[0-9a-f]{6}$/i.test(kept.accent)) look.accent = kept.accent.toLowerCase();
   return look;
 }
 
@@ -357,56 +407,53 @@ export function readLook(kept = {}) {
  * `favorites`, handed back for the page to place as tiles; a layout of
  * sections keeps its pages, read onto the grid, and lets go of its
  * rearrangements of the dashboards.
- *
- * @param {object} kept
- * @returns {{layout: object, favorites: string[]}}
+ * @param kept The layout as kept.
+ * @returns The layout, and the favorites of a layout from before there were tiles.
  */
-export function readLayout(kept = {}) {
+export function readLayout(kept: Fields = {}): { layout: Fields; favorites: unknown[] } {
   const current = kept.v === LAYOUT_VERSION;
   const layout = {
     v: LAYOUT_VERSION,
-    hidden: Array.isArray(kept.hidden) ? kept.hidden.filter((id) => typeof id === 'string') : [],
+    hidden: listOf(kept.hidden).filter((id) => typeof id === 'string'),
     background: kept.background,
-    look: readLook(kept.look),
+    look: readLook(fields(kept.look)),
     active: typeof kept.active === 'string' ? kept.active : '',
     boards: current && kept.boards && typeof kept.boards === 'object' ? kept.boards : {},
-    own: Array.isArray(kept.own) ? kept.own : [],
+    own: listOf(kept.own),
   };
-  const favorites = !kept.v && Array.isArray(kept.favorites) ? kept.favorites.filter((id) => typeof id === 'string') : [];
+  const favorites = !kept.v ? listOf(kept.favorites).filter((id) => typeof id === 'string') : [];
   return { layout, favorites };
 }
 
 /**
  * The feed addresses of an OPML file, the list of subscriptions feed
  * readers export: every outline's `xmlUrl` that is a web address, each once.
- *
- * @param {string} xml
- * @returns {string[]}
+ * @param xml The file's text.
+ * @returns The feed addresses.
  */
-export function opmlFeeds(xml) {
+export function opmlFeeds(xml: string): string[] {
   const list = new DOMParser().parseFromString(xml, 'text/xml');
-  const feeds = [...list.querySelectorAll('outline')].map((outline) => checkLink(outline.getAttribute('xmlUrl') || outline.getAttribute('xmlurl'), WEB, true)).filter(Boolean);
+  const feeds = [...list.querySelectorAll('outline')].map((outline) => checkLink(outline.getAttribute('xmlUrl') || outline.getAttribute('xmlurl'), WEB, true)).filter((feed) => feed !== null);
   return [...new Set(feeds)];
 }
 
 /**
  * The links of a bookmarks file as browsers export it (the Netscape
  * bookmark format), each with the folder it sat in.
- *
- * @param {string} html
- * @param {string[]} schemes
- * @returns {Array<{name: string, url: string, folder: string}>}
+ * @param html The file's text.
+ * @param schemes The link schemes the server allows.
+ * @returns The links.
  */
-export function parseBookmarks(html, schemes) {
+export function parseBookmarks(html: string, schemes: Schemes): { name: string; url: string | null; folder: string }[] {
   const page = new DOMParser().parseFromString(html, 'text/html');
   return [...page.querySelectorAll('a[href]')].map((anchor) => {
     const list = anchor.closest('dl');
     const heading = list && list.previousElementSibling && list.previousElementSibling.matches('h3') ? list.previousElementSibling
       : (list && list.parentElement && list.parentElement.querySelector(':scope > h3'));
     return {
-      name: text(anchor.textContent.trim() || anchor.getAttribute('href'), 80),
+      name: text((anchor.textContent ?? '').trim() || anchor.getAttribute('href'), 80),
       url: checkLink(anchor.getAttribute('href'), schemes),
-      folder: text(heading ? heading.textContent.trim() : '', 80),
+      folder: text(heading ? (heading.textContent ?? '').trim() : '', 80),
     };
   }).filter((link) => link.url);
 }
