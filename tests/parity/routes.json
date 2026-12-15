@@ -1,0 +1,967 @@
+[
+  {
+    "method": "POST",
+    "path": "/api/handshake/initiate",
+    "router": "handshake"
+  },
+  {
+    "method": "POST",
+    "path": "/api/handshake/exchange",
+    "router": "handshake"
+  },
+  {
+    "method": "POST",
+    "path": "/api/applications",
+    "router": "applications"
+  },
+  {
+    "method": "GET",
+    "path": "/api/app_icon/{app_id}",
+    "router": "applications"
+  },
+  {
+    "method": "GET",
+    "path": "/api/logos/{name}",
+    "router": "applications"
+  },
+  {
+    "method": "POST",
+    "path": "/api/launch/simple",
+    "router": "launch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/launch/url",
+    "router": "launch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/launch/file",
+    "router": "launch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/launch/file_path",
+    "router": "launch"
+  },
+  {
+    "method": "GET",
+    "path": "/api/launch/progress/{launch_id}",
+    "router": "launch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/status",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/data",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/stores",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/stores",
+    "router": "admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/stores/{store_name}",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/stores/{store_name}",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/available",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/proot/catalogs",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/proot/remote",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/proot/catalogs",
+    "router": "admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/proot/catalogs/{catalog_id}",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/proot/catalogs/{catalog_id}/update",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/proot/catalogs/{catalog_id}",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/installed",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/installed",
+    "router": "admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/installed/{app_id}",
+    "router": "admin"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/apps/installed/{app_id}",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/installed/{app_id}",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/installed/{app_id}/check_update",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/installed/{app_id}/pull_latest",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/meta",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/lab",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/lab",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/launch/meta_customize",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/sessions",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/sessions/{session_id}",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/admins",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/admins/{username}",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/users",
+    "router": "admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/users/{username}",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/users/{username}/approve",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/users/{username}",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users/{username}/homedirs",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/users/{username}/homedirs",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/users/{username}/homedirs/{home_name}",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/admins/{username}/homedirs",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/admins/{username}/homedirs",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/admins/{username}/homedirs/{home_name}",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/groups",
+    "router": "admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/groups/{group_name}",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/groups/{group_name}",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/templates",
+    "router": "admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/templates",
+    "router": "admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/templates/{template_name}",
+    "router": "admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/homedirs",
+    "router": "homedirs"
+  },
+  {
+    "method": "POST",
+    "path": "/api/homedirs",
+    "router": "homedirs"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/homedirs/{home_name}",
+    "router": "homedirs"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sessions",
+    "router": "sessions"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/sessions/{session_id}",
+    "router": "sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sessions/{session_id}/screenshot",
+    "router": "sessions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sessions/{session_id}/open_url",
+    "router": "sessions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sessions/{session_id}/send_file",
+    "router": "sessions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/upload/initiate",
+    "router": "uploads"
+  },
+  {
+    "method": "POST",
+    "path": "/api/upload/chunk",
+    "router": "uploads"
+  },
+  {
+    "method": "POST",
+    "path": "/api/upload/to_storage",
+    "router": "uploads"
+  },
+  {
+    "method": "GET",
+    "path": "/api/files/download/chunk/{home_dir}",
+    "router": "files"
+  },
+  {
+    "method": "POST",
+    "path": "/api/files/create_folder/{home_dir}",
+    "router": "files"
+  },
+  {
+    "method": "POST",
+    "path": "/api/files/delete/{home_dir}",
+    "router": "files"
+  },
+  {
+    "method": "GET",
+    "path": "/api/files/delete_status/{task_id}",
+    "router": "files"
+  },
+  {
+    "method": "GET",
+    "path": "/api/files/list/{home_dir}",
+    "router": "files"
+  },
+  {
+    "method": "POST",
+    "path": "/api/files/upload_to_dir/{home_dir}",
+    "router": "files"
+  },
+  {
+    "method": "POST",
+    "path": "/api/files/launch_from_storage",
+    "router": "files"
+  },
+  {
+    "method": "POST",
+    "path": "/api/files/share",
+    "router": "shares"
+  },
+  {
+    "method": "GET",
+    "path": "/api/files/shares",
+    "router": "shares"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/files/share/{share_id}",
+    "router": "shares"
+  },
+  {
+    "method": "GET",
+    "path": "/room/{session_id:uuid}",
+    "router": "collaboration"
+  },
+  {
+    "method": "WS",
+    "path": "/ws/room/{session_id:uuid}",
+    "router": "collaboration"
+  },
+  {
+    "method": "GET",
+    "path": "/internal/route/{session_id}",
+    "router": "internal"
+  },
+  {
+    "method": "GET",
+    "path": "/internal/resolve_session/{session_id}",
+    "router": "internal"
+  },
+  {
+    "method": "GET",
+    "path": "/{session_id:uuid}/manifest.json",
+    "router": "sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/{session_id:uuid}/favicon.ico",
+    "router": "sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/{session_id:uuid}/icon-512.png",
+    "router": "sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/{session_id:uuid}/icon.png",
+    "router": "sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/{session_id:uuid}/",
+    "router": "sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/public/download/{token}",
+    "router": "shares"
+  },
+  {
+    "method": "GET",
+    "path": "/public/{share_id}",
+    "router": "shares"
+  },
+  {
+    "method": "POST",
+    "path": "/public/{share_id}",
+    "router": "shares"
+  },
+  {
+    "method": "GET",
+    "path": "/api/ui/template_schema",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/ui/manifest.webmanifest",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/ui/opensearch.xml",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/api/ui/version",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/ui/index.html",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/ui/",
+    "router": "ui"
+  },
+  {
+    "method": "GET",
+    "path": "/app/{app_id}",
+    "router": "entry"
+  },
+  {
+    "method": "GET",
+    "path": "/app/{app_id}/",
+    "router": "entry"
+  },
+  {
+    "method": "GET",
+    "path": "/app/{app_id}/manifest.json",
+    "router": "entry"
+  },
+  {
+    "method": "GET",
+    "path": "/app/{app_id}/icon.png",
+    "router": "entry"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/config",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/proxy",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oidc/login",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oidc/callback",
+    "router": "sso"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/oidc/backchannel-logout",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oidc/frontchannel-logout",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/saml/login",
+    "router": "sso"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/saml/acs",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/saml/done",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/saml/metadata",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/saml/slo",
+    "router": "sso"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/saml/slo",
+    "router": "sso"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/register",
+    "router": "sso"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/key",
+    "router": "sso"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/signout",
+    "router": "sso"
+  },
+  {
+    "method": "GET",
+    "path": "/api/keys",
+    "router": "application_keys"
+  },
+  {
+    "method": "POST",
+    "path": "/api/keys",
+    "router": "application_keys"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/keys/{key_id}",
+    "router": "application_keys"
+  },
+  {
+    "method": "POST",
+    "path": "/api/keys/wake",
+    "router": "application_keys"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users/{username}/keys",
+    "router": "application_keys"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/users/{username}/keys/{key_id}",
+    "router": "application_keys"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/users/{username}/keys",
+    "router": "application_keys"
+  },
+  {
+    "method": "GET",
+    "path": "/api/branding/logo",
+    "router": "branding"
+  },
+  {
+    "method": "GET",
+    "path": "/api/branding/wallpaper",
+    "router": "branding"
+  },
+  {
+    "method": "GET",
+    "path": "/api/branding",
+    "router": "branding"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/branding",
+    "router": "branding"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/branding",
+    "router": "branding"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/branding",
+    "router": "branding"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/branding/{kind}",
+    "router": "branding"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/branding/{kind}",
+    "router": "branding"
+  },
+  {
+    "method": "GET",
+    "path": "/api/dashboard/icons/{name}",
+    "router": "dashboards"
+  },
+  {
+    "method": "GET",
+    "path": "/api/dashboard",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dashboard/data",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dashboard/places",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dashboard/icons",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dashboard/site-icon",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/dashboards/icons",
+    "router": "dashboards"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/dashboards",
+    "router": "dashboards"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/dashboards/boards",
+    "router": "dashboards"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/dashboards/widgets",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/dashboards/widgets/test",
+    "router": "dashboards"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/dashboards/widgets/homepage",
+    "router": "dashboards"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/vpn",
+    "router": "vpn"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/vpn/import",
+    "router": "vpn"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/vpn/mesh",
+    "router": "vpn"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/vpn/{profile_id}",
+    "router": "vpn"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/vpn/{profile_id}/endpoints",
+    "router": "vpn"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/vpn/{profile_id}",
+    "router": "vpn"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/bakery",
+    "router": "bakery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/bakery/base/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/preview/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/files",
+    "router": "bakery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/bakery/packages/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/apps",
+    "router": "bakery"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/bakery/recipes/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/bakery/recipes/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/recipes/{app_id}/build",
+    "router": "bakery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/bakery/recipes/{app_id}/log",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/builds/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/bakery/builds/{build_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/try",
+    "router": "bakery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/browser-policies",
+    "router": "browser_policies"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/browser-policies/catalog/{engine}",
+    "router": "browser_policies"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/browser-policies",
+    "router": "browser_policies"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/browser-policies/{policy_id}",
+    "router": "browser_policies"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/browser-policies/{policy_id}",
+    "router": "browser_policies"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/collaboration-profiles",
+    "router": "collaboration_profiles"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/collaboration-profiles",
+    "router": "collaboration_profiles"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/collaboration-profiles/{profile_id}",
+    "router": "collaboration_profiles"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/collaboration-profiles/{profile_id}",
+    "router": "collaboration_profiles"
+  },
+  {
+    "method": "GET",
+    "path": "/peer/status",
+    "router": "peer"
+  },
+  {
+    "method": "POST",
+    "path": "/peer/notify",
+    "router": "peer"
+  },
+  {
+    "method": "POST",
+    "path": "/peer/join",
+    "router": "peer"
+  },
+  {
+    "method": "GET",
+    "path": "/peer/store/{key:path}",
+    "router": "peer"
+  },
+  {
+    "method": "PUT",
+    "path": "/peer/store/{key:path}",
+    "router": "peer"
+  },
+  {
+    "method": "DELETE",
+    "path": "/peer/store/{key:path}",
+    "router": "peer"
+  },
+  {
+    "method": "PUT",
+    "path": "/peer/upload/{username}/{upload_id}/{name}",
+    "router": "peer"
+  },
+  {
+    "method": "PUT",
+    "path": "/peer/homes/{username}/{home_name}",
+    "router": "peer"
+  },
+  {
+    "method": "DELETE",
+    "path": "/peer/users/{username}",
+    "router": "peer"
+  },
+  {
+    "method": "DELETE",
+    "path": "/peer/homes/{username}/{home_name}",
+    "router": "peer"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cluster",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cluster/join_codes",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/cluster/nodes/{node_id}",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/cluster/nodes/{node_id}",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/cluster/pools/{name}",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/cluster/pools/{name}",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/cluster/settings",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cluster/usage",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cluster/audit",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cluster/signin/test",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cluster/users/{username}/homes",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cluster/users/{username}/homedirs/{home_name}/move",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/cluster",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/cluster/homedirs/{home_name}/move",
+    "router": "cluster_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/ui/{path:path}",
+    "router": "ui"
+  }
+]

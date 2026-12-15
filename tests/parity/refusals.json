@@ -1,0 +1,41 @@
+{
+  "reasons": {
+    "engine": "Needs a container engine that answers: the route starts, builds, pulls, or inspects a container or an image, and the server runs here with none. The scenarios hold the refusal a server without an engine gives.",
+    "session": "Needs a session whose container is running: the server passes the request on to it.",
+    "provider": "Needs what an identity provider signed for this very flow: a logout token with a fresh time, or the grant a finished sign-in leaves. The scenarios drive the flows as far as a provider that is a fixture can take them.",
+    "node": "Needs a second node of the cluster: the peer listener takes only requests an approved node signed (or a join code's proof), and a home directory moves only to a node that answers."
+  },
+  "routes": {
+    "POST /api/launch/simple": "engine",
+    "POST /api/launch/url": "engine",
+    "POST /api/launch/file": "engine",
+    "POST /api/launch/file_path": "engine",
+    "POST /api/admin/apps/installed/{app_id}/check_update": "engine",
+    "POST /api/admin/apps/installed/{app_id}/pull_latest": "engine",
+    "POST /api/admin/launch/meta_customize": "engine",
+    "GET /api/admin/bakery/base/{app_id}": "engine",
+    "POST /api/admin/bakery/preview/{app_id}": "engine",
+    "GET /api/admin/bakery/packages/{app_id}": "engine",
+    "POST /api/admin/bakery/apps": "engine",
+    "POST /api/admin/bakery/recipes/{app_id}/build": "engine",
+    "POST /api/admin/bakery/builds/{app_id}": "engine",
+    "GET /api/admin/bakery/builds/{build_id}": "engine",
+    "POST /api/admin/bakery/try": "engine",
+    "GET /api/sessions/{session_id}/screenshot": "session",
+    "POST /api/sessions/{session_id}/open_url": "session",
+    "POST /api/auth/oidc/backchannel-logout": "provider",
+    "POST /api/auth/register": "provider",
+    "GET /peer/status": "node",
+    "POST /peer/notify": "node",
+    "POST /peer/join": "node",
+    "GET /peer/store/{key:path}": "node",
+    "PUT /peer/store/{key:path}": "node",
+    "DELETE /peer/store/{key:path}": "node",
+    "PUT /peer/upload/{username}/{upload_id}/{name}": "node",
+    "PUT /peer/homes/{username}/{home_name}": "node",
+    "DELETE /peer/users/{username}": "node",
+    "DELETE /peer/homes/{username}/{home_name}": "node",
+    "POST /api/admin/cluster/users/{username}/homedirs/{home_name}/move": "node",
+    "POST /api/cluster/homedirs/{home_name}/move": "node"
+  }
+}

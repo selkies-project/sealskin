@@ -1,7 +1,8 @@
 /**
  * The parity suite: every scenario under `scenarios/` run against the server
  * under test (`lib/server.ts` says which), each on a server and a state
- * directory of its own.
+ * directory of its own, and the count of how far the run drove the routes
+ * (`lib/routes.ts`).
  *
  * A step holds when the server's answer is the one recorded for it
  * (`lib/match.ts`); the first step of a scenario that does not hold fails it
@@ -17,7 +18,8 @@ import { after, before, test } from 'node:test';
 
 import { differences } from './lib/match.ts';
 import { Origin } from './lib/origin.ts';
-import { HERE, readScenario, World } from './lib/scenario.ts';
+import { coverage, nameOf, reached, readRefusals, readRoutes, REFUSALS_FILE, ROUTES_FILE } from './lib/routes.ts';
+import { HERE, readScenario, World, type Driven } from './lib/scenario.ts';
 
 /** Servers running at once: each is a process of its own, idle between requests. */
 const CONCURRENCY = 6;
@@ -25,6 +27,7 @@ const CONCURRENCY = 6;
 const scenarios = fs.readdirSync(path.join(HERE, 'scenarios')).filter((name) => name.endsWith('.json')).sort();
 const only = process.env.SEALSKIN_PARITY_ONLY;
 const selected = only ? scenarios.filter((name) => name.includes(only)) : scenarios;
+const driven: Driven[] = [];
 let origin: Origin;
 
 before(async () => {
@@ -54,7 +57,20 @@ await test('scenarios', { concurrency: CONCURRENCY }, async (suite) => {
         });
       }
     } finally {
+      driven.push(...world.driven);
       await world.stop();
     }
   })));
+});
+
+await test('every route is driven, and answers or says why it only refuses', { skip: only ? 'a part of the scenarios ran' : false }, () => {
+  const routes = readRoutes(ROUTES_FILE);
+  const refusals = readRefusals(REFUSALS_FILE);
+  const reach = reached(routes, driven);
+  console.log(coverage(routes, reach));
+  const names = routes.map(nameOf);
+  assert.deepEqual(names.filter((name) => !reach.driven.has(name)), [], 'routes no scenario drives');
+  assert.deepEqual(names.filter((name) => !reach.answered.has(name) && !refusals.has(name)), [], 'routes the scenarios only see refused, which refusals.json does not name');
+  assert.deepEqual([...refusals.keys()].filter((name) => reach.answered.has(name)), [], 'routes refusals.json names that a scenario gets an answer from');
+  assert.deepEqual([...refusals.keys()].filter((name) => !names.includes(name)), [], 'routes refusals.json names that the server does not have');
 });
