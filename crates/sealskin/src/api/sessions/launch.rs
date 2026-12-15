@@ -1015,7 +1015,7 @@ pub(super) async fn launch_application(
         network: host.network.clone(),
         room: master.as_ref().map(|master| provider::Room {
             master_token: master.clone(),
-            initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null } }),
+            initial_tokens: json!({ controller.clone().unwrap_or_default(): { "role": "controller", "slot": null, "mk_control": true } }),
         }),
         host,
         image_mirrors: &app.settings.image_mirrors,

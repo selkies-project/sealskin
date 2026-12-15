@@ -23,6 +23,8 @@
     "cluster-nodes.json": true,
     "cluster.json": true,
     "collaboration-profiles.json": true,
+    "collaboration-socket.json": true,
+    "collaboration.json": true,
     "dashboards-library.json": true,
     "dashboards-tools.json": true,
     "dashboards-widgets.json": true,

@@ -33,6 +33,7 @@ mod uploads;
 #[cfg(test)]
 mod tests;
 
+pub(super) use pages::token_matches;
 pub(super) use shares::forget_owner;
 pub(super) use uploads::reassemble;
 pub(super) use uploads::upload_path;
@@ -123,6 +124,7 @@ pub(in crate::api) async fn save_sessions(app: &Shared) {
 /// Stop every container of a session and remove its cleanroom storage, as `stop_session` does.
 pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
     log::info!("[{session_id}] Stopping session...");
+    super::cluster::notify_session_ended(app, session_id);
     let removed = app
         .sessions
         .write()

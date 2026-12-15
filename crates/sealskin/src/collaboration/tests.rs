@@ -1,0 +1,154 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! What a room tells each participant, as the Python server's `test_collaboration_tokens.py`
+//! holds it, and the slot and token table helpers.
+
+use serde_json::{Value, json};
+
+use super::*;
+
+fn connection(
+    rooms: &Rooms,
+    public_id: &str,
+) -> (Connection, tokio::sync::mpsc::UnboundedReceiver<Out>) {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let connection = Connection {
+        id: rooms.next_id(),
+        sender,
+        username: String::new(),
+        public_id: public_id.into(),
+        has_joined: true,
+        camera: false,
+        mic: false,
+        last_username_change: 0.0,
+    };
+    (connection, receiver)
+}
+
+fn drained(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<Out>) -> Vec<String> {
+    let mut sent = Vec::new();
+    while let Ok(Out::Text(text)) = receiver.try_recv() {
+        sent.push(text);
+    }
+    sent
+}
+
+#[test]
+fn a_viewer_is_told_its_own_token_and_no_other() {
+    let rooms = Rooms::default();
+    let Value::Object(session) = json!({
+        "controller_token": "ctrl-secret",
+        "controller_slot": null,
+        "designated_speaker": "viewer-two-secret",
+        "viewers": [
+            { "token": "viewer-one-secret", "username": "Ann", "slot": null, "permission": "readonly" },
+            { "token": "viewer-two-secret", "username": "Bo", "slot": 2, "permission": "full" },
+        ],
+    }) else {
+        unreachable!("an object")
+    };
+    let (controller, mut to_controller) = connection(&rooms, "aa");
+    let (one, mut to_one) = connection(&rooms, "bb");
+    let (two, mut to_two) = connection(&rooms, "cc");
+    {
+        let mut held = rooms.held();
+        let room = held.entry("s".into()).or_default();
+        room.controller = Some(controller);
+        room.viewers.insert("viewer-one-secret".into(), one);
+        room.viewers.insert("viewer-two-secret".into(), two);
+    }
+    rooms.broadcast_state("s", &session);
+    rooms.broadcast_state("s", &session);
+    rooms.broadcast(
+        "s",
+        &json!({ "type": "resolution_update", "token": "viewer-two-secret", "width": 800, "height": 600 }),
+    );
+    let seen_one = drained(&mut to_one);
+    let seen_two = drained(&mut to_two);
+    for (seen, own) in [
+        (&seen_one, "viewer-one-secret"),
+        (&seen_two, "viewer-two-secret"),
+    ] {
+        let text = seen.concat();
+        assert!(text.contains(own));
+        for other in ["ctrl-secret", "viewer-one-secret", "viewer-two-secret"] {
+            assert!(
+                other == own || !text.contains(other),
+                "{own} is told {other}"
+            );
+        }
+    }
+    let one: Vec<Value> = seen_one
+        .iter()
+        .map(|text| serde_json::from_str(text).expect("JSON"))
+        .collect();
+    assert_eq!(one[0], one[1], "aliases hold across pushes");
+    assert_eq!(one[0]["designated_speaker"], one[2]["token"]);
+    assert_eq!(one[0]["designated_speaker"], one[0]["viewers"][2]["token"]);
+    let controller = drained(&mut to_controller).concat();
+    assert!(
+        ["ctrl-secret", "viewer-one-secret", "viewer-two-secret"]
+            .iter()
+            .all(|token| controller.contains(token))
+    );
+}
+
+#[test]
+fn slots_are_named_and_kept_as_the_token_table_keeps_them() {
+    assert_eq!(gamepads_text(&[3]), "Gamepad 3");
+    assert_eq!(gamepads_text(&[3, 4]), "Gamepads 3 and 4");
+    assert_eq!(gamepads_text(&[1, 2, 4]), "Gamepads 1, 2 and 4");
+    assert_eq!(held_slots(Some(&json!([1, true, "3", 2.0, 4]))), [1, 4]);
+    assert_eq!(slot_value(&[]), Value::Null);
+    assert_eq!(slot_value(&[3]), json!(3));
+    assert_eq!(slot_value(&[3, 4]), json!([3, 4]));
+    for refused in [
+        json!(0),
+        json!(5),
+        json!("3"),
+        json!(true),
+        json!([1, 2]),
+        json!(2.0),
+    ] {
+        assert!(!valid_slot(&refused), "{refused}");
+    }
+    let Value::Object(session) = json!({
+        "controller_token": "c", "controller_slot": [1, 3], "mk_owner_token": "v2",
+        "viewers": [
+            { "token": "v1", "slot": null, "admitted": false },
+            { "token": "v2", "slot": 2 },
+        ],
+    }) else {
+        unreachable!("an object")
+    };
+    assert_eq!(
+        initial_tokens(&session),
+        json!({
+            "c": { "role": "controller", "slot": [1, 3], "mk_control": false },
+            "v2": { "role": "viewer", "slot": 2, "mk_control": true },
+        })
+    );
+}
+
+#[test]
+fn a_rule_turned_off_refuses_the_actions_it_gates() {
+    let mut rules = crate::collaboration_profiles::default_rules();
+    assert!(
+        action_allowed(&rules, Some("send_chat_message"))
+            && action_allowed(&rules, Some("client_resolution"))
+    );
+    rules.insert("chat".into(), json!(false));
+    rules.insert("resolution".into(), json!("controller"));
+    assert!(!action_allowed(&rules, Some("send_chat_message")));
+    assert!(!action_allowed(&rules, Some("request_resolutions")));
+    assert!(action_allowed(&rules, Some("video_state")) && action_allowed(&rules, None));
+    let Value::Object(session) = json!({ "collaboration_rules": { "chat": false, "unknown": 1 } })
+    else {
+        unreachable!("an object")
+    };
+    let kept = rules_of(&session);
+    assert_eq!(kept.get("chat"), Some(&json!(false)));
+    assert!(kept.get("unknown").is_none() && kept.get("webcams") == Some(&json!(true)));
+}

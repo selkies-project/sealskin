@@ -133,6 +133,8 @@ pub struct App {
     pub cluster: crate::cluster::Cluster,
     /// This node's files as the cluster's shared store.
     pub files: crate::store::FileStore,
+    /// The collaboration rooms with a socket open.
+    pub rooms: crate::collaboration::Rooms,
 }
 
 impl std::fmt::Debug for App {
@@ -555,6 +557,7 @@ impl App {
             )),
             cluster,
             files: crate::store::FileStore::default(),
+            rooms: crate::collaboration::Rooms::default(),
             settings: crate::settings::Live::new(settings, &written),
         });
         crate::cluster::register_self(&app);

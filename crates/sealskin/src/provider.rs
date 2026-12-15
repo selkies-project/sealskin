@@ -1236,7 +1236,7 @@ async fn remove_unstarted(client: &Client, name: &str, session_id: &str) {
 }
 
 /// `POST` a JSON document to a plain HTTP address; its status.
-async fn post_json(
+pub(crate) async fn post_json(
     url: &str,
     headers: &[(&str, String)],
     body: &Value,

@@ -1,0 +1,1704 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The room page and the room socket, as the Python server's `collaboration` serves them.
+//!
+//! The page lets a visitor in as the controller (the session's access token or the controller's
+//! room token), as a viewer by its own token, or as a new participant or read-only viewer by an
+//! invite, who is given a token of its own and sent on. The socket relays chat and control
+//! messages between participants and hands out gamepads, the mouse and keyboard, and the
+//! speaker's floor; each change of the token table is pushed to the session's containers. A
+//! socket's messages are handled in order; one that is no JSON object ends it, closed with no
+//! close frame, as the Python server's handler ending on the exception leaves it.
+
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{Path as Param, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures_util::{SinkExt as _, StreamExt as _};
+use hyper_util::rt::TokioIo;
+use serde_json::{Map, Value, json};
+use tokio_websockets::{CloseCode, Message, ServerBuilder};
+
+use super::super::{HttpError, Shared, header_text};
+use crate::collaboration::{
+    self, Connection, Out, action_allowed, gamepads_text, held_slots, rules_of, slot_value,
+    valid_slot,
+};
+use crate::running::is_uuid;
+use crate::users::truthy;
+
+/// What a web sign-in's room answers away from its own origin.
+const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
+
+fn now_ms() -> i64 {
+    (crate::cluster::now() * 1000.0) as i64
+}
+
+fn session(app: &Shared, session_id: &str) -> Option<Map<String, Value>> {
+    app.sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session_id)
+        .and_then(Value::as_object)
+        .cloned()
+}
+
+/// Change a session's record where it is kept; false where it is gone.
+fn change(app: &Shared, session_id: &str, edit: impl FnOnce(&mut Map<String, Value>)) -> bool {
+    let mut sessions = app
+        .sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match sessions.get_mut(session_id).and_then(Value::as_object_mut) {
+        Some(record) => {
+            edit(record);
+            true
+        }
+        None => false,
+    }
+}
+
+fn text<'a>(data: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    data.get(name).and_then(Value::as_str)
+}
+
+/// A random hexadecimal string of `bytes` bytes.
+fn token_hex(bytes: usize) -> String {
+    let mut random = vec![0; bytes];
+    let _ = aws_lc_rs::rand::fill(&mut random);
+    crate::cluster::hex(&random)
+}
+
+/// Push the current token table to every container of a session: its own control plane first,
+/// then the one on port 8083, the one that took the last push before both; failures are
+/// passed over.
+pub(super) async fn broadcast_token_state(app: &Shared, session_id: &str) {
+    let Some(data) = session(app, session_id) else {
+        return;
+    };
+    let tokens = collaboration::initial_tokens(&data);
+    let mut targets: Vec<(String, Value)> = Vec::new();
+    let mut add = |entry: &Map<String, Value>| {
+        if let Some(ip) = text(entry, "ip").filter(|ip| !ip.is_empty()) {
+            let port = entry.get("port").cloned().unwrap_or(Value::Null);
+            match targets.iter_mut().find(|(held, _)| held == ip) {
+                Some(target) => target.1 = port,
+                None => targets.push((ip.to_owned(), port)),
+            }
+        }
+    };
+    add(&data);
+    for entry in data
+        .get("container_registry")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|registry| registry.values())
+        .filter_map(Value::as_object)
+    {
+        add(entry);
+    }
+    let master = text(&data, "master_token").unwrap_or_default();
+    let bearer = vec![("Authorization", format!("Bearer {master}"))];
+    let mut stacked = vec![("Selkies-Authorization", format!("Bearer {master}"))];
+    if let (Some(user), Some(password)) = (
+        text(&data, "custom_user").filter(|user| !user.is_empty()),
+        text(&data, "password").filter(|password| !password.is_empty()),
+    ) {
+        use base64::Engine as _;
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+        stacked.push(("Authorization", format!("Basic {encoded}")));
+    }
+    for (ip, port) in targets {
+        let mut urls = Vec::new();
+        if truthy(Some(&port)) {
+            urls.push(format!(
+                "http://{}/{session_id}/api/tokens",
+                crate::provider::host_port(&ip, &port)
+            ));
+        }
+        urls.push(format!(
+            "http://{}/tokens",
+            crate::provider::host_port(&ip, &json!(8083))
+        ));
+        let cached = app
+            .rooms
+            .endpoints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ip)
+            .cloned();
+        if let Some(cached) = cached
+            && let Some(at) = urls.iter().position(|url| *url == cached)
+        {
+            let url = urls.remove(at);
+            urls.insert(0, url);
+        }
+        for url in urls {
+            let headers = if url.ends_with("/api/tokens") {
+                &stacked
+            } else {
+                &bearer
+            };
+            let pushed =
+                crate::provider::post_json(&url, headers, &tokens, Duration::from_secs(1)).await;
+            if pushed.is_ok_and(|status| (200..300).contains(&status)) {
+                app.rooms
+                    .endpoints
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(ip.clone(), url);
+                break;
+            }
+        }
+    }
+}
+
+/// Tell every participant that the session ended, and drop the room.
+pub(in crate::api) fn notify_session_ended(app: &Shared, session_id: &str) {
+    if app.rooms.held().contains_key(session_id) {
+        log::info!("[{session_id}] Broadcasting session termination to room.");
+        app.rooms
+            .broadcast(session_id, &json!({ "type": "session_ended" }));
+        app.rooms.drop_room(session_id);
+    }
+}
+
+/// Relative asset references of the room template, made absolute under `/companion/ui/room/`.
+fn absolutize_room_assets(page: &str) -> String {
+    static ASSET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?P<attr>\b(?:src|href))="(?P<url>[^"]+)""#).expect("a pattern")
+    });
+    ASSET
+        .replace_all(page, |found: &regex::Captures<'_>| {
+            let url = &found["url"];
+            let kept = [
+                "/", "http://", "https://", "data:", "about:", "#", "{{", "ws",
+            ];
+            if kept.iter().any(|prefix| url.starts_with(prefix)) {
+                return found[0].to_owned();
+            }
+            let joined = crate::fsutil::normpath(&format!("/companion/ui/room/{url}"));
+            format!("{}=\"{joined}\"", &found["attr"])
+        })
+        .into_owned()
+}
+
+fn urlencode(pairs: &[(&str, &str)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// A cookie as Starlette's `set_cookie` writes it for a room: HTTP only, secure, on the session's
+/// path.
+fn cookie(name: &str, value: &str, session_id: &str, same_site: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{name}={value}; HttpOnly; Path=/{session_id}; SameSite={same_site}; Secure"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+fn html(status: StatusCode, content: String) -> Response {
+    (
+        status,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        )],
+        content,
+    )
+        .into_response()
+}
+
+/// A room path a UUID names, and a `GET`: other paths are no route's, other methods refused.
+async fn room_route(session_id: &str, request: Request) -> Result<String, Response> {
+    if !is_uuid(session_id) {
+        return Err(super::super::not_found(request).await);
+    }
+    if request.method() != Method::GET {
+        let mut refused =
+            HttpError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed").into_response();
+        refused
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("GET"));
+        return Err(refused);
+    }
+    Ok(session_id.to_lowercase())
+}
+
+/// `GET /room/{session_id}`: the room page, or the redirect of a viewer an invite just made.
+pub(super) async fn room_page(
+    State(app): State<Shared>,
+    Param(session_id): Param<String>,
+    Query(pairs): Query<Vec<(String, String)>>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let session_id = match room_route(&session_id, request).await {
+        Ok(session_id) => session_id,
+        Err(refused) => return refused,
+    };
+    page(&app, &session_id, &pairs, &headers)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn page(
+    app: &Shared,
+    session_id: &str,
+    pairs: &[(String, String)],
+    headers: &HeaderMap,
+) -> Result<Response, HttpError> {
+    let query = |name: &str| {
+        pairs
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let collab_token = query("token");
+    let mut data = session(app, session_id)
+        .filter(|data| truthy(data.get("is_collaboration")))
+        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "Collaboration room not found."))?;
+    let on_own_origin = header_text(headers, "host")
+        .unwrap_or_default()
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .eq_ignore_ascii_case(session_id);
+    if app.settings.session_isolation && truthy(data.get("native")) && !on_own_origin {
+        return Err(HttpError::new(StatusCode::FORBIDDEN, OWN_ORIGIN_NEEDED));
+    }
+    // An older server's invite is a participant's; a room kept without a read-only invite gets one.
+    change(app, session_id, |record| {
+        if record.contains_key("viewer_token")
+            && !record.contains_key("participant_invite_token")
+            && let Some(invite) = record.shift_remove("viewer_token")
+        {
+            record.insert("participant_invite_token".into(), invite);
+        }
+        if !record.contains_key("readonly_invite_token") {
+            record.insert(
+                "readonly_invite_token".into(),
+                json!(crate::application_keys::token_urlsafe(16)),
+            );
+        }
+        data.clone_from(record);
+    });
+    let matches = super::super::sessions::token_matches;
+    let main_access_token = query("access_token")
+        .or_else(|| super::super::credentials::cookie(headers, &app.settings.session_cookie_name));
+    let by_session = matches(main_access_token, text(&data, "access_token"));
+    let by_collab = matches(collab_token, text(&data, "controller_token"));
+    let viewers: Vec<Map<String, Value>> = data
+        .get("viewers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|viewer| viewer.as_object().cloned())
+        .collect();
+    let viewer = viewers
+        .iter()
+        .find(|viewer| matches(collab_token, text(viewer, "token")));
+    let rules = rules_of(&data);
+    let new_participant = truthy(rules.get("participant_invites"))
+        && matches(collab_token, text(&data, "participant_invite_token"));
+    let new_readonly = truthy(rules.get("readonly_invites"))
+        && matches(collab_token, text(&data, "readonly_invite_token"));
+    if !(by_session || by_collab || viewer.is_some() || new_participant || new_readonly) {
+        return Err(HttpError::new(
+            StatusCode::UNAUTHORIZED,
+            "Invalid or missing authentication token.",
+        ));
+    }
+    let template = std::path::Path::new(&app.settings.ui_path).join("room/room.html");
+    let Ok(mut content) = std::fs::read_to_string(&template) else {
+        log::error!(
+            "Collaboration room template not found at {}",
+            template.display()
+        );
+        return Err(HttpError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Room UI template is missing.",
+        ));
+    };
+    let controller_token = text(&data, "controller_token")
+        .unwrap_or_default()
+        .to_owned();
+    let (role, user_token, permission) = if by_session || by_collab {
+        (
+            "controller",
+            controller_token.clone(),
+            "participant".to_owned(),
+        )
+    } else if let Some(viewer) = viewer {
+        let permission = text(viewer, "permission")
+            .unwrap_or("participant")
+            .to_owned();
+        (
+            "viewer",
+            text(viewer, "token").unwrap_or_default().to_owned(),
+            permission,
+        )
+    } else {
+        if app.rooms.is_full(session_id, &rules, None) {
+            return Ok(html(
+                StatusCode::FORBIDDEN,
+                "<h1>This collaboration room is full.</h1>".into(),
+            ));
+        }
+        let permission = if new_participant {
+            "participant"
+        } else {
+            "readonly"
+        };
+        let new_token = crate::application_keys::token_urlsafe(16);
+        let mut number = [0_u8; 2];
+        let _ = aws_lc_rs::rand::fill(&mut number);
+        let username = format!("User-{}", 100 + u16::from_le_bytes(number) % 900);
+        let admitted = rules
+            .get("max_viewers")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1)
+            < 0;
+        let joined = change(app, session_id, |record| {
+            let viewers = record.entry("viewers").or_insert_with(|| json!([]));
+            if let Some(viewers) = viewers.as_array_mut() {
+                viewers.push(json!({
+                    "token": new_token, "slot": null, "mk_control": false,
+                    "username": username, "permission": permission, "admitted": admitted,
+                }));
+            }
+        });
+        if !joined {
+            return Err(HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to register new viewer.",
+            ));
+        }
+        broadcast_token_state(app, session_id).await;
+        super::super::sessions::save_sessions(app).await;
+        log::info!("[{session_id}] New viewer ({permission}) joined and token pushed.");
+        let location = format!("/room/{session_id}?{}", urlencode(&[("token", &new_token)]));
+        let mut response = StatusCode::TEMPORARY_REDIRECT.into_response();
+        if let Ok(location) = HeaderValue::from_str(&location) {
+            response.headers_mut().insert(header::LOCATION, location);
+        }
+        return Ok(response);
+    };
+    let carried = urlencode(&[("token", &user_token)]);
+    let iframe_src = format!("/{session_id}/?{carried}#{carried}");
+    let mut client_data = json!({
+        "sessionId": session_id,
+        "userRole": role,
+        "userToken": user_token,
+        "userPermission": permission,
+        "rules": rules,
+    });
+    let participant = role == "viewer" && permission == "participant";
+    let join_url = |invite: &str| {
+        format!(
+            "/room/{session_id}?token={}",
+            text(&data, invite).unwrap_or_default()
+        )
+    };
+    if role == "controller" && truthy(rules.get("participant_invites")) {
+        client_data["participantJoinUrl"] = json!(join_url("participant_invite_token"));
+    }
+    if truthy(rules.get("readonly_invites"))
+        && (role == "controller" || (participant && truthy(rules.get("participants_share"))))
+    {
+        client_data["readonlyJoinUrl"] = json!(join_url("readonly_invite_token"));
+    }
+    content = absolutize_room_assets(&content);
+    content = content.replace("{{IFRAME_SRC}}", &crate::branding::html_escape(&iframe_src));
+    content = content.replace(
+        "<!-- CLIENT_DATA -->",
+        &format!(
+            "<script data-collab=\"{}\">window.COLLAB_DATA = JSON.parse(document.currentScript.dataset.collab);</script>",
+            crate::branding::html_escape(&crate::audit::python_dumps(&client_data, false))
+        ),
+    );
+    let mut response = html(StatusCode::OK, content);
+    if query("access_token").is_some_and(|token| !token.is_empty()) && by_session {
+        log::info!("[{session_id}] Collab Room: setting unique session cookie.");
+        let name = format!("{}_{session_id}", app.settings.session_cookie_name);
+        let value = text(&data, "access_token").unwrap_or_default();
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, cookie(&name, value, session_id, "lax"));
+    }
+    if !user_token.is_empty() {
+        log::info!("[{session_id}] Collab Room: setting collab token cookie for iframe.");
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            cookie(
+                &format!("collab_token_{session_id}"),
+                &user_token,
+                session_id,
+                "none",
+            ),
+        );
+    }
+    Ok(response)
+}
+
+/// RFC 6455's GUID, hashed after the client's key into `Sec-WebSocket-Accept`.
+const ACCEPT_GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+fn lists(headers: &HeaderMap, name: header::HeaderName, token: &str) -> bool {
+    headers
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|value| value.trim().eq_ignore_ascii_case(token))
+}
+
+/// A refusal of a socket before it is accepted: HTTP 403, as uvicorn answers a close then.
+fn refused_socket() -> Response {
+    (StatusCode::FORBIDDEN, "").into_response()
+}
+
+/// `/ws/room/{session_id}`: a participant's socket for the lifetime of the connection; an HTTP
+/// request that asks for no socket is no route's.
+pub(super) async fn room_socket(
+    State(app): State<Shared>,
+    Param(session_id): Param<String>,
+    Query(pairs): Query<Vec<(String, String)>>,
+    mut request: Request,
+) -> Response {
+    let headers = request.headers();
+    if !lists(headers, header::UPGRADE, "websocket") {
+        return super::super::not_found(request).await;
+    }
+    let key = headers.get(header::SEC_WEBSOCKET_KEY).cloned();
+    let (true, true, Some(key)) = (
+        lists(headers, header::CONNECTION, "upgrade"),
+        headers
+            .get(header::SEC_WEBSOCKET_VERSION)
+            .is_some_and(|version| version == "13"),
+        key,
+    ) else {
+        return (StatusCode::BAD_REQUEST, "").into_response();
+    };
+    if !is_uuid(&session_id) {
+        return refused_socket();
+    }
+    let session_id = session_id.to_lowercase();
+    let token = pairs
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "token")
+        .map(|(_, value)| value.clone());
+    let Some(data) = session(&app, &session_id).filter(|data| truthy(data.get("is_collaboration")))
+    else {
+        return refused_socket();
+    };
+    let matches = super::super::sessions::token_matches;
+    let is_controller = matches(token.as_deref(), text(&data, "controller_token"));
+    let is_viewer = data
+        .get("viewers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|viewer| {
+            matches(
+                token.as_deref(),
+                viewer.get("token").and_then(Value::as_str),
+            )
+        });
+    let (Some(token), true) = (token, is_controller || is_viewer) else {
+        return refused_socket();
+    };
+    let Some(on_upgrade) = request
+        .extensions_mut()
+        .remove::<hyper::upgrade::OnUpgrade>()
+    else {
+        return (StatusCode::UPGRADE_REQUIRED, "").into_response();
+    };
+    let accept = {
+        use base64::Engine as _;
+        let hashed = aws_lc_rs::digest::digest(
+            &aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY,
+            &[key.as_bytes(), ACCEPT_GUID].concat(),
+        );
+        base64::engine::general_purpose::STANDARD.encode(hashed.as_ref())
+    };
+    tokio::spawn(async move {
+        let Ok(upgraded) = on_upgrade.await else {
+            return;
+        };
+        let socket = ServerBuilder::new().serve(TokioIo::new(upgraded));
+        serve(app, session_id, token, is_controller, socket).await;
+    });
+    let mut response = StatusCode::SWITCHING_PROTOCOLS.into_response();
+    let answer = response.headers_mut();
+    answer.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+    answer.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    if let Ok(accept) = HeaderValue::from_str(&accept) {
+        answer.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
+    }
+    response
+}
+
+/// Give a viewer of a room with a limit of people the session's stream, or take it back.
+async fn admit(app: &Shared, session_id: &str, token: &str, admitted: bool) {
+    let mut changed = false;
+    change(app, session_id, |record| {
+        for viewer in record
+            .get_mut("viewers")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if viewer.get("token").and_then(Value::as_str) == Some(token) {
+                let held = viewer.get("admitted").is_none_or(|held| truthy(Some(held)));
+                if held != admitted {
+                    viewer["admitted"] = json!(admitted);
+                    changed = true;
+                }
+                break;
+            }
+        }
+    });
+    if changed {
+        super::super::sessions::save_sessions(app).await;
+        broadcast_token_state(app, session_id).await;
+    }
+}
+
+fn broadcast_state(app: &Shared, session_id: &str) {
+    if let Some(data) = session(app, session_id) {
+        app.rooms.broadcast_state(session_id, &data);
+    }
+}
+
+fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
+    app.rooms.broadcast(
+        session_id,
+        &json!({ "type": kind, "message": message, "timestamp": now_ms() }),
+    );
+}
+
+/// The writer of one socket: what [`Out`] sends, until the sender is gone or a close is sent.
+async fn write<S>(mut sink: S, mut outgoing: tokio::sync::mpsc::UnboundedReceiver<Out>)
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    while let Some(out) = outgoing.recv().await {
+        let sent = match out {
+            Out::Text(text) => sink.send(Message::text(text)).await,
+            Out::Binary(bytes) => sink.send(Message::binary(bytes)).await,
+            Out::Close(code) => {
+                let code = CloseCode::try_from(code).unwrap_or(CloseCode::NORMAL_CLOSURE);
+                let _ = sink.send(Message::close(Some(code), "")).await;
+                let _ = sink.close().await;
+                return;
+            }
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+/// One participant's socket, from its join to its cleanup.
+async fn serve<S>(
+    app: Shared,
+    session_id: String,
+    token: String,
+    is_controller: bool,
+    socket: tokio_websockets::WebSocketStream<S>,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (sink, mut stream) = socket.split();
+    let (sender, outgoing) = tokio::sync::mpsc::unbounded_channel();
+    let writer = tokio::spawn(write(sink, outgoing));
+    let is_viewer = !is_controller;
+    let viewer_of = |app: &Shared| {
+        session(app, &session_id).and_then(|data| {
+            data.get("viewers")
+                .and_then(Value::as_array)
+                .and_then(|viewers| {
+                    viewers
+                        .iter()
+                        .find(|viewer| {
+                            viewer.get("token").and_then(Value::as_str) == Some(token.as_str())
+                        })
+                        .and_then(Value::as_object)
+                        .cloned()
+                })
+        })
+    };
+    let rules = session(&app, &session_id)
+        .map(|data| rules_of(&data))
+        .unwrap_or_default();
+    let limited = is_viewer
+        && rules
+            .get("max_viewers")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1)
+            >= 0;
+    if limited {
+        let full = app.rooms.is_full(&session_id, &rules, Some(&token));
+        admit(&app, &session_id, &token, !full).await;
+        if full {
+            let _ = sender.send(Out::Text(json!({ "type": "room_full" }).to_string()));
+            let _ = sender.send(Out::Close(1008));
+            drop(sender);
+            let _ = writer.await;
+            return;
+        }
+    }
+    let mut alias = if is_viewer {
+        viewer_of(&app)
+            .and_then(|viewer| {
+                viewer
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| format!("User-{}", token.chars().take(6).collect::<String>()))
+    } else {
+        "Controller".to_owned()
+    };
+    let id = app.rooms.next_id();
+    let public_id = token_hex(4);
+    let connection = Connection {
+        id,
+        sender: sender.clone(),
+        username: alias.clone(),
+        public_id: public_id.clone(),
+        has_joined: false,
+        camera: false,
+        mic: false,
+        last_username_change: 0.0,
+    };
+    let previous = {
+        let mut rooms = app.rooms.held();
+        let room = rooms.entry(session_id.clone()).or_default();
+        if is_controller {
+            room.controller.replace(connection)
+        } else {
+            room.viewers.insert(token.clone(), connection)
+        }
+    };
+    if let Some(previous) = previous {
+        let _ = previous.sender.send(Out::Close(1000));
+    }
+    app.rooms.broadcast(
+        &session_id,
+        &json!({ "type": "user_joined", "username": alias, "timestamp": now_ms() }),
+    );
+    with_connection(&app, &session_id, &token, is_controller, id, |connection| {
+        connection.has_joined = true;
+    });
+    broadcast_state(&app, &session_id);
+    let mut last_username_change = 0.0;
+    while let Some(Ok(message)) = stream.next().await {
+        if message.is_close() {
+            break;
+        }
+        if let Some(text) = message.as_text() {
+            let Ok(Value::Object(data)) = serde_json::from_str::<Value>(text) else {
+                log::error!(
+                    "[{session_id}] Unhandled message in the websocket handler for {alias}: not a JSON object."
+                );
+                break;
+            };
+            let Some(action) = data
+                .get("action")
+                .map(|action| action.as_str().map(str::to_owned))
+            else {
+                continue;
+            };
+            if action.is_none()
+                && data
+                    .get("action")
+                    .is_some_and(|action| action.is_array() || action.is_object())
+            {
+                break;
+            }
+            let action = action.as_deref();
+            let readonly = is_viewer
+                && viewer_of(&app)
+                    .and_then(|viewer| {
+                        viewer
+                            .get("permission")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .as_deref()
+                    == Some("readonly");
+            if !action_allowed(&rules, action)
+                || (readonly
+                    && matches!(
+                        action,
+                        Some("video_state" | "audio_state" | "force_cursor_render")
+                    ))
+            {
+                continue;
+            }
+            let step = Step {
+                app: &app,
+                session_id: &session_id,
+                token: &token,
+                id,
+                is_controller,
+                sender: &sender,
+            };
+            match step
+                .act(action, &data, &mut alias, &mut last_username_change)
+                .await
+            {
+                Ok(()) => {}
+                Err(()) => break,
+            }
+        } else if message.is_binary() {
+            let readonly = is_viewer
+                && viewer_of(&app)
+                    .and_then(|viewer| {
+                        viewer
+                            .get("permission")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .as_deref()
+                    == Some("readonly");
+            let payload = message.into_payload();
+            let bytes = Bytes::from(payload);
+            if readonly {
+                log::warn!(
+                    "[{session_id}] Received binary packet from read-only user, discarding."
+                );
+                continue;
+            }
+            if bytes.len() > 1024 * 1024 {
+                log::warn!(
+                    "[{session_id}] Received oversized binary packet ({} bytes), discarding.",
+                    bytes.len()
+                );
+                continue;
+            }
+            if bytes.get(..8) != Some(public_id.as_bytes()) {
+                continue;
+            }
+            let kind = bytes.get(8).copied();
+            let video = matches!(kind, Some(0x01 | 0x03));
+            let audio = matches!(kind, Some(0x02 | 0x04));
+            if (video && !truthy(rules.get("webcams")))
+                || (audio && !truthy(rules.get("microphones")))
+            {
+                continue;
+            }
+            let speaker = session(&app, &session_id)
+                .and_then(|data| data.get("designated_speaker").cloned())
+                .filter(|speaker| truthy(Some(speaker)));
+            if audio && speaker.is_some_and(|speaker| speaker.as_str() != Some(token.as_str())) {
+                continue;
+            }
+            app.rooms.broadcast_binary(&session_id, &bytes, id);
+        }
+    }
+    leave(
+        &app,
+        &session_id,
+        &token,
+        is_controller,
+        id,
+        limited,
+        &alias,
+    )
+    .await;
+    drop(sender);
+    let _ = writer.await;
+}
+
+/// Change this socket's entry in its room, where it is still the live one.
+fn with_connection(
+    app: &Shared,
+    session_id: &str,
+    token: &str,
+    is_controller: bool,
+    id: u64,
+    edit: impl FnOnce(&mut Connection),
+) {
+    let mut rooms = app.rooms.held();
+    let Some(room) = rooms.get_mut(session_id) else {
+        return;
+    };
+    let connection = if is_controller {
+        room.controller.as_mut()
+    } else {
+        room.viewers.get_mut(token)
+    };
+    if let Some(connection) = connection.filter(|connection| connection.id == id) {
+        edit(connection);
+    }
+}
+
+/// What one socket's message does.
+struct Step<'a> {
+    app: &'a Shared,
+    session_id: &'a str,
+    token: &'a str,
+    id: u64,
+    is_controller: bool,
+    sender: &'a tokio::sync::mpsc::UnboundedSender<Out>,
+}
+
+impl Step<'_> {
+    fn reply(&self, payload: &Value) {
+        let _ = self.sender.send(Out::Text(payload.to_string()));
+    }
+
+    /// Handle one message; an error where the Python server's handler would raise.
+    async fn act(
+        &self,
+        action: Option<&str>,
+        data: &Map<String, Value>,
+        alias: &mut String,
+        last_username_change: &mut f64,
+    ) -> Result<(), ()> {
+        let (app, session_id, token) = (self.app, self.session_id, self.token);
+        let controller = self.is_controller;
+        match action {
+            Some("assign_slot") if controller => {
+                let target = data.get("viewer_token").and_then(Value::as_str);
+                assign_slot(
+                    app,
+                    session_id,
+                    target,
+                    data.get("slot").unwrap_or(&Value::Null),
+                )
+                .await;
+            }
+            Some("release_slot") if controller => {
+                release_slot(app, session_id, data.get("slot").unwrap_or(&Value::Null)).await;
+            }
+            Some("assign_mk") if controller => {
+                assign_mk(app, session_id, data.get("token").unwrap_or(&Value::Null)).await;
+            }
+            Some("set_designated_speaker") if controller => {
+                let speaker = data.get("token").cloned().unwrap_or(Value::Null);
+                change(app, session_id, |record| {
+                    record.insert("designated_speaker".into(), speaker);
+                });
+                super::super::sessions::save_sessions(app).await;
+                log::info!("[{session_id}] Designated speaker changed.");
+                broadcast_state(app, session_id);
+            }
+            Some("set_username") if !controller => {
+                let now = crate::cluster::now();
+                if now - *last_username_change < 2.0 {
+                    return Ok(());
+                }
+                let new_username = match data.get("username") {
+                    None => String::new(),
+                    Some(Value::String(name)) => name.trim().to_owned(),
+                    Some(_) => return Err(()),
+                };
+                let count = new_username.chars().count();
+                if new_username.is_empty() || count > 25 {
+                    return Ok(());
+                }
+                let mut old = None;
+                let found = change(app, session_id, |record| {
+                    for viewer in record
+                        .get_mut("viewers")
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if viewer.get("token").and_then(Value::as_str) == Some(token) {
+                            old = Some(viewer.get("username").cloned().unwrap_or(Value::Null));
+                            viewer["username"] = json!(new_username);
+                            break;
+                        }
+                    }
+                });
+                let Some(old) = old.filter(|_| found) else {
+                    return Ok(());
+                };
+                if old.as_str() == Some(new_username.as_str()) {
+                    return Ok(());
+                }
+                *last_username_change = now;
+                alias.clone_from(&new_username);
+                with_connection(app, session_id, token, false, self.id, |connection| {
+                    connection.username.clone_from(&new_username);
+                });
+                super::super::sessions::save_sessions(app).await;
+                app.rooms.broadcast(
+                    session_id,
+                    &json!({
+                        "type": "username_changed",
+                        "old_username": old,
+                        "new_username": new_username,
+                        "timestamp": now_ms(),
+                    }),
+                );
+                broadcast_state(app, session_id);
+            }
+            Some("send_chat_message") => {
+                let message = match data.get("message") {
+                    None => String::new(),
+                    Some(Value::String(message)) => message.trim().to_owned(),
+                    Some(_) => return Err(()),
+                };
+                if !message.is_empty() && message.chars().count() <= 500 {
+                    let at = now_ms();
+                    app.rooms.broadcast(
+                        session_id,
+                        &json!({
+                            "type": "chat_message",
+                            "sender": alias,
+                            "message": message,
+                            "timestamp": at,
+                            "messageId": format!("{at}-{}", token_hex(4)),
+                            "replyTo": data.get("replyTo").cloned().unwrap_or(Value::Null),
+                        }),
+                    );
+                }
+            }
+            Some(kind @ ("video_state" | "audio_state" | "force_cursor_render")) => {
+                let on = truthy(data.get("state"));
+                let cursor = kind == "force_cursor_render";
+                if !cursor {
+                    with_connection(app, session_id, token, controller, self.id, |connection| {
+                        if kind == "video_state" {
+                            connection.camera = on;
+                        } else {
+                            connection.mic = on;
+                        }
+                    });
+                }
+                let state = if cursor {
+                    json!(i32::from(on))
+                } else {
+                    json!(on)
+                };
+                app.rooms.broadcast(
+                    session_id,
+                    &json!({ "type": "control", "payload": { "action": kind, "state": state, "sender_token": token } }),
+                );
+                if !cursor {
+                    broadcast_state(app, session_id);
+                }
+            }
+            Some("get_apps") if controller => self.reply(&app_list(app, session_id).await),
+            Some("stop_app") if controller => {
+                let target = data.get("app_id").filter(|target| truthy(Some(target)));
+                let active =
+                    session(app, session_id).and_then(|data| data.get("provider_app_id").cloned());
+                if let Some(target) = target
+                    && active.as_ref() != Some(target)
+                {
+                    if let Some(target) = target.as_str() {
+                        stop_container_in_session(app, session_id, target).await;
+                    }
+                    self.reply(&app_list(app, session_id).await);
+                }
+            }
+            Some(kind @ ("restart_app" | "swap_app")) if controller => {
+                let target = data.get("app_id").filter(|target| truthy(Some(target)));
+                if let Some(target) = target {
+                    let target = crate::yaml::python_str(target);
+                    if owner_may_run(app, session_id, &target).await {
+                        let failed = if kind == "swap_app" {
+                            "Failed to swap application."
+                        } else {
+                            "Failed to restart application."
+                        };
+                        log::error!(
+                            "[{session_id}] {} of '{target}' failed: this server does not start another application in a room yet.",
+                            if kind == "swap_app" {
+                                "Swap"
+                            } else {
+                                "Restart"
+                            }
+                        );
+                        self.reply(&json!({ "type": "error", "message": failed }));
+                    } else {
+                        self.reply(&json!({ "type": "error", "message": "This application is not open to the session's owner." }));
+                    }
+                }
+            }
+            Some("request_resolutions") if controller => {
+                app.rooms
+                    .broadcast(session_id, &json!({ "type": "request_resolutions" }));
+            }
+            Some("client_resolution") => {
+                let (width, height) = (data.get("width"), data.get("height"));
+                if truthy(width) && truthy(height) {
+                    let mut update = json!({ "type": "resolution_update", "token": token, "width": width, "height": height });
+                    if let Some(scale) = data.get("scale").filter(|scale| scale.is_number())
+                        && scale
+                            .as_f64()
+                            .is_some_and(|scale| scale > 0.0 && scale <= 8.0)
+                    {
+                        update["scale"] = scale.clone();
+                    }
+                    app.rooms.broadcast(session_id, &update);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// The groups of a session's owner.
+fn owner_groups(app: &Shared, owner: &str) -> Vec<String> {
+    app.users
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .effective_settings(owner, None)
+        .get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|group| group.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Whether the session's owner may run an installed application, the rule the app list offers by.
+async fn owner_may_run(app: &Shared, session_id: &str, app_id: &str) -> bool {
+    let owner = session(app, session_id)
+        .and_then(|data| text(&data, "username").map(str::to_owned))
+        .unwrap_or_default();
+    let groups = owner_groups(app, &owner);
+    let catalog = app.catalog.read().await;
+    catalog
+        .apps()
+        .find(|installed| installed.get("id").and_then(Value::as_str) == Some(app_id))
+        .is_some_and(|installed| {
+            super::super::applications::user_can_access(installed, &owner, &groups)
+        })
+}
+
+/// The apps the session's owner may swap to, by name.
+async fn app_list(app: &Shared, session_id: &str) -> Value {
+    let data = session(app, session_id).unwrap_or_default();
+    let owner = text(&data, "username").unwrap_or_default().to_owned();
+    let groups = owner_groups(app, &owner);
+    let registry = data
+        .get("container_registry")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let active = data.get("provider_app_id").cloned().unwrap_or(Value::Null);
+    let catalog = app.catalog.read().await;
+    let mut apps: Vec<Value> = catalog
+        .apps()
+        .filter(|installed| super::super::applications::user_can_access(installed, &owner, &groups))
+        .map(|installed| {
+            let id = installed
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let mut logo = installed.get("logo").cloned().unwrap_or(Value::Null);
+            if logo
+                .as_str()
+                .is_some_and(|logo| logo.starts_with(crate::app_icons::ROUTE))
+            {
+                use base64::Engine as _;
+                let icons = std::path::Path::new(&app.settings.app_icons_path);
+                if let Some(picture) =
+                    crate::app_icons::read(icons, id).filter(|picture| !picture.is_empty())
+                {
+                    logo = json!(format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(picture)
+                    ));
+                }
+            }
+            json!({
+                "id": id,
+                "name": installed.get("name"),
+                "running": registry.contains_key(id),
+                "active": active.as_str() == Some(id),
+                "logo": logo,
+            })
+        })
+        .collect();
+    apps.sort_by_key(|entry| crate::yaml::python_str(&entry["name"]));
+    json!({ "type": "app_list", "apps": apps })
+}
+
+/// Stop one app's container inside a session without ending the session.
+async fn stop_container_in_session(app: &Shared, session_id: &str, app_id: &str) {
+    let Some(entry) = session(app, session_id).and_then(|data| {
+        data.get("container_registry")
+            .and_then(|registry| registry.get(app_id))
+            .cloned()
+    }) else {
+        return;
+    };
+    let instance = entry
+        .get("instance_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if let Some(backend) = crate::docker::unported(&app.settings.default_provider) {
+        log::error!("[{session_id}] Could not stop '{app_id}': {backend} is not ported.");
+        return;
+    }
+    if let Err(error) = crate::provider::stop(instance).await {
+        log::error!("[{session_id}] Could not stop the container of '{app_id}': {error}");
+        return;
+    }
+    change(app, session_id, |record| {
+        if let Some(registry) = record
+            .get_mut("container_registry")
+            .and_then(Value::as_object_mut)
+        {
+            registry.shift_remove(app_id);
+        }
+    });
+    super::super::sessions::save_sessions(app).await;
+    if entry.get("vpn").is_some_and(|vpn| truthy(Some(vpn))) {
+        log::warn!(
+            "[{session_id}] The VPN gateway of '{app_id}' is not released: VPNs are not ported."
+        );
+    }
+}
+
+/// Every participant that can hold gamepad slots: the controller's slots under the record's
+/// `controller_slot`, a viewer's under its own `slot`; each with its name and token.
+fn take_slot(record: &mut Map<String, Value>, slot: i64, keep: Option<&str>) -> Vec<String> {
+    let mut notices = Vec::new();
+    let controller_token = text(record, "controller_token").map(str::to_owned);
+    let mut held = held_slots(record.get("controller_slot"));
+    if held.contains(&slot) && controller_token.as_deref() != keep {
+        held.retain(|&other| other != slot);
+        record.insert("controller_slot".into(), slot_value(&held));
+        notices.push(format!("Controller was unassigned from Gamepad {slot}."));
+    }
+    for viewer in record
+        .get_mut("viewers")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let mut held = held_slots(viewer.get("slot"));
+        let token = viewer
+            .get("token")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if held.contains(&slot) && token.as_deref() != keep {
+            held.retain(|&other| other != slot);
+            viewer["slot"] = slot_value(&held);
+            let name = viewer
+                .get("username")
+                .map_or_else(|| "Unnamed".to_owned(), crate::yaml::python_str);
+            notices.push(format!("{name} was unassigned from Gamepad {slot}."));
+        }
+    }
+    notices
+}
+
+/// Push a slot change to the session's containers, keep it, and tell the room.
+async fn push_slots(app: &Shared, session_id: &str, notices: &[String]) {
+    broadcast_token_state(app, session_id).await;
+    super::super::sessions::save_sessions(app).await;
+    log::info!("[{session_id}] Gamepad slots changed and pushed.");
+    for message in notices {
+        notice(app, session_id, "gamepad_change", message);
+    }
+    broadcast_state(app, session_id);
+}
+
+/// Give a participant a gamepad slot beside those it holds; `None` clears every slot it holds.
+async fn assign_slot(app: &Shared, session_id: &str, target: Option<&str>, slot: &Value) {
+    if session(app, session_id).is_none() {
+        return;
+    }
+    if !slot.is_null() && !valid_slot(slot) {
+        log::warn!("[{session_id}] Ignored assignment of invalid gamepad slot {slot}.");
+        return;
+    }
+    let Some(target) = target.filter(|target| !target.is_empty()) else {
+        log::warn!("[{session_id}] Attempted to assign slot to non-existent user token.");
+        return;
+    };
+    let mut notices = None;
+    change(app, session_id, |record| {
+        let is_controller = text(record, "controller_token") == Some(target);
+        let (held, name, readonly) = if is_controller {
+            (
+                held_slots(record.get("controller_slot")),
+                "Controller".to_owned(),
+                false,
+            )
+        } else {
+            let Some(viewer) =
+                record
+                    .get("viewers")
+                    .and_then(Value::as_array)
+                    .and_then(|viewers| {
+                        viewers.iter().find(|viewer| {
+                            viewer.get("token").and_then(Value::as_str) == Some(target)
+                        })
+                    })
+            else {
+                return;
+            };
+            (
+                held_slots(viewer.get("slot")),
+                viewer
+                    .get("username")
+                    .map_or_else(|| "Unnamed".to_owned(), crate::yaml::python_str),
+                viewer.get("permission").and_then(Value::as_str) == Some("readonly"),
+            )
+        };
+        if readonly {
+            notices = Some(None);
+            return;
+        }
+        let mut said = Vec::new();
+        let value = match slot.as_i64() {
+            None => {
+                if !held.is_empty() {
+                    said.push(format!(
+                        "{name} was unassigned from {}.",
+                        gamepads_text(&held)
+                    ));
+                }
+                Some(Value::Null)
+            }
+            Some(slot) if !held.contains(&slot) => {
+                said = take_slot(record, slot, Some(target));
+                let mut held = held;
+                held.push(slot);
+                held.sort_unstable();
+                said.push(format!("Gamepad {slot} was assigned to {name}."));
+                Some(slot_value(&held))
+            }
+            Some(_) => None,
+        };
+        if let Some(value) = value {
+            if is_controller {
+                record.insert("controller_slot".into(), value);
+            } else if let Some(viewer) = record
+                .get_mut("viewers")
+                .and_then(Value::as_array_mut)
+                .and_then(|viewers| {
+                    viewers
+                        .iter_mut()
+                        .find(|viewer| viewer.get("token").and_then(Value::as_str) == Some(target))
+                })
+            {
+                viewer["slot"] = value;
+            }
+        }
+        notices = Some(Some(said));
+    });
+    match notices {
+        None => log::warn!("[{session_id}] Attempted to assign slot to non-existent user token."),
+        Some(None) => log::warn!("[{session_id}] Ignored a gamepad slot for a read-only viewer."),
+        Some(Some(said)) => push_slots(app, session_id, &said).await,
+    }
+}
+
+/// Return a gamepad slot to the pool from whoever holds it.
+async fn release_slot(app: &Shared, session_id: &str, slot: &Value) {
+    if !valid_slot(slot) {
+        return;
+    }
+    let slot = slot.as_i64().unwrap_or_default();
+    let mut notices = Vec::new();
+    if !change(app, session_id, |record| {
+        notices = take_slot(record, slot, None)
+    }) {
+        return;
+    }
+    if !notices.is_empty() {
+        push_slots(app, session_id, &notices).await;
+    }
+}
+
+/// Give mouse and keyboard control to a participant, the controller for none.
+async fn assign_mk(app: &Shared, session_id: &str, target: &Value) {
+    let Some(data) = session(app, session_id) else {
+        return;
+    };
+    let target = if data.get("controller_token") == Some(target) {
+        &Value::Null
+    } else {
+        target
+    };
+    let current = data.get("mk_owner_token").cloned().unwrap_or(Value::Null);
+    if current == *target {
+        return;
+    }
+    let viewers: Vec<&Value> = data
+        .get("viewers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    let participant = viewers.iter().find(|viewer| {
+        viewer.get("token") == Some(target)
+            && viewer
+                .get("permission")
+                .and_then(Value::as_str)
+                .unwrap_or("participant")
+                == "participant"
+    });
+    if truthy(Some(target)) && participant.is_none() {
+        log::warn!("[{session_id}] Ignored mouse and keyboard for a token that is no participant.");
+        return;
+    }
+    let holder = if truthy(Some(target)) {
+        viewers
+            .iter()
+            .find(|viewer| viewer.get("token") == Some(target))
+            .map_or_else(
+                || "User".to_owned(),
+                |viewer| {
+                    viewer
+                        .get("username")
+                        .map_or_else(|| "User".to_owned(), crate::yaml::python_str)
+                },
+            )
+    } else {
+        "Controller".to_owned()
+    };
+    let owner = target.clone();
+    change(app, session_id, |record| {
+        record.insert("mk_owner_token".into(), owner);
+    });
+    broadcast_token_state(app, session_id).await;
+    super::super::sessions::save_sessions(app).await;
+    notice(
+        app,
+        session_id,
+        "mk_change",
+        &format!("Mouse & Keyboard control assigned to {holder}."),
+    );
+    broadcast_state(app, session_id);
+}
+
+/// A socket's end: its place in the room given up where it still held it, what a viewer held
+/// released, and the room told.
+async fn leave(
+    app: &Shared,
+    session_id: &str,
+    token: &str,
+    is_controller: bool,
+    id: u64,
+    limited: bool,
+    alias: &str,
+) {
+    let (was_live, has_joined) = {
+        let mut rooms = app.rooms.held();
+        let room = rooms.get_mut(session_id);
+        let live = room.and_then(|room| {
+            if is_controller {
+                room.controller
+                    .as_ref()
+                    .filter(|connection| connection.id == id)
+                    .map(|connection| connection.has_joined)
+                    .inspect(|_| room.controller = None)
+            } else if room
+                .viewers
+                .get(token)
+                .is_some_and(|connection| connection.id == id)
+            {
+                room.viewers
+                    .shift_remove(token)
+                    .map(|connection| connection.has_joined)
+            } else {
+                None
+            }
+        });
+        (live.is_some(), live.unwrap_or(true))
+    };
+    if is_controller {
+        log::info!("[{session_id}] Controller disconnected from collab room.");
+    } else {
+        log::info!("[{session_id}] Viewer disconnected from collab room.");
+        if was_live && let Some(data) = session(app, session_id) {
+            let mut state_changed = false;
+            let mut input_released = false;
+            if data.get("designated_speaker").and_then(Value::as_str) == Some(token) {
+                change(app, session_id, |record| {
+                    record.insert("designated_speaker".into(), Value::Null);
+                });
+                state_changed = true;
+            }
+            let viewer = data
+                .get("viewers")
+                .and_then(Value::as_array)
+                .and_then(|viewers| {
+                    viewers
+                        .iter()
+                        .find(|viewer| viewer.get("token").and_then(Value::as_str) == Some(token))
+                })
+                .cloned();
+            if let Some(viewer) = &viewer {
+                let name = |fallback: &str| {
+                    viewer
+                        .get("username")
+                        .map_or_else(|| fallback.to_owned(), crate::yaml::python_str)
+                };
+                let held = held_slots(viewer.get("slot"));
+                if !held.is_empty() {
+                    set_viewer(app, session_id, token, "slot", Value::Null);
+                    state_changed = true;
+                    input_released = true;
+                    notice(
+                        app,
+                        session_id,
+                        "gamepad_change",
+                        &format!(
+                            "{} disconnected and was unassigned from {}.",
+                            name("A user"),
+                            gamepads_text(&held)
+                        ),
+                    );
+                }
+                if data.get("mk_owner_token").and_then(Value::as_str) == Some(token) {
+                    change(app, session_id, |record| {
+                        record.insert("mk_owner_token".into(), Value::Null);
+                    });
+                    state_changed = true;
+                    input_released = true;
+                    notice(
+                        app,
+                        session_id,
+                        "mk_change",
+                        &format!(
+                            "{} disconnected. MK control reverted to Controller.",
+                            name("User")
+                        ),
+                    );
+                }
+                if limited
+                    && viewer
+                        .get("admitted")
+                        .is_none_or(|admitted| truthy(Some(admitted)))
+                {
+                    set_viewer(app, session_id, token, "admitted", json!(false));
+                    state_changed = true;
+                    input_released = true;
+                }
+            }
+            if state_changed {
+                super::super::sessions::save_sessions(app).await;
+            }
+            if input_released {
+                broadcast_token_state(app, session_id).await;
+                log::info!(
+                    "[{session_id}] Pushed token update to downstream after viewer disconnect."
+                );
+            }
+        }
+    }
+    if was_live && has_joined {
+        app.rooms.broadcast(
+            session_id,
+            &json!({ "type": "user_left", "username": alias, "timestamp": now_ms() }),
+        );
+    }
+    broadcast_state(app, session_id);
+    let empty = app
+        .rooms
+        .held()
+        .get(session_id)
+        .is_some_and(|room| room.controller.is_none() && room.viewers.is_empty());
+    if empty {
+        app.rooms.drop_room(session_id);
+        log::info!("[{session_id}] Collab room is now empty and has been cleaned up.");
+    }
+}
+
+fn set_viewer(app: &Shared, session_id: &str, token: &str, field: &str, value: Value) {
+    change(app, session_id, |record| {
+        if let Some(viewer) = record
+            .get_mut("viewers")
+            .and_then(Value::as_array_mut)
+            .and_then(|viewers| {
+                viewers
+                    .iter_mut()
+                    .find(|viewer| viewer.get("token").and_then(Value::as_str) == Some(token))
+            })
+        {
+            viewer[field] = value;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SESSION: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+    /// A server with the room page of the Python server's test and one room.
+    fn room(state: &std::path::Path) -> Shared {
+        std::fs::create_dir_all(state.join("ui/room")).expect("a directory");
+        std::fs::write(
+            state.join("ui/room/room.html"),
+            r#"<iframe data-src="{{IFRAME_SRC}}"></iframe><!-- CLIENT_DATA -->"#,
+        )
+        .expect("the template");
+        let ui = state.join("ui").to_string_lossy().into_owned();
+        let app = super::super::super::tests::start_with(state, &[("ui_path", ui.as_str())]);
+        app.sessions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                SESSION.into(),
+                json!({
+                    "is_collaboration": true, "access_token": "access", "controller_token": "c",
+                    "participant_invite_token": "participant-invite", "readonly_invite_token": "readonly-invite",
+                    "controller_slot": null,
+                    "viewers": [
+                        { "token": "v1", "username": "Ann", "slot": null, "permission": "participant" },
+                        { "token": "v2", "username": "Bo", "slot": 2, "permission": "participant" },
+                    ],
+                }),
+            );
+        app
+    }
+
+    /// The notices a room's controller is sent.
+    fn listening(app: &Shared) -> tokio::sync::mpsc::UnboundedReceiver<Out> {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let connection = Connection {
+            id: app.rooms.next_id(),
+            sender,
+            username: "Controller".into(),
+            public_id: "aa".into(),
+            has_joined: true,
+            camera: false,
+            mic: false,
+            last_username_change: 0.0,
+        };
+        app.rooms
+            .held()
+            .entry(SESSION.into())
+            .or_default()
+            .controller = Some(connection);
+        receiver
+    }
+
+    fn notices(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<Out>) -> Vec<String> {
+        let mut said = Vec::new();
+        while let Ok(Out::Text(text)) = receiver.try_recv() {
+            let message: Value = serde_json::from_str(&text).expect("JSON");
+            if message["type"] == "gamepad_change" {
+                said.push(message["message"].as_str().unwrap_or_default().to_owned());
+            }
+        }
+        said
+    }
+
+    fn slot_of(app: &Shared, index: usize) -> Value {
+        session(app, SESSION).expect("the room")["viewers"][index]["slot"].clone()
+    }
+
+    #[tokio::test]
+    async fn slots_are_assigned_beside_those_held_taken_from_their_holder_and_released() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let mut said = listening(&app);
+        assign_slot(&app, SESSION, Some("v1"), &json!(4)).await;
+        assign_slot(&app, SESSION, Some("v1"), &json!(3)).await;
+        assert_eq!(slot_of(&app, 0), json!([3, 4]));
+        assert_eq!(
+            notices(&mut said).last().map(String::as_str),
+            Some("Gamepad 3 was assigned to Ann.")
+        );
+        assign_slot(&app, SESSION, Some("v1"), &json!(2)).await;
+        assert_eq!(
+            (slot_of(&app, 0), slot_of(&app, 1)),
+            (json!([2, 3, 4]), Value::Null)
+        );
+        assert_eq!(
+            notices(&mut said),
+            [
+                "Bo was unassigned from Gamepad 2.",
+                "Gamepad 2 was assigned to Ann."
+            ]
+        );
+        assign_slot(&app, SESSION, Some("c"), &json!(1)).await;
+        release_slot(&app, SESSION, &json!(3)).await;
+        assert_eq!(slot_of(&app, 0), json!([2, 4]));
+        assert_eq!(
+            session(&app, SESSION).expect("the room")["controller_slot"],
+            json!(1)
+        );
+        assign_slot(&app, SESSION, Some("v1"), &Value::Null).await;
+        assert_eq!(
+            notices(&mut said).last().map(String::as_str),
+            Some("Ann was unassigned from Gamepads 2 and 4.")
+        );
+        for refused in [json!(0), json!(5), json!("3"), json!(true), json!([1, 2])] {
+            assign_slot(&app, SESSION, Some("v1"), &refused).await;
+            release_slot(&app, SESSION, &refused).await;
+        }
+        assert_eq!(slot_of(&app, 0), Value::Null);
+        assert!(
+            notices(&mut said).is_empty(),
+            "slots outside the container are ignored"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_room_opens_selkies_with_the_token_in_the_query_and_the_fragment() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        for token in ["c", "v1"] {
+            let pairs = vec![("token".to_owned(), token.to_owned())];
+            let answer = page(&app, SESSION, &pairs, &HeaderMap::new())
+                .await
+                .expect("the page");
+            assert_eq!(answer.status(), StatusCode::OK, "{token}");
+            let cookie = answer.headers()[header::SET_COOKIE]
+                .to_str()
+                .expect("text")
+                .to_owned();
+            assert!(
+                cookie.starts_with(&format!("collab_token_{SESSION}={token};"))
+                    && cookie.contains(&format!("Path=/{SESSION}"))
+            );
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .expect("a body");
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                text.contains(&format!(
+                    r#"data-src="/{SESSION}/?token={token}#token={token}""#
+                )),
+                "{text}"
+            );
+            assert!(text.contains(
+                "window.COLLAB_DATA = JSON.parse(document.currentScript.dataset.collab);"
+            ));
+            assert_eq!(text.contains("participantJoinUrl"), token == "c");
+        }
+        let pairs = vec![("token".to_owned(), "nobody".to_owned())];
+        let refused = page(&app, SESSION, &pairs, &HeaderMap::new())
+            .await
+            .expect_err("refused");
+        assert_eq!(refused.into_response().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn relative_assets_of_the_room_page_are_addressed_through_the_companion_lane() {
+        let page = r#"<link href="../css/a.css"><script src="./app.js"></script><img src="/abs.png"><a href="https://x/y">"#;
+        assert_eq!(
+            absolutize_room_assets(page),
+            r#"<link href="/companion/ui/css/a.css"><script src="/companion/ui/room/app.js"></script><img src="/abs.png"><a href="https://x/y">"#
+        );
+    }
+}

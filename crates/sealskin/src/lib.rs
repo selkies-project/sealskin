@@ -16,6 +16,7 @@ pub mod browser_policies;
 pub mod catalog;
 pub mod check;
 pub mod cluster;
+pub mod collaboration;
 pub mod collaboration_profiles;
 pub mod config_store;
 pub mod dashboards;

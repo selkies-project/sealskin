@@ -16,7 +16,7 @@ use axum::extract::{FromRequestParts, Path as Param, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use serde_json::{Map, Value, json};
 
 use super::{Admin, Document, HttpError, Shared, SignedIn, answer, header_text};
@@ -27,6 +27,9 @@ use crate::{audit, persistence, quota, users};
 
 mod moves;
 mod peers;
+mod rooms;
+
+pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +54,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("/peer/upload/{}/{}/{}", "PUT"),
     ("/peer/homes/{}/{}", "PUT"),
     ("/peer/users/{}", "DELETE"),
+    ("/room/{uuid}", "GET"),
 ];
 
 /// The administrators' routes, under `announce_changes`.
@@ -112,6 +116,8 @@ pub(super) fn open_routes() -> Router<Shared> {
             put(peers::take_home).delete(peers::drop_home),
         )
         .route("/peer/users/{username}", delete(peers::drop_user))
+        .route("/room/{session_id}", any(rooms::room_page))
+        .route("/ws/room/{session_id}", any(rooms::room_socket))
 }
 
 /// Where a request came from: the connection's address off the proxy.

@@ -55,7 +55,7 @@ roxmltree = "0.21"
 # zlib itself: a PNG deflated as Pillow deflates it (memLevel 9, Z_FILTERED), byte for byte
 libc = "0.2"
 libz-sys = { version = "1.1", default-features = false, features = ["libc", "static"] }
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 scrypt = { version = "0.12", default-features = false }
 # SAML messages of the HTTP-Redirect binding, deflated as Python's zlib
 flate2 = { version = "1", default-features = false, features = ["zlib"] }
@@ -64,6 +64,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # The peer listener's self-signed certificates, ECDSA P-384 and ML-DSA-65
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 time = "0.3"
+# The collaboration rooms' sockets
+tokio-websockets = { version = "0.13", default-features = false, features = ["server", "aws_lc_rs"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
