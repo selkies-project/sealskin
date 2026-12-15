@@ -614,6 +614,7 @@ mod policies;
 mod profiles;
 mod proot;
 mod providers;
+pub mod proxy_auth;
 pub(crate) use providers::quoteattr;
 mod sessions;
 mod ui;
@@ -1186,7 +1187,7 @@ impl FromRequestParts<Shared> for SignedIn {
                 if is_plain(app, &parts.headers) {
                     providers::refresh(app, &parts.headers).await;
                 }
-                credentials::verify_token(app, parts)?
+                credentials::verify_token(app, parts).await?
             }
         };
         if user.forwarded {

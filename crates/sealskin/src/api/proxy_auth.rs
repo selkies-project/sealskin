@@ -1,0 +1,877 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The sign-in a reverse proxy vouches for, and the check that the proxy can be believed, as the
+//! Python server's `proxy_auth` makes it.
+//!
+//! A proxy that authenticates users in front of this node (Authelia, Authentik, oauth2-proxy, or
+//! another in forward-auth mode) names the user in `proxy_auth_user_header` and may list the
+//! user's groups in `proxy_auth_groups_header`. [`believed`] says whether the headers of a request
+//! count: the connection comes from an address in `trusted_proxies`, the address is not a
+//! session's (sessions sit on the node's own network, so a network listed whole would otherwise
+//! let a session's desktop name any user), and the proxy replaces what a visitor sends under those
+//! names.
+//!
+//! The last is found out by a request for [`CHECK_PATH`] whose sign-in headers hold [`FORGED`],
+//! which [`answer`] serves and reports on: [`check`] sends one with no credentials to the node's
+//! public entrance (a proxy that authenticates answers for itself, or passes the request on without
+//! the headers), and another with the cookies of a request the proxy signed in, so a header it
+//! leaves to the visitor shows before that request is believed; the web app sends one from a
+//! signed-in browser for a proxy whose sign-in the node cannot repeat.
+//!
+//! The check ends `guarded` (nothing forged arrived), `open` (a forged header arrived, to the check
+//! or from a browser within [`FORGED_SECONDS`]; header sign-ins are refused), or `unreachable` (the
+//! node could not reach its own entrance; header sign-ins are refused unless
+//! `proxy_auth_unchecked` says to believe the proxy regardless). A `guarded` result is kept for
+//! [`GUARDED_SECONDS`] and then renewed in the background by the next request; any other is asked
+//! again after [`RETRY_SECONDS`], so a proxy that was put right is believed at once.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use axum::http::HeaderMap;
+use serde_json::{Value, json};
+
+use super::header_text;
+use crate::server::App;
+
+/// The path the check asks for; it answers anyone and signs nobody in.
+pub const CHECK_PATH: &str = "/api/auth/proxy";
+/// What the check's answer carries, telling it from a proxy's own page.
+pub const MARK: &str = "proxy-check";
+/// What a check request holds in the sign-in headers; no user or group has this name.
+pub const FORGED: &str = "sealskin forged";
+/// How long a `guarded` result is kept before it is renewed.
+pub const GUARDED_SECONDS: f64 = 60.0;
+/// How long any other result is kept before it is asked again.
+pub const RETRY_SECONDS: f64 = 15.0;
+/// How long a forged header that arrived from a browser keeps header sign-ins refused.
+pub const FORGED_SECONDS: f64 = 300.0;
+/// A test an administrator starts counts the forged headers that arrived this recently.
+const FRESH_SECONDS: f64 = 10.0;
+const TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Default)]
+struct Outcome {
+    key: Vec<String>,
+    state: String,
+    detail: String,
+    checked: f64,
+}
+
+#[derive(Default)]
+struct Kept {
+    result: Option<Outcome>,
+    /// The sign-in headers that arrived forged from a trusted proxy, and when.
+    forged: HashMap<String, f64>,
+    /// The cookies of the last request a proxy signed in, for renewing the check with.
+    cookies: String,
+    renewing: bool,
+}
+
+/// What this node knows of the proxy in front.
+#[derive(Default)]
+pub struct Check {
+    kept: Mutex<Kept>,
+    asking: tokio::sync::Mutex<()>,
+}
+
+impl Check {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn now() -> f64 {
+    crate::running::now()
+}
+
+/// Whether a proxy's header signs users in at all.
+#[must_use]
+pub fn enabled(app: &App) -> bool {
+    !app.settings.proxy_auth_user_header.trim().is_empty()
+}
+
+/// The names of the headers a proxy signs users in with.
+fn headers(app: &App) -> Vec<String> {
+    [
+        app.settings.proxy_auth_user_header.trim(),
+        app.settings.proxy_auth_groups_header.trim(),
+    ]
+    .into_iter()
+    .filter(|name| !name.is_empty())
+    .map(str::to_owned)
+    .collect()
+}
+
+/// What a request for [`CHECK_PATH`] carried when it arrived here, forged headers noted:
+/// `headers` names the sign-in headers, `user` and `groups` are their values, `forged` names those
+/// that arrived holding [`FORGED`], and `trusted` says whether a trusted proxy passed it on.
+pub fn answer(app: &App, request: &HeaderMap) -> Value {
+    let names = headers(app);
+    let remote = header_text(request, "x-sealskin-remote").unwrap_or_default();
+    // The mark is the proxy's alone to set: on the API port, or from a session, a stranger writes it.
+    let trusted = app.via_proxy(header_text(request, "x-sealskin-secret"))
+        && super::auth::trusted_proxy(app, remote)
+        && !super::credentials::session_address(app, remote);
+    let forged: Vec<String> = names
+        .iter()
+        .filter(|name| header_text(request, name).is_some_and(|value| value.contains(FORGED)))
+        .cloned()
+        .collect();
+    if trusted && !forged.is_empty() {
+        if recent(app, FORGED_SECONDS).is_empty() {
+            log::error!(
+                "The reverse proxy passed on a forged {} header: header sign-ins are refused.",
+                forged.join(", ")
+            );
+        }
+        let at = now();
+        let mut kept = app.proxy_check.kept();
+        for name in &forged {
+            kept.forged.insert(name.clone(), at);
+        }
+    }
+    let value = |name: &str| {
+        let name = name.trim();
+        if name.is_empty() {
+            String::new()
+        } else {
+            header_text(request, name).unwrap_or_default().to_owned()
+        }
+    };
+    json!({
+        "sealskin": MARK,
+        "headers": names,
+        "user": value(&app.settings.proxy_auth_user_header),
+        "groups": value(&app.settings.proxy_auth_groups_header),
+        "forged": forged,
+        "trusted": trusted,
+    })
+}
+
+/// The headers that arrived forged from a trusted proxy in the last `within` seconds.
+fn recent(app: &App, within: f64) -> Vec<String> {
+    let names = headers(app);
+    let at = now();
+    let mut found: Vec<String> = app
+        .proxy_check
+        .kept()
+        .forged
+        .iter()
+        .filter(|(name, seen)| at - **seen < within && names.contains(name))
+        .map(|(name, _)| name.clone())
+        .collect();
+    found.sort();
+    found
+}
+
+/// The settings a result holds for.
+fn settings_key(app: &App) -> Vec<String> {
+    let mut key = headers(app);
+    key.push(app.settings.trusted_proxies.clone());
+    key.push(crate::server::public_url(&app.settings));
+    key
+}
+
+/// A way to reach this node's entrance: its URL, the `Host` and server name it is asked under
+/// where they are not the URL's own, and whether its certificate is checked.
+#[derive(Debug, PartialEq, Eq)]
+struct Target {
+    url: String,
+    host: Option<(String, String)>,
+}
+
+/// The ways to reach this node's entrance: first the public URL as a browser resolves it,
+/// believed only under a certificate for that name; then each single address in
+/// `trusted_proxies` under the public name, on the public port and on 443, its certificate not
+/// checked since the administrator named the address.
+fn targets(app: &App) -> Vec<Target> {
+    let public = crate::server::public_url(&app.settings);
+    let mut targets = vec![Target {
+        url: format!("{public}{CHECK_PATH}"),
+        host: None,
+    }];
+    let Ok(parsed) = url::Url::parse(&public) else {
+        return targets;
+    };
+    let name = parsed.host_str().unwrap_or_default().to_owned();
+    let port = parsed.port().unwrap_or(443);
+    let netloc = match parsed.port() {
+        Some(port) => format!("{name}:{port}"),
+        None => name.clone(),
+    };
+    for entry in app.settings.trusted_proxies.split(',') {
+        let Ok(address) = entry.trim().parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        let literal = match address {
+            std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+            std::net::IpAddr::V4(v4) => v4.to_string(),
+        };
+        let mut ports = vec![port];
+        if port != 443 {
+            ports.push(443);
+        }
+        for candidate in ports {
+            let at = if candidate == 443 {
+                String::new()
+            } else {
+                format!(":{candidate}")
+            };
+            targets.push(Target {
+                url: format!("https://{literal}{at}{CHECK_PATH}"),
+                host: Some((netloc.clone(), name.clone())),
+            });
+        }
+    }
+    targets
+}
+
+/// The entrance's answer as a state and the sentence that explains it.
+fn read(status: u16, body: &[u8]) -> (String, String) {
+    let body: Option<Value> = serde_json::from_slice(body).ok();
+    let Some(body) = body.filter(|body| body.get("sealskin").and_then(Value::as_str) == Some(MARK))
+    else {
+        return (
+            "guarded".into(),
+            format!("The proxy answered a request with no sign-in itself ({status})."),
+        );
+    };
+    let forged: Vec<String> = body
+        .get("forged")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(crate::yaml::python_str)
+        .collect();
+    if forged.is_empty() {
+        return (
+            "guarded".into(),
+            "The proxy passes a request with no sign-in on, without the sign-in headers it carried."
+                .into(),
+        );
+    }
+    if !crate::users::truthy(body.get("trusted")) {
+        return (
+            "unreachable".into(),
+            "The public URL does not lead through a proxy in the trusted proxies.".into(),
+        );
+    }
+    ("open".into(), passes_on(&forged))
+}
+
+fn passes_on(forged: &[String]) -> String {
+    format!(
+        "The proxy passes on a {} header that a visitor can write: it does not set it for this site.",
+        forged.join(", ")
+    )
+}
+
+/// A certificate taken as it comes, for an address the administrator named.
+#[derive(Debug)]
+struct Unchecked(rustls::crypto::WebPkiSupportedAlgorithms);
+
+impl rustls::client::danger::ServerCertVerifier for Unchecked {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls_pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
+        _server_name: &rustls_pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls_pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.supported_schemes()
+    }
+}
+
+/// `GET` an address the administrator named, under the public `Host` and server name, its
+/// certificate not checked: the status and body.
+async fn get_unchecked(
+    url: &str,
+    (host, name): &(String, String),
+    sent: &[(&str, String)],
+) -> Result<(u16, Vec<u8>), String> {
+    use http_body_util::BodyExt as _;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let algorithms = provider.signature_verification_algorithms;
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| error.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Unchecked(algorithms)))
+        .with_no_client_auth();
+    let server =
+        rustls_pki_types::ServerName::try_from(name.clone()).map_err(|error| error.to_string())?;
+    let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
+    http.enforce_http(false);
+    let connector = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(tls)
+        .https_only()
+        .with_server_name_resolver(hyper_rustls::FixedServerNameResolver::new(server))
+        .enable_http1()
+        .wrap_connector(http);
+    let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+        .build::<_, http_body_util::Empty<axum::body::Bytes>>(connector);
+    let mut request = axum::http::Request::get(url)
+        .header("host", host)
+        .header("user-agent", "python-httpx/0.29.0");
+    for (name, value) in sent {
+        request = request.header(*name, value);
+    }
+    let request = request
+        .body(http_body_util::Empty::new())
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .request(request)
+        .await
+        .map_err(|error| crate::fetch::describe(&error))?;
+    let status = response.status().as_u16();
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|error| error.to_string())?
+        .to_bytes();
+    Ok((status, body.to_vec()))
+}
+
+async fn ask(target: &Target, sent: &[(&str, String)]) -> Result<(u16, Vec<u8>), String> {
+    let asked = async {
+        match &target.host {
+            None => crate::fetch::get(&target.url, false, TIMEOUT, "", sent, None)
+                .await
+                .map(|answer| (answer.status, answer.body)),
+            Some(host) => get_unchecked(&target.url, host, sent).await,
+        }
+    };
+    tokio::time::timeout(TIMEOUT, asked)
+        .await
+        .map_err(|_| "timed out".to_owned())?
+}
+
+/// Ask the entrance: the state and its explanation. Where the request with no credentials finds
+/// the proxy guarded, one with `cookies`, a request's the proxy signed in, is sent too.
+async fn probe(app: &App, cookies: &str) -> (String, String) {
+    let mut sent: Vec<(&str, String)> = Vec::new();
+    let names = headers(app);
+    for name in &names {
+        sent.push((name.as_str(), FORGED.to_owned()));
+    }
+    sent.push(("accept", "application/json".to_owned()));
+    let mut failure = "no public URL".to_owned();
+    for target in targets(app) {
+        let first = match ask(&target, &sent).await {
+            Ok((status, body)) => read(status, &body),
+            Err(why) => {
+                failure = format!("{}: {why}", target.url);
+                continue;
+            }
+        };
+        if first.0 == "guarded" && !cookies.is_empty() {
+            let mut signed_in = sent.clone();
+            signed_in.push(("cookie", cookies.to_owned()));
+            match ask(&target, &signed_in).await {
+                Ok((status, body)) => {
+                    let found = read(status, &body);
+                    if found.0 == "open" {
+                        return found;
+                    }
+                }
+                Err(why) => {
+                    failure = format!("{}: {why}", target.url);
+                    continue;
+                }
+            }
+        }
+        return first;
+    }
+    (
+        "unreachable".into(),
+        format!("This node could not reach its own entrance ({failure})."),
+    )
+}
+
+fn view(outcome: &Outcome) -> Value {
+    json!({ "state": outcome.state, "detail": outcome.detail, "checked": outcome.checked })
+}
+
+/// Run the check and keep its result, logging a change of state.
+async fn store(app: &App, key: Vec<String>) {
+    let cookies = app.proxy_check.kept().cookies.clone();
+    let (found, detail) = probe(app, &cookies).await;
+    let mut kept = app.proxy_check.kept();
+    let changed = kept
+        .result
+        .as_ref()
+        .is_none_or(|known| known.state != found || known.key != key);
+    if changed {
+        if found == "guarded" {
+            log::info!("Reverse proxy sign-in check: {found}. {detail}");
+        } else {
+            log::error!("Reverse proxy sign-in check: {found}. {detail}");
+        }
+    }
+    kept.result = Some(Outcome {
+        key,
+        state: found,
+        detail,
+        checked: now(),
+    });
+}
+
+/// The state of the proxy check: `{state, detail, checked}`, `state` `off` where no header signs
+/// users in, else `guarded`, `open`, or `unreachable`. `fresh` asks the entrance now and counts of
+/// the forged headers browsers sent only those of the last moments, when the web app's test sent
+/// its own; `cookies` are the request's at hand where a proxy signed it in, kept for the checks
+/// that follow.
+pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
+    if !enabled(app) {
+        return json!({ "state": "off", "detail": "", "checked": 0.0 });
+    }
+    let again = {
+        let mut kept = app.proxy_check.kept();
+        // A check made with no sign-in at hand says less: the first request that brings one asks again.
+        let again = fresh || (!cookies.is_empty() && kept.cookies.is_empty());
+        if !cookies.is_empty() {
+            cookies.clone_into(&mut kept.cookies);
+        }
+        again
+    };
+    let forged = recent(app, if fresh { FRESH_SECONDS } else { FORGED_SECONDS });
+    if fresh {
+        let at = now();
+        let mut kept = app.proxy_check.kept();
+        kept.forged = forged.iter().map(|name| (name.clone(), at)).collect();
+    }
+    if !forged.is_empty() {
+        let checked = app
+            .proxy_check
+            .kept()
+            .forged
+            .values()
+            .copied()
+            .fold(0.0, f64::max);
+        return json!({ "state": "open", "detail": passes_on(&forged), "checked": checked });
+    }
+    let key = settings_key(app);
+    let kept = app
+        .proxy_check
+        .kept()
+        .result
+        .clone()
+        .filter(|outcome| outcome.key == key);
+    if let Some(kept) = kept.filter(|_| !again) {
+        let age = now() - kept.checked;
+        if kept.state == "guarded" {
+            // A request is not held up to confirm what held a minute ago.
+            let renew = age > GUARDED_SECONDS
+                && !std::mem::replace(&mut app.proxy_check.kept().renewing, true);
+            if renew {
+                let renewed = app.clone();
+                tokio::spawn(async move {
+                    let _asking = renewed.proxy_check.asking.lock().await;
+                    store(&renewed, settings_key(&renewed)).await;
+                    renewed.proxy_check.kept().renewing = false;
+                });
+            }
+            return view(&kept);
+        }
+        if age <= RETRY_SECONDS {
+            return view(&kept);
+        }
+    }
+    let asked = now();
+    let _asking = app.proxy_check.asking.lock().await;
+    let stale = app
+        .proxy_check
+        .kept()
+        .result
+        .as_ref()
+        .is_none_or(|outcome| outcome.key != key || outcome.checked < asked);
+    if stale {
+        store(app, key).await;
+    }
+    let kept = app.proxy_check.kept().result.clone().unwrap_or_default();
+    view(&kept)
+}
+
+/// Whether the sign-in headers of a request that arrived from `address` with `cookies` count.
+pub async fn believed(app: &Arc<App>, address: &str, cookies: &str) -> bool {
+    if !enabled(app)
+        || !super::auth::trusted_proxy(app, address)
+        || super::credentials::session_address(app, address)
+    {
+        return false;
+    }
+    if app.settings.proxy_auth_unchecked {
+        return true;
+    }
+    check(app, false, cookies).await["state"] == "guarded"
+}
+
+#[cfg(test)]
+mod tests {
+    //! `test_cluster.py`'s cases of the proxy's header sign-in and its check, against a stand-in
+    //! entrance on loopback as the public URL.
+
+    use std::sync::{Arc, Mutex};
+
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    use super::super::Shared;
+    use super::super::tests::{call_full, start_with, web};
+    use super::*;
+
+    fn forged_at(app: &App, name: &str, at: f64) {
+        app.proxy_check.kept().forged.insert(name.to_owned(), at);
+    }
+
+    fn state_of(app: &App) -> Option<(String, String)> {
+        app.proxy_check
+            .kept()
+            .result
+            .as_ref()
+            .map(|outcome| (outcome.state.clone(), outcome.detail.clone()))
+    }
+
+    fn target_urls(app: &App) -> Vec<String> {
+        targets(app).into_iter().map(|target| target.url).collect()
+    }
+
+    /// The node's public entrance as a proxy answers the check: `signs_in` sends a visitor to its
+    /// own page, `passes_on` lets both headers through as written, `drops` lets the request
+    /// through without them, `cookie` lets the groups header through for a signed-in visitor
+    /// alone. The requests it saw, as text.
+    async fn entrance(mode: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0u8; 8192];
+                let read = stream.read(&mut request).await.unwrap_or_default();
+                let text = String::from_utf8_lossy(&request[..read]).to_lowercase();
+                kept.lock().expect("seen").push(text.clone());
+                let forged = |names: &[&str]| {
+                    json!({ "sealskin": MARK, "forged": names, "trusted": true }).to_string()
+                };
+                let (status, body) = match mode {
+                    "passes_on" => ("200 OK", forged(&["Remote-User", "Remote-Groups"])),
+                    "drops" => ("200 OK", forged(&[])),
+                    "cookie" if text.contains("\r\ncookie: authelia_session=valid") => {
+                        ("200 OK", forged(&["Remote-Groups"]))
+                    }
+                    "cookie" => ("401 Unauthorized", String::new()),
+                    _ => ("302 Found", String::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nlocation: https://auth.example/\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(body.as_bytes()).await;
+            }
+        });
+        (port, seen)
+    }
+
+    /// A node whose sign-ins come through a proxy at 10.0.0.0/8 naming the user in `Remote-User`
+    /// and the groups in `Remote-Groups`, its public URL the entrance on `port`.
+    fn node(state: &std::path::Path, port: u16, own: &[(&str, &str)]) -> Shared {
+        let public = format!("http://127.0.0.1:{port}");
+        let mut settings = own.to_vec();
+        settings.extend([
+            ("proxy_auth_user_header", "Remote-User"),
+            ("proxy_auth_groups_header", "Remote-Groups"),
+            ("trusted_proxies", "10.0.0.0/8"),
+            ("sso_admin_group", "admins"),
+            ("public_url", public.as_str()),
+        ]);
+        start_with(state, &settings)
+    }
+
+    fn named(app: &Shared) -> Vec<(&'static str, String)> {
+        let mut headers = web(app);
+        headers.extend([
+            ("remote-user", "alice".to_owned()),
+            ("remote-groups", "staff, admins".to_owned()),
+            ("x-sealskin-remote", "10.1.2.3".to_owned()),
+        ]);
+        headers
+    }
+
+    fn with(
+        headers: &[(&'static str, String)],
+        name: &'static str,
+        value: &str,
+    ) -> Vec<(&'static str, String)> {
+        let mut changed: Vec<(&'static str, String)> = headers
+            .iter()
+            .filter(|(held, _)| *held != name)
+            .cloned()
+            .collect();
+        changed.push((name, value.to_owned()));
+        changed
+    }
+
+    async fn status(app: &Shared, headers: &[(&'static str, String)]) -> (StatusCode, Value) {
+        let (status, _, answer) = call_full(app, "POST", "/api/admin/status", headers, "{}").await;
+        (status, answer)
+    }
+
+    fn provider_groups(app: &Shared, username: &str) -> Value {
+        let user = app.users.read().expect("the users").get(username);
+        user.and_then(|user| user.settings)
+            .and_then(|settings| settings.get("provider_groups").cloned())
+            .unwrap_or(Value::Null)
+    }
+
+    #[tokio::test]
+    async fn a_trusted_proxy_signs_users_in_and_no_one_else_can_name_one() {
+        let (port, _) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(
+            state.path(),
+            port,
+            &[("proxy_auth_logout_url", "https://auth.example/logout")],
+        );
+        let elsewhere = with(&named(&app), "x-sealskin-remote", "203.0.113.9");
+        assert_eq!(status(&app, &elsewhere).await.0, StatusCode::UNAUTHORIZED);
+        let (code, answer) = status(&app, &named(&app)).await;
+        assert_eq!(code, StatusCode::OK, "{answer}");
+        assert_eq!(
+            (&answer["username"], &answer["is_admin"], &answer["via"]),
+            (&json!("alice"), &json!(true), &json!("proxy"))
+        );
+        assert_eq!(answer["sign_out_url"], "https://auth.example/logout");
+        assert_eq!(provider_groups(&app, "alice"), json!(["admins", "staff"]));
+        let forged: Vec<(&'static str, String)> = named(&app)
+            .into_iter()
+            .filter(|(name, _)| *name != "x-sealskin-secret")
+            .collect();
+        let refused = status(&app, &forged).await.0;
+        assert!(
+            matches!(refused, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED),
+            "{refused}"
+        );
+        // Whichever way the proxy separates the groups.
+        let barred = with(&named(&app), "remote-groups", "staff|admins");
+        assert_eq!(status(&app, &barred).await.1["is_admin"], true);
+        // A retried request of one proxy user is never answered for another.
+        let retry = with(
+            &named(&app),
+            "x-idempotency-key",
+            "11111111-2222-3333-4444-555555555555",
+        );
+        let (_, first) = status(&app, &retry).await;
+        assert_eq!(first["username"], "alice");
+        let bob = with(
+            &with(&retry, "remote-user", "bob"),
+            "remote-groups",
+            "staff",
+        );
+        let (code, answer) = status(&app, &bob).await;
+        assert!(
+            code != StatusCode::OK || answer["username"] == "bob",
+            "bob is not handed alice's answer"
+        );
+        assert_eq!(status(&app, &retry).await.1, first);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_passes_a_visitors_own_header_on_signs_nobody_in() {
+        let (port, seen) = entrance("passes_on").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            state_of(&app).map(|(state, _)| state).as_deref(),
+            Some("open")
+        );
+        let asked = seen.lock().expect("seen")[0].clone();
+        assert!(
+            asked.contains("remote-user: sealskin forged")
+                && asked.contains("remote-groups: sealskin forged")
+        );
+        let unchecked = tempfile::tempdir().expect("a directory");
+        let app = node(unchecked.path(), port, &[("proxy_auth_unchecked", "true")]);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        let (drops, _) = entrance("drops").await;
+        let believed = tempfile::tempdir().expect("a directory");
+        let app = node(believed.path(), drops, &[]);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_node_that_cannot_reach_its_entrance_believes_the_proxy_only_when_told_to() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a port")
+            .port();
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), closed, &[]);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            state_of(&app).map(|(state, _)| state).as_deref(),
+            Some("unreachable")
+        );
+        let unchecked = tempfile::tempdir().expect("a directory");
+        let app = node(
+            unchecked.path(),
+            closed,
+            &[("proxy_auth_unchecked", "true")],
+        );
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        // The public URL first, then the one address named alone, under the public name.
+        let listed = tempfile::tempdir().expect("a directory");
+        let app = start_with(
+            listed.path(),
+            &[
+                ("proxy_auth_user_header", "Remote-User"),
+                ("trusted_proxies", "10.0.0.0/8, 10.1.2.3"),
+                ("public_url", "https://sealskin.example"),
+            ],
+        );
+        assert_eq!(
+            target_urls(&app),
+            [
+                "https://sealskin.example/api/auth/proxy",
+                "https://10.1.2.3/api/auth/proxy"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_on_a_trusted_network_cannot_name_a_user_and_no_groups_come_unnamed() {
+        let (port, _) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        app.sessions.write().expect("the sessions").insert(
+            "123e4567-e89b-12d3-a456-426614174000".into(),
+            json!({ "ip": "10.1.2.3" }),
+        );
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        let other = with(&named(&app), "x-sealskin-remote", "10.1.2.4");
+        assert_eq!(status(&app, &other).await.0, StatusCode::OK);
+        let ungrouped = tempfile::tempdir().expect("a directory");
+        let app = node(ungrouped.path(), port, &[("proxy_auth_groups_header", " ")]);
+        let (code, answer) = status(&app, &named(&app)).await;
+        assert_eq!((code, &answer["is_admin"]), (StatusCode::OK, &json!(false)));
+    }
+
+    #[tokio::test]
+    async fn the_check_path_says_what_arrived_and_a_forged_groups_header_ends_header_sign_ins() {
+        let (port, _) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        let via = vec![("x-sealskin-secret", app.proxy_secret.clone())];
+        let asked = |headers: Vec<(&'static str, String)>| {
+            let app = app.clone();
+            async move { call_full(&app, "GET", CHECK_PATH, &headers, "").await.2 }
+        };
+        let mallory = with(
+            &with(&via, "remote-user", "mallory"),
+            "x-sealskin-remote",
+            "10.1.2.3",
+        );
+        assert_eq!(
+            asked(mallory).await,
+            json!({
+                "sealskin": "proxy-check", "headers": ["Remote-User", "Remote-Groups"], "user": "mallory",
+                "groups": "", "forged": [], "trusted": true,
+            })
+        );
+        let stranger = with(&via, "x-sealskin-remote", "203.0.113.9");
+        assert_eq!(asked(stranger).await["trusted"], false);
+        // On the API port the mark is anyone's to write, so it says nothing.
+        let api_port = vec![("x-sealskin-remote", "10.1.2.3".to_owned())];
+        assert_eq!(asked(api_port).await["trusted"], false);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        // The web app's request from a signed-in browser: the proxy set the user and passed the groups on.
+        let forged = with(
+            &with(&with(&via, "remote-user", "alice"), "remote-groups", FORGED),
+            "x-sealskin-remote",
+            "10.1.2.3",
+        );
+        assert_eq!(
+            asked(forged.clone()).await["forged"],
+            json!(["Remote-Groups"])
+        );
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        // The same from anywhere but a trusted proxy, or past this node's proxy, says nothing.
+        let fresh = tempfile::tempdir().expect("a directory");
+        let app = node(fresh.path(), port, &[]);
+        let via = vec![("x-sealskin-secret", app.proxy_secret.clone())];
+        let elsewhere = with(
+            &with(&with(&via, "remote-user", "alice"), "remote-groups", FORGED),
+            "x-sealskin-remote",
+            "203.0.113.9",
+        );
+        call_full(&app, "GET", CHECK_PATH, &elsewhere, "").await;
+        let unproxied: Vec<(&'static str, String)> = forged
+            .into_iter()
+            .filter(|(name, _)| *name != "x-sealskin-secret")
+            .collect();
+        call_full(&app, "GET", CHECK_PATH, &unproxied, "").await;
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_test_counts_only_the_forged_headers_of_its_own_moment() {
+        let (port, _) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        forged_at(&app, "Remote-Groups", crate::running::now() - 60.0);
+        assert_eq!(check(&app, false, "").await["state"], "open");
+        assert_eq!(check(&app, true, "").await["state"], "guarded");
+        forged_at(&app, "Remote-Groups", crate::running::now());
+        assert_eq!(check(&app, true, "").await["state"], "open");
+    }
+
+    #[tokio::test]
+    async fn the_first_request_a_proxy_signed_in_has_the_proxy_tried_with_its_cookies() {
+        let (port, seen) = entrance("cookie").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        let claimed = with(
+            &with(&named(&app), "remote-groups", "admins"),
+            "cookie",
+            "authelia_session=valid",
+        );
+        assert_eq!(status(&app, &claimed).await.0, StatusCode::UNAUTHORIZED);
+        let (found, detail) = state_of(&app).expect("checked");
+        assert_eq!(found, "open");
+        assert!(detail.contains("Remote-Groups"), "{detail}");
+        assert_eq!(seen.lock().expect("seen").len(), 2);
+    }
+}

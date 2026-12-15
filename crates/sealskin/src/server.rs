@@ -158,6 +158,8 @@ pub struct App {
     pub files: crate::store::FileStore,
     /// The usage records allowances are spent from, and this node's own time.
     pub usage: crate::quota::Usage,
+    /// What this node knows of the reverse proxy whose header signs users in.
+    pub proxy_check: crate::api::proxy_auth::Check,
     /// The collaboration rooms with a socket open.
     pub rooms: crate::collaboration::Rooms,
 }
@@ -649,6 +651,7 @@ impl App {
             cluster,
             files: crate::store::FileStore::default(),
             usage: crate::quota::Usage::default(),
+            proxy_check: crate::api::proxy_auth::Check::default(),
             rooms: crate::collaboration::Rooms::default(),
             settings: crate::settings::Live::new(settings, &written),
         });

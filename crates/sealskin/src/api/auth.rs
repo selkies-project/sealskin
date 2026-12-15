@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use super::credentials::{client_address, cookie, same_origin, session_address};
+use super::credentials::{client_address, cookie, same_origin};
 use super::{Admin, HttpError, Shared, SignedIn, answer, header_text};
 use crate::form::{self, Field, Kind};
 use crate::quota::civil;
@@ -27,10 +27,6 @@ use crate::{application_keys, users};
 
 /// The sign-ins a user may manage application keys from.
 const WEB_SIGN_INS: [&str; 4] = ["root", "oidc", "saml", "proxy"];
-/// What a proxy check is answered with, so the reverse proxy in front can tell it apart.
-const PROXY_MARK: &str = "proxy-check";
-/// What a check request holds in the sign-in headers; no user or group has this name.
-const FORGED: &str = "sealskin forged";
 
 /// A body's JSON as FastAPI reads it before anything else runs: none for an empty body, text for
 /// a body of another type, and 422 for JSON that does not parse.
@@ -204,47 +200,9 @@ fn in_network(candidate: std::net::IpAddr, entry: &str) -> bool {
 }
 
 /// `GET /api/auth/proxy`: what a request carried when it arrived, for the check of the reverse
-/// proxy in front.
+/// proxy in front ([`super::proxy_auth::answer`]).
 pub(super) async fn proxy_check(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    let user_header = app.settings.proxy_auth_user_header.trim();
-    let groups_header = app.settings.proxy_auth_groups_header.trim();
-    let names: Vec<&str> = [user_header, groups_header]
-        .into_iter()
-        .filter(|name| !name.is_empty())
-        .collect();
-    let remote = header_text(&headers, "x-sealskin-remote").unwrap_or_default();
-    // The mark is the proxy's alone to set: on the API port, or from a session, a stranger writes it.
-    let trusted =
-        via_proxy(&app, &headers) && trusted_proxy(&app, remote) && !session_address(&app, remote);
-    let forged: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|name| header_text(&headers, name).is_some_and(|value| value.contains(FORGED)))
-        .collect();
-    if trusted && !forged.is_empty() {
-        log::error!(
-            "The reverse proxy passed on a forged {} header: header sign-ins are refused.",
-            forged.join(", ")
-        );
-    }
-    let value = |name: &str| {
-        if name.is_empty() {
-            String::new()
-        } else {
-            header_text(&headers, name).unwrap_or_default().to_owned()
-        }
-    };
-    let mut response = answer(
-        StatusCode::OK,
-        &json!({
-            "sealskin": PROXY_MARK,
-            "headers": names,
-            "user": value(user_header),
-            "groups": value(groups_header),
-            "forged": forged,
-            "trusted": trusted,
-        }),
-    );
+    let mut response = answer(StatusCode::OK, &super::proxy_auth::answer(&app, &headers));
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

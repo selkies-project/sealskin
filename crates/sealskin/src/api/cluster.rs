@@ -6,8 +6,8 @@
 //! collaboration rooms, as the Python server's `routers/cluster_admin.py`, `routers/peer.py`, and
 //! `collaboration.py` answer them; and where they are registered.
 //!
-//! A sign-in test of a provider that is configured, and the overview where a proxy's header signs
-//! users in, ask the provider or the proxy, which this server does not do yet: 501.
+//! A sign-in test asks the configured provider, or checks the reverse proxy whose header signs
+//! users in ([`super::proxy_auth::check`]).
 
 use std::time::Duration;
 
@@ -175,12 +175,6 @@ async fn overview(
     Origin(origin): Origin,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
-    if !app.settings.proxy_auth_user_header.trim().is_empty() {
-        return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not check a reverse proxy's sign-in yet.",
-        ));
-    }
     peer::refresh_peers(&app, Duration::from_secs(3), false).await;
     let written = cluster::written_settings(std::path::Path::new(&app.settings.cluster_path));
     let mut names: Vec<String> = app.cluster.registry().pools.keys().cloned().collect();
@@ -231,6 +225,8 @@ async fn overview(
         })
         .collect();
     let base = crate::server::public_url(&app.settings);
+    let mut proxy_check = super::proxy_auth::check(&app, false, "").await;
+    proxy_check["unchecked"] = json!(app.settings.proxy_auth_unchecked);
     let remote = header_text(&headers, "x-sealskin-remote").unwrap_or_default();
     let client = if app.via_proxy(header_text(&headers, "x-sealskin-secret")) {
         super::credentials::client_address(&app, &headers)
@@ -264,12 +260,7 @@ async fn overview(
                     "client": client,
                     "host": header_text(&headers, "host").unwrap_or_default(),
                 },
-                "proxy_check": {
-                    "state": "off",
-                    "detail": "",
-                    "checked": 0.0,
-                    "unchecked": app.settings.proxy_auth_unchecked,
-                },
+                "proxy_check": proxy_check,
                 "urls": {
                     "oidc_redirect": format!("{base}/api/auth/oidc/callback"),
                     "oidc_backchannel_logout": format!("{base}/api/auth/oidc/backchannel-logout"),
@@ -470,12 +461,6 @@ async fn write_settings(
                 HttpError::new(StatusCode::BAD_REQUEST, &format!("{name}: {why}"))
             })?;
         }
-        if name == "proxy_auth_user_header" && !crate::yaml::python_str(value).trim().is_empty() {
-            return Err(HttpError::new(
-                StatusCode::NOT_IMPLEMENTED,
-                "This server does not take a proxy's sign-in yet.",
-            ));
-        }
         if SECRET_SETTINGS.contains(&name.as_str()) {
             let text = crate::yaml::python_str(value);
             let store_key = &app.settings.store_key;
@@ -615,19 +600,15 @@ async fn audit_log(
 }
 
 /// `POST /api/admin/cluster/signin/test`: what the configured provider published; one that is
-/// configured is asked (`sso::provider::test`); the proxy's check is not ported (501).
+/// configured is asked (`sso::provider::test`); for `proxy` the check of the reverse proxy runs
+/// again, with the caller's cookies, and answers its `state` and `detail`.
 async fn test_sign_in(
     State(app): State<Shared>,
     Admin(_): Admin,
+    headers: HeaderMap,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
     let settings = &app.settings;
-    let unported = || {
-        HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not ask identity providers yet.",
-        )
-    };
     match body.get("kind").and_then(Value::as_str) {
         Some("oidc") if settings.oidc_issuer.is_empty() || settings.oidc_client_id.is_empty() => {
             Ok(answer(
@@ -647,7 +628,13 @@ async fn test_sign_in(
             StatusCode::OK,
             &crate::sso::provider::test(&app.settings, &app.sso_flows, kind).await,
         )),
-        Some("proxy") => Err(unported()),
+        Some("proxy") => {
+            let cookies = header_text(&headers, "cookie").unwrap_or_default();
+            let mut found = super::proxy_auth::check(&app, true, cookies).await;
+            found["ok"] = json!(found["state"] == "guarded");
+            found["error"] = found["detail"].clone();
+            Ok(answer(StatusCode::OK, &found))
+        }
         _ => Err(HttpError::new(
             StatusCode::BAD_REQUEST,
             "The kind is oidc, saml, or proxy.",

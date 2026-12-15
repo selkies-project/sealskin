@@ -7,14 +7,16 @@
 //! nothing else; elsewhere the web sign-in a cookie names, an application key, the user a trusted
 //! proxy names, and a key-file client's token.
 //!
-//! Another node's call is taken on the peer listener alone, from a frontend acting for a user;
-//! a proxy's header sign-in is answered 501: the proxy check is not ported yet.
+//! Another node's call is taken on the peer listener alone, from a frontend acting for a user; a
+//! proxy's header counts where the proxy is believed ([`super::proxy_auth::believed`]).
 
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use serde_json::Value;
 
-use super::{HttpError, PeerBody, RawTarget, SignedIn, header_text, is_plain, key_user, signed_in};
+use super::{
+    HttpError, PeerBody, RawTarget, Shared, SignedIn, header_text, is_plain, key_user, signed_in,
+};
 use crate::server::App;
 use crate::sso::{self, Current};
 use crate::{application_keys, users};
@@ -240,19 +242,88 @@ fn app_key_user(
     Ok(Some(user))
 }
 
-/// A user a trusted reverse proxy names in its header, which this server does not take yet.
-fn proxy_user(app: &App, headers: &HeaderMap) -> Result<(), HttpError> {
+/// The user a reverse proxy signed in and names in its header, where the proxy is believed: made
+/// or bound at the first sign-in through `proxy`, its groups (commas or bars between them, as
+/// Authelia and Authentik separate them) kept on the record.
+async fn proxy_user(
+    app: &Shared,
+    method: &Method,
+    headers: &HeaderMap,
+) -> Result<Option<SignedIn>, HttpError> {
     let header = app.settings.proxy_auth_user_header.trim();
     if header.is_empty() || !is_plain(app, headers) {
-        return Ok(());
+        return Ok(None);
     }
-    if header_text(headers, header).is_some_and(|name| !name.trim().is_empty()) {
+    let username = header_text(headers, header).unwrap_or_default().trim();
+    let remote = header_text(headers, "x-sealskin-remote").unwrap_or_default();
+    let cookies = header_text(headers, "cookie").unwrap_or_default();
+    if username.is_empty() || !super::proxy_auth::believed(app, remote, cookies).await {
+        return Ok(None);
+    }
+    if !same_origin(app, method, headers) {
         return Err(HttpError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server does not take a proxy's sign-in yet.",
+            StatusCode::FORBIDDEN,
+            "Requests from other origins are refused.",
         ));
     }
-    Ok(())
+    let groups_header = app.settings.proxy_auth_groups_header.trim();
+    let listed = if groups_header.is_empty() {
+        String::new()
+    } else {
+        header_text(headers, groups_header)
+            .unwrap_or_default()
+            .replace('|', ",")
+    };
+    let groups: Vec<String> = listed
+        .split(',')
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let ensured = app
+        .users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .ensure_user(
+            username,
+            "proxy",
+            "",
+            &groups,
+            app.settings.sso_create_users,
+            app.settings.sso_hold_new_users,
+        );
+    match ensured {
+        Ok(users::Ensured::NoAccount(why)) | Err(users::Refused::Invalid(why)) => {
+            return Err(HttpError::new(StatusCode::FORBIDDEN, &why));
+        }
+        Ok(users::Ensured::Created { held: true, groups }) => crate::audit::record(
+            &app.settings.node_state_path,
+            "user_held",
+            username,
+            &[
+                ("via", Value::from("proxy")),
+                ("groups", serde_json::json!(groups)),
+            ],
+        ),
+        Ok(_) => {}
+        Err(users::Refused::Failed(error)) => {
+            return Err(super::accounts::internal(&error.to_string()));
+        }
+    }
+    // The proxy keeps no sign-in here: a user seen after the last stamp ran out is signing in anew.
+    #[expect(clippy::cast_precision_loss, reason = "seconds as Python adds them")]
+    let until = crate::running::now() + app.settings.web_session_seconds as f64;
+    let mut directory = app
+        .users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Err(error) = directory.note_web_sign_in(username, until, false) {
+        log::warn!("Could not note the web sign-in of '{username}': {error}");
+    }
+    let provider_groups: Vec<Value> = groups.into_iter().map(Value::from).collect();
+    let admin = directory.in_admin_group(&provider_groups);
+    drop(directory);
+    signed_in(app, username, "proxy", &provider_groups, admin).map(Some)
 }
 
 /// The user another node's request acts as, where a frontend signed it.
@@ -308,8 +379,8 @@ fn peer_user(app: &App, parts: &Parts) -> Result<SignedIn, HttpError> {
 /// # Errors
 ///
 /// 401 for an invalid credential, 403 for an inactive account or a request another origin made,
-/// 429 for an address that sent too many wrong keys, 501 for a credential not taken yet.
-pub fn verify_token(app: &App, parts: &Parts) -> Result<SignedIn, HttpError> {
+/// 429 for an address that sent too many wrong keys.
+pub async fn verify_token(app: &Shared, parts: &Parts) -> Result<SignedIn, HttpError> {
     let (method, headers) = (&parts.method, &parts.headers);
     let authorization = header_text(headers, "authorization").unwrap_or_default();
     if authorization.starts_with("SealSkin-Node ") {
@@ -336,6 +407,8 @@ pub fn verify_token(app: &App, parts: &Parts) -> Result<SignedIn, HttpError> {
     if let Some(user) = app_key_user(app, headers, false)? {
         return Ok(user);
     }
-    proxy_user(app, headers)?;
+    if let Some(user) = proxy_user(app, method, headers).await? {
+        return Ok(user);
+    }
     key_user(app, headers)
 }
