@@ -587,11 +587,11 @@ fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
 }
 
 /// The writer of one socket: what [`Out`] sends, until the sender is gone or a close is sent.
-async fn write<S>(mut sink: S, mut outgoing: tokio::sync::mpsc::UnboundedReceiver<Out>)
+async fn write<S>(mut sink: S, mut outgoing: collaboration::Inbox)
 where
     S: futures_util::Sink<Message> + Unpin,
 {
-    while let Some(out) = outgoing.recv().await {
+    while let Some(out) = outgoing.next().await {
         let sent = match out {
             Out::Text(text) => sink.send(Message::text(text)).await,
             Out::Binary(bytes) => sink.send(Message::binary(bytes)).await,
@@ -619,7 +619,7 @@ async fn serve<S>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let (sink, mut stream) = socket.split();
-    let (sender, outgoing) = tokio::sync::mpsc::unbounded_channel();
+    let (sender, outgoing) = collaboration::outbox();
     let writer = tokio::spawn(write(sink, outgoing));
     let is_viewer = !is_controller;
     let viewer_of = |app: &Shared| {
@@ -650,8 +650,8 @@ async fn serve<S>(
         let full = app.rooms.is_full(&session_id, &rules, Some(&token));
         admit(&app, &session_id, &token, !full).await;
         if full {
-            let _ = sender.send(Out::Text(json!({ "type": "room_full" }).to_string()));
-            let _ = sender.send(Out::Close(1008));
+            sender.push(Out::Text(json!({ "type": "room_full" }).to_string()));
+            sender.push(Out::Close(1008));
             drop(sender);
             let _ = writer.await;
             return;
@@ -691,7 +691,7 @@ async fn serve<S>(
         }
     };
     if let Some(previous) = previous {
-        let _ = previous.sender.send(Out::Close(1000));
+        previous.sender.push(Out::Close(1000));
     }
     app.rooms.broadcast(
         &session_id,
@@ -851,12 +851,12 @@ struct Step<'a> {
     token: &'a str,
     id: u64,
     is_controller: bool,
-    sender: &'a tokio::sync::mpsc::UnboundedSender<Out>,
+    sender: &'a collaboration::Outbox,
 }
 
 impl Step<'_> {
     fn reply(&self, payload: &Value) {
-        let _ = self.sender.send(Out::Text(payload.to_string()));
+        self.sender.push(Out::Text(payload.to_string()));
     }
 
     /// Handle one message; an error where the Python server's handler would raise.
@@ -1038,7 +1038,7 @@ impl Step<'_> {
                                 };
                                 log::error!("{what} failed: {error}");
                                 let reply = json!({ "type": "error", "message": failed });
-                                let _ = sender.send(Out::Text(reply.to_string()));
+                                sender.push(Out::Text(reply.to_string()));
                             }
                         });
                     } else {
@@ -1674,8 +1674,8 @@ mod tests {
     }
 
     /// The notices a room's controller is sent.
-    fn listening(app: &Shared) -> tokio::sync::mpsc::UnboundedReceiver<Out> {
-        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    fn listening(app: &Shared) -> collaboration::Inbox {
+        let (sender, receiver) = collaboration::outbox();
         let connection = Connection {
             id: app.rooms.next_id(),
             sender,
@@ -1694,9 +1694,9 @@ mod tests {
         receiver
     }
 
-    fn notices(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<Out>) -> Vec<String> {
+    fn notices(receiver: &mut collaboration::Inbox) -> Vec<String> {
         let mut said = Vec::new();
-        while let Ok(Out::Text(text)) = receiver.try_recv() {
+        while let Some(Out::Text(text)) = receiver.try_next() {
             let message: Value = serde_json::from_str(&text).expect("JSON");
             if message["type"] == "gamepad_change" {
                 said.push(message["message"].as_str().unwrap_or_default().to_owned());

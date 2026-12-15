@@ -18,7 +18,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use axum::body::Bytes;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::users::truthy;
 
@@ -33,13 +32,77 @@ pub enum Out {
     Close(u16),
 }
 
+/// Messages a socket's writer may fall behind by before the socket is closed.
+pub const QUEUE: usize = 1024;
+/// The close a socket that fell [`QUEUE`] messages behind gets: try again later, which the room
+/// page answers by connecting again.
+const BEHIND: u16 = 1013;
+
+/// Where a socket's messages go: a queue of [`QUEUE`]. A media packet that does not fit is
+/// dropped, as a lost packet; any other message that does not fit closes the socket, whose page
+/// connects again and is sent the room's state afresh.
+#[derive(Clone, Debug)]
+pub struct Outbox {
+    sender: tokio::sync::mpsc::Sender<Out>,
+    behind: std::sync::Arc<tokio::sync::Notify>,
+}
+
+/// The writer's side of an [`Outbox`].
+pub struct Inbox {
+    receiver: tokio::sync::mpsc::Receiver<Out>,
+    behind: std::sync::Arc<tokio::sync::Notify>,
+}
+
+/// A socket's queue.
+#[must_use]
+pub fn outbox() -> (Outbox, Inbox) {
+    let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE);
+    let behind = std::sync::Arc::new(tokio::sync::Notify::new());
+    (
+        Outbox {
+            sender,
+            behind: behind.clone(),
+        },
+        Inbox { receiver, behind },
+    )
+}
+
+impl Outbox {
+    /// Queue a message for the socket.
+    pub fn push(&self, out: Out) {
+        if let Err(tokio::sync::mpsc::error::TrySendError::Full(out)) = self.sender.try_send(out)
+            && !matches!(out, Out::Binary(_))
+        {
+            self.behind.notify_one();
+        }
+    }
+}
+
+impl Inbox {
+    /// The next message to write, none once every outbox is gone; a close where the socket fell
+    /// behind.
+    pub async fn next(&mut self) -> Option<Out> {
+        tokio::select! {
+            biased;
+            () = self.behind.notified() => Some(Out::Close(BEHIND)),
+            out = self.receiver.recv() => out,
+        }
+    }
+
+    /// A message already queued, for tests.
+    #[cfg(test)]
+    pub fn try_next(&mut self) -> Option<Out> {
+        self.receiver.try_recv().ok()
+    }
+}
+
 /// One participant's socket.
 #[derive(Clone)]
 pub struct Connection {
     /// Tells this connection apart from a later one of the same token.
     pub id: u64,
     /// Where its messages go.
-    pub sender: UnboundedSender<Out>,
+    pub sender: Outbox,
     /// The name it shows.
     pub username: String,
     /// The id the first bytes of its media packets carry.
@@ -57,7 +120,7 @@ pub struct Connection {
 impl Connection {
     /// Send a JSON message, as Starlette's `send_json` writes one.
     pub fn send(&self, payload: &Value) {
-        let _ = self.sender.send(Out::Text(
+        self.sender.push(Out::Text(
             serde_json::to_string(payload).unwrap_or_default(),
         ));
     }
@@ -188,7 +251,7 @@ impl Rooms {
         };
         for connection in room.controller.iter().chain(room.viewers.values()) {
             if connection.id != sender {
-                let _ = connection.sender.send(Out::Binary(payload.clone()));
+                connection.sender.push(Out::Binary(payload.clone()));
             }
         }
     }

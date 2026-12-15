@@ -9,11 +9,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
-fn connection(
-    rooms: &Rooms,
-    public_id: &str,
-) -> (Connection, tokio::sync::mpsc::UnboundedReceiver<Out>) {
-    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+fn connection(rooms: &Rooms, public_id: &str) -> (Connection, Inbox) {
+    let (sender, receiver) = outbox();
     let connection = Connection {
         id: rooms.next_id(),
         sender,
@@ -27,9 +24,9 @@ fn connection(
     (connection, receiver)
 }
 
-fn drained(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<Out>) -> Vec<String> {
+fn drained(receiver: &mut Inbox) -> Vec<String> {
     let mut sent = Vec::new();
-    while let Ok(Out::Text(text)) = receiver.try_recv() {
+    while let Some(Out::Text(text)) = receiver.try_next() {
         sent.push(text);
     }
     sent
@@ -151,4 +148,22 @@ fn a_rule_turned_off_refuses_the_actions_it_gates() {
     let kept = rules_of(&session);
     assert_eq!(kept.get("chat"), Some(&json!(false)));
     assert!(kept.get("unknown").is_none() && kept.get("webcams") == Some(&json!(true)));
+}
+
+#[tokio::test]
+async fn a_socket_that_falls_behind_loses_media_then_is_closed() {
+    let rooms = Rooms::default();
+    let (connection, mut receiver) = connection(&rooms, "aa");
+    for _ in 0..QUEUE {
+        connection.send(&json!({ "type": "state" }));
+    }
+    // A media packet that does not fit is dropped and the socket kept.
+    connection
+        .sender
+        .push(Out::Binary(Bytes::from_static(b"media")));
+    assert!(matches!(receiver.next().await, Some(Out::Text(_))));
+    connection.send(&json!({ "type": "state" }));
+    connection.send(&json!({ "type": "one too many" }));
+    // The writer is told to close it, ahead of what is still queued.
+    assert!(matches!(receiver.next().await, Some(Out::Close(1013))));
 }
