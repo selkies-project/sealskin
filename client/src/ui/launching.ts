@@ -29,10 +29,12 @@ const SLOW_AFTER_MS = 30000;
 const UNSEEN_MS = 20000;
 // How long the web app has to say where sessions open before this page asks the server.
 const SUFFIX_WAIT_MS = 3000;
-const SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const params = new URLSearchParams(location.search);
-const id = params.get('id') || '';
+const named = params.get('id') || '';
+// Launches are named by UUIDs; anything else in the address names none, and reaches no request.
+const id = UUID.test(named) ? named : '';
 const started = Date.now();
 
 /** Where sessions open: under a suffix on origins of their own, or on this one. */
@@ -86,8 +88,8 @@ async function enter(progress: Fields): Promise<void> {
   let target: URL | null = null;
   try {
     const port = location.port ? `:${location.port}` : '';
-    if (found.shared) home = new URL(location.href);
-    else if (SESSION_ID.test(sessionId)) home = new URL(`https://${sessionId}.${found.suffix}${port}`);
+    if (found.shared) home = new URL(location.origin);
+    else if (UUID.test(sessionId)) home = new URL(`https://${sessionId}.${found.suffix}${port}`);
     if (home) target = new URL(String(progress.session_url), home);
   } catch (e) { /* no address to go to */ }
   if (!home || !target || target.origin !== home.origin || !(found.shared || home.hostname.startsWith(`${sessionId.toLowerCase()}.`))) {
