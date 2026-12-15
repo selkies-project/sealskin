@@ -856,7 +856,7 @@ mod tests {
                     ],
                     tls.clone(),
                 ),
-                (vec![("DOCKER_CERT_PATH", certs.as_str())], tls.clone()),
+                (vec![("DOCKER_CERT_PATH", certs.as_str())], tls),
                 (
                     vec![
                         ("DOCKER_TLS_VERIFY", "0"),
