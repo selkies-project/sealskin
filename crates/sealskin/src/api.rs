@@ -469,8 +469,14 @@ async fn as_starlette(mut request: Request, next: Next) -> Response {
         request.extensions_mut().insert(Scheme(scheme));
     }
     let mut response = next.run(request).await;
+    let mounted = response.extensions().get::<ui::Mounted>().is_some();
+    if mounted && response.status() != StatusCode::METHOD_NOT_ALLOWED {
+        // axum names a method router's methods on what its fallback answers; the mount's
+        // answers carry no `allow` but its refusal's.
+        response.headers_mut().remove(header::ALLOW);
+    }
     if response.headers().contains_key(header::ALLOW)
-        && response.extensions().get::<ui::Mounted>().is_none()
+        && !mounted
         && let Some(methods) = first
     {
         response

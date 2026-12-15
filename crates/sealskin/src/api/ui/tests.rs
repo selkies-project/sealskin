@@ -414,6 +414,12 @@ async fn directories_paths_and_methods_are_answered_as_the_mount_answers_them() 
     }
     let head = get(&app, "HEAD", "/ui/empty/x.txt", &[]).await;
     assert_eq!(head.status, StatusCode::OK);
+    let head = get(&app, "HEAD", "/ui/manifest.webmanifest", &[]).await;
+    assert_eq!(
+        (head.status, head.header("allow")),
+        (StatusCode::NOT_FOUND, ""),
+        "the mount's, which has no such file"
+    );
     let refused = get(&app, "POST", "/", &[]).await;
     assert_eq!(
         (refused.status, refused.header("allow")),
