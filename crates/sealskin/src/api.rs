@@ -455,9 +455,27 @@ mod entry;
 mod providers;
 mod ui;
 
+/// What a decoded path escapes again: what a URI's path cannot hold, and `%`.
+const PATH_ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
 /// Starlette's routing where axum's differs: a `GET` route takes no `HEAD`, so `HEAD` is answered
 /// as a method no route takes, `allow` names the methods of the first route on the path alone, and
-/// routes are matched on the path with its escaped slashes decoded.
+/// routes are matched on the path decoded.
 async fn as_starlette(mut request: Request, next: Next) -> Response {
     let original = ui::Original(request.method().clone());
     request.extensions_mut().insert(original);
@@ -465,16 +483,18 @@ async fn as_starlette(mut request: Request, next: Next) -> Response {
         // A method no route serves; hyper still answers the client's `HEAD` with no body.
         *request.method_mut() = Method::OPTIONS;
     }
-    let raw = request.uri().path();
-    if raw.contains("%2F") || raw.contains("%2f") {
-        // uvicorn decodes the path before Starlette matches it, so an escaped slash parts segments.
-        let decoded = raw.replace("%2F", "/").replace("%2f", "/");
+    if request.uri().path().contains('%') {
+        // uvicorn decodes the path before Starlette matches it: the routing sees it decoded, and
+        // what a URI cannot hold, `%` included, escaped again for the path parameters to decode.
+        let decoded =
+            percent_encoding::percent_decode_str(request.uri().path()).decode_utf8_lossy();
+        let path = percent_encoding::utf8_percent_encode(&decoded, PATH_ESCAPED).to_string();
         let query = request
             .uri()
             .query()
             .map(|query| format!("?{query}"))
             .unwrap_or_default();
-        if let Ok(uri) = format!("{decoded}{query}").parse() {
+        if let Ok(uri) = format!("{path}{query}").parse() {
             *request.uri_mut() = uri;
         }
     }
