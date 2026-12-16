@@ -26,12 +26,18 @@ impl log::Log for Logger {
                 "{} - {} - {}",
                 record.target(),
                 record.level(),
-                record.args()
+                one_line(&record.args().to_string())
             );
         }
     }
 
     fn flush(&self) {}
+}
+
+/// A message with its line breaks written as `\r` and `\n`, as the Python server's `OneLine`
+/// writes them, so no logged value can start a line of its own.
+fn one_line(message: &str) -> String {
+    message.replace('\r', "\\r").replace('\n', "\\n")
 }
 
 fn level(name: &str) -> log::LevelFilter {
@@ -153,5 +159,17 @@ fn main() -> ExitCode {
             log::error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_logged_value_cannot_start_a_line_of_its_own() {
+        assert_eq!(
+            super::one_line("Attempted to stop session x\r\n[ERROR] forged"),
+            "Attempted to stop session x\\r\\n[ERROR] forged"
+        );
+        assert_eq!(super::one_line("plain"), "plain");
     }
 }
