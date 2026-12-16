@@ -393,15 +393,16 @@ async fn send_file(
         fsutil::resolve_within(&ephemeral, &wanted).ok()
     };
     let Some(destination) = destination else {
-        let _ = std::fs::remove_file(&reassembled);
+        let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::remove_file(reassembled)
+        }))
+        .await;
         return Err(HttpError::new(
             StatusCode::BAD_REQUEST,
             "Session storage path is invalid.",
         ));
     };
-    let mut builder = std::fs::DirBuilder::new();
-    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o755);
-    let _ = builder.create(&destination);
+    let _ = fsutil::make_dirs(destination.clone(), 0o755).await;
     let size = size_of(&reassembled);
     let filename = text(&taken, "filename");
     let actual = place(

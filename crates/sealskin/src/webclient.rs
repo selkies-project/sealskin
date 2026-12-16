@@ -298,14 +298,12 @@ pub fn unpack(data: &[u8], target: &Path, top: &str) -> Result<(), String> {
 
 /// Export an image's client into its bundle directory.
 async fn export(app: &App, image: &str, digest: &str) -> Result<PathBuf, String> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    use std::os::unix::fs::PermissionsExt as _;
     let settings = &app.settings;
     let root = bundles_root(&settings.node_state_path);
     let target = bundle_dir(&settings.node_state_path, digest);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&root)
+    crate::fsutil::make_dirs(root.clone(), 0o700)
+        .await
         .map_err(|error| error.to_string())?;
     let instance = app
         .running
@@ -371,7 +369,12 @@ async fn export(app: &App, image: &str, digest: &str) -> Result<PathBuf, String>
             why
         }
     })?;
-    if let Err(error) = std::fs::rename(staging.path(), &target) {
+    let (from, to) = (staging.path().to_path_buf(), target.clone());
+    if let Err(error) = crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::rename(from, to)
+    }))
+    .await
+    {
         // Another export of the same image got in first.
         if !target.is_dir() {
             return Err(error.to_string());

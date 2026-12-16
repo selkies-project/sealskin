@@ -1114,9 +1114,13 @@ impl Catalog {
                 .cache_file(&name)
                 .ok_or_else(|| StoreError::Document(format!("'{name}' is not a store name.")))?;
             if !refresh && cache_path.exists() {
-                match std::fs::read_to_string(&cache_path)
-                    .map_err(|error| error.to_string())
-                    .and_then(|content| held.process(&content, &name))
+                let read = cache_path.clone();
+                match crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+                    std::fs::read_to_string(read)
+                }))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|content| held.process(&content, &name))
                 {
                     Ok(apps) => return Ok(apps),
                     Err(error) => log::warn!("Cache read failed for {name}: {error}"),
@@ -1131,8 +1135,12 @@ impl Catalog {
         let content = answer.text();
         let mut held = catalog.write().await;
         held.ensure_dirs();
-        std::fs::write(&cache_path, &content)
-            .map_err(|error| StoreError::Document(error.to_string()))?;
+        let (written, cached) = (cache_path.clone(), content.clone());
+        crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::write(written, cached)
+        }))
+        .await
+        .map_err(|error| StoreError::Document(error.to_string()))?;
         let apps = held
             .process(&content, &name)
             .map_err(StoreError::Document)?;
@@ -1157,19 +1165,24 @@ impl Catalog {
             let store = held.store(name).unwrap_or_default();
             (held.cache_file(name), text(&store, "url").to_owned())
         };
-        let previous = cache_path
-            .as_ref()
-            .and_then(|path| std::fs::read(path).ok());
+        let read = cache_path.clone();
+        let previous =
+            tokio::task::spawn_blocking(move || read.and_then(|path| std::fs::read(path).ok()))
+                .await
+                .ok()
+                .flatten();
         catalog.write().await.set_store_url(name, url);
         let store = catalog.read().await.store(name).unwrap_or_default();
         if let Err(error) = Self::fetch_store_apps(catalog, &store, true).await {
             let mut held = catalog.write().await;
             held.set_store_url(name, &previous_url);
-            if let Some(path) = &cache_path {
-                let _ = match &previous {
-                    None => persistence::remove(path),
-                    Some(previous) => std::fs::write(path, previous),
-                };
+            if let Some(path) = cache_path {
+                let _ =
+                    crate::fsutil::joined(tokio::task::spawn_blocking(move || match previous {
+                        None => persistence::remove(&path),
+                        Some(previous) => std::fs::write(path, previous),
+                    }))
+                    .await;
             }
             held.load_entries();
             held.resolve_all();
@@ -1322,9 +1335,16 @@ async fn fetch_script(
         log::error!("Refusing autostart cache for unsafe name {store:?}/{app_id:?}");
         return;
     };
-    let _ = std::fs::create_dir_all(&cache_dir);
     let meta = PathBuf::from(format!("{}.meta", cache_path.display()));
-    let headers: Vec<(&str, String)> = kept_etag(&meta)
+    let read = meta.clone();
+    let etag = tokio::task::spawn_blocking(move || {
+        let _ = std::fs::create_dir_all(&cache_dir);
+        kept_etag(&read)
+    })
+    .await
+    .ok()
+    .flatten();
+    let headers: Vec<(&str, String)> = etag
         .map(|etag| vec![("If-None-Match", etag)])
         .unwrap_or_default();
     let url = format!("{base}/autostart/{app_id}{suffix}");
@@ -1347,8 +1367,11 @@ async fn fetch_script(
     match answer.status {
         304 => log::debug!("Autostart script for '{app_id}{suffix}' in '{store}' is up to date."),
         404 => {
-            let _ = std::fs::write(&cache_path, "");
-            let _ = persistence::remove(&meta);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::fs::write(&cache_path, "");
+                let _ = persistence::remove(&meta);
+            })
+            .await;
         }
         _ => {
             if let Err(error) = answer.error_for_status() {

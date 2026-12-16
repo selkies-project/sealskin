@@ -252,7 +252,11 @@ async fn transfer(
     let cluster_path = std::path::Path::new(&app.settings.cluster_path);
     crate::homes::record_home(cluster_path, username, home, Some(target))
         .map_err(|error| super::failed(&error))?;
-    let _ = std::fs::remove_dir_all(path);
+    let moved = path.to_path_buf();
+    let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::remove_dir_all(moved)
+    }))
+    .await;
     app.storage_usage.changed(path);
     peer::announce(app).await;
     log::info!("Moved home directory '{home}' of '{username}' to node {target}.");
@@ -279,12 +283,15 @@ pub(super) async fn receive(
         ));
     }
     let staging = home_path(app, username, &format!(".incoming-{home}"))?;
-    let _ = std::fs::remove_dir_all(&staging);
-    let mut builder = std::fs::DirBuilder::new();
-    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
-    builder
-        .create(&staging)
-        .map_err(|error| super::failed(&error))?;
+    let emptied = staging.clone();
+    fsutil::joined(tokio::task::spawn_blocking(move || {
+        let _ = std::fs::remove_dir_all(&emptied);
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+        builder.create(&emptied)
+    }))
+    .await
+    .map_err(|error| super::failed(&error))?;
     let unpacked = async {
         let not_unpacked = |why: &str| {
             HttpError::new(
@@ -335,12 +342,20 @@ pub(super) async fn receive(
         if !child.wait().await.is_ok_and(|status| status.success()) || !done.is_dir() {
             return Err(not_unpacked(&tail));
         }
-        std::fs::rename(&done, &path).map_err(|error| super::failed(&error))?;
+        let placed = path.clone();
+        fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::rename(done, placed)
+        }))
+        .await
+        .map_err(|error| super::failed(&error))?;
         app.storage_usage.changed(&path);
         Ok(())
     }
     .await;
-    let _ = std::fs::remove_dir_all(&staging);
+    let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::remove_dir_all(staging)
+    }))
+    .await;
     unpacked
 }
 

@@ -78,6 +78,27 @@ pub(in crate::api) fn upload_path(
         .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "Invalid upload id."))
 }
 
+/// A reassembled upload's bytes, `None` where it is larger than `limit`; the file is gone
+/// after either way.
+pub(in crate::api) async fn take_reassembled(
+    path: PathBuf,
+    limit: Option<u64>,
+) -> std::io::Result<Option<Vec<u8>>> {
+    fsutil::joined(tokio::task::spawn_blocking(move || {
+        let too_large = limit.is_some_and(|limit| {
+            std::fs::metadata(&path).map_or(0, |metadata| metadata.len()) > limit
+        });
+        let read = if too_large {
+            Ok(None)
+        } else {
+            std::fs::read(&path).map(Some)
+        };
+        let _ = std::fs::remove_file(&path);
+        read
+    }))
+    .await
+}
+
 /// An upload's chunks put together in a file of its own, which the caller removes; the upload
 /// is gone after.
 pub(in crate::api) async fn reassemble(
@@ -199,22 +220,19 @@ async fn initiate(
     }
     let upload_id = crate::catalog::random_uuid();
     let directory = upload_path(&app, &user.username, &upload_id)?;
-    let mut builder = std::fs::DirBuilder::new();
-    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
-    let metadata = json!({
+    let metadata = audit::python_json(&json!({
         "filename": text(&taken, "filename"),
         "size": total_size,
         "started": crate::running::now(),
-    });
-    builder
-        .create(&directory)
-        .and_then(|()| {
-            std::fs::write(
-                directory.join("metadata.json"),
-                audit::python_json(&metadata),
-            )
-        })
-        .map_err(|error| super::super::accounts::internal(&error.to_string()))?;
+    }));
+    fsutil::joined(tokio::task::spawn_blocking(move || {
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+        builder.create(&directory)?;
+        std::fs::write(directory.join("metadata.json"), metadata)
+    }))
+    .await
+    .map_err(|error| super::super::accounts::internal(&error.to_string()))?;
     Ok(answer(StatusCode::OK, &json!({ "upload_id": upload_id })))
 }
 
@@ -235,6 +253,73 @@ fn lenient_b64(text: &str) -> Result<Vec<u8>, String> {
     super::super::STRICT
         .decode(kept.as_bytes())
         .map_err(|_| "Incorrect padding".to_owned())
+}
+
+/// Hold a chunk of `length` bytes against its upload's declared size and chunk count, and record
+/// it as being written; the directory's listing and the writes under way are read under one lock.
+fn admit_chunk(
+    app: &Shared,
+    directory: &Path,
+    name: &str,
+    index: i64,
+    length: u64,
+    ticket: u64,
+) -> Result<(), HttpError> {
+    let declared = std::fs::read(directory.join("metadata.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|metadata| metadata.get("size").and_then(Value::as_i64))
+        .unwrap_or_default();
+    // Each chunk before this one holds a byte at least: an empty chunk is an empty file's only one.
+    if (length == 0 && (declared != 0 || index != 0)) || index >= declared.max(1) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "Invalid chunk index.",
+        ));
+    }
+    let mut writing = app
+        .running
+        .writing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut sizes: std::collections::HashMap<String, u64> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.starts_with("chunk_")
+                .then(|| Some((name, entry.metadata().ok()?.len())))
+                .flatten()
+        })
+        .collect();
+    let writers = writing.entry(directory.to_path_buf()).or_default();
+    for (_, other, size) in writers.iter() {
+        let kept = sizes.get(other).copied().unwrap_or_default().max(*size);
+        sizes.insert(other.clone(), kept);
+    }
+    sizes.remove(name);
+    let refuse = |writing: &mut crate::running::Writing, detail: &str| {
+        if writing.get(directory).is_some_and(Vec::is_empty) {
+            writing.remove(directory);
+        }
+        HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, detail)
+    };
+    if sizes.len() >= MAX_CHUNKS {
+        return Err(refuse(&mut writing, "The upload has too many chunks."));
+    }
+    let held: u64 = sizes.values().sum();
+    if i64::try_from(held + length).unwrap_or(i64::MAX) > declared {
+        return Err(refuse(
+            &mut writing,
+            "The upload's chunks pass its declared size.",
+        ));
+    }
+    writing
+        .entry(directory.to_path_buf())
+        .or_default()
+        .push((ticket, name.to_owned(), length));
+    Ok(())
 }
 
 /// `POST /api/upload/chunk`: one chunk of an upload, the chunks together held to its size.
@@ -278,62 +363,19 @@ async fn chunk(
     if data.len() > MAX_CHUNK_BYTES {
         return Err(too_large());
     }
-    let declared = std::fs::read(directory.join("metadata.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|metadata| metadata.get("size").and_then(Value::as_i64))
-        .unwrap_or_default();
-    // Each chunk before this one holds a byte at least: an empty chunk is an empty file's only one.
-    if (data.is_empty() && (declared != 0 || index != 0)) || index >= declared.max(1) {
-        return Err(invalid());
-    }
     let name = format!("chunk_{index}");
     let ticket = app.running.ticket();
-    {
-        let mut writing = app
-            .running
-            .writing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut sizes: std::collections::HashMap<String, u64> = std::fs::read_dir(&directory)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                name.starts_with("chunk_")
-                    .then(|| Some((name, entry.metadata().ok()?.len())))
-                    .flatten()
-            })
-            .collect();
-        let writers = writing.entry(directory.clone()).or_default();
-        for (_, other, size) in writers.iter() {
-            let kept = sizes.get(other).copied().unwrap_or_default().max(*size);
-            sizes.insert(other.clone(), kept);
-        }
-        sizes.remove(&name);
-        let refuse = |writing: &mut crate::running::Writing, detail: &str| {
-            if writing.get(&directory).is_some_and(Vec::is_empty) {
-                writing.remove(&directory);
-            }
-            HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, detail)
-        };
-        if sizes.len() >= MAX_CHUNKS {
-            return Err(refuse(&mut writing, "The upload has too many chunks."));
-        }
-        let held: u64 = sizes.values().sum();
-        if i64::try_from(held + data.len() as u64).unwrap_or(i64::MAX) > declared {
-            return Err(refuse(
-                &mut writing,
-                "The upload's chunks pass its declared size.",
-            ));
-        }
-        writing.entry(directory.clone()).or_default().push((
-            ticket,
-            name.clone(),
-            data.len() as u64,
-        ));
-    }
+    let (admitting, room, chunk, length) = (
+        app.clone(),
+        directory.clone(),
+        name.clone(),
+        data.len() as u64,
+    );
+    tokio::task::spawn_blocking(move || {
+        admit_chunk(&admitting, &room, &chunk, index, length, ticket)
+    })
+    .await
+    .map_err(|error| super::super::accounts::internal(&error.to_string()))??;
     let path = directory.join(&name);
     let written = tokio::task::spawn_blocking(move || std::fs::write(path, data)).await;
     {
@@ -369,7 +411,10 @@ pub(in crate::api) async fn place(
 ) -> Result<Result<String, fsutil::Refusal>, HttpError> {
     let name = fsutil::basename(filename).to_owned();
     if matches!(name.as_str(), "" | "." | "..") {
-        let _ = std::fs::remove_file(&reassembled);
+        let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::remove_file(reassembled)
+        }))
+        .await;
         return Err(HttpError::new(
             StatusCode::BAD_REQUEST,
             "Invalid file name.",
@@ -428,9 +473,7 @@ async fn to_storage(
     let reassembled = reassemble(&app, username, text(&taken, "upload_id"), total).await?;
     let filename = text(&taken, "filename");
     let destination = storage.join(username).join("_sealskin_shared_files");
-    let mut builder = std::fs::DirBuilder::new();
-    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o755);
-    let _ = builder.create(&destination);
+    let _ = fsutil::make_dirs(destination.clone(), 0o755).await;
     let size = size_of(&reassembled);
     let placed = place(
         reassembled,

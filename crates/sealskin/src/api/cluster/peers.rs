@@ -19,7 +19,7 @@ use super::super::{HttpError, PeerBody, RawTarget, Shared, SignedIn, answer, hea
 use crate::cluster::{self, JoinRefused, peer};
 use crate::form::{Field, Kind};
 use crate::store::{self, Failed};
-use crate::users;
+use crate::{fsutil, users};
 
 /// The approved node that signed a request, its body bound where its token says so.
 fn signer(app: &Shared, request: &Request) -> Result<Map<String, Value>, HttpError> {
@@ -462,11 +462,6 @@ pub(super) async fn take_upload_chunk(
         ));
     }
     let directory = super::super::sessions::upload_path(&app, &username, &upload_id)?;
-    let mut builder = std::fs::DirBuilder::new();
-    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
-    builder
-        .create(&directory)
-        .map_err(|error| super::failed(&error))?;
     let content = to_bytes(request.into_body(), usize::MAX)
         .await
         .map_err(|_| {
@@ -475,7 +470,14 @@ pub(super) async fn take_upload_chunk(
                 "The request body could not be read.",
             )
         })?;
-    std::fs::write(directory.join(&name), &content).map_err(|error| super::failed(&error))?;
+    fsutil::joined(tokio::task::spawn_blocking(move || {
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+        builder.create(&directory)?;
+        std::fs::write(directory.join(&name), &content)
+    }))
+    .await
+    .map_err(|error| super::failed(&error))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -550,17 +552,23 @@ pub(in crate::api) async fn push_upload(
     upload_id: &str,
 ) -> Result<(), HttpError> {
     let directory = super::super::sessions::upload_path(app, username, upload_id)?;
-    let Ok(entries) = std::fs::read_dir(&directory) else {
+    let listed = directory.clone();
+    let Ok(mut names) = fsutil::joined(tokio::task::spawn_blocking(move || {
+        Ok(std::fs::read_dir(listed)?
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect::<Vec<String>>())
+    }))
+    .await
+    else {
         return Ok(());
     };
-    let mut names: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
     names.sort();
     for name in names {
-        let content =
-            std::fs::read(directory.join(&name)).map_err(|error| super::failed(&error))?;
+        let file = directory.join(&name);
+        let content = fsutil::joined(tokio::task::spawn_blocking(move || std::fs::read(file)))
+            .await
+            .map_err(|error| super::failed(&error))?;
         let call = peer::Call {
             content: Some(content),
             ..peer::Call::default()
@@ -588,7 +596,10 @@ pub(in crate::api) async fn push_upload(
             ));
         }
     }
-    let _ = std::fs::remove_dir_all(&directory);
+    let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::remove_dir_all(directory)
+    }))
+    .await;
     Ok(())
 }
 

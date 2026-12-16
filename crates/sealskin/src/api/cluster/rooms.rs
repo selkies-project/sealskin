@@ -317,7 +317,12 @@ async fn page(
         ));
     }
     let template = std::path::Path::new(&app.settings.ui_path).join("room/room.html");
-    let Ok(mut content) = std::fs::read_to_string(&template) else {
+    let read = template.clone();
+    let Ok(mut content) = crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::read_to_string(read)
+    }))
+    .await
+    else {
         log::error!(
             "Collaboration room template not found at {}",
             template.display()

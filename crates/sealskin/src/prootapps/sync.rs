@@ -175,34 +175,42 @@ impl Registry {
         let part = std::path::PathBuf::from(part);
         let mut attempt = 0;
         let (hasher, size) = loop {
-            let mut hasher = aws_lc_rs::digest::Context::new(algorithm);
-            let mut size = 0;
-            let mut file: Option<std::fs::File> = None;
-            let (status, headers) =
-                distribution::stream(&url, &self.headers, READ_TIMEOUT, |chunk| {
-                    if STOPPING.load(Ordering::Relaxed) {
-                        return Err("The server is shutting down.".into());
-                    }
-                    let handle = match &mut file {
-                        Some(handle) => handle,
-                        None => file.insert(
-                            std::fs::File::create(&part).map_err(|error| error.to_string())?,
-                        ),
-                    };
-                    hasher.update(chunk);
-                    handle.write_all(chunk).map_err(|error| error.to_string())?;
-                    size += chunk.len() as u64;
-                    Ok(())
-                })
-                .await?;
-            if status == 401 && attempt == 0 && self.authorize(&headers).await? {
+            let mut answer = distribution::stream(&url, &self.headers, READ_TIMEOUT).await?;
+            if answer.status == 401 && attempt == 0 && self.authorize(&answer.headers).await? {
                 attempt += 1;
                 continue;
             }
-            crate::fetch::error_for_status(status, &url)?;
-            if file.is_none() {
-                std::fs::File::create(&part).map_err(|error| error.to_string())?;
+            crate::fetch::error_for_status(answer.status, &url)?;
+            let mut hasher = aws_lc_rs::digest::Context::new(algorithm);
+            let mut size = 0;
+            // The file is written on the blocking pool as chunks arrive, a few chunks behind at most.
+            let (chunks, mut written) = tokio::sync::mpsc::channel::<hyper::body::Bytes>(8);
+            let file = part.clone();
+            let writer = tokio::task::spawn_blocking(move || {
+                let mut file = std::io::BufWriter::new(std::fs::File::create(file)?);
+                while let Some(chunk) = written.blocking_recv() {
+                    file.write_all(&chunk)?;
+                }
+                file.flush()
+            });
+            let read = async {
+                while let Some(chunk) = answer.chunk().await? {
+                    if STOPPING.load(Ordering::Relaxed) {
+                        return Err("The server is shutting down.".to_owned());
+                    }
+                    hasher.update(&chunk);
+                    size += chunk.len() as u64;
+                    if chunks.send(chunk).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(())
             }
+            .await;
+            drop(chunks);
+            let wrote = crate::fsutil::joined(writer).await;
+            read?;
+            wrote.map_err(|error| error.to_string())?;
             break (hasher, size);
         };
         let found: String = hasher
@@ -212,13 +220,21 @@ impl Registry {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         if found != expected {
-            let _ = std::fs::remove_file(&part);
+            let _ = crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+                std::fs::remove_file(part)
+            }))
+            .await;
             return Err(format!(
                 "The package of {}:{} did not match its digest.",
                 self.repository, self.tag
             ));
         }
-        std::fs::rename(&part, destination).map_err(|error| error.to_string())?;
+        let placed = destination.to_path_buf();
+        crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::rename(part, placed)
+        }))
+        .await
+        .map_err(|error| error.to_string())?;
         Ok(size)
     }
 }
@@ -292,9 +308,13 @@ pub async fn write_metadata(
                     )
                     .await?;
                     answer.error_for_status()?;
-                    let part = images.join(format!("{file}.part"));
-                    std::fs::write(&part, &answer.body).map_err(|error| error.to_string())?;
-                    std::fs::rename(&part, &target).map_err(|error| error.to_string())
+                    let (part, placed) = (images.join(format!("{file}.part")), target.clone());
+                    crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+                        std::fs::write(&part, answer.body)?;
+                        std::fs::rename(&part, placed)
+                    }))
+                    .await
+                    .map_err(|error| error.to_string())
                 };
                 if let Err(error) = fetched.await {
                     status.insert(
@@ -360,14 +380,23 @@ async fn fetch_package(
     if kept_digest(app_dir) != digest || !package.exists() {
         make_dir(app_dir).map_err(|error| error.to_string())?;
         let size = registry.download_blob(&digest, &package).await?;
-        let part = app_dir.join("SHALAYER.part");
-        std::fs::write(&part, format!("{digest}\n")).map_err(|error| error.to_string())?;
-        std::fs::rename(&part, app_dir.join("SHALAYER")).map_err(|error| error.to_string())?;
+        let (part, kept) = (app_dir.join("SHALAYER.part"), app_dir.join("SHALAYER"));
+        let written = format!("{digest}\n");
+        crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::write(&part, written)?;
+            std::fs::rename(&part, kept)
+        }))
+        .await
+        .map_err(|error| error.to_string())?;
         record.insert("fetched_at".into(), json!(crate::running::now()));
         log::info!("Fetched {image} ({size} bytes) into catalog '{catalog_name}'.");
     }
     record.insert("digest".into(), json!(digest));
-    let size = std::fs::metadata(&package).map_err(|error| error.to_string())?;
+    let size = crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::metadata(package)
+    }))
+    .await
+    .map_err(|error| error.to_string())?;
     record.insert("size".into(), json!(size.len()));
     Ok(())
 }
@@ -441,11 +470,15 @@ pub async fn sync_apps(
             log::warn!("Could not fetch {image} for catalog '{catalog_name}': {error}");
             if app_dir.join("SHALAYER").exists() {
                 record.insert("digest".into(), json!(kept_digest(&app_dir)));
-                let size = std::fs::metadata(app_dir.join("app.tar.gz"))
-                    .map_err(|error| error.to_string())?;
+                let package = app_dir.join("app.tar.gz");
+                let size = crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+                    std::fs::metadata(package)
+                }))
+                .await
+                .map_err(|error| error.to_string())?;
                 record.insert("size".into(), json!(size.len()));
             } else {
-                let _ = std::fs::remove_dir_all(&app_dir);
+                let _ = crate::fsutil::remove_tree(app_dir.clone()).await;
                 record.insert("skipped".into(), json!(error));
             }
         }
@@ -454,15 +487,18 @@ pub async fn sync_apps(
         publish(status);
     }
     // Folders of apps no longer picked go; loose files and the metadata stay.
-    for entry in std::fs::read_dir(&folder)
-        .map_err(|error| error.to_string())?
-        .flatten()
-    {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name != "metadata" && !present.contains_key(&name) && entry.path().is_dir() {
-            let _ = std::fs::remove_dir_all(entry.path());
+    let (pruned, picked): (_, Vec<String>) = (folder.clone(), present.keys().cloned().collect());
+    crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+        for entry in std::fs::read_dir(&pruned)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name != "metadata" && !picked.contains(&name) && entry.path().is_dir() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
         }
-    }
+        Ok(())
+    }))
+    .await
+    .map_err(|error| error.to_string())?;
     status.insert("present".into(), Value::Object(present));
     status.insert("size".into(), json!(folder_size(&folder)));
     status.insert("current".into(), json!(""));

@@ -572,9 +572,10 @@ async fn launch_file(State(app): State<Shared>, request: Request) -> Result<Resp
         let reassembled =
             super::uploads::reassemble(&app, &user.username, text(&taken, "upload_id"), total)
                 .await?;
-        let bytes = std::fs::read(&reassembled);
-        let _ = std::fs::remove_file(&reassembled);
-        let bytes = bytes.map_err(|error| super::super::accounts::internal(&error.to_string()))?;
+        let bytes = super::uploads::take_reassembled(reassembled, None)
+            .await
+            .map_err(|error| super::super::accounts::internal(&error.to_string()))?
+            .unwrap_or_default();
         let mut launch = request_of(&taken);
         launch.file = Some((
             bytes,
@@ -728,9 +729,7 @@ async fn resolve_storage(
 ) -> Result<(PathBuf, Option<PathBuf>), HttpError> {
     let persistent_allowed = truthy(effective.get("persistent_storage"));
     if let Some(forced) = forced {
-        let mut builder = std::fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
-        let _ = builder.create(forced);
+        let _ = fsutil::make_dirs(forced.to_path_buf(), 0o700).await;
         return Ok((forced.to_path_buf(), None));
     }
     let storage = Path::new(&app.settings.storage_path);
@@ -1287,9 +1286,12 @@ pub(in crate::api) async fn ensure_container_for_session(
         // Each is deleted with the session, whichever app's home is the current one by then.
         cleanroom_homes.push(json!(home.to_string_lossy()));
         if let Some(template) = template {
-            let _ = std::fs::remove_dir(&home);
             let to = home.clone();
-            let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::fs::remove_dir(&to);
+                copytree(&template, &to)
+            })
+            .await;
         }
         Some(home)
     } else if username.is_empty() {
@@ -1301,13 +1303,17 @@ pub(in crate::api) async fn ensure_container_for_session(
             &[&username, &format!("auto-{}", sanitize_for_filename(name))],
         )
         .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "Invalid user storage path."))?;
-        if let Some(template) = template.filter(|_| !home.exists()) {
-            let to = home.clone();
-            let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
-        }
-        let mut builder = std::fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
-        let _ = builder.create(&home);
+        let template = template.filter(|_| !home.exists());
+        let to = home.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(template) = template {
+                copytree(&template, &to);
+            }
+            let mut builder = std::fs::DirBuilder::new();
+            std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
+            builder.create(&to)
+        })
+        .await;
         Some(home)
     };
     let current_text = json!(current.to_string_lossy());
@@ -1743,14 +1749,18 @@ pub(in crate::api) async fn launch_application(
     let (instance, web_root) = match outcome {
         Ok(done) => done,
         Err(failure) => {
-            for path in [Some(home.as_path()), shared.as_deref()]
+            let made: Vec<PathBuf> = [Some(home.as_path()), shared.as_deref()]
                 .into_iter()
                 .flatten()
-            {
-                if under_ephemeral(path) {
+                .filter(|path| under_ephemeral(path))
+                .map(Path::to_path_buf)
+                .collect();
+            let _ = tokio::task::spawn_blocking(move || {
+                for path in made {
                     let _ = std::fs::remove_dir_all(path);
                 }
-            }
+            })
+            .await;
             drop(holding);
             if let Some(info) = &gateway {
                 let held = if vpn_record.is_null() {

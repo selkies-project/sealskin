@@ -1956,7 +1956,11 @@ async fn own_container(
     client: &Client,
     node_name: &str,
 ) -> Result<Option<Value>, Result<String, Error>> {
-    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let hostname = tokio::task::spawn_blocking(|| {
+        std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
     let hostname = hostname.trim();
     let own = own_id();
     for candidate in [hostname, "sealskin"] {

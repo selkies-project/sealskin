@@ -267,6 +267,42 @@ pub fn place_file(
     Ok(name)
 }
 
+/// What file work run on tokio's blocking pool returned, a panic that ended it as an I/O error.
+///
+/// # Errors
+///
+/// The work's own error, or the panic.
+pub async fn joined<T>(work: tokio::task::JoinHandle<io::Result<T>>) -> io::Result<T> {
+    work.await
+        .unwrap_or_else(|error| Err(io::Error::other(error)))
+}
+
+/// `shutil.rmtree(path)`, on tokio's blocking pool.
+///
+/// # Errors
+///
+/// Where the tree cannot be removed whole.
+pub async fn remove_tree(path: PathBuf) -> io::Result<()> {
+    joined(tokio::task::spawn_blocking(move || {
+        std::fs::remove_dir_all(path)
+    }))
+    .await
+}
+
+/// `os.makedirs(path, mode, exist_ok=True)`, on tokio's blocking pool.
+///
+/// # Errors
+///
+/// Where a directory of the path cannot be made.
+pub async fn make_dirs(path: PathBuf, mode: u32) -> io::Result<()> {
+    joined(tokio::task::spawn_blocking(move || {
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), mode);
+        builder.create(path)
+    }))
+    .await
+}
+
 /// An `OSError` as Python words it: `[Errno 13] Permission denied: '<path>'`.
 #[must_use]
 pub fn python_os_error(error: &io::Error, path: &Path) -> String {

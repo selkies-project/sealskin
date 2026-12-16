@@ -367,7 +367,7 @@ pub(super) async fn delete_user(
     }
     if users::is_plain_name(&username) {
         let uploads = PathBuf::from(&app.settings.upload_dir).join(&username);
-        if let Err(error) = std::fs::remove_dir_all(&uploads)
+        if let Err(error) = crate::fsutil::remove_tree(uploads).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
             log::warn!("Could not remove the uploads of '{username}': {error}");

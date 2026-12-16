@@ -599,7 +599,7 @@ async fn teardown(client: &Client, app: &App, key: &str) -> Result<(), Failure> 
             }
         }
     }
-    let _ = std::fs::remove_dir_all(files_dir(app, key));
+    let _ = crate::fsutil::remove_tree(files_dir(app, key)).await;
     Ok(())
 }
 

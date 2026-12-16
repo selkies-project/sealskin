@@ -127,10 +127,16 @@ pub async fn fetch(directory: &Path, netrc: &str, name: &str) -> Option<(Vec<u8>
         .or_default()
         .clone();
     let _held = lock.lock().await;
-    if let Some((path, media)) = find(directory, name) {
-        return std::fs::read(path)
-            .ok()
-            .map(|data| (data, media.to_owned()));
+    let (cache, wanted) = (directory.to_path_buf(), name.to_owned());
+    let cached = tokio::task::spawn_blocking(move || {
+        find(&cache, &wanted)
+            .map(|(path, media)| std::fs::read(path).map(|data| (data, media.to_owned())))
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(read) = cached {
+        return read.ok();
     }
     let answer = if trusted {
         match crate::fetch::get(
@@ -172,13 +178,22 @@ pub async fn fetch(directory: &Path, netrc: &str, name: &str) -> Option<(Vec<u8>
     };
     let path = directory.join(format!("{name}.{extension}"));
     let part = directory.join(format!("{name}.{extension}.part"));
-    let kept = std::fs::create_dir_all(directory)
-        .and_then(|()| std::fs::write(&part, &answer.body))
-        .and_then(|()| std::fs::rename(&part, &path));
+    let cache = directory.to_path_buf();
+    let body = answer.body;
+    let Ok((kept, body)) = tokio::task::spawn_blocking(move || {
+        let kept = std::fs::create_dir_all(cache)
+            .and_then(|()| std::fs::write(&part, &body))
+            .and_then(|()| std::fs::rename(&part, &path));
+        (kept, body)
+    })
+    .await
+    else {
+        return None;
+    };
     if let Err(error) = kept {
         log::warn!("Logo {address} not kept: {error}");
     }
-    Some((answer.body, media))
+    Some((body, media))
 }
 
 /// Fetch every known picture that is not cached yet, and drop the files of addresses no longer
@@ -215,16 +230,20 @@ pub async fn prefetch(directory: &Path, netrc: &str) {
             .count();
         log::info!("Fetched {had} of {} logos.", missing.len());
     }
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.filter_map(Result::ok) {
-        let file = entry.file_name().to_string_lossy().into_owned();
-        let stem = file.split('.').next().unwrap_or_default();
-        if !names.iter().any(|name| name == stem) {
-            let _ = std::fs::remove_file(entry.path());
+    let cache = directory.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(entries) = std::fs::read_dir(cache) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let stem = file.split('.').next().unwrap_or_default();
+            if !names.iter().any(|name| name == stem) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
-    }
+    })
+    .await;
 }
 
 /// A picture uploaded for an application or a brand, as a PNG whose longer edge is at most

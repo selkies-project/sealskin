@@ -5,8 +5,6 @@
 //! The VPN profiles an administrator imports and sets, as the Python server's `routers/vpn.py`
 //! answers: each listed with its gateways on this node.
 
-use std::path::Path as FsPath;
-
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -159,17 +157,15 @@ async fn upload_bytes(
     let upload_id = taken["upload_id"].as_str().unwrap_or_default();
     let total = taken["total_chunks"].as_i64().unwrap_or_default();
     let path = super::sessions::reassemble(app, username, upload_id, total).await?;
-    let read = (|| {
-        if std::fs::metadata(&path).map_or(0, |metadata| metadata.len()) > vpn::MAX_BUNDLE_BYTES {
-            return Err(HttpError::new(
+    super::sessions::take_reassembled(path, Some(vpn::MAX_BUNDLE_BYTES))
+        .await
+        .map_err(|error| super::accounts::internal(&error.to_string()))?
+        .ok_or_else(|| {
+            HttpError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "The upload is larger than 64 MiB.",
-            ));
-        }
-        std::fs::read(&path).map_err(|error| super::accounts::internal(&error.to_string()))
-    })();
-    let _ = std::fs::remove_file(FsPath::new(&path));
-    read
+            )
+        })
 }
 
 /// `GET /api/admin/vpn`: the profiles by name, each with its gateways on this node.

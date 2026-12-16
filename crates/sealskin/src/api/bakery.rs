@@ -330,22 +330,21 @@ pub(super) async fn upload_file(
         taken["total_chunks"].as_i64().unwrap_or_default(),
     )
     .await?;
-    let read = (|| {
-        if std::fs::metadata(&path).map_or(0, |metadata| metadata.len()) > bakery::MAX_FILE_BYTES {
-            return Err(HttpError::new(
+    let read = super::sessions::take_reassembled(path, Some(bakery::MAX_FILE_BYTES))
+        .await
+        .map_err(|error| super::accounts::internal(&error.to_string()))?
+        .ok_or_else(|| {
+            HttpError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 &format!(
                     "A recipe file is at most {} MiB.",
                     bakery::MAX_FILE_BYTES / (1024 * 1024)
                 ),
-            ));
-        }
-        std::fs::read(&path).map_err(|error| super::accounts::internal(&error.to_string()))
-    })();
-    let _ = std::fs::remove_file(&path);
+            )
+        })?;
     let kept = app
         .bakery
-        .save_file(taken["filename"].as_str().unwrap_or_default(), &read?)
+        .save_file(taken["filename"].as_str().unwrap_or_default(), &read)
         .map_err(|RecipeError(why)| bad(&why))?;
     Ok(answer(StatusCode::CREATED, &kept))
 }

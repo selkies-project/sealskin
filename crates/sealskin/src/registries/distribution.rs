@@ -97,35 +97,60 @@ pub async fn ask(
     })
 }
 
-/// A `GET` whose body is handed to `each` chunk by chunk, no read waiting longer than `timeout`:
-/// the status and headers, the body read only when the status is below 400.
+/// An answer whose body is read chunk by chunk, no read waiting longer than its timeout.
+pub struct Streamed {
+    /// The status.
+    pub status: u16,
+    /// The headers.
+    pub headers: hyper::HeaderMap,
+    body: Option<Incoming>,
+    timeout: Duration,
+}
+
+impl Streamed {
+    /// The body's next chunk, none after the last.
+    ///
+    /// # Errors
+    ///
+    /// A read that waited too long, or a body that broke off.
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, String> {
+        let Some(body) = &mut self.body else {
+            return Ok(None);
+        };
+        while let Some(frame) = tokio::time::timeout(self.timeout, body.frame())
+            .await
+            .map_err(|_| "ReadTimeout".to_owned())?
+        {
+            let frame = frame.map_err(|error| crate::fetch::describe(&error))?;
+            if let Ok(chunk) = frame.into_data() {
+                return Ok(Some(chunk));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// A `GET` whose body is read chunk by chunk, no read waiting longer than `timeout`; the body is
+/// read only when the status is below 400.
 ///
 /// # Errors
 ///
-/// No answer, a read that waited too long, or what `each` refused.
+/// No answer.
 pub async fn stream(
     url: &str,
     headers: &[(&str, String)],
     timeout: Duration,
-    mut each: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<(u16, hyper::HeaderMap), String> {
+) -> Result<Streamed, String> {
     let response = open(&Method::GET, url, headers, timeout).await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    if status >= 400 {
-        return Ok((status, headers));
-    }
-    let mut body = response.into_body();
-    while let Some(frame) = tokio::time::timeout(timeout, body.frame())
-        .await
-        .map_err(|_| "ReadTimeout".to_owned())?
-    {
-        let frame = frame.map_err(|error| crate::fetch::describe(&error))?;
-        if let Some(chunk) = frame.data_ref() {
-            each(chunk)?;
-        }
-    }
-    Ok((status, headers))
+    let body = (status < 400).then(|| response.into_body());
+    Ok(Streamed {
+        status,
+        headers,
+        body,
+        timeout,
+    })
 }
 
 /// The scheme of a `WWW-Authenticate` in lower case and its parameters, the last of a repeated

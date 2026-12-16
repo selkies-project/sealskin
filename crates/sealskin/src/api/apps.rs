@@ -740,7 +740,7 @@ pub(super) async fn delete_app(
             ));
         }
         if directory.is_dir() {
-            match std::fs::remove_dir_all(&directory) {
+            match crate::fsutil::remove_tree(directory.clone()).await {
                 Ok(()) => log::info!("Purged home template directory for meta-app {app_id}"),
                 Err(error) => {
                     log::error!("Failed to purge home template for meta-app {app_id}: {error}")
@@ -897,16 +897,17 @@ pub(super) async fn create_meta_app(
         )
     };
     let template_dir = std::path::Path::new(&app.settings.home_templates_path).join(&template_name);
-    {
+    let made = template_dir.clone();
+    crate::fsutil::joined(tokio::task::spawn_blocking(move || {
         use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o755)
-            .create(template_dir.join("Desktop/files"))
-            .map_err(|error| failed(error.to_string()))?;
-        std::fs::set_permissions(&template_dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|error| failed(error.to_string()))?;
-    }
+            .create(made.join("Desktop/files"))?;
+        std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o700))
+    }))
+    .await
+    .map_err(|error| failed(error.to_string()))?;
     let requested = request["logo"].as_str().unwrap_or_default();
     let logo = if requested.is_empty() {
         base_app["logo"].as_str().unwrap_or_default()
