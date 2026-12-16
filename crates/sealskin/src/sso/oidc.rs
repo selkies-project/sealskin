@@ -202,8 +202,8 @@ pub async fn with_userinfo(
     tokens: &Map<String, Value>,
     doc: &Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
-    let username = username_claim(settings);
-    let missing: Vec<&str> = [username, settings.sso_groups_claim.as_str()]
+    let name_claim = username_claim(settings);
+    let missing: Vec<&str> = [name_claim, settings.sso_groups_claim.as_str()]
         .into_iter()
         .filter(|name| !name.is_empty() && !claims.contains_key(*name))
         .collect();
