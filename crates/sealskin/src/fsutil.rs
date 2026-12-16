@@ -13,11 +13,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use nix::errno::Errno;
-use nix::fcntl::{
-    AT_FDCWD, AtFlags, OFlag, RenameFlags, open, openat, readlink, renameat, renameat2,
-};
+use nix::fcntl::{AT_FDCWD, AtFlags, OFlag, open, openat, readlink, renameat};
 use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstatat};
-use nix::unistd::{UnlinkatFlags, unlinkat};
+use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
 
 /// `os.path.abspath`: absolute against the working directory, `.` and `..` resolved by name.
 #[must_use]
@@ -269,20 +267,25 @@ pub fn place_file(
 ) -> Result<String, Refusal> {
     std::fs::set_permissions(source, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
     let dir_fd = open_directory_within(base, directory)?;
-    // A rename onto a free name takes it as the exclusive create would, without replacing a file:
-    // ext4 writes out the data of a file renamed over another first (22 ms at the median here).
+    // A link to a free name takes it as the exclusive create would, without replacing a file
+    // (ext4 writes out the data of a file renamed over another first: 22 ms at the median here),
+    // and the upload's own name is then let go. A link, unlike renameat2's no-replace flag, is
+    // there on every C library the server is built against, musl's included.
     let (stem, ext) = splitext(filename);
     let mut candidate = filename.to_owned();
     let mut counter = 0;
     loop {
-        match renameat2(
+        match linkat(
             AT_FDCWD,
             source,
             &dir_fd,
             candidate.as_str(),
-            RenameFlags::RENAME_NOREPLACE,
+            AtFlags::empty(),
         ) {
-            Ok(()) => return Ok(candidate),
+            Ok(()) => {
+                std::fs::remove_file(source)?;
+                return Ok(candidate);
+            }
             Err(Errno::EEXIST) => {
                 counter += 1;
                 candidate = format!("{stem}-{counter}{ext}");
