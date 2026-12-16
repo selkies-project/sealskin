@@ -19,13 +19,15 @@ one Markdown file per stable release. `docs/AGENTS.md` is the block `next dev` w
 own Next.js version, not a copy of this file.
 
 Dependencies follow one rule in every language and form the project takes them in (a crate, an npm
-or PyPI package, a conda or system library, a GitHub Action, a container image): only one in common
-use and maintained is taken, widely depended on in its own ecosystem (downloads and dependents),
-with a release or steady commit activity in the last twelve months, and neither archived nor
-deprecated. A niche or stale one is not taken even where it would fit, and the change that adds a
-dependency gives those figures. One dependency serves each capability: where the tree already
-depends on one for something, a second one for the same thing is not added beside it. Where nothing
-qualifies, the capability is written here, on dependencies that do.
+or PyPI package, a conda or system library, a GitHub Action, a container image): the candidates for
+a capability are compared with each other by usage (downloads and dependents in their own ecosystem)
+and by maintenance (how recent and how steady their releases and commits are), and the one that
+leads on the two together is taken. One that trails the alternatives on either, or is archived or
+deprecated, is not taken even where it would fit, and the change that adds a dependency gives the
+comparison. One dependency serves each capability: where the tree already depends on one for
+something, a second one for the same thing is not added beside it. Where no candidate fits the
+tree's other constraints (its licenses, the dependencies it already has) or every one is abandoned,
+the capability is written here, on dependencies that do.
 
 ## Comments and documentation
 
