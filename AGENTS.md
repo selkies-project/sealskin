@@ -18,6 +18,15 @@ Capacitor project; `kubernetes/` the manifest that installs the server in a name
 one Markdown file per stable release. `docs/AGENTS.md` is the block `next dev` writes for the site's
 own Next.js version, not a copy of this file.
 
+Dependencies follow one rule in every language and form the project takes them in (a crate, an npm
+or PyPI package, a conda or system library, a GitHub Action, a container image): only one in common
+use and maintained is taken, widely depended on in its own ecosystem (downloads and dependents),
+with a release or steady commit activity in the last twelve months, and neither archived nor
+deprecated. A niche or stale one is not taken even where it would fit, and the change that adds a
+dependency gives those figures. One dependency serves each capability: where the tree already
+depends on one for something, a second one for the same thing is not added beside it. Where nothing
+qualifies, the capability is written here, on dependencies that do.
+
 ## Comments and documentation
 
 Google-style docstrings on every module, class, and public function, with the types on the
