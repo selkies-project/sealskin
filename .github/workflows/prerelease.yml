@@ -20,9 +20,13 @@ jobs:
       upload: false
     secrets: inherit
 
+  server-binaries:
+    name: Server executables
+    uses: ./.github/workflows/server-binaries.yml
+
   prerelease:
     name: Pre-release
-    needs: mobile
+    needs: [mobile, server-binaries]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -58,6 +62,27 @@ jobs:
           VERSION=$(cat VERSION)
           mv "server/dist/sealskin_server-${VERSION}-py3-none-any.whl" "sealskin_server-${VERSION}-py3-none-any.whl"
 
+      - name: Fetch the Rust server's executables
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-bin-*
+          path: server-bin
+
+      - name: Package the Rust server
+        # Each archive holds one folder: the executable, and beside it the UI, the template
+        # schema and the browser policy translations it reads from there.
+        run: |
+          VERSION=$(cat VERSION)
+          for arch in x86_64 aarch64; do
+            dir="sealskin-server-v${VERSION}-linux-${arch}"
+            mkdir -p "${dir}/browser_policy_catalog"
+            install -m 755 "server-bin/server-bin-${arch}/sealskin" "${dir}/sealskin"
+            cp -r client/dist/ui "${dir}/ui"
+            cp server/app/template_schema.yml "${dir}/"
+            cp -r server/app/browser_policy_catalog/l10n "${dir}/browser_policy_catalog/l10n"
+            tar --owner=0 --group=0 --numeric-owner -czf "${dir}.tar.gz" "${dir}"
+          done
+
       - name: Build browser extensions
         working-directory: browser_extension
         run: bash build.sh
@@ -92,3 +117,4 @@ jobs:
             mobile-dist/sealskin-v*.apk
             mobile-dist/sealskin-v*.ipa
             sealskin_server-*-py3-none-any.whl
+            sealskin-server-v*-linux-*.tar.gz

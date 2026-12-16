@@ -1,0 +1,48 @@
+name: Server executables
+
+# Builds the Rust server, `sealskin`, as one static executable per architecture the container
+# image ships on (linux/amd64 and linux/arm64), each on a runner of its own architecture inside
+# Alpine's musl toolchain, so it runs on any Linux without a C library beside it. The Pre-release
+# and Release workflows call this and package each executable with the served UI, the template
+# schema, and the browser policy translations beside it (the layout the server reads them from).
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # rust:1.99.1-alpine3.24, the Alpine of the linuxserver/sealskin image's base
+  RUST_IMAGE: rust@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383
+
+jobs:
+  build:
+    name: sealskin (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the static executable
+        run: |
+          docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TERM_COLOR=always "${RUST_IMAGE}" \
+            sh -c 'apk add --no-cache musl-dev && cargo build --locked --release -p sealskin && chown -R "$(stat -c %u:%g /src)" target'
+          file target/release/sealskin
+          mkdir -p out
+          cp target/release/sealskin out/sealskin
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-bin-${{ matrix.arch }}
+          path: out/sealskin
+          if-no-files-found: error
