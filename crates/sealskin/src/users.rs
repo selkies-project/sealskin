@@ -794,16 +794,22 @@ pub fn home_dirs(storage: &Path, username: &str) -> Vec<String> {
     let Some(path) = storage_of(storage, username).filter(|_| !reserved_name(username)) else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(&path) else {
+    let mut names = dir_names(&path);
+    names.sort();
+    names
+}
+
+/// The names of the directories in `path`, links followed; none where it cannot be read.
+#[must_use]
+pub fn dir_names(path: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(path) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = entries
+    entries
         .filter_map(Result::ok)
         .filter(|entry| std::fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir()))
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    names.sort();
-    names
+        .collect()
 }
 
 /// Make a home directory for a user, with the `Desktop/files` a session's file manager opens.

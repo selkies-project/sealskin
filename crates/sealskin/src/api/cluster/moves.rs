@@ -136,7 +136,9 @@ async fn migrate(
         ));
     }
     let path = home_path(app, username, home)?;
-    if !path.is_dir() {
+    let user_storage =
+        std::path::Path::new(&app.settings.storage_path).join(fsutil::basename(username));
+    if !users::dir_names(&user_storage).contains(&home.to_owned()) {
         return Err(HttpError::new(
             StatusCode::NOT_FOUND,
             &format!("Home directory '{home}' is not on this node."),
