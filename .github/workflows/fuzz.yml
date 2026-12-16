@@ -1,0 +1,53 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Fuzzes the Rust server's check of what an identity provider posts (the XML parser, the
+# canonicalizer, and the signature verifier: crates/sealskin/fuzz) with ClusterFuzzLite, as
+# Selkies fuzzes its parsers: changed code for five minutes on a pull request, and every target
+# for an hour a day, whose corpus is then pruned. Corpora and crashes are kept as artifacts.
+name: Fuzz
+
+on:
+  pull_request:
+    paths:
+      - "crates/sealskin/src/sso/xmldsig.rs"
+      - "crates/sealskin/src/sso/xmldsig/**"
+      - "crates/sealskin/src/xml.rs"
+      - "crates/sealskin/vendor/roxmltree/**"
+      - "crates/sealskin/fuzz/**"
+      - ".clusterfuzzlite/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    if: github.event_name != 'schedule' || github.repository == 'selkies-project/sealskin'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: rust
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+      - uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 300 || 3600 }}
+      - if: ${{ github.event_name != 'pull_request' }}
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+          mode: prune

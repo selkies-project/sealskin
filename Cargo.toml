@@ -44,6 +44,12 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# What CodSpeed builds the benchmark with (.github/workflows/codspeed.yml): release's optimization with
+# thin LTO in place of fat, which with the debug info `cargo codspeed` adds would link for minutes.
+[profile.codspeed]
+inherits = "release"
+lto = "thin"
+
 # Optimized enough to drive the parity scenarios with, and rebuilt in seconds rather than the
 # minutes fat LTO takes; numbers quoted anywhere come from `release`.
 [profile.iterate]

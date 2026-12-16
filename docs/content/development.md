@@ -152,7 +152,10 @@ them without Python. `cargo +nightly fuzz run xmldsig` in
 `crates/sealskin/fuzz` fuzzes the parser, the canonicalizer, and the verifier
 from the seeds under `fuzz/seeds`, and `cargo bench -p sealskin --bench
 xmldsig` times a check beside `tests/fixtures/time_saml.py`'s timing of the
-Python server's.
+Python server's. In CI, ClusterFuzzLite (`fuzz.yml`, `.clusterfuzzlite/`)
+fuzzes the changed code of a pull request that touches them for five minutes
+and every target for an hour a day, and CodSpeed (`codspeed.yml`) counts the
+benchmark's instructions under `cargo codspeed` beside the Python ones.
 
 A scenario is a JSON file under `tests/parity/scenarios`: ordered steps, each
 a request and the answer recorded for it, with `${name}` for a value an

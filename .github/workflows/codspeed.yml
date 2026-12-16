@@ -2,7 +2,9 @@ name: CodSpeed
 
 # CPU benchmarks of what the server does on every API call and every file a request
 # names (server/benchmarks): the E2EE envelope opened and sealed, a credential compared,
-# a home's path joined, a user record read, a template's settings brought up to date.
+# a home's path joined, a user record read, a template's settings brought up to date;
+# and the Rust server's check of a SAML Response's signature
+# (crates/sealskin/benches/xmldsig.rs).
 # CodSpeed's simulation instrument counts instructions rather than time, so a pull
 # request's report against main does not move with the runner's load.
 
@@ -47,3 +49,25 @@ jobs:
         with:
           mode: simulation
           run: pytest server/benchmarks --codspeed
+
+  rust-benchmarks:
+    name: Run the Rust benchmarks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # CodSpeed authenticates the upload through OIDC
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cargo-codspeed
+        run: cargo install --locked cargo-codspeed --version 6.1.0
+
+      - name: Build the benchmarks
+        run: cargo codspeed build --locked --measurement-mode simulation --profile codspeed -p sealskin --bench xmldsig
+
+      - name: Run the benchmarks
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          mode: simulation
+          run: cargo codspeed run -p sealskin

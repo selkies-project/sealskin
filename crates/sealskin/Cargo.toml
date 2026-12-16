@@ -79,8 +79,10 @@ lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "x
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
 tower = { version = "0.5", features = ["util"] }
-# The XML signature benchmark (benches/xmldsig.rs)
-criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# The XML signature benchmark (benches/xmldsig.rs): Criterion's API, timed by CodSpeed's instrument
+# under `cargo codspeed` (.github/workflows/codspeed.yml, which installs the cargo-codspeed of the
+# same version) and by Criterion under `cargo bench`, as Selkies' benchmarks are.
+criterion = { package = "codspeed-criterion-compat", version = "6.1.0", default-features = false }
 
 [[bench]]
 name = "xmldsig"
