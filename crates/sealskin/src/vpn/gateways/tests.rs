@@ -45,6 +45,41 @@ fn the_requests_of_a_gateways_network_are_docker_pys() {
 }
 
 #[test]
+fn the_gateways_healthcheck_is_the_one_its_dockerfile_declares() {
+    let line = include_str!("../../../../../vpn/Dockerfile")
+        .lines()
+        .find_map(|line| line.strip_prefix("HEALTHCHECK "))
+        .unwrap();
+    let (flags, command) = line.split_once(" CMD ").unwrap();
+    let flag = |name: &str| {
+        flags
+            .split_whitespace()
+            .find_map(|flag| flag.strip_prefix(&format!("--{name}=")))
+            .unwrap()
+    };
+    let seconds = |name: &str| {
+        flag(name)
+            .strip_suffix('s')
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            * 1_000_000_000
+    };
+    let mut test = vec![json!("CMD")];
+    test.extend(serde_json::from_str::<Vec<Value>>(command).unwrap());
+    assert_eq!(
+        healthcheck(),
+        json!({
+            "Test": test,
+            "Interval": seconds("interval"),
+            "Timeout": seconds("timeout"),
+            "StartPeriod": seconds("start-period"),
+            "Retries": flag("retries").parse::<u64>().unwrap(),
+        })
+    );
+}
+
+#[test]
 fn the_profile_cap_is_atomic_across_endpoints() {
     let gateways = Gateways::default();
     let (record, first, second) = capped(1);

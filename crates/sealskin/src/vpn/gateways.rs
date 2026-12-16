@@ -57,6 +57,18 @@ pub const NAME_PREFIX: &str = "sealskin-vpn-";
 pub const HELPER_VALUE: &str = "sealskin-vpn-helper";
 /// Seconds a gateway gets to bring its tunnel up.
 const HEALTHY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The gateway's healthcheck, `vpn/Dockerfile`'s, given on create since Podman ignores an OCI
+/// image's.
+fn healthcheck() -> Value {
+    json!({
+        "Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"],
+        "Interval": 15_000_000_000_u64,
+        "Timeout": 5_000_000_000_u64,
+        "StartPeriod": 90_000_000_000_u64,
+        "Retries": 3,
+    })
+}
 /// Seconds a gateway no session references is left alone, while a launch may still claim it.
 pub(super) const ORPHAN_GRACE: f64 = 90.0;
 /// What another node's gateway reports as: its sessions are known, its health is not.
@@ -790,6 +802,7 @@ async fn make(
     options.insert("labels".into(), labels.clone());
     options.insert("cap_add".into(), json!(["NET_ADMIN"]));
     options.insert("devices".into(), json!(["/dev/net/tun:/dev/net/tun"]));
+    options.insert("healthcheck".into(), healthcheck());
     options.insert(
         "sysctls".into(),
         json!({ "net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1" }),

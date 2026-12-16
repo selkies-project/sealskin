@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import zipfile
+from pathlib import Path
 
 import pytest
 import yaml
@@ -15,6 +16,8 @@ from app.providers.base_provider import MANAGED_BY_LABEL
 from app.settings import settings
 from app.state import state
 from tests.test_cluster import _other_node
+
+DOCKERFILE = Path(__file__).resolve().parents[2] / "vpn" / "Dockerfile"
 
 OVPN_BODY = """client
 dev tun
@@ -630,6 +633,29 @@ def _gateway_of(daemon, status="running", health="healthy", created="2026-10-14T
     daemon.containers[name] = _Gateway(daemon, name, status, health, created)
     daemon.networks[name] = _Net(daemon, name)
     return record, endpoint, key
+
+
+async def test_the_gateway_is_given_the_healthcheck_its_image_declares(daemon, monkeypatch):
+    (record,) = vpn.import_profiles("Mullvad", "a.conf", (WG_INTERFACE + "[Peer]\nPublicKey = p1\nEndpoint = 1.1.1.1:51820\n").encode())
+    endpoint = record["endpoints"][0]
+    seen = {}
+    create = daemon.containers_api.create
+
+    def capture(image, name, **kwargs):
+        seen.update(kwargs)
+        return create(image, name, **kwargs)
+
+    monkeypatch.setattr(daemon.containers_api, "create", capture)
+    await vpn.acquire(record, endpoint, "launching")
+    assert seen["healthcheck"] == vpn.GATEWAY_HEALTHCHECK
+
+
+def test_the_gateways_healthcheck_is_the_one_its_dockerfile_declares():
+    line = next(line for line in DOCKERFILE.read_text().splitlines() if line.startswith("HEALTHCHECK "))
+    flags, command = line.removeprefix("HEALTHCHECK ").split(" CMD ", 1)
+    options = dict(flag.removeprefix("--").split("=", 1) for flag in flags.split())
+    nanoseconds = {name: int(options[flag].removesuffix("s")) * 1_000_000_000 for name, flag in (("Interval", "interval"), ("Timeout", "timeout"), ("StartPeriod", "start-period"))}
+    assert vpn.GATEWAY_HEALTHCHECK == {"Test": ["CMD", *json.loads(command)], **nanoseconds, "Retries": int(options["retries"])}
 
 
 async def test_a_launch_in_progress_holds_the_gateway_against_a_release(daemon):
