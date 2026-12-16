@@ -205,9 +205,17 @@ pub(crate) fn describe(error: &dyn std::error::Error) -> String {
 }
 
 pub(crate) fn connector<R>(resolver: R) -> hyper_rustls::HttpsConnector<HttpConnector<R>> {
+    connector_within(resolver, Duration::from_secs(15))
+}
+
+/// [`connector`], a connection given `connect` to open.
+pub(crate) fn connector_within<R>(
+    resolver: R,
+    connect: Duration,
+) -> hyper_rustls::HttpsConnector<HttpConnector<R>> {
     let mut http = HttpConnector::new_with_resolver(resolver);
     http.enforce_http(false);
-    http.set_connect_timeout(Some(Duration::from_secs(15)));
+    http.set_connect_timeout(Some(connect));
     hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls())
         .https_or_http()

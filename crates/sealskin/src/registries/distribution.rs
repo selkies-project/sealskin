@@ -31,8 +31,12 @@ async fn open(
     headers: &[(&str, String)],
     timeout: Duration,
 ) -> Result<hyper::Response<Incoming>, String> {
-    let connector =
-        crate::fetch::connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+    // httpx's connect timeout of the Python server's clients: 30 s for the PRoot sync's, the
+    // whole request's where that is shorter (the Kubernetes digest lookup's 15 s).
+    let connector = crate::fetch::connector_within(
+        hyper_util::client::legacy::connect::dns::GaiResolver::new(),
+        timeout.min(Duration::from_secs(30)),
+    );
     let client: hyper_util::client::legacy::Client<_, Empty<Bytes>> =
         hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
             .build(connector);
