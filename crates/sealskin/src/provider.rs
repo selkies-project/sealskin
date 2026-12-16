@@ -2458,36 +2458,18 @@ async fn remove_unstarted(client: &Client, name: &str, session_id: &str) {
     }
 }
 
-/// `POST` a JSON document to a plain HTTP address; its status.
+/// `POST` a JSON document to a plain HTTP address, through the environment's proxy for it as
+/// httpx posts one; its status.
 pub(crate) async fn post_json(
     url: &str,
     headers: &[(&str, String)],
     body: &Value,
     timeout: std::time::Duration,
 ) -> Result<u16, String> {
-    let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
-    let address = format!(
-        "{}:{}",
-        parsed.host_str().unwrap_or_default(),
-        parsed.port_or_known_default().unwrap_or(80)
-    );
-    let target = match parsed.query() {
-        Some(query) => format!("{}?{query}", parsed.path()),
-        None => parsed.path().to_owned(),
-    };
     let exchange = async {
-        let stream = tokio::net::TcpStream::connect(&address)
-            .await
-            .map_err(|error| error.to_string())?;
-        let (mut sender, connection) =
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
-                .await
-                .map_err(|error| error.to_string())?;
-        tokio::spawn(connection);
         let mut request = hyper::Request::builder()
             .method(Method::POST)
-            .uri(target)
-            .header("host", &address)
+            .uri(url)
             .header("content-type", "application/json");
         for (name, value) in headers {
             request = request.header(*name, value);
@@ -2497,10 +2479,7 @@ pub(crate) async fn post_json(
                 body.to_string(),
             )))
             .map_err(|error| error.to_string())?;
-        let answer = sender
-            .send_request(request)
-            .await
-            .map_err(|error| error.to_string())?;
+        let answer = crate::fetch::send_env(request).await?;
         Ok(answer.status().as_u16())
     };
     tokio::time::timeout(timeout, exchange)

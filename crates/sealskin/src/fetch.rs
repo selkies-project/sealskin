@@ -493,6 +493,121 @@ fn mounts(environment: &[(String, String)]) -> Result<Vec<(Pattern, Option<url::
     Ok(mounts)
 }
 
+/// The proxy and its credential the environment gives `url` as requests gives them, which the
+/// Docker engine's client (docker-py) sends through: none where `NO_PROXY` bypasses the host
+/// (`should_bypass_proxies`: an IPv4 address by address or network, a name by itself or as a
+/// domain, `*` for all), else the scheme's proxy, else `ALL_PROXY`'s.
+#[must_use]
+pub fn requests_proxy(url: &url::Url) -> Option<(String, Option<String>)> {
+    let environment: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, value)| {
+            Some((
+                name.into_string().ok()?,
+                value.to_string_lossy().into_owned(),
+            ))
+        })
+        .collect();
+    requests_proxy_in(&environment, url)
+}
+
+fn requests_proxy_in(
+    environment: &[(String, String)],
+    url: &url::Url,
+) -> Option<(String, Option<String>)> {
+    let named = |name: &str| {
+        environment
+            .iter()
+            .rfind(|(held, value)| held == name && !value.is_empty())
+            .map(|(_, value)| value.as_str())
+    };
+    let host = url.host_str()?.to_lowercase();
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .map_or_else(|| host.clone(), str::to_owned);
+    let below = |host: &str, name: &str| {
+        let name = name.trim_start_matches('.');
+        host == name || host.ends_with(&format!(".{name}"))
+    };
+    if let Some(no_proxy) = named("no_proxy").or_else(|| named("NO_PROXY")) {
+        let listed = no_proxy.replace(' ', "");
+        let listed: Vec<&str> = listed
+            .split(',')
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        if let Ok(address) = host.parse::<Ipv4Addr>() {
+            for entry in &listed {
+                let bypassed = match entry.split_once('/') {
+                    Some((network, bits)) => {
+                        match (network.parse::<Ipv4Addr>(), bits.parse::<u32>()) {
+                            (Ok(network), Ok(bits)) if (1..=32).contains(&bits) => {
+                                let mask = u32::MAX << (32 - bits);
+                                u32::from(address) & mask == u32::from(network) & mask
+                            }
+                            _ => host == *entry,
+                        }
+                    }
+                    None => host == *entry,
+                };
+                if bypassed {
+                    return None;
+                }
+            }
+        } else {
+            let with_port = url
+                .port()
+                .map_or_else(|| host.clone(), |port| format!("{host}:{port}"));
+            if listed
+                .iter()
+                .any(|entry| below(&host, entry) || below(&with_port, entry))
+            {
+                return None;
+            }
+        }
+    }
+    let proxies = environment_proxies(environment);
+    let proxied = |scheme: &str| {
+        proxies
+            .iter()
+            .find(|(held, _)| held == scheme)
+            .map(|(_, value)| value.clone())
+    };
+    // urllib's `proxy_bypass_environment`, which requests asks next.
+    if let Some(no) = proxied("no")
+        && (no == "*"
+            || no
+                .split(',')
+                .map(|name| name.trim().to_lowercase())
+                .any(|name| !name.is_empty() && below(&host, &name)))
+    {
+        return None;
+    }
+    let proxy = proxied(url.scheme()).or_else(|| proxied("all"))?;
+    let proxy = if proxy.contains("://") {
+        proxy
+    } else {
+        format!("http://{proxy}")
+    };
+    let credential = url::Url::parse(&proxy).ok().and_then(|parsed| {
+        let decode = |text: &str| {
+            percent_encoding::percent_decode_str(text)
+                .decode_utf8_lossy()
+                .into_owned()
+        };
+        (!parsed.username().is_empty() || parsed.password().is_some()).then(|| {
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!(
+                    "{}:{}",
+                    decode(parsed.username()),
+                    decode(parsed.password().unwrap_or_default())
+                ))
+            )
+        })
+    });
+    Some((proxy, credential))
+}
+
 /// How a request to `url` goes, as an httpx client made now sends it.
 ///
 /// # Errors
@@ -618,6 +733,27 @@ where
     answered.map_err(|error| describe(&error))
 }
 
+/// Send `request` as an httpx client made now sends it: straight, or through the environment's
+/// proxy for its address.
+///
+/// # Errors
+///
+/// What the exchange fails with, a proxy of the environment httpx cannot go through among it.
+pub(crate) async fn send_env<B>(
+    request: hyper::Request<B>,
+) -> Result<hyper::Response<hyper::body::Incoming>, String>
+where
+    B: hyper::body::Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let address = url::Url::parse(&request.uri().to_string()).map_err(|error| error.to_string())?;
+    let direct = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+    send_routed(direct, route(&address)?, request, None)
+        .await
+        .map_err(|error| describe(&error))
+}
+
 /// A connector that reaches the proxy whatever address it is asked for, the connection marked
 /// as a proxy's so that requests name their whole address.
 #[derive(Clone)]
@@ -625,8 +761,6 @@ struct ToProxy {
     inner: hyper_rustls::HttpsConnector<HttpConnector>,
     proxy: hyper::Uri,
 }
-
-type ProxyStream = hyper_rustls::MaybeHttpsStream<hyper_util::rt::TokioIo<tokio::net::TcpStream>>;
 
 impl tower_service::Service<hyper::Uri> for ToProxy {
     type Response = Forwarded;
@@ -643,16 +777,96 @@ impl tower_service::Service<hyper::Uri> for ToProxy {
 
     fn call(&mut self, _address: hyper::Uri) -> Self::Future {
         let connecting = self.inner.call(self.proxy.clone());
-        Box::pin(async move { connecting.await.map(Forwarded) })
+        Box::pin(async move {
+            connecting
+                .await
+                .map(|stream| Forwarded(Box::new(stream), true))
+        })
     }
 }
 
-/// A connection to a proxy that requests are forwarded through.
-struct Forwarded(ProxyStream);
+/// A connection of any kind.
+pub(crate) trait Io:
+    hyper::rt::Read + hyper::rt::Write + hyper_util::client::legacy::connect::Connection + Send + Unpin
+{
+}
+
+impl<T> Io for T where
+    T: hyper::rt::Read
+        + hyper::rt::Write
+        + hyper_util::client::legacy::connect::Connection
+        + Send
+        + Unpin
+{
+}
+
+/// A connection, marked as a proxy's where requests are forwarded through it.
+pub(crate) struct Forwarded(Box<dyn Io>, bool);
 
 impl hyper_util::client::legacy::connect::Connection for Forwarded {
     fn connected(&self) -> hyper_util::client::legacy::connect::Connected {
-        self.0.connected().proxy(true)
+        self.0.connected().proxy(self.1)
+    }
+}
+
+/// The connector under a client's own TLS that reaches each address as an httpx client of the
+/// environment does: straight with the client's connector, or through the proxy [`route`] picks
+/// for it, tunnelled for `https` and forwarded to for `http`.
+#[derive(Clone)]
+pub(crate) struct EnvConnector {
+    direct: HttpConnector,
+    environment: Option<std::sync::Arc<[(String, String)]>>,
+}
+
+impl EnvConnector {
+    /// The connector of the process's environment as each connection finds it.
+    pub(crate) fn new(direct: HttpConnector) -> Self {
+        Self {
+            direct,
+            environment: None,
+        }
+    }
+}
+
+impl tower_service::Service<hyper::Uri> for EnvConnector {
+    type Response = Forwarded;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+    type Future =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<Forwarded, Self::Error>> + Send>>;
+
+    fn poll_ready(
+        &mut self,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        self.direct.poll_ready(context).map_err(Into::into)
+    }
+
+    fn call(&mut self, address: hyper::Uri) -> Self::Future {
+        let mut direct = self.direct.clone();
+        let environment = self.environment.clone();
+        Box::pin(async move {
+            let parsed = url::Url::parse(&address.to_string())?;
+            let to_proxy = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+            let route = match environment {
+                Some(environment) => route_in(&environment, &parsed)?,
+                None => route(&parsed)?,
+            };
+            match route {
+                Route::Direct => Ok(Forwarded(Box::new(direct.call(address).await?), false)),
+                Route::Proxy(proxy, credential) if parsed.scheme() == "https" => {
+                    let mut tunnel =
+                        hyper_util::client::legacy::connect::proxy::Tunnel::new(proxy, to_proxy);
+                    if let Some(credential) = credential {
+                        tunnel = tunnel.with_auth(credential);
+                    }
+                    Ok(Forwarded(Box::new(tunnel.call(address).await?), false))
+                }
+                Route::Proxy(proxy, _) => {
+                    let mut to_proxy = to_proxy;
+                    Ok(Forwarded(Box::new(to_proxy.call(proxy).await?), true))
+                }
+            }
+        })
     }
 }
 

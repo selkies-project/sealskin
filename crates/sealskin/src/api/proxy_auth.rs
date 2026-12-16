@@ -295,7 +295,7 @@ async fn get_unchecked(
         .https_only()
         .with_server_name_resolver(hyper_rustls::FixedServerNameResolver::new(server))
         .enable_http1()
-        .wrap_connector(http);
+        .wrap_connector(crate::fetch::EnvConnector::new(http));
     let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build::<_, http_body_util::Empty<axum::body::Bytes>>(connector);
     let mut request = axum::http::Request::get(url)

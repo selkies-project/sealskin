@@ -41,6 +41,68 @@ pub enum Place {
     Tcp(String, Option<Tls>),
 }
 
+/// A connection to the proxy at `proxy`, as urllib3 opens one: TLS spoken to an `https` proxy;
+/// a SOCKS proxy refused as requests refuses one without PySocks, which the server's image does
+/// not install.
+async fn to_proxy(proxy: &str) -> Result<Box<dyn Stream>, Failure> {
+    let scheme = proxy.split_once("://").map_or("", |(scheme, _)| scheme);
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => {}
+        socks if socks.starts_with("socks") => {
+            return Err(Failure::unreachable(
+                "Missing dependencies for SOCKS support.",
+            ));
+        }
+        other => {
+            return Err(Failure::unreachable(format!(
+                "Proxy URL had unsupported scheme {other}, should use http:// or https://"
+            )));
+        }
+    }
+    let address: hyper::Uri = proxy.parse().map_err(Failure::unreachable)?;
+    let mut connector =
+        crate::fetch::connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+    let stream = tower_service::Service::call(&mut connector, address)
+        .await
+        .map_err(Failure::unreachable)?;
+    Ok(Box::new(TokioIo::new(stream)))
+}
+
+/// Ask a proxy on `stream` for a tunnel to `address`, as urllib3 asks one for requests.
+async fn tunnel(
+    stream: &mut Box<dyn Stream>,
+    address: &str,
+    credential: Option<&str>,
+) -> Result<(), Failure> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut head = format!("CONNECT {address} HTTP/1.1\r\nHost: {address}\r\n");
+    if let Some(credential) = credential {
+        head.push_str(&format!("Proxy-Authorization: {credential}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .map_err(Failure::unreachable)?;
+    let mut answer = Vec::new();
+    let mut byte = [0u8; 1];
+    while !answer.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).await.map_err(Failure::unreachable)? == 0 || answer.len() > 65536
+        {
+            return Err(Failure::unreachable("the proxy ended the tunnel"));
+        }
+        answer.push(byte[0]);
+    }
+    let status = String::from_utf8_lossy(&answer);
+    match status.split_whitespace().nth(1) {
+        Some("200") => Ok(()),
+        _ => Err(Failure::unreachable(format!(
+            "Tunnel connection failed: {}",
+            status.lines().next().unwrap_or_default()
+        ))),
+    }
+}
+
 /// TLS to the engine: the client's configuration and the name the engine's certificate is
 /// checked against.
 #[derive(Clone, Debug)]
@@ -192,11 +254,22 @@ impl Place {
                     .map_err(Failure::unreachable)?,
             ),
             Self::Tcp(address, tls) => {
-                let stream = tokio::net::TcpStream::connect(address)
-                    .await
-                    .map_err(Failure::unreachable)?;
+                let stream: Box<dyn Stream> = match self.proxy() {
+                    None => Box::new(
+                        tokio::net::TcpStream::connect(address)
+                            .await
+                            .map_err(Failure::unreachable)?,
+                    ),
+                    Some((proxy, credential)) => {
+                        let mut stream = to_proxy(&proxy).await?;
+                        if tls.is_some() {
+                            tunnel(&mut stream, address, credential.as_deref()).await?;
+                        }
+                        stream
+                    }
+                };
                 match tls {
-                    None => Box::new(stream),
+                    None => stream,
                     Some(tls) => Box::new(
                         tokio_rustls::TlsConnector::from(tls.config.clone())
                             .connect(tls.name.clone(), stream)
@@ -207,6 +280,27 @@ impl Place {
             }
         };
         Ok(TokioIo::new(stream))
+    }
+
+    /// The proxy requests sends the engine's requests through, with its credential.
+    fn proxy(&self) -> Option<(String, Option<String>)> {
+        let Self::Tcp(address, tls) = self else {
+            return None;
+        };
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        let url = url::Url::parse(&format!("{scheme}://{address}")).ok()?;
+        crate::fetch::requests_proxy(&url)
+    }
+
+    /// A request's target and the headers it adds: the whole address with the proxy's
+    /// credential where a plain engine is reached through a proxy, as requests forwards one.
+    fn target(&self, path: &str) -> (String, Option<String>) {
+        match (self, self.proxy()) {
+            (Self::Tcp(address, None), Some((_, credential))) => {
+                (format!("http://{address}{path}"), credential)
+            }
+            _ => (path.to_owned(), None),
+        }
     }
 
     /// The `Host` a request names, as requests names it.
@@ -533,11 +627,14 @@ impl Client {
         headers: &[(&str, String)],
         idle: Duration,
     ) -> Result<Streamed, Failure> {
-        let target = format!("/v{}{path}", self.version);
+        let (target, credential) = self.place.target(&format!("/v{}{path}", self.version));
         let mut request = Request::builder()
             .method(method)
             .uri(target)
             .header("host", self.place.host());
+        if let Some(credential) = credential {
+            request = request.header("proxy-authorization", credential);
+        }
         for (name, value) in headers {
             request = request.header(*name, value);
         }
@@ -591,10 +688,14 @@ impl Client {
         headers: &[(&str, String)],
     ) -> Result<Bytes, Failure> {
         let payload = body.map(|body| body.to_string()).unwrap_or_default();
+        let (target, credential) = self.place.target(target);
         let mut request = Request::builder()
             .method(method)
             .uri(target)
             .header("host", self.place.host());
+        if let Some(credential) = credential {
+            request = request.header("proxy-authorization", credential);
+        }
         if body.is_some() {
             request = request.header("content-type", "application/json");
         }

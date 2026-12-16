@@ -172,7 +172,7 @@ pub struct Kube {
     namespace: String,
     token_path: PathBuf,
     tls: Arc<rustls::ClientConfig>,
-    http: Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>,
+    http: Client<hyper_rustls::HttpsConnector<crate::fetch::EnvConnector>, Full<Bytes>>,
     /// What the server's own pod showed.
     pub seen: RwLock<Seen>,
     /// How long the provider waits.
@@ -224,7 +224,7 @@ impl Kube {
             .with_tls_config((*tls).clone())
             .https_or_http()
             .enable_http1()
-            .wrap_connector(http);
+            .wrap_connector(crate::fetch::EnvConnector::new(http));
         Self {
             base: base.trim_end_matches('/').to_owned(),
             namespace: namespace.to_owned(),

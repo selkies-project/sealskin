@@ -386,7 +386,7 @@ impl ServerCertVerifier for Pinned {
 /// The connections to other nodes' peer listeners, trusting the bundle it was built on.
 #[derive(Clone)]
 pub struct Client {
-    pool: Pool<hyper_rustls::HttpsConnector<HttpConnector>, Body>,
+    pool: Pool<hyper_rustls::HttpsConnector<crate::fetch::EnvConnector>, Body>,
 }
 
 impl Client {
@@ -429,7 +429,7 @@ impl Client {
             .https_only()
             .with_server_name_resolver(hyper_rustls::FixedServerNameResolver::new(name))
             .enable_http1()
-            .wrap_connector(http);
+            .wrap_connector(crate::fetch::EnvConnector::new(http));
         Self {
             pool: Pool::builder(hyper_util::rt::TokioExecutor::new()).build(connector),
         }

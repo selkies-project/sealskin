@@ -885,3 +885,202 @@ fn a_netrc_file_is_read_as_python_reads_it() {
         assert_eq!(&found, expected, "{text:?}");
     }
 }
+
+/// What requests 2 (docker-py's client) sends each address through under each environment,
+/// recorded with the Python server's dependencies (`get_environ_proxies`, then the scheme's proxy
+/// or `all`'s).
+#[test]
+fn the_engine_s_address_is_routed_as_requests_routes_it() {
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str);
+    let cases: &[Case] = &[
+        (
+            &[("HTTP_PROXY", "http://p:1")],
+            "http://docker.test:2375/v1/version",
+            "http://p:1",
+        ),
+        (
+            &[("HTTPS_PROXY", "http://u:s%40@p:1")],
+            "https://docker.test:2376/",
+            "http://u:s%40@p:1 auth",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "docker.test")],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", ".test")],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "test")],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "ker.test")],
+            "http://docker.test:2375/",
+            "http://p:1",
+        ),
+        (
+            &[
+                ("HTTP_PROXY", "http://p:1"),
+                ("NO_PROXY", "docker.test:2375"),
+            ],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "10.0.0.0/8")],
+            "http://10.1.2.3:2375/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "10.1.2.3")],
+            "http://10.1.2.3:2375/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "10.1.2.4")],
+            "http://10.1.2.3:2375/",
+            "http://p:1",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("NO_PROXY", "*")],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (
+            &[
+                ("HTTP_PROXY", "http://p:1"),
+                ("no_proxy", ""),
+                ("NO_PROXY", "docker.test"),
+            ],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (
+            &[
+                ("http_proxy", "http://low:1"),
+                ("HTTP_PROXY", "http://up:2"),
+            ],
+            "http://docker.test:2375/",
+            "http://low:1",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("REQUEST_METHOD", "GET")],
+            "http://docker.test:2375/",
+            "direct",
+        ),
+        (&[], "http://docker.test:2375/", "direct"),
+    ];
+    for (environment, url, expected) in cases {
+        let environment: Vec<(String, String)> = environment
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let found =
+            match requests_proxy_in(&environment, &url::Url::parse(url).expect("an address")) {
+                None => "direct".to_owned(),
+                Some((proxy, None)) => proxy,
+                Some((proxy, Some(_))) => format!("{proxy} auth"),
+            };
+        assert_eq!(&found, expected, "{environment:?} {url}");
+    }
+}
+
+/// What a proxy on the loopback address is asked by the next connection, answered as a tunnel.
+async fn proxy_asked(proxy: &tokio::net::TcpListener) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (mut stream, _) = proxy.accept().await.expect("a connection");
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.expect("read");
+        head.push(byte[0]);
+    }
+    stream
+        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        .await
+        .expect("answered");
+    String::from_utf8(head).expect("text")
+}
+
+/// The clients of their own TLS (peers, the Kubernetes API, the reverse-proxy check) reach an
+/// address as an httpx client of the environment does: tunnelled through `HTTPS_PROXY` with its
+/// credential, forwarded through `HTTP_PROXY`, straight to an address `NO_PROXY` names.
+#[tokio::test]
+async fn a_client_of_its_own_tls_goes_through_the_environment_s_proxy() {
+    use hyper_util::client::legacy::connect::Connection as _;
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = proxy.local_addr().expect("an address").port();
+    let direct = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let direct_port = direct.local_addr().expect("an address").port();
+    let environment: Arc<[(String, String)]> = vec![
+        (
+            "HTTPS_PROXY".to_owned(),
+            format!("http://user:p%40ss@127.0.0.1:{port}"),
+        ),
+        ("HTTP_PROXY".to_owned(), format!("http://127.0.0.1:{port}")),
+        ("NO_PROXY".to_owned(), "127.0.0.1".to_owned()),
+    ]
+    .into();
+    let mut http = HttpConnector::new();
+    http.enforce_http(false);
+    let mut connector = EnvConnector {
+        direct: http,
+        environment: Some(environment),
+    };
+    let (tunnel, head) = tokio::join!(
+        tower_service::Service::call(
+            &mut connector,
+            "https://peer.test:8443/".parse().expect("an address"),
+        ),
+        proxy_asked(&proxy)
+    );
+    let tunnel = tunnel.expect("a tunnel");
+    assert!(
+        !tunnel.connected().is_proxied(),
+        "a tunnel carries the request itself"
+    );
+    let head = head.to_lowercase();
+    assert!(
+        head.starts_with("connect peer.test:8443 http/1.1\r\n"),
+        "{head}"
+    );
+    let credential = base64::engine::general_purpose::STANDARD.encode("user:p@ss");
+    assert!(
+        head.contains(&format!(
+            "proxy-authorization: basic {}",
+            credential.to_lowercase()
+        )),
+        "{head}"
+    );
+    let forwarded = tower_service::Service::call(
+        &mut connector,
+        "http://plain.test:8080/".parse().expect("an address"),
+    )
+    .await
+    .expect("a connection to the proxy");
+    assert!(
+        forwarded.connected().is_proxied(),
+        "the request names the whole address"
+    );
+    let (_, to_proxy) = proxy.accept().await.expect("the proxy is reached");
+    assert_eq!(to_proxy.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let straight = tower_service::Service::call(
+        &mut connector,
+        format!("http://127.0.0.1:{direct_port}/")
+            .parse()
+            .expect("an address"),
+    )
+    .await
+    .expect("a straight connection");
+    assert!(!straight.connected().is_proxied());
+    direct.accept().await.expect("reached straight");
+}
