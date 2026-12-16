@@ -86,6 +86,14 @@ ENDPOINT_LABEL = "sealskin.vpn.endpoint"
 GATEWAY_HOST = 2
 #: Seconds a gateway gets to bring its tunnel up.
 HEALTHY_TIMEOUT = 120
+#: The gateway's healthcheck, `vpn/Dockerfile`'s, given on create since Podman ignores an OCI image's.
+GATEWAY_HEALTHCHECK = {
+    "Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"],
+    "Interval": 15_000_000_000,
+    "Timeout": 5_000_000_000,
+    "StartPeriod": 90_000_000_000,
+    "Retries": 3,
+}
 #: Seconds a gateway no session references is left alone, while a launch may still claim it.
 ORPHAN_GRACE = 90
 #: What another node's gateway reports as: its sessions are known, its health is not.
@@ -1441,17 +1449,7 @@ def _start_sync(record: dict[str, Any], endpoint: dict[str, Any], key: str) -> d
                 labels=labels,
                 cap_add=["NET_ADMIN"],
                 devices=["/dev/net/tun:/dev/net/tun"],
-                # Given here rather than left to the image: a runtime that does not carry an
-                # image's HEALTHCHECK over leaves the gateway with no health for the daemon to
-                # report, and _wait_healthy then waits out HEALTHY_TIMEOUT on a tunnel that is
-                # already up. The values are the ones vpn/Dockerfile declares.
-                healthcheck={
-                    "Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"],
-                    "Interval": 15_000_000_000,
-                    "Timeout": 5_000_000_000,
-                    "StartPeriod": 90_000_000_000,
-                    "Retries": 3,
-                },
+                healthcheck=GATEWAY_HEALTHCHECK,
                 sysctls={"net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1"},
                 volumes={translate_path_to_host(folder): {"bind": "/run/sealskin-vpn", "mode": "ro"}},
                 restart_policy={"Name": "on-failure", "MaximumRetryCount": 5},

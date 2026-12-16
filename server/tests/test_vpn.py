@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import zipfile
+from pathlib import Path
 
 import pytest
 import yaml
@@ -15,6 +16,8 @@ from app.providers.base_provider import MANAGED_BY_LABEL
 from app.settings import settings
 from app.state import state
 from tests.test_cluster import _other_node
+
+DOCKERFILE = Path(__file__).resolve().parents[2] / "vpn" / "Dockerfile"
 
 OVPN_BODY = """client
 dev tun
@@ -644,15 +647,15 @@ async def test_the_gateway_is_given_the_healthcheck_its_image_declares(daemon, m
 
     monkeypatch.setattr(daemon.containers_api, "create", capture)
     await vpn.acquire(record, endpoint, "launching")
-    # A runtime that does not carry an image's HEALTHCHECK over reports no health at all, and the
-    # gateway would then be waited out in full however quickly its tunnel came up.
-    assert seen["healthcheck"] == {
-        "Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"],
-        "Interval": 15_000_000_000,
-        "Timeout": 5_000_000_000,
-        "StartPeriod": 90_000_000_000,
-        "Retries": 3,
-    }
+    assert seen["healthcheck"] == vpn.GATEWAY_HEALTHCHECK
+
+
+def test_the_gateways_healthcheck_is_the_one_its_dockerfile_declares():
+    line = next(line for line in DOCKERFILE.read_text().splitlines() if line.startswith("HEALTHCHECK "))
+    flags, command = line.removeprefix("HEALTHCHECK ").split(" CMD ", 1)
+    options = dict(flag.removeprefix("--").split("=", 1) for flag in flags.split())
+    nanoseconds = {name: int(options[flag].removesuffix("s")) * 1_000_000_000 for name, flag in (("Interval", "interval"), ("Timeout", "timeout"), ("StartPeriod", "start-period"))}
+    assert vpn.GATEWAY_HEALTHCHECK == {"Test": ["CMD", *json.loads(command)], **nanoseconds, "Retries": int(options["retries"])}
 
 
 async def test_a_launch_in_progress_holds_the_gateway_against_a_release(daemon):
