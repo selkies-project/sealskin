@@ -830,7 +830,14 @@ mod tests {
 
     fn base() -> Env {
         let settings = crate::settings::Settings::read(|_| None);
-        session_base_env(&settings, "sess", "u", "p", None, "Etc/UTC")
+        session_base_env(
+            &settings,
+            "sess",
+            "u",
+            &crate::catalog::random_uuid(),
+            None,
+            "Etc/UTC",
+        )
     }
 
     #[test]
@@ -889,11 +896,13 @@ mod tests {
             json!({ "DOCKER_ENV": "EXTRA=1,APP_ENV=template", "DOCKER_BIND_MOUNTS": "/srv:/srv:ro" }),
         );
         let app = app();
+        let base_env = base();
+        let password = base_env["PASSWORD"].clone();
         let spec = build_launch_spec(SpecRequest {
             app: &app,
             template: Some(&template),
             session_id: "sess",
-            base_env: base(),
+            base_env,
             extra_env: Env::new(),
             language: None,
             wayland: false,
@@ -907,8 +916,8 @@ mod tests {
             policy_volumes: Map::new(),
         });
         assert_eq!(
-            (spec.env["EXTRA"].as_str(), spec.env["PASSWORD"].as_str()),
-            (Some("1"), Some("p"))
+            (spec.env["EXTRA"].as_str(), &spec.env["PASSWORD"]),
+            (Some("1"), &password)
         );
         assert_eq!(
             spec.env["APP_ENV"], "1",

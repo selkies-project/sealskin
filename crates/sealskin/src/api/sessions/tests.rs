@@ -165,14 +165,15 @@ async fn try_password(app: &Shared, share_id: &str, password: &str) -> (StatusCo
 #[tokio::test]
 async fn a_protected_share_hands_its_file_to_a_one_time_token_alone() {
     let state = tempfile::tempdir().expect("a directory");
-    seed_share(state.path(), "s1", Some("right"), None);
+    let right = crate::catalog::random_uuid();
+    seed_share(state.path(), "s1", Some(right.as_str()), None);
     let app = start_with(state.path(), &[]);
     let (status, headers, _) = call_full(&app, "GET", "/public/s1", &[], "").await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers.get("content-disposition").is_none());
     let (status, _, _) = call_full(&app, "GET", "/public/download/s1", &[], "").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, location) = try_password(&app, "s1", "right").await;
+    let (status, location) = try_password(&app, "s1", &right).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (status, headers, _) = call_full(&app, "GET", &location, &[], "").await;
     assert_eq!(status, StatusCode::OK);
@@ -189,21 +190,24 @@ async fn a_protected_share_hands_its_file_to_a_one_time_token_alone() {
 #[tokio::test]
 async fn password_failures_spend_a_per_share_budget() {
     let state = tempfile::tempdir().expect("a directory");
-    seed_share(state.path(), "s1", Some("right"), None);
-    seed_share(state.path(), "s2", Some("right"), None);
+    let right = crate::catalog::random_uuid();
+    seed_share(state.path(), "s1", Some(right.as_str()), None);
+    seed_share(state.path(), "s2", Some(right.as_str()), None);
     let app = start_with(state.path(), &[]);
     for _ in 0..super::shares::PASSWORD_ATTEMPTS {
         assert_eq!(
-            try_password(&app, "s1", "wrong").await.0,
+            try_password(&app, "s1", &crate::catalog::random_uuid())
+                .await
+                .0,
             StatusCode::UNAUTHORIZED
         );
     }
     assert_eq!(
-        try_password(&app, "s1", "right").await.0,
+        try_password(&app, "s1", &right).await.0,
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(
-        try_password(&app, "s2", "right").await.0,
+        try_password(&app, "s2", &right).await.0,
         StatusCode::SEE_OTHER
     );
     if let Some(first) = app
@@ -217,7 +221,7 @@ async fn password_failures_spend_a_per_share_budget() {
         *first -= std::time::Duration::from_secs(super::shares::PASSWORD_WINDOW);
     }
     assert_eq!(
-        try_password(&app, "s1", "right").await.0,
+        try_password(&app, "s1", &right).await.0,
         StatusCode::SEE_OTHER
     );
 }
@@ -225,9 +229,10 @@ async fn password_failures_spend_a_per_share_budget() {
 #[tokio::test]
 async fn a_download_token_ends_with_its_share() {
     let state = tempfile::tempdir().expect("a directory");
-    seed_share(state.path(), "s1", Some("right"), None);
+    let right = crate::catalog::random_uuid();
+    seed_share(state.path(), "s1", Some(right.as_str()), None);
     let app = start_with(state.path(), &[]);
-    let (_, location) = try_password(&app, "s1", "right").await;
+    let (_, location) = try_password(&app, "s1", &right).await;
     app.running
         .shares
         .lock()
