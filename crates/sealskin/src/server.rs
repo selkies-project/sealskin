@@ -897,6 +897,7 @@ impl App {
         crate::catalog::refresh_autostart_caches(&self.catalog).await;
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
+        self.bakery.reload(&catalog);
         log::info!("Populating initial image metadata cache...");
         let mut images: Vec<String> = catalog
             .apps()

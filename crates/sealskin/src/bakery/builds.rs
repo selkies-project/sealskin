@@ -779,6 +779,7 @@ pub async fn reconcile(app: &Arc<App>) {
     let wanted: Vec<Map<String, Value>> = app
         .bakery
         .read()
+        .bakes
         .values()
         .filter_map(Value::as_object)
         .filter(|recipe| {
@@ -800,13 +801,14 @@ pub async fn base_pulled(app: &Arc<App>, image: &str) {
     if !available(app) {
         return;
     }
-    if app.bakery.read().is_empty() {
+    if app.bakery.read().bakes.is_empty() {
         return;
     }
     let catalog = app.catalog.read().await;
     let wanted: Vec<Map<String, Value>> = app
         .bakery
         .read()
+        .bakes
         .values()
         .filter_map(Value::as_object)
         .filter(|recipe| {
@@ -1020,12 +1022,20 @@ fn prune_files(app: &App) {
 /// Remove the stored files no recipe has named since `unused` first saw them unnamed, a day
 /// before `now`.
 fn sweep_files(recipes: &super::Recipes, unused: &mut HashMap<String, f64>, now: f64) {
-    let wanted: HashSet<String> = recipes
-        .read()
+    let kept = recipes.read();
+    let versions = kept
+        .recipes
         .values()
-        .flat_map(|recipe| recipe["files"].as_array().cloned().unwrap_or_default())
+        .flat_map(|recipe| recipe["versions"].as_array().cloned().unwrap_or_default());
+    let wanted: HashSet<String> = kept
+        .bakes
+        .values()
+        .cloned()
+        .chain(versions)
+        .flat_map(|content| content["files"].as_array().cloned().unwrap_or_default())
         .filter_map(|item| item["hash"].as_str().map(str::to_owned))
         .collect();
+    drop(kept);
     let present: HashSet<String> = recipes.stored_files().into_iter().collect();
     unused.retain(|name, _| present.contains(name) && !wanted.contains(name));
     for name in present.difference(&wanted) {
@@ -1064,7 +1074,7 @@ mod tests {
         let named = recipes
             .save_file("named.txt", b"in a recipe")
             .expect("kept");
-        recipes.write().insert(
+        recipes.write().bakes.insert(
             "firefox".into(),
             json!({ "app_id": "firefox", "files": [named] }),
         );
@@ -1084,6 +1094,23 @@ mod tests {
             [named["hash"].as_str().expect("a hash")]
         );
         assert!(unused.is_empty());
+    }
+
+    #[test]
+    fn the_files_of_every_kept_version_stay() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let recipes = super::super::Recipes::load(directory.path(), &directory.path().join("node"));
+        let old = recipes.save_file("old.txt", b"in version 1").expect("kept");
+        recipes.write().recipes.insert(
+            "r".into(),
+            json!({ "id": "r", "name": "Tools", "base_app_id": "firefox", "versions": [
+                { "version": 1, "files": [old] }, { "version": 2, "files": [] },
+            ] }),
+        );
+        let mut unused = HashMap::new();
+        sweep_files(&recipes, &mut unused, 1000.0 + UNUSED_FILE_SECONDS);
+        assert!(unused.is_empty());
+        assert_eq!(recipes.stored_files().len(), 1);
     }
 
     #[test]

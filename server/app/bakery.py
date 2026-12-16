@@ -1,8 +1,10 @@
 """The Bakery: recipes that build a layer of an administrator's own on an application's image.
 
-A recipe belongs to one installed application and is the shared record
-`bakery/recipes.yml`; the files it copies into the image are the shared
-objects `bakery/files/<sha256>`, named by their content. A `guided` recipe is
+A recipe builds on one installed application and is kept in the shared
+record `bakery/recipes.yml` with its last `bakery_recipe_versions` versions,
+each numbered one past the version saved before it; the files it copies into
+the image are the shared objects `bakery/files/<sha256>`, named by their
+content. A `guided` recipe is
 an ordered list of steps (`BakeStep`), each rendered to the Dockerfile lines a
 linuxserver image is built with: one `RUN` per step that installs with the
 distribution's package manager and removes what the install left behind
@@ -22,17 +24,20 @@ tagged `sealskin.local/bake/<application id>:<key>`, the key a hash of the
 base image's id, the Dockerfile, and the files, so a build of what is already
 there is found, not repeated, and a base image that changed is a new key: the
 image pull calls `base_pulled`, which bakes again. Sessions run the image of
-the recipe as it is now once that has built, and the last one that built
+what the application was last baked from once that has built, and the last one that built
 until then (`image_for`); an application with no image baked yet waits for
 its first build at launch, and a recipe that fails to build leaves the last
 image in use.
 
-A recipe and its application are one thing: the Bakery makes a baked
-application, a meta-app of an installed one, together with its recipe, and
-either goes with the other. A meta-app the App Laboratory makes from a baked
-application has no recipe of its own and runs the baked image. An
-application is not deleted while another is built on it this way
-(`held_by`).
+A recipe is saved without being baked. Baking a version of it makes a
+baked application, a meta-app of the installed one, or bakes that version
+into an application already baked from the recipe; the application keeps a
+copy of the version (`BakeRecipe`, in `bakes` of the same record), so what
+its sessions run changes only when it is baked again, and deleting it leaves
+the recipe. A recipe is not deleted while an application is baked from it.
+A meta-app the App Laboratory makes from a baked application has no recipe
+of its own and runs the baked image. An application is not deleted while
+another is built on it this way (`held_by`).
 
 In a cluster the recipes and files are read by every node, each of which
 builds its own image when the record changes; a baked application's empty
@@ -68,7 +73,15 @@ from pydantic import ValidationError
 
 from . import bakekits, persistence, progress, registries
 from .fsutil import safe_join
-from .models import BakeFile, BakeRecipe, BakeStep, InstalledApp
+from .models import (
+    BakeFile,
+    BakeRecipe,
+    BakeStep,
+    InstalledApp,
+    Recipe,
+    RecipeContent,
+    RecipeVersion,
+)
 from .settings import settings
 from .state import state
 
@@ -313,26 +326,88 @@ def _state_path(name: str) -> str:
 
 
 def load() -> None:
-    """Read the shared recipes into `state.bake_recipes`."""
+    """Read the shared recipes into `state.recipes` and the baked applications into `state.bake_recipes`.
+
+    A record written before recipes were kept apart from their applications
+    holds one recipe per application under `recipes`; each is read as a
+    recipe of its own at version 1, under the application's id, named after
+    the application and built on what the application is built on, and the
+    application as baked from it.
+    """
     document = persistence.read_yaml(os.path.join(_dir(), RECIPES_NAME), {}) or {}
-    records = document.get("recipes") if isinstance(document, dict) else None
-    loaded: dict[str, BakeRecipe] = {}
-    for item in records if isinstance(records, list) else []:
+    document = document if isinstance(document, dict) else {}
+    recipes: dict[str, Recipe] = {}
+    bakes: dict[str, BakeRecipe] = {}
+
+    def items(name: str) -> list[Any]:
+        found = document.get(name)
+        return found if isinstance(found, list) else []
+
+    for item in items("bakes" if "bakes" in document else "recipes"):
         try:
-            recipe = BakeRecipe(**item)
+            bake = BakeRecipe(**item)
         except (ValidationError, TypeError) as exc:
             logger.warning("Skipping a Bakery recipe that does not validate: %s", exc)
             continue
-        loaded[recipe.app_id] = recipe
-    state.bake_recipes = loaded
+        bakes[bake.app_id] = bake
+    if "bakes" in document:
+        for item in items("recipes"):
+            try:
+                recipe = Recipe(**item)
+            except (ValidationError, TypeError) as exc:
+                logger.warning("Skipping a Bakery recipe that does not validate: %s", exc)
+                continue
+            recipes[recipe.id] = recipe
+    else:
+        for bake in bakes.values():
+            app = state.installed_apps.get(bake.app_id)
+            base = app.base_app_id if app is not None and app.is_meta_app and app.base_app_id else bake.app_id
+            recipes[bake.app_id] = Recipe(
+                id=bake.app_id,
+                name=app.name if app is not None else bake.app_id,
+                base_app_id=base,
+                versions=[RecipeVersion(version=1, **content_of(bake))],
+            )
+            bake.recipe_id, bake.version = bake.app_id, 1
+    state.recipes = recipes
+    state.bake_recipes = bakes
 
 
 async def save() -> None:
-    """Write `state.bake_recipes` to the shared record."""
+    """Write `state.recipes` and `state.bake_recipes` to the shared record."""
     await persistence.write_yaml(
         os.path.join(_dir(), RECIPES_NAME),
-        {"recipes": [recipe.model_dump(exclude_defaults=True) | {"app_id": recipe.app_id} for recipe in state.bake_recipes.values()]},
+        {
+            "recipes": [recipe.model_dump(exclude_defaults=True) for recipe in state.recipes.values()],
+            "bakes": [{"app_id": bake.app_id} | bake.model_dump(exclude_defaults=True) for bake in state.bake_recipes.values()],
+        },
     )
+
+
+def content_of(recipe: RecipeContent) -> dict[str, Any]:
+    """Return what a recipe builds, as its fields hold it."""
+    return recipe.model_dump(include=set(RecipeContent.model_fields))
+
+
+def add_version(recipe: Recipe, content: RecipeContent) -> bool:
+    """Make content the recipe as it is now, a version of its own unless it is that already.
+
+    Only the last `bakery_recipe_versions` versions are kept.
+
+    Returns:
+        Whether a version was added.
+    """
+    head = recipe.versions[-1]
+    if content_of(content) == content_of(head):
+        return False
+    recipe.versions.append(RecipeVersion(version=head.version + 1, saved_at=time.time(), **content_of(content)))
+    del recipe.versions[: -max(1, settings.bakery_recipe_versions)]
+    return True
+
+
+def baked_from(recipe_id: str) -> list[str]:
+    """Return the ids of the applications baked from a recipe."""
+    return [bake.app_id for bake in state.bake_recipes.values() if bake.recipe_id == recipe_id]
 
 
 def recipe_for(app: InstalledApp) -> BakeRecipe | None:
@@ -434,7 +509,9 @@ def _prune_files() -> None:
 
     if cluster.is_clustered() and "frontend" not in cluster.roles():
         return
-    wanted = {item.hash for recipe in state.bake_recipes.values() for item in recipe.files}
+    kept: list[RecipeContent] = [*state.bake_recipes.values()]
+    kept += [version for recipe in state.recipes.values() for version in recipe.versions]
+    wanted = {item.hash for content in kept for item in content.files}
     folder = os.path.join(_dir(), FILES_DIR)
     present = {name for name in persistence.list_names(folder) if _SHA256.fullmatch(name)}
     now = time.time()
@@ -1649,8 +1726,8 @@ async def base_pulled(image_name: str) -> None:
 async def image_for(app: InstalledApp) -> str | None:
     """Return the baked image a new session of an application runs, or `None` for the application's own.
 
-    The image of the recipe as it is now where this node built it; else the
-    last one that built, while the new one builds in the background; else
+    The image of what the application was last baked from where this node
+    built it; else the last one that built, while the new one builds in the background; else
     the launch waits for the first build.
 
     Raises:
@@ -1730,7 +1807,7 @@ async def prune() -> None:
 
 
 async def forget(app_id: str) -> None:
-    """Drop the recipe of an application that is being removed, if it has one."""
+    """Drop what an application that is being removed was baked from, if it was; its recipe stays."""
     if state.bake_recipes.pop(app_id, None) is not None:
         await save()
 
@@ -1876,8 +1953,22 @@ async def packages(app: InstalledApp, query: str, family: str = "", refresh: boo
 # --- Views ---------------------------------------------------------------------------
 
 
+def recipe_view(recipe: Recipe) -> dict[str, Any]:
+    """Return a recipe as the editor takes it: as it is now, with the versions kept and what it builds on."""
+    base = state.installed_apps.get(recipe.base_app_id)
+    return {
+        "id": recipe.id,
+        "name": recipe.name,
+        "base_app_id": recipe.base_app_id,
+        "base_name": base.name if base else "",
+        "image": base.provider_config.image if base else "",
+        **recipe.versions[-1].model_dump(),
+        "versions": [{"version": version.version, "saved_at": version.saved_at} for version in recipe.versions],
+    }
+
+
 def view(recipe: BakeRecipe) -> dict[str, Any]:
-    """Return a recipe as the editor takes it, with this node's state of its image."""
+    """Return a baked application as the Bakery lists it: what it was baked from, with this node's state of its image."""
     app = state.installed_apps.get(recipe.app_id)
     status = status_of(recipe.app_id)
     build = current_build(recipe.app_id)

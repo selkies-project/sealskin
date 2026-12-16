@@ -551,7 +551,7 @@ async def patch_installed_app(
 
 @router.delete("/apps/installed/{app_id}", status_code=204)
 async def delete_installed_app(app_id: str) -> Response:
-    """Uninstall an app with its uploaded icon and Bakery recipe (and purge a meta-app's home template).
+    """Uninstall an app with its uploaded icon and what it was baked from (and purge a meta-app's home template); its Bakery recipe stays.
 
     Raises:
         HTTPException: 409 while a baked application, or a meta-app of a baked one, is built on it.

@@ -5,7 +5,7 @@
   },
   "steps": [
     {
-      "name": "the Bakery lists the recipes kept, each with this node's state of its image, and the families a step renders for",
+      "name": "the Bakery lists the recipes kept and the applications baked from them, each with this node's state of its image, and the families a step renders for",
       "as": "admin",
       "request": {
         "method": "GET",
@@ -19,7 +19,11 @@
           "available": true,
           "recipes": [
             {
-              "app_id": "firefox",
+              "id": "firefox",
+              "name": "firefox",
+              "base_app_id": "firefox",
+              "base_name": "",
+              "image": "",
               "mode": "guided",
               "family": "",
               "steps": [
@@ -65,8 +69,87 @@
               ],
               "dockerfile": "",
               "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "firefox",
               "enabled": true,
-              "revision": 3,
+              "recipe_id": "firefox",
+              "version": 1,
               "app_name": "",
               "app_logo": "",
               "image": "",
@@ -79,14 +162,15 @@
               }
             },
             {
-              "app_id": "ghost",
               "mode": "dockerfile",
               "family": "",
               "steps": [],
               "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
               "files": [],
+              "app_id": "ghost",
               "enabled": false,
-              "revision": 1,
+              "recipe_id": "ghost",
+              "version": 1,
               "app_name": "",
               "app_logo": "",
               "image": "",
@@ -240,10 +324,9 @@
       "as": "key:alice",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/apps",
+        "path": "/api/admin/bakery/recipes/firefox/bake",
         "body": {
-          "name": "Mine",
-          "base_app_id": "firefox"
+          "name": "Mine"
         }
       },
       "expect": {
@@ -421,24 +504,13 @@
       }
     },
     {
-      "name": "a baked application is not made on a base that is not installed",
+      "name": "a recipe of an application that is not installed is not baked into a new one",
       "as": "admin",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/apps",
+        "path": "/api/admin/bakery/recipes/firefox/bake",
         "body": {
-          "mode": "guided",
-          "steps": [
-            {
-              "id": "tools",
-              "kind": "packages",
-              "packages": [
-                "curl"
-              ]
-            }
-          ],
-          "name": "Baked Firefox",
-          "base_app_id": "firefox"
+          "name": "Baked Firefox"
         }
       },
       "expect": {
@@ -453,13 +525,14 @@
       }
     },
     {
-      "name": "a baked application is not made with no base at all",
+      "name": "a recipe is not made with no base at all",
       "as": "admin",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/apps",
+        "path": "/api/admin/bakery/recipes",
         "body": {
-          "name": "Baked"
+          "name": "Baked",
+          "mode": "guided"
         }
       },
       "expect": {
@@ -474,11 +547,11 @@
       }
     },
     {
-      "name": "the last build's output of a recipe never built is empty",
+      "name": "the last build's output of an application never built is empty",
       "as": "admin",
       "request": {
         "method": "GET",
-        "path": "/api/admin/bakery/recipes/ghost/log"
+        "path": "/api/admin/bakery/apps/ghost/log"
       },
       "expect": {
         "status": 200,
@@ -489,11 +562,11 @@
       }
     },
     {
-      "name": "the output of a recipe that is not kept is not found",
+      "name": "the output of an application that is not baked is not found",
       "as": "admin",
       "request": {
         "method": "GET",
-        "path": "/api/admin/bakery/recipes/nothing/log"
+        "path": "/api/admin/bakery/apps/nothing/log"
       },
       "expect": {
         "status": 404,
@@ -502,7 +575,7 @@
           "content-type": "application/json"
         },
         "body": {
-          "detail": "No such recipe."
+          "detail": "No such baked application."
         }
       }
     },
@@ -532,7 +605,7 @@
           "content-type": "application/json"
         },
         "body": {
-          "detail": "No such baked application."
+          "detail": "No such recipe."
         }
       }
     },
@@ -567,11 +640,11 @@
       }
     },
     {
-      "name": "a recipe that is not kept is not built",
+      "name": "an application that is not baked is not built",
       "as": "admin",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/recipes/nothing/build"
+        "path": "/api/admin/bakery/apps/nothing/build"
       },
       "expect": {
         "status": 404,
@@ -580,16 +653,16 @@
           "content-type": "application/json"
         },
         "body": {
-          "detail": "No such recipe."
+          "detail": "No such baked application."
         }
       }
     },
     {
-      "name": "a recipe whose application is not installed is not built",
+      "name": "an application that is not installed is not built",
       "as": "admin",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/recipes/ghost/build?fresh=true"
+        "path": "/api/admin/bakery/apps/ghost/build?fresh=true"
       },
       "expect": {
         "status": 400,
@@ -861,7 +934,6 @@
           "available": true,
           "recipes": [
             {
-              "app_id": "firefox",
               "mode": "guided",
               "family": "",
               "steps": [
@@ -907,8 +979,99 @@
               ],
               "dockerfile": "",
               "files": [],
+              "image": "",
+              "id": "firefox",
+              "name": "firefox",
+              "base_app_id": "firefox",
+              "base_name": "",
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "image": "",
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": [],
+          "apps": [
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "firefox",
               "enabled": true,
-              "revision": 3,
+              "recipe_id": "firefox",
+              "version": 1,
               "app_name": "",
               "app_logo": "",
               "image": "",
@@ -921,14 +1084,15 @@
               }
             },
             {
-              "app_id": "ghost",
               "mode": "dockerfile",
               "family": "",
               "steps": [],
               "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
               "files": [],
+              "app_id": "ghost",
               "enabled": false,
-              "revision": 1,
+              "recipe_id": "ghost",
+              "version": 1,
               "app_name": "",
               "app_logo": "",
               "image": "",
@@ -940,14 +1104,7 @@
                 "build": ""
               }
             }
-          ],
-          "families": {
-            "alpine": "apk",
-            "arch": "pacman",
-            "debian": "apt",
-            "fedora": "dnf"
-          },
-          "others": []
+          ]
         }
       }
     }

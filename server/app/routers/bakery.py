@@ -1,9 +1,11 @@
-"""The Bakery: baked applications and their recipes, their builds on this node, and trial sessions of a build."""
+"""The Bakery: recipes and their versions, the applications baked from them, their builds on this node, and trial sessions of a build."""
 
 from __future__ import annotations
 
 import asyncio
 import os
+import time
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -11,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from .. import bakekits, bakery, cluster, routing
 from ..launch import launch_application
-from ..models import BakeRecipe, LaunchResponse
+from ..models import BakeRecipe, LaunchResponse, Recipe, RecipeContent, RecipeVersion
 from ..security import EncryptedRoute, get_decrypted_request_body, verify_admin
 from ..state import state
 from . import admin
@@ -42,6 +44,22 @@ class TrialRequest(BaseModel):
     wayland_mode: bool = True
 
 
+class BakeRequest(BaseModel):
+    """Bake a version of a recipe: into a new application named `name`, or into the application `app_id` baked from it."""
+
+    version: int | None = None
+    app_id: str = ""
+    name: str = ""
+    logo: str = ""
+    enabled: bool | None = None
+
+
+class RevertRequest(BaseModel):
+    """Make a kept version of a recipe the recipe as it is now."""
+
+    version: int
+
+
 def _available() -> None:
     if not bakery.available():
         raise HTTPException(status_code=409, detail="This server's backend builds no images: the Bakery needs Docker.")
@@ -60,7 +78,7 @@ def _recipe(app_id: str, body: dict[str, Any]) -> BakeRecipe:
     Raises:
         HTTPException: 422 for a body that is no recipe; 400 for one that names what is not there.
     """
-    content = {key: value for key, value in (body or {}).items() if key in BakeRecipe.model_fields and key not in ("app_id", "revision")}
+    content = {key: value for key, value in (body or {}).items() if key in RecipeContent.model_fields}
     try:
         recipe = BakeRecipe(app_id=app_id, **content)
     except (ValidationError, TypeError) as exc:
@@ -72,27 +90,64 @@ def _recipe(app_id: str, body: dict[str, Any]) -> BakeRecipe:
     return recipe
 
 
+def _kept(recipe_id: str) -> Recipe:
+    recipe = state.recipes.get(recipe_id)
+    if recipe is None:
+        raise HTTPException(status_code=404, detail="No such recipe.")
+    return recipe
+
+
+def _baked(app_id: str) -> BakeRecipe:
+    bake = state.bake_recipes.get(app_id)
+    if bake is None:
+        raise HTTPException(status_code=404, detail="No such baked application.")
+    return bake
+
+
+def _name(body: dict[str, Any]) -> str:
+    """Return the name a request gives a recipe, or empty.
+
+    Raises:
+        HTTPException: 400 for a name longer than 80 characters.
+    """
+    name = str(body.get("name") or "").strip()
+    if len(name) > 80:
+        raise HTTPException(status_code=400, detail="A recipe's name is at most 80 characters.")
+    return name
+
+
+def _body(model: type[BaseModel], body: dict[str, Any]) -> Any:
+    try:
+        return model(**(body or {}))
+    except (ValidationError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
+
+
 @admin_router.get("")
 async def list_recipes(request: Request, user: dict[str, Any] = Depends(verify_admin)) -> dict[str, Any]:
-    """Return the recipes with the state of this node's image of each, and of every other node's.
+    """Return the recipes, the applications baked from them with the state of this node's image of each, and of every other node's.
 
     Returns:
         `node`, this node's name; `available`, whether it builds images;
-        `recipes`, each as `bakery.view` gives it; `families`, the
+        `recipes`, each as `bakery.recipe_view` gives it; `apps`, the baked
+        applications, each as `bakery.view` gives it; `families`, the
         distribution families a step renders for with the package manager
         of each; and `others`, per other answering node its `node` name and
-        the `status` of each recipe's image there keyed by application id.
+        the `status` of each baked application's image there keyed by
+        application id.
     """
-    recipes = [bakery.view(recipe) for recipe in state.bake_recipes.values()]
+    recipes = [bakery.recipe_view(recipe) for recipe in state.recipes.values()]
+    apps = [bakery.view(bake) for bake in state.bake_recipes.values()]
     others = [
-        {"node": answer.get("node", ""), "status": {item["app_id"]: item["status"] for item in answer.get("recipes", [])}}
+        {"node": answer.get("node", ""), "status": {item["app_id"]: item["status"] for item in answer.get("apps", [])}}
         for answer in await routing.gather(request, user)
         if isinstance(answer, dict)
     ]
     return {
         "node": cluster.node_name(),
         "available": bakery.available(),
-        "recipes": sorted(recipes, key=lambda item: item["app_name"].lower()),
+        "recipes": sorted(recipes, key=lambda item: item["name"].lower()),
+        "apps": sorted(apps, key=lambda item: item["app_name"].lower()),
         "families": {key: family.manager for key, family in bakery.FAMILIES.items()},
         "others": sorted(others, key=lambda item: item["node"].lower()),
     }
@@ -169,21 +224,128 @@ async def search_packages(app_id: str, q: str = "", family: str = "", refresh: b
     return await bakery.packages(_app(app_id), q[:80], family, refresh)
 
 
-@admin_router.post("/apps", status_code=201)
-async def bake_app(body: dict[str, Any] = Depends(get_decrypted_request_body)) -> dict[str, Any]:
-    """Make a baked application: a meta-app of an installed application, with its recipe, and start baking it.
-
-    The body is the recipe with the application's `name`, `base_app_id`, and
-    `logo` (base64, or empty for the base's own). Nothing is kept when the
-    recipe does not render against the base's image.
+@admin_router.post("/recipes", status_code=201)
+async def create_recipe(body: dict[str, Any] = Depends(get_decrypted_request_body)) -> dict[str, Any]:
+    """Keep a new recipe, its `name` and the `base_app_id` it builds on with what it builds, as version 1; nothing is baked.
 
     Raises:
-        HTTPException: 400 for a base that is not an application as installed, or a recipe that does not
-            render; 409 for a name an application already has.
+        HTTPException: 400 for no name, a base that is not an application as installed, or a recipe that
+            names what is not there.
+    """
+    name = _name(body)
+    base = _app(str(body.get("base_app_id") or ""))
+    if not name:
+        raise HTTPException(status_code=400, detail="A recipe has a name.")
+    if base.is_meta_app:
+        raise HTTPException(
+            status_code=400, detail="A recipe builds on an installed application, not on a baked or laboratory one."
+        )
+    content = _recipe(base.id, body)
+    recipe = Recipe(
+        id=str(uuid.uuid4()),
+        name=name,
+        base_app_id=base.id,
+        versions=[RecipeVersion(version=1, saved_at=time.time(), **bakery.content_of(content))],
+    )
+    state.recipes[recipe.id] = recipe
+    await bakery.save()
+    return bakery.recipe_view(recipe)
+
+
+@admin_router.put("/recipes/{recipe_id}")
+async def save_recipe(recipe_id: str, body: dict[str, Any] = Depends(get_decrypted_request_body)) -> dict[str, Any]:
+    """Save a recipe as a new version, and its `name`; nothing is baked, and what is the same as the last version is no new one.
+
+    Raises:
+        HTTPException: 404 for no such recipe; 400 for a recipe that names what is not there.
+    """
+    recipe = _kept(recipe_id)
+    name = _name(body)
+    content = _recipe(recipe.base_app_id, body)
+    if name:
+        recipe.name = name
+    bakery.add_version(recipe, content)
+    await bakery.save()
+    return bakery.recipe_view(recipe)
+
+
+@admin_router.delete("/recipes/{recipe_id}", status_code=204)
+async def delete_recipe(recipe_id: str) -> Response:
+    """Delete a recipe and its versions.
+
+    Raises:
+        HTTPException: 409 while an application is baked from it.
+    """
+    recipe = _kept(recipe_id)
+    baked = bakery.baked_from(recipe.id)
+    if baked:
+        names = sorted(app.name if (app := state.installed_apps.get(app_id)) else app_id for app_id in baked)
+        raise HTTPException(status_code=409, detail=f"Applications are baked from this recipe: {', '.join(names)}. Delete them first.")
+    del state.recipes[recipe.id]
+    await bakery.save()
+    return Response(status_code=204)
+
+
+@admin_router.post("/recipes/{recipe_id}/revert")
+async def revert_recipe(recipe_id: str, body: dict[str, Any] = Depends(get_decrypted_request_body)) -> dict[str, Any]:
+    """Save a kept `version` of a recipe again as its newest version.
+
+    Raises:
+        HTTPException: 404 for no such recipe or version.
+    """
+    recipe = _kept(recipe_id)
+    req = _body(RevertRequest, body)
+    found = next((version for version in recipe.versions if version.version == req.version), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"The recipe keeps no version {req.version}.")
+    bakery.add_version(recipe, found)
+    await bakery.save()
+    return bakery.recipe_view(recipe)
+
+
+@admin_router.post("/recipes/{recipe_id}/bake")
+async def bake_recipe(
+    recipe_id: str, response: Response, body: dict[str, Any] = Depends(get_decrypted_request_body)
+) -> dict[str, Any]:
+    """Bake a `version` of a recipe, its newest by default, and start building it on this node.
+
+    With `app_id`, the version is baked into that application, which was
+    baked from the recipe before, and its sessions run it once it has built.
+    Otherwise it makes a baked application, a meta-app of the recipe's base
+    named `name` with a `logo` (base64, or empty for the base's own), and
+    answers 201; nothing is kept when the recipe does not render against the
+    base's image.
+
+    Raises:
+        HTTPException: 404 for no such recipe or version; 400 for an application not baked from it, a base
+            that is not an application as installed, or a recipe that does not render; 409 for a name an
+            application already has.
     """
     _available()
-    name = str(body.get("name") or "").strip()
-    base = _app(str(body.get("base_app_id") or ""))
+    recipe = _kept(recipe_id)
+    req = _body(BakeRequest, body)
+    number = recipe.versions[-1].version if req.version is None else req.version
+    version = next((item for item in recipe.versions if item.version == number), None)
+    if version is None:
+        raise HTTPException(status_code=404, detail=f"The recipe keeps no version {number}.")
+    content = bakery.content_of(version)
+    if req.app_id:
+        existing = state.bake_recipes.get(req.app_id)
+        if existing is None or existing.recipe_id != recipe.id:
+            raise HTTPException(status_code=400, detail="The application is not baked from this recipe.")
+        bake = _recipe(existing.app_id, content).model_copy(
+            update={"recipe_id": recipe.id, "version": number, "enabled": existing.enabled if req.enabled is None else req.enabled}
+        )
+        if bake.enabled:
+            try:
+                await bakery.start(bake, published=True)
+            except bakery.RecipeError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state.bake_recipes[bake.app_id] = bake
+        await bakery.save()
+        return bakery.view(bake)
+    name = req.name.strip()
+    base = _app(recipe.base_app_id)
     if not name:
         raise HTTPException(status_code=400, detail="A baked application has a name.")
     if base.is_meta_app:
@@ -192,8 +354,8 @@ async def bake_app(body: dict[str, Any] = Depends(get_decrypted_request_body)) -
         )
     if any(app.name.strip().lower() == name.lower() for app in state.installed_apps.values()):
         raise HTTPException(status_code=409, detail=f"An application named '{name}' exists already.")
-    # Checked against the base first, so a recipe that cannot be kept leaves no application behind.
-    draft = _recipe(base.id, body)
+    # Checked against the base first, so a recipe that cannot be baked leaves no application behind.
+    draft = _recipe(base.id, content)
     try:
         plan = await bakery.plan_for(draft)
     except bakery.RecipeError as exc:
@@ -201,47 +363,25 @@ async def bake_app(body: dict[str, Any] = Depends(get_decrypted_request_body)) -
     if plan.rendered.errors:
         raise HTTPException(status_code=400, detail=" ".join(plan.rendered.errors))
     made = await admin.create_meta_app(
-        {"name": name, "base_app_id": base.id, "logo": str(body.get("logo") or ""), "users": ["all"], "groups": ["all"]}
+        {"name": name, "base_app_id": base.id, "logo": req.logo, "users": ["all"], "groups": ["all"]}
     )
-    recipe = draft.model_copy(update={"app_id": made.id, "revision": 1})
-    state.bake_recipes[made.id] = recipe
+    bake = draft.model_copy(update={"app_id": made.id, "recipe_id": recipe.id, "version": number, "enabled": req.enabled is not False})
+    state.bake_recipes[made.id] = bake
     try:
-        await bakery.start(recipe, published=True)
+        if bake.enabled:
+            await bakery.start(bake, published=True)
         await bakery.save()
     except Exception:
         state.bake_recipes.pop(made.id, None)
         await admin.delete_installed_app(made.id)
         raise
-    return bakery.view(recipe)
+    response.status_code = 201
+    return bakery.view(bake)
 
 
-@admin_router.put("/recipes/{app_id}")
-async def save_recipe(app_id: str, body: dict[str, Any] = Depends(get_decrypted_request_body)) -> dict[str, Any]:
-    """Replace a baked application's recipe and start baking it on this node; the other nodes follow the record.
-
-    Raises:
-        HTTPException: 404 for an application that is not baked; 400 for a recipe that does not render
-            against the application's image.
-    """
-    _available()
-    existing = state.bake_recipes.get(app_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="No such baked application.")
-    recipe = _recipe(app_id, body)
-    recipe.revision = existing.revision + 1
-    if recipe.enabled:
-        try:
-            await bakery.start(recipe, published=True)
-        except bakery.RecipeError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    state.bake_recipes[app_id] = recipe
-    await bakery.save()
-    return bakery.view(recipe)
-
-
-@admin_router.delete("/recipes/{app_id}", status_code=204)
-async def delete_recipe(app_id: str) -> Response:
-    """Delete a baked application, recipe and all; a recipe kept on an installed application goes alone.
+@admin_router.delete("/apps/{app_id}", status_code=204)
+async def unbake(app_id: str) -> Response:
+    """Delete a baked application; one baked in place keeps running its own image. Its recipe stays.
 
     Raises:
         HTTPException: 409 while a meta-app is built on the baked application.
@@ -257,25 +397,22 @@ async def delete_recipe(app_id: str) -> Response:
     return Response(status_code=204)
 
 
-@admin_router.post("/recipes/{app_id}/build")
+@admin_router.post("/apps/{app_id}/build")
 async def rebuild(app_id: str, fresh: bool = False) -> dict[str, Any]:
-    """Bake a saved recipe on this node now; `fresh` builds every layer again."""
+    """Bake a baked application on this node again now; `fresh` builds every layer again."""
     _available()
-    recipe = state.bake_recipes.get(app_id)
-    if recipe is None:
-        raise HTTPException(status_code=404, detail="No such recipe.")
+    bake = _baked(app_id)
     try:
-        build = await bakery.start(recipe, published=True, fresh=fresh)
+        build = await bakery.start(bake, published=True, fresh=fresh)
     except bakery.RecipeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return bakery.build_view(build)
 
 
-@admin_router.get("/recipes/{app_id}/log")
-async def recipe_log(app_id: str) -> dict[str, Any]:
-    """Return the output of the last build of a saved recipe on this node."""
-    if app_id not in state.bake_recipes:
-        raise HTTPException(status_code=404, detail="No such recipe.")
+@admin_router.get("/apps/{app_id}/log")
+async def bake_log(app_id: str) -> dict[str, Any]:
+    """Return the output of the last build of a baked application on this node."""
+    _baked(app_id)
     return {"lines": bakery.last_log(app_id)}
 
 

@@ -530,9 +530,11 @@ removes its icon and template.
 
 The Bakery bakes a new application on top of one you installed: packages
 the image does not ship, files, certificates, fonts, anything a Dockerfile can
-do, under a name and an icon of its own. Bake as many as you need from the
-same application: three Chromiums with three sets of packages are three
-recipes built on Chromium. Where the App Laboratory prepares a home
+do, under a name and an icon of its own. A recipe is kept on its own, apart
+from the applications baked from it: bake as many applications as you need
+from one recipe, or from several recipes built on the same application:
+three Chromiums with three sets of packages are three recipes built on
+Chromium, or one recipe baked three times at three of its versions. Where the App Laboratory prepares a home
 directory, the Bakery changes the image under it, and the two stack: the
 laboratory offers every baked application as a base, and a meta-app made
 from one runs its baked image with the home template the laboratory kept.
@@ -542,11 +544,13 @@ keeps what belongs in the home.
 
 **New Recipe** opens the bench. **Build on** lists the applications
 installed from a store; an application the laboratory or the Bakery made is
-not one to build on. Give the baked application its **Name** and, if you
-like, an **Icon**. The image's distribution is read from the image itself
-and shown beside its reference; **Distribution** overrides it for an image
-that does not say. **Clear recipe** empties the steps, the Dockerfile, and
-the uploaded files, and leaves the application, its name, and its icon.
+not one to build on. Give the recipe its **Name**. The image's distribution
+is read from the image itself and shown beside its reference;
+**Distribution** overrides it for an image that does not say. **Clear
+recipe** empties the steps, the Dockerfile, and the uploaded files, and
+leaves the application and the name. The draft is kept in the browser tab
+until it is saved or closed: leaving the settings page and coming back finds
+it as it was left.
 
 In **Guided** mode the left pane is a list of steps and the right pane the
 Dockerfile they render to, which follows every change; pointing at a step
@@ -595,13 +599,24 @@ These are warnings, and the build is yours to run.
 **Build a trial** builds the draft on the node the page is served from and
 shows the builder's output as it comes. It changes nothing users run. When
 it has built, **Open a trial session** launches the application on that
-image with an empty home directory. **Save & bake** is the last step: it
-keeps the recipe, adds the application, and returns to the list, where the
-build's output runs under the table until it says the application is baked.
-Every other node of a cluster builds it too when it sees the record. New
-sessions run the new image once it has built; sessions already running keep
-theirs. The terminal button of a row shows that recipe's build again, live
-while one runs.
+image with an empty home directory.
+
+**Save** keeps the recipe as its next version and bakes nothing; a save that
+changes nothing is no new version. Each version is numbered one past the one
+saved before it, and the last ten are kept
+([`SEALSKIN_BAKERY_RECIPE_VERSIONS`](settings.md)). **Version** lists them:
+**Revert** saves the one chosen again as the newest, so the versions after it
+stay too. **Bake** saves the draft and asks which version to bake and where:
+into a new application, with its **Name** and, if you like, an **Icon**, or
+into an application baked from this recipe before, replacing what it runs.
+It returns to the list, where the build's output runs under the table until
+it says the application is baked. Every other node of a cluster builds it
+too when it sees the record. New sessions run the new image once it has
+built; sessions already running keep theirs. An application keeps running
+the version it was baked from until it is baked again, whatever is saved
+since; the list shows each application under its recipe with that version,
+and **Bake** on a row bakes without opening the editor. The terminal button
+of an application shows its build again, live while one runs.
 
 A baked image is rebuilt whenever its application's image is pulled again,
 by the auto-update job or **Pull Latest**, and the rotate button in the list
@@ -611,8 +626,11 @@ fails, sessions keep running the last image that built and the list shows
 recipe has never built on a node waits for the build at its first launch
 there and fails with it.
 
-A baked application and its recipe are one thing. Deleting it, here or
-under **Installed Apps**, removes both. An application cannot be deleted
+Deleting a baked application, here or under **Installed Apps**, leaves its
+recipe and every version of it; for an application baked in place, the
+installed application itself, the trash button beside it in the list makes it
+run its own image again. A recipe is deleted with its versions once no application is
+baked from it. An application cannot be deleted
 while something is built on it: an installed app while a baked application
 is built on it, a baked application while a laboratory meta-app is built on
 it. **Installed Apps** lists every application under the one it is built
@@ -623,7 +641,8 @@ first. **Edit** on a baked application opens its recipe here. The
 laboratory offers a baked application as a base only, never as a meta-app
 to customize.
 
-The recipes are `bakery/recipes.yml` and their uploaded files under
+The recipes, with their versions and what each application was baked from,
+are `bakery/recipes.yml` and their uploaded files under
 [`SEALSKIN_BAKERY_PATH`](settings.md), shared by the nodes of a cluster; the
 images are each node's own, tagged `sealskin.local/bake/<application
 id>:<key>`. In a cluster every node builds a recipe when it sees the record,

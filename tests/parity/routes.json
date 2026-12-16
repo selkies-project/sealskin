@@ -756,27 +756,42 @@
   },
   {
     "method": "POST",
-    "path": "/api/admin/bakery/apps",
+    "path": "/api/admin/bakery/recipes",
     "router": "bakery"
   },
   {
     "method": "PUT",
-    "path": "/api/admin/bakery/recipes/{app_id}",
+    "path": "/api/admin/bakery/recipes/{recipe_id}",
     "router": "bakery"
   },
   {
     "method": "DELETE",
-    "path": "/api/admin/bakery/recipes/{app_id}",
+    "path": "/api/admin/bakery/recipes/{recipe_id}",
     "router": "bakery"
   },
   {
     "method": "POST",
-    "path": "/api/admin/bakery/recipes/{app_id}/build",
+    "path": "/api/admin/bakery/recipes/{recipe_id}/revert",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/recipes/{recipe_id}/bake",
+    "router": "bakery"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/bakery/apps/{app_id}",
+    "router": "bakery"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/bakery/apps/{app_id}/build",
     "router": "bakery"
   },
   {
     "method": "GET",
-    "path": "/api/admin/bakery/recipes/{app_id}/log",
+    "path": "/api/admin/bakery/apps/{app_id}/log",
     "router": "bakery"
   },
   {

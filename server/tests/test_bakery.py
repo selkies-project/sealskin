@@ -6,10 +6,11 @@ import os
 import tarfile
 
 import pytest
+import yaml
 from fastapi import HTTPException
 
 from app import bakekits, bakery, launch
-from app.models import BakeRecipe, InstalledApp
+from app.models import BakeRecipe, InstalledApp, Recipe, RecipeContent, RecipeVersion
 from app.settings import settings
 from app.state import state
 
@@ -394,3 +395,69 @@ def test_a_baked_application_gets_its_empty_template_on_any_node(provider):
     state.bake_recipes[baked.id] = _packages("variant")
     assert bakery.ensure_template(baked) and os.path.isdir(os.path.join(settings.home_templates_path, "meta_variant", "Desktop", "files"))
     assert not bakery.ensure_template(labbed) and not os.path.exists(os.path.join(settings.home_templates_path, "meta_labbed"))
+
+
+def test_recipes_kept_with_their_applications_become_recipes_of_their_own_at_version_one(provider):
+    _app()
+    _app("variant", is_meta_app=True, base_app_id="firefox", home_template_name="meta_variant")
+    kept = bakery.save_file("motd.txt", b"hello")
+    old = {
+        "recipes": [
+            {"app_id": "firefox", "steps": [{"id": "s1", "kind": "run", "script": "true"}], "revision": 3},
+            {"app_id": "variant", "mode": "dockerfile", "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n", "files": [kept.model_dump()]},
+            {"app_id": "ghost", "enabled": False, "revision": 1},
+        ]
+    }
+    path = os.path.join(settings.bakery_path, bakery.RECIPES_NAME)
+    with open(path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(old, handle)
+    bakery.load()
+    # Each application keeps what it ran, now linked to a recipe of its own under its id.
+    assert {key: (bake.recipe_id, bake.version, bake.enabled) for key, bake in state.bake_recipes.items()} == {
+        "firefox": ("firefox", 1, True), "variant": ("variant", 1, True), "ghost": ("ghost", 1, False),
+    }
+    assert {key: (recipe.name, recipe.base_app_id) for key, recipe in state.recipes.items()} == {
+        "firefox": ("Firefox", "firefox"), "variant": ("Variant", "firefox"), "ghost": ("ghost", "ghost"),
+    }
+    for app_id, recipe in state.recipes.items():
+        assert [version.version for version in recipe.versions] == [1]
+        assert bakery.content_of(recipe.versions[0]) == bakery.content_of(state.bake_recipes[app_id])
+    assert state.recipes["variant"].versions[0].files[0].hash == kept.hash
+    before = {key: recipe.model_dump() for key, recipe in state.recipes.items()}, dict(state.bake_recipes)
+    asyncio.run(bakery.save())
+    with open(path, encoding="utf-8") as handle:
+        assert set(yaml.safe_load(handle)) == {"recipes", "bakes"}
+    bakery.load()
+    assert ({key: recipe.model_dump() for key, recipe in state.recipes.items()}, state.bake_recipes) == before
+
+
+def test_each_save_that_changes_a_recipe_is_a_version_and_the_last_ones_are_kept(monkeypatch):
+    monkeypatch.setattr(settings, "bakery_recipe_versions", 3)
+    recipe = Recipe(id="r", name="Tools", base_app_id="firefox", versions=[RecipeVersion(version=1)])
+    for number in range(2, 6):
+        assert bakery.add_version(recipe, RecipeContent(dockerfile=f"# {number}"))
+    assert not bakery.add_version(recipe, RecipeContent(dockerfile="# 5"))
+    assert [version.version for version in recipe.versions] == [3, 4, 5]
+    assert recipe.versions[-1].saved_at > 0
+    # Going back to a version saves it again as the newest.
+    assert bakery.add_version(recipe, recipe.versions[0])
+    assert [(version.version, version.dockerfile) for version in recipe.versions] == [(4, "# 4"), (5, "# 5"), (6, "# 3")]
+
+
+def test_the_files_of_every_kept_version_stay(provider):
+    old = bakery.save_file("old.txt", b"in version 1")
+    state.recipes["r"] = Recipe(
+        id="r", name="Tools", base_app_id="firefox", versions=[RecipeVersion(version=1, files=[old]), RecipeVersion(version=2)]
+    )
+    bakery._unused.clear()
+    bakery._prune_files()
+    assert bakery._unused == {}
+
+
+def test_deleting_a_baked_application_leaves_its_recipe(provider):
+    state.recipes["r"] = Recipe(id="r", name="Tools", base_app_id="firefox", versions=[RecipeVersion(version=1)])
+    state.bake_recipes["variant"] = _packages("variant").model_copy(update={"recipe_id": "r", "version": 1})
+    assert bakery.baked_from("r") == ["variant"]
+    asyncio.run(bakery.forget("variant"))
+    bakery.load()
+    assert state.bake_recipes == {} and list(state.recipes) == ["r"]

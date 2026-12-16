@@ -15,6 +15,7 @@
     "auth-providers.json": true,
     "auth-sso.json": 16,
     "auth.json": true,
+    "bakery-migration.json": true,
     "bakery-recipes.json": true,
     "bakery.json": true,
     "branding-pages.json": true,

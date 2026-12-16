@@ -23,6 +23,7 @@ from .models import (
     InstalledAppRecord,
     ProotCatalog,
     PublicShareMetadata,
+    Recipe,
 )
 
 
@@ -83,7 +84,8 @@ class RuntimeState:
         browser_policies: Browser policies keyed by id, as shared (`app.browser_policies`).
         collaboration_profiles: Collaboration profiles keyed by id, as shared (`app.collaboration_profiles`).
         vpn_profiles: VPN profiles keyed by id, as shared (`app.vpn`).
-        bake_recipes: Bakery recipes keyed by application id, as shared (`app.bakery`).
+        bake_recipes: What each baked application is built from, keyed by application id, as shared (`app.bakery`).
+        recipes: The Bakery's recipes keyed by id, as shared.
         bake_status: This node's state of each recipe's image keyed by application id.
         system_stats_cache: Cached CPU and disk statistics.
         cpu_model: CPU model string read from `/proc/cpuinfo`.
@@ -127,6 +129,7 @@ class RuntimeState:
     collaboration_profiles: dict[str, CollaborationProfile] = field(default_factory=dict)
     vpn_profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
     bake_recipes: dict[str, BakeRecipe] = field(default_factory=dict)
+    recipes: dict[str, Recipe] = field(default_factory=dict)
     bake_status: dict[str, dict[str, Any]] = field(default_factory=dict)
     system_stats_cache: dict[str, Any] = field(
         default_factory=lambda: {"data": None, "timestamp": 0.0}

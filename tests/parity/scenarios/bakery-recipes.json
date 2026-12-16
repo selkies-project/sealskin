@@ -1,5 +1,5 @@
 {
-  "title": "The Bakery's recipes of an installed application, short of building them",
+  "title": "The Bakery's recipes of an installed application and their versions, short of building them",
   "seed": {
     "config/.config/sealskin/bakery/recipes.yml": "bakery/recipes.yml"
   },
@@ -168,7 +168,7 @@
         "path": "/api/admin/bakery"
       },
       "mask": {
-        "/recipes/*/app_logo": "string"
+        "/apps/*/app_logo": "string"
       },
       "expect": {
         "status": 200,
@@ -178,27 +178,11 @@
           "available": true,
           "recipes": [
             {
-              "app_id": "ghost",
-              "mode": "dockerfile",
-              "family": "",
-              "steps": [],
-              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
-              "files": [],
-              "enabled": false,
-              "revision": 1,
-              "app_name": "",
-              "app_logo": "<<string>>",
-              "image": "",
-              "status": {
-                "state": "pending",
-                "image": "",
-                "built_at": 0,
-                "error": "",
-                "build": ""
-              }
-            },
-            {
-              "app_id": "firefox",
+              "id": "firefox",
+              "name": "firefox",
+              "base_app_id": "firefox",
+              "base_name": "Firefox",
+              "image": "registry.invalid/parity/firefox:latest",
               "mode": "guided",
               "family": "",
               "steps": [
@@ -244,8 +228,108 @@
               ],
               "dockerfile": "",
               "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "app_id": "ghost",
+              "enabled": false,
+              "recipe_id": "ghost",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "firefox",
               "enabled": true,
-              "revision": 3,
+              "recipe_id": "firefox",
+              "version": 1,
               "app_name": "Firefox",
               "app_logo": "<<string>>",
               "image": "registry.invalid/parity/firefox:latest",
@@ -269,7 +353,7 @@
       }
     },
     {
-      "name": "a recipe is replaced and switched off, which builds nothing; its revision counts the save",
+      "name": "a recipe is saved as its next version, what a recipe does not hold left out; nothing is baked",
       "as": "admin",
       "request": {
         "method": "PUT",
@@ -326,7 +410,11 @@
         "status": 200,
         "sealed": true,
         "body": {
-          "app_id": "firefox",
+          "id": "firefox",
+          "name": "firefox",
+          "base_app_id": "firefox",
+          "base_name": "Firefox",
+          "image": "registry.invalid/parity/firefox:latest",
           "mode": "guided",
           "family": "debian",
           "steps": [
@@ -403,18 +491,18 @@
               "size": 39
             }
           ],
-          "enabled": false,
-          "revision": 4,
-          "app_name": "Firefox",
-          "app_logo": "<<string>>",
-          "image": "registry.invalid/parity/firefox:latest",
-          "status": {
-            "state": "pending",
-            "image": "",
-            "built_at": 0,
-            "error": "",
-            "build": ""
-          }
+          "version": 2,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": 0
+            },
+            {
+              "version": 2,
+              "saved_at": "<<time>>"
+            }
+          ]
         }
       }
     },
@@ -556,20 +644,9 @@
       "as": "admin",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/apps",
+        "path": "/api/admin/bakery/recipes/firefox/bake",
         "body": {
-          "mode": "guided",
-          "steps": [
-            {
-              "id": "tools",
-              "kind": "packages",
-              "packages": [
-                "curl"
-              ]
-            }
-          ],
-          "name": " FIREFOX ",
-          "base_app_id": "firefox"
+          "name": " FIREFOX "
         }
       },
       "expect": {
@@ -588,20 +665,9 @@
       "as": "admin",
       "request": {
         "method": "POST",
-        "path": "/api/admin/bakery/apps",
+        "path": "/api/admin/bakery/recipes/firefox/bake",
         "body": {
-          "mode": "guided",
-          "steps": [
-            {
-              "id": "tools",
-              "kind": "packages",
-              "packages": [
-                "curl"
-              ]
-            }
-          ],
-          "name": "  ",
-          "base_app_id": "firefox"
+          "name": "  "
         }
       },
       "expect": {
@@ -616,11 +682,11 @@
       }
     },
     {
-      "name": "the last build's output of the recipe is empty: nothing was built",
+      "name": "the last build's output of the application baked from it is empty: nothing was built",
       "as": "admin",
       "request": {
         "method": "GET",
-        "path": "/api/admin/bakery/recipes/firefox/log"
+        "path": "/api/admin/bakery/apps/firefox/log"
       },
       "expect": {
         "status": 200,
@@ -695,7 +761,1215 @@
       }
     },
     {
-      "name": "a recipe kept on an installed application is deleted alone",
+      "name": "a recipe is kept without baking it, as version 1, with a name and the application it builds on",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes",
+        "body": {
+          "name": "Tools",
+          "base_app_id": "firefox",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ]
+        }
+      },
+      "capture": {
+        "tools": "/id"
+      },
+      "mask": {
+        "/id": "uuid"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "<<uuid>>",
+          "name": "Tools",
+          "base_app_id": "firefox",
+          "base_name": "Firefox",
+          "image": "registry.invalid/parity/firefox:latest",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "enabled": true,
+              "packages": [
+                "curl",
+                "jq"
+              ],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "note": "",
+              "enabled": true,
+              "packages": [],
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "<<hex>>",
+              "kind": "env",
+              "note": "",
+              "enabled": false,
+              "packages": [],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "script": "",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ],
+          "version": 1,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a recipe is not kept with no name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes",
+        "body": {
+          "name": " ",
+          "base_app_id": "firefox",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A recipe has a name."
+        }
+      }
+    },
+    {
+      "name": "a recipe is not kept with a name longer than 80 characters",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes",
+        "body": {
+          "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "base_app_id": "firefox",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A recipe's name is at most 80 characters."
+        }
+      }
+    },
+    {
+      "name": "a recipe is not kept on an application that is not installed",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes",
+        "body": {
+          "name": "Tools",
+          "base_app_id": "ghost",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a save of what the recipe is already is no new version",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/${tools}",
+        "body": {
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${tools}",
+          "name": "Tools",
+          "base_app_id": "firefox",
+          "base_name": "Firefox",
+          "image": "registry.invalid/parity/firefox:latest",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "enabled": true,
+              "packages": [
+                "curl",
+                "jq"
+              ],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "note": "",
+              "enabled": true,
+              "packages": [],
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "<<hex>>",
+              "kind": "env",
+              "note": "",
+              "enabled": false,
+              "packages": [],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "script": "",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ],
+          "version": 2,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": "<<time>>"
+            },
+            {
+              "version": 2,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a save that changes it is version 2",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/${tools}",
+        "body": {
+          "mode": "guided",
+          "family": "",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq"
+              ]
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd"
+            },
+            {
+              "kind": "env",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "enabled": false
+            }
+          ],
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${tools}",
+          "name": "Tools",
+          "base_app_id": "firefox",
+          "base_name": "Firefox",
+          "image": "registry.invalid/parity/firefox:latest",
+          "mode": "guided",
+          "family": "",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "enabled": true,
+              "packages": [
+                "curl",
+                "jq"
+              ],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "note": "",
+              "enabled": true,
+              "packages": [],
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "<<hex>>",
+              "kind": "env",
+              "note": "",
+              "enabled": false,
+              "packages": [],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "script": "",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ],
+          "version": 3,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": "<<time>>"
+            },
+            {
+              "version": 2,
+              "saved_at": "<<time>>"
+            },
+            {
+              "version": 3,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "going back to version 1 saves it again as version 3",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/${tools}/revert",
+        "body": {
+          "version": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${tools}",
+          "name": "Tools",
+          "base_app_id": "firefox",
+          "base_name": "Firefox",
+          "image": "registry.invalid/parity/firefox:latest",
+          "mode": "guided",
+          "family": "debian",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "enabled": true,
+              "packages": [
+                "curl",
+                "jq"
+              ],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "motd",
+              "kind": "files",
+              "note": "",
+              "enabled": true,
+              "packages": [],
+              "files": [
+                "motd.txt"
+              ],
+              "dest": "/etc/motd",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            },
+            {
+              "id": "<<hex>>",
+              "kind": "env",
+              "note": "",
+              "enabled": false,
+              "packages": [],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [
+                {
+                  "name": "EDITOR",
+                  "value": "vi"
+                }
+              ],
+              "script": "",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [
+            {
+              "name": "motd.txt",
+              "hash": "${motd}",
+              "size": 39
+            }
+          ],
+          "version": 4,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": "<<time>>"
+            },
+            {
+              "version": 2,
+              "saved_at": "<<time>>"
+            },
+            {
+              "version": 3,
+              "saved_at": "<<time>>"
+            },
+            {
+              "version": 4,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a version the recipe does not keep is not gone back to",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/${tools}/revert",
+        "body": {
+          "version": 9
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The recipe keeps no version 9."
+        }
+      }
+    },
+    {
+      "name": "going back to no version is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/${tools}/revert",
+        "body": {}
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a recipe that is not kept is not gone back on",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/nothing/revert",
+        "body": {
+          "version": 1
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such recipe."
+        }
+      }
+    },
+    {
+      "name": "the Bakery lists the recipes and the application baked from one",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/apps/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "id": "firefox",
+              "name": "firefox",
+              "base_app_id": "firefox",
+              "base_name": "Firefox",
+              "image": "registry.invalid/parity/firefox:latest",
+              "mode": "guided",
+              "family": "debian",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "motd",
+                  "kind": "files",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [
+                    "motd.txt"
+                  ],
+                  "dest": "/etc/motd",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "<<hex>>",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": false,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "EDITOR",
+                      "value": "vi"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [
+                {
+                  "name": "motd.txt",
+                  "hash": "${motd}",
+                  "size": 39
+                }
+              ],
+              "version": 2,
+              "saved_at": "<<time>>",
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                },
+                {
+                  "version": 2,
+                  "saved_at": "<<time>>"
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "id": "${tools}",
+              "name": "Tools",
+              "base_app_id": "firefox",
+              "base_name": "Firefox",
+              "image": "registry.invalid/parity/firefox:latest",
+              "mode": "guided",
+              "family": "debian",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "motd",
+                  "kind": "files",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [
+                    "motd.txt"
+                  ],
+                  "dest": "/etc/motd",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "<<hex>>",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": false,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "EDITOR",
+                      "value": "vi"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [
+                {
+                  "name": "motd.txt",
+                  "hash": "${motd}",
+                  "size": 39
+                }
+              ],
+              "version": 4,
+              "saved_at": "<<time>>",
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": "<<time>>"
+                },
+                {
+                  "version": 2,
+                  "saved_at": "<<time>>"
+                },
+                {
+                  "version": 3,
+                  "saved_at": "<<time>>"
+                },
+                {
+                  "version": 4,
+                  "saved_at": "<<time>>"
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "app_id": "ghost",
+              "enabled": false,
+              "recipe_id": "ghost",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "firefox",
+              "enabled": true,
+              "recipe_id": "firefox",
+              "version": 1,
+              "app_name": "Firefox",
+              "app_logo": "<<string>>",
+              "image": "registry.invalid/parity/firefox:latest",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "a recipe is not baked into a new application where this node has no engine",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/${tools}/bake",
+        "body": {
+          "name": "Firefox tools"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "sealed": false,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "text": "Internal Server Error"
+      }
+    },
+    {
+      "name": "a recipe is not deleted while an application is baked from it",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/firefox"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Applications are baked from this recipe: Firefox. Delete them first."
+        }
+      }
+    },
+    {
+      "name": "an application baked in place goes back to its own image",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/apps/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "it is so once",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/apps/firefox"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such baked application."
+        }
+      }
+    },
+    {
+      "name": "a recipe no application is baked from is deleted",
       "as": "admin",
       "request": {
         "method": "DELETE",
@@ -720,16 +1994,16 @@
           "content-type": "application/json"
         },
         "body": {
-          "detail": "No such baked application."
+          "detail": "No such recipe."
         }
       }
     },
     {
-      "name": "a recipe whose application is not installed is deleted",
+      "name": "an application that is not installed goes back to its own image too",
       "as": "admin",
       "request": {
         "method": "DELETE",
-        "path": "/api/admin/bakery/recipes/ghost"
+        "path": "/api/admin/bakery/apps/ghost"
       },
       "expect": {
         "status": 204,
@@ -737,7 +2011,19 @@
       }
     },
     {
-      "name": "the Bakery is left with no recipes, and the application stays installed",
+      "name": "a recipe is deleted with its versions",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/${tools}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the Bakery is left with the recipe of the application nobody installed, and no application baked",
       "as": "admin",
       "request": {
         "method": "GET",
@@ -749,7 +2035,29 @@
         "body": {
           "node": "parity",
           "available": true,
-          "recipes": [],
+          "recipes": [
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [],
           "families": {
             "alpine": "apk",
             "arch": "pacman",

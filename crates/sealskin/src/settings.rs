@@ -215,6 +215,7 @@ settings_table! {
     proot_apps_remote: Str = "linuxserver/proot-apps";
     bakery_path: Str = "/config/.config/sealskin/bakery";
     bakery_build_idle_seconds: Int = 900;
+    bakery_recipe_versions: Int = 10;
     kubernetes_session_overlay: Str = "";
     kubernetes_gpu_options: Str = "";
     vpn_profiles_path: Str = "/config/.config/sealskin/vpn_profiles.yml";

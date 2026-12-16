@@ -40,7 +40,7 @@ watcher only fires for edits made by someone else.
     installed_apps.yml             installed applications (references + overrides)
     proot_catalogs.yml             PRoot Apps catalogs: the apps each one holds
     browser_policies.yml           browser policies: the settings of each, per engine
-    bakery/recipes.yml             the Bakery's recipes, one per baked application
+    bakery/recipes.yml             the Bakery's recipes and their versions, and what each application was baked from
     bakery/files/<sha256>          the files recipes copy into their images
     app_templates/*.yml            application templates
     autostart_cache/               cached autostart scripts per app

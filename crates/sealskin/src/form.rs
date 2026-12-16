@@ -223,10 +223,13 @@ fn constrain(field: &Field, value: Value) -> Result<Value, &'static str> {
             return Err("String should have fewer characters");
         }
     }
-    if let (Some((_, most)), Value::Array(items)) = (field.length, &value)
-        && items.len() > most
-    {
-        return Err("List should have fewer items after validation");
+    if let (Some((fewest, most)), Value::Array(items)) = (field.length, &value) {
+        if items.len() < fewest {
+            return Err("List should have more items after validation");
+        }
+        if items.len() > most {
+            return Err("List should have fewer items after validation");
+        }
     }
     if let (Some((floor, most)), Some(number)) = (field.range, value.as_f64()) {
         if number <= floor {

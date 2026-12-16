@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The Bakery's recipes, files, and builds on this node, as the Python server's
-//! `routers/bakery.py` answers ([`crate::bakery::builds`]). On Kubernetes, which builds no
+//! The Bakery's recipes and their versions, the applications baked from them, files, and builds
+//! on this node, as the Python server's `routers/bakery.py` answers ([`crate::bakery::builds`]). On Kubernetes, which builds no
 //! images, the routes that would build answer 409; with no engine they fail as the Python server's
 //! Docker client does.
 
@@ -13,7 +13,7 @@ use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use serde_json::{Map, Value, json};
 
 use super::{Admin, Document, HttpError, Shared, answer};
@@ -29,10 +29,13 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/bakery/preview/{}", "POST"),
     ("/api/admin/bakery/files", "POST"),
     ("/api/admin/bakery/packages/{}", "GET"),
-    ("/api/admin/bakery/apps", "POST"),
+    ("/api/admin/bakery/recipes", "POST"),
     ("/api/admin/bakery/recipes/{}", "PUT"),
-    ("/api/admin/bakery/recipes/{}/build", "POST"),
-    ("/api/admin/bakery/recipes/{}/log", "GET"),
+    ("/api/admin/bakery/recipes/{}/revert", "POST"),
+    ("/api/admin/bakery/recipes/{}/bake", "POST"),
+    ("/api/admin/bakery/apps/{}", "DELETE"),
+    ("/api/admin/bakery/apps/{}/build", "POST"),
+    ("/api/admin/bakery/apps/{}/log", "GET"),
     ("/api/admin/bakery/builds/{}", "POST"),
     ("/api/admin/bakery/try", "POST"),
 ];
@@ -45,13 +48,22 @@ pub(super) fn admin_routes() -> Router<Shared> {
         .route("/api/admin/bakery/preview/{app_id}", post(preview))
         .route("/api/admin/bakery/files", post(upload_file))
         .route("/api/admin/bakery/packages/{app_id}", get(search_packages))
-        .route("/api/admin/bakery/apps", post(bake_app))
+        .route("/api/admin/bakery/recipes", post(create_recipe))
         .route(
-            "/api/admin/bakery/recipes/{app_id}",
+            "/api/admin/bakery/recipes/{recipe_id}",
             put(save_recipe).delete(delete_recipe),
         )
-        .route("/api/admin/bakery/recipes/{app_id}/build", post(rebuild))
-        .route("/api/admin/bakery/recipes/{app_id}/log", get(recipe_log))
+        .route(
+            "/api/admin/bakery/recipes/{recipe_id}/revert",
+            post(revert_recipe),
+        )
+        .route(
+            "/api/admin/bakery/recipes/{recipe_id}/bake",
+            post(bake_recipe),
+        )
+        .route("/api/admin/bakery/apps/{app_id}", delete(unbake))
+        .route("/api/admin/bakery/apps/{app_id}/build", post(rebuild))
+        .route("/api/admin/bakery/apps/{app_id}/log", get(bake_log))
         .route(
             "/api/admin/bakery/builds/{id}",
             post(try_build).get(follow_build),
@@ -65,6 +77,37 @@ fn bad(why: &str) -> HttpError {
 
 fn no_recipe() -> HttpError {
     HttpError::new(StatusCode::NOT_FOUND, "No such recipe.")
+}
+
+fn not_baked() -> HttpError {
+    HttpError::new(StatusCode::NOT_FOUND, "No such baked application.")
+}
+
+fn unwritten(error: &std::io::Error) -> HttpError {
+    super::accounts::internal(&error.to_string())
+}
+
+/// A request's body as a model takes it, 422 as the Python server words it where not.
+fn request_of(
+    model: &str,
+    fields: &[Field],
+    body: &Map<String, Value>,
+) -> Result<Map<String, Value>, HttpError> {
+    form::validate(model, fields, body).map_err(|why| {
+        HttpError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &format!("Invalid request body: {why}"),
+        )
+    })
+}
+
+/// The name a request gives a recipe, or empty; 400 past 80 characters.
+fn name_of(body: &Map<String, Value>) -> Result<String, HttpError> {
+    let name = text_of(body.get("name")).trim().to_owned();
+    if name.chars().count() > 80 {
+        return Err(bad("A recipe's name is at most 80 characters."));
+    }
+    Ok(name)
 }
 
 fn no_build() -> HttpError {
@@ -102,9 +145,7 @@ async fn recipe_of(
 ) -> Result<Map<String, Value>, HttpError> {
     let mut content: Map<String, Value> = body
         .iter()
-        .filter(|(key, _)| {
-            ["mode", "family", "steps", "dockerfile", "files", "enabled"].contains(&key.as_str())
-        })
+        .filter(|(key, _)| bakery::CONTENT.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     content.insert("app_id".into(), json!(app_id));
@@ -160,31 +201,42 @@ fn status_view(
     view
 }
 
-/// `GET /api/admin/bakery`: the recipes by their application's name, with this node's state of
-/// each image, and the families a step renders for.
+fn records(map: &Map<String, Value>) -> Vec<Map<String, Value>> {
+    map.values().filter_map(Value::as_object).cloned().collect()
+}
+
+/// `GET /api/admin/bakery`: the recipes by name and the applications baked from them by theirs,
+/// with this node's state of each image, and the families a step renders for.
 pub(super) async fn list_recipes(State(app): State<Shared>, Admin(_): Admin) -> Response {
-    let recipes: Vec<Map<String, Value>> = app
-        .bakery
-        .read()
-        .values()
-        .filter_map(|recipe| recipe.as_object().cloned())
-        .collect();
+    let (recipes, bakes) = {
+        let kept = app.bakery.read();
+        (records(&kept.recipes), records(&kept.bakes))
+    };
     let catalog = app.catalog.read().await;
-    let mut views: Vec<Value> = recipes
+    let mut recipes: Vec<Value> = recipes
         .iter()
         .map(|recipe| {
-            let installed = catalog.app(recipe["app_id"].as_str().unwrap_or_default());
-            status_view(&app, recipe, installed)
+            let base = catalog.app(recipe["base_app_id"].as_str().unwrap_or_default());
+            bakery::recipe_view(recipe, base)
+        })
+        .collect();
+    let mut apps: Vec<Value> = bakes
+        .iter()
+        .map(|bake| {
+            let installed = catalog.app(bake["app_id"].as_str().unwrap_or_default());
+            status_view(&app, bake, installed)
         })
         .collect();
     drop(catalog);
-    views.sort_by_key(|view| view["app_name"].as_str().unwrap_or_default().to_lowercase());
+    recipes.sort_by_key(|view| view["name"].as_str().unwrap_or_default().to_lowercase());
+    apps.sort_by_key(|view| view["app_name"].as_str().unwrap_or_default().to_lowercase());
     answer(
         StatusCode::OK,
         &json!({
             "node": app.node_name,
             "available": available(&app).is_ok(),
-            "recipes": views,
+            "recipes": recipes,
+            "apps": apps,
             "families": bakery::families(),
             "others": [],
         }),
@@ -335,26 +387,231 @@ pub(super) async fn search_packages(
     }
 }
 
-/// `POST /api/admin/bakery/apps`: a baked application, a meta-app of an installed one with its
-/// recipe.
-pub(super) async fn bake_app(
+async fn recipe_answer(app: &App, recipe: &Map<String, Value>, status: StatusCode) -> Response {
+    let base = installed(app, recipe["base_app_id"].as_str().unwrap_or_default()).await;
+    answer(status, &bakery::recipe_view(recipe, base.as_ref()))
+}
+
+/// `POST /api/admin/bakery/recipes`: a new recipe kept as version 1, nothing baked.
+pub(super) async fn create_recipe(
     State(app): State<Shared>,
+    Admin(_): Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let name = name_of(&body)?;
+    let base = app_of(&app, &text_of(body.get("base_app_id"))).await?;
+    if name.is_empty() {
+        return Err(bad("A recipe has a name."));
+    }
+    if crate::users::truthy(base.get("is_meta_app")) {
+        return Err(bad(
+            "A recipe builds on an installed application, not on a baked or laboratory one.",
+        ));
+    }
+    let base_id = base["id"].as_str().unwrap_or_default();
+    let content = recipe_of(&app, base_id, &body).await?;
+    let mut version = bakery::content_of(&content);
+    version.insert("version".into(), json!(1));
+    version.insert("saved_at".into(), json!(crate::running::now()));
+    let id = crate::catalog::uuid4();
+    let recipe = json!({ "id": id, "name": name, "base_app_id": base_id, "versions": [version] });
+    let recipe = recipe.as_object().cloned().unwrap_or_default();
+    {
+        let mut kept = app.bakery.write();
+        kept.recipes.insert(id, Value::Object(recipe.clone()));
+        app.bakery.save(&kept).map_err(|error| unwritten(&error))?;
+    }
+    Ok(recipe_answer(&app, &recipe, StatusCode::CREATED).await)
+}
+
+/// `PUT /api/admin/bakery/recipes/{recipe_id}`: a recipe saved as a new version where it changed,
+/// and renamed; nothing baked.
+pub(super) async fn save_recipe(
+    State(app): State<Shared>,
+    Path(recipe_id): Path<String>,
+    Admin(_): Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let recipe = app.bakery.recipe(&recipe_id).ok_or_else(no_recipe)?;
+    let name = name_of(&body)?;
+    let content = recipe_of(
+        &app,
+        recipe["base_app_id"].as_str().unwrap_or_default(),
+        &body,
+    )
+    .await?;
+    let keep = app.settings.bakery_recipe_versions;
+    let saved = {
+        let mut kept = app.bakery.write();
+        let Some(Value::Object(recipe)) = kept.recipes.get_mut(&recipe_id) else {
+            return Err(no_recipe());
+        };
+        if !name.is_empty() {
+            recipe.insert("name".into(), json!(name));
+        }
+        bakery::add_version(recipe, &content, keep);
+        let saved = recipe.clone();
+        app.bakery.save(&kept).map_err(|error| unwritten(&error))?;
+        saved
+    };
+    Ok(recipe_answer(&app, &saved, StatusCode::OK).await)
+}
+
+/// `DELETE /api/admin/bakery/recipes/{recipe_id}`: a recipe deleted with its versions, 409 while
+/// an application is baked from it.
+pub(super) async fn delete_recipe(
+    State(app): State<Shared>,
+    Path(recipe_id): Path<String>,
+    Admin(_): Admin,
+) -> Result<Response, HttpError> {
+    if app.bakery.recipe(&recipe_id).is_none() {
+        return Err(no_recipe());
+    }
+    let baked: Vec<String> = app
+        .bakery
+        .read()
+        .bakes
+        .values()
+        .filter(|bake| bake["recipe_id"] == recipe_id.as_str())
+        .filter_map(|bake| bake["app_id"].as_str().map(str::to_owned))
+        .collect();
+    if !baked.is_empty() {
+        let catalog = app.catalog.read().await;
+        let mut names: Vec<String> = baked
+            .iter()
+            .map(|app_id| {
+                catalog
+                    .app(app_id)
+                    .and_then(|installed| installed["name"].as_str())
+                    .unwrap_or(app_id)
+                    .to_owned()
+            })
+            .collect();
+        names.sort();
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            &format!(
+                "Applications are baked from this recipe: {}. Delete them first.",
+                names.join(", ")
+            ),
+        ));
+    }
+    let mut kept = app.bakery.write();
+    kept.recipes.shift_remove(&recipe_id);
+    app.bakery.save(&kept).map_err(|error| unwritten(&error))?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The kept version of a recipe numbered `number`.
+fn version_of(recipe: &Map<String, Value>, number: i64) -> Result<Map<String, Value>, HttpError> {
+    recipe["versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .find(|version| version["version"].as_i64() == Some(number))
+        .cloned()
+        .ok_or_else(|| {
+            HttpError::new(
+                StatusCode::NOT_FOUND,
+                &format!("The recipe keeps no version {number}."),
+            )
+        })
+}
+
+/// `POST /api/admin/bakery/recipes/{recipe_id}/revert`: a kept version saved again as the newest.
+pub(super) async fn revert_recipe(
+    State(app): State<Shared>,
+    Path(recipe_id): Path<String>,
+    Admin(_): Admin,
+    Document(body): Document,
+) -> Result<Response, HttpError> {
+    let recipe = app.bakery.recipe(&recipe_id).ok_or_else(no_recipe)?;
+    let taken = request_of(
+        "RevertRequest",
+        &[Field::required("version", Kind::Int)],
+        &body,
+    )?;
+    let found = version_of(&recipe, taken["version"].as_i64().unwrap_or_default())?;
+    let keep = app.settings.bakery_recipe_versions;
+    let saved = {
+        let mut kept = app.bakery.write();
+        let Some(Value::Object(recipe)) = kept.recipes.get_mut(&recipe_id) else {
+            return Err(no_recipe());
+        };
+        bakery::add_version(recipe, &found, keep);
+        let saved = recipe.clone();
+        app.bakery.save(&kept).map_err(|error| unwritten(&error))?;
+        saved
+    };
+    Ok(recipe_answer(&app, &saved, StatusCode::OK).await)
+}
+
+/// `POST /api/admin/bakery/recipes/{recipe_id}/bake`: a version of a recipe baked into the
+/// application `app_id` baked from it before, or into a new baked application, a meta-app of the
+/// recipe's base.
+pub(super) async fn bake_recipe(
+    State(app): State<Shared>,
+    Path(recipe_id): Path<String>,
     Admin(user): Admin,
     Document(body): Document,
 ) -> Result<Response, Response> {
     available(&app)?;
-    let name = match body.get("name") {
-        Some(Value::String(text)) => text.clone(),
-        Some(value) if crate::users::truthy(Some(value)) => crate::config_store::python_str(value),
-        _ => String::new(),
+    let recipe = app.bakery.recipe(&recipe_id).ok_or_else(no_recipe)?;
+    let taken = request_of(
+        "BakeRequest",
+        &[
+            Field::optional("version", Kind::Int),
+            Field::with_default("app_id", Kind::Text, json!("")),
+            Field::with_default("name", Kind::Text, json!("")),
+            Field::with_default("logo", Kind::Text, json!("")),
+            Field::optional("enabled", Kind::Bool),
+        ],
+        &body,
+    )?;
+    let head = recipe["versions"]
+        .as_array()
+        .and_then(|versions| versions.last())
+        .and_then(|version| version["version"].as_i64())
+        .unwrap_or_default();
+    let number = taken["version"].as_i64().unwrap_or(head);
+    let content = bakery::content_of(&version_of(&recipe, number)?);
+    let target = taken["app_id"].as_str().unwrap_or_default();
+    let linked = |bake: &mut Map<String, Value>, enabled: bool| {
+        bake.insert("recipe_id".into(), json!(recipe_id));
+        bake.insert("version".into(), json!(number));
+        bake.insert("enabled".into(), json!(enabled));
     };
-    let name = name.trim();
-    let base_id = match body.get("base_app_id") {
-        Some(Value::String(text)) => text.clone(),
-        Some(value) if crate::users::truthy(Some(value)) => crate::config_store::python_str(value),
-        _ => String::new(),
-    };
-    let base = app_of(&app, &base_id).await?;
+    if !target.is_empty() {
+        let existing = app
+            .bakery
+            .get(target)
+            .filter(|bake| bake["recipe_id"] == recipe_id.as_str())
+            .ok_or_else(|| bad("The application is not baked from this recipe."))?;
+        let mut bake = recipe_of(&app, target, &content).await?;
+        let enabled = taken["enabled"]
+            .as_bool()
+            .unwrap_or(existing["enabled"] != json!(false));
+        linked(&mut bake, enabled);
+        if enabled {
+            start(&app, &bake, true, false, "").await?;
+        }
+        {
+            let mut kept = app.bakery.write();
+            kept.bakes
+                .insert(target.to_owned(), Value::Object(bake.clone()));
+            app.bakery
+                .save(&kept)
+                .map_err(|error| unwritten(&error).into_response())?;
+        }
+        let installed = installed(&app, target).await;
+        return Ok(answer(
+            StatusCode::OK,
+            &status_view(&app, &bake, installed.as_ref()),
+        ));
+    }
+    let name = taken["name"].as_str().unwrap_or_default().trim().to_owned();
+    let base = app_of(&app, recipe["base_app_id"].as_str().unwrap_or_default()).await?;
     if name.is_empty() {
         return Err(bad("A baked application has a name.").into_response());
     }
@@ -364,7 +621,7 @@ pub(super) async fn bake_app(
         )
         .into_response());
     }
-    let taken = app.catalog.read().await.apps().any(|other| {
+    let taken_name = app.catalog.read().await.apps().any(|other| {
         other["name"]
             .as_str()
             .unwrap_or_default()
@@ -372,15 +629,15 @@ pub(super) async fn bake_app(
             .to_lowercase()
             == name.to_lowercase()
     });
-    if taken {
+    if taken_name {
         return Err(HttpError::new(
             StatusCode::CONFLICT,
             &format!("An application named '{name}' exists already."),
         )
         .into_response());
     }
-    // Checked against the base first, so a recipe that cannot be kept leaves no application behind.
-    let draft = recipe_of(&app, base["id"].as_str().unwrap_or_default(), &body).await?;
+    // Checked against the base first, so a recipe that cannot be baked leaves no application behind.
+    let draft = recipe_of(&app, base["id"].as_str().unwrap_or_default(), &content).await?;
     let plan = builds::plan_for(&app, &draft, true)
         .await
         .map_err(|refusal| refused(refusal, StatusCode::BAD_REQUEST))?;
@@ -389,7 +646,7 @@ pub(super) async fn bake_app(
         return Err(bad(&errors.join(" ")).into_response());
     }
     let request = json!({
-        "name": name, "base_app_id": base["id"], "logo": text_of(body.get("logo")),
+        "name": name, "base_app_id": base["id"], "logo": taken["logo"],
         "users": ["all"], "groups": ["all"],
     });
     let made = super::apps::create_meta_app(
@@ -404,30 +661,34 @@ pub(super) async fn bake_app(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let made_id = made["id"].as_str().unwrap_or_default().to_owned();
-    let mut recipe = draft;
-    recipe.insert("app_id".into(), json!(made_id));
-    recipe.insert("revision".into(), json!(1));
+    let mut bake = draft;
+    bake.insert("app_id".into(), json!(made_id));
+    let enabled = taken["enabled"] != json!(false);
+    linked(&mut bake, enabled);
     app.bakery
         .write()
-        .insert(made_id.clone(), Value::Object(recipe.clone()));
-    let started = match start(&app, &recipe, true, false, "").await {
-        Ok(_) => {
-            let kept = app.bakery.write();
-            app.bakery
-                .save(&kept)
-                .map_err(|error| super::accounts::internal(&error.to_string()).into_response())
-        }
-        Err(refusal) => Err(refusal),
+        .bakes
+        .insert(made_id.clone(), Value::Object(bake.clone()));
+    let started = if enabled {
+        start(&app, &bake, true, false, "").await.map(|_| ())
+    } else {
+        Ok(())
     };
-    if let Err(refusal) = started {
-        app.bakery.write().shift_remove(&made_id);
+    let saved = started.and_then(|()| {
+        let kept = app.bakery.write();
+        app.bakery
+            .save(&kept)
+            .map_err(|error| unwritten(&error).into_response())
+    });
+    if let Err(refusal) = saved {
+        app.bakery.write().bakes.shift_remove(&made_id);
         let _ = super::apps::delete_app(State(app.clone()), Path(made_id), Admin(user)).await;
         return Err(refusal);
     }
     let installed = installed(&app, &made_id).await;
     Ok(answer(
         StatusCode::CREATED,
-        &status_view(&app, &recipe, installed.as_ref()),
+        &status_view(&app, &bake, installed.as_ref()),
     ))
 }
 
@@ -440,51 +701,15 @@ fn text_of(value: Option<&Value>) -> String {
     }
 }
 
-/// `PUT /api/admin/bakery/recipes/{app_id}`: a baked application's recipe replaced, and baked
-/// on this node where it is on.
-pub(super) async fn save_recipe(
-    State(app): State<Shared>,
-    Path(app_id): Path<String>,
-    Admin(_): Admin,
-    Document(body): Document,
-) -> Result<Response, Response> {
-    available(&app)?;
-    let existing = app
-        .bakery
-        .get(&app_id)
-        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "No such baked application."))?;
-    let mut recipe = recipe_of(&app, &app_id, &body).await?;
-    let revision = existing["revision"].as_i64().unwrap_or_default() + 1;
-    recipe.insert("revision".into(), json!(revision));
-    if recipe["enabled"] == json!(true) {
-        start(&app, &recipe, true, false, "").await?;
-    }
-    {
-        let mut kept = app.bakery.write();
-        kept.insert(app_id.clone(), Value::Object(recipe.clone()));
-        app.bakery
-            .save(&kept)
-            .map_err(|error| super::accounts::internal(&error.to_string()))?;
-    }
-    let installed = installed(&app, &app_id).await;
-    Ok(answer(
-        StatusCode::OK,
-        &status_view(&app, &recipe, installed.as_ref()),
-    ))
-}
-
-/// `DELETE /api/admin/bakery/recipes/{app_id}`: a baked application deleted, recipe and all; a
-/// recipe kept on an installed application goes alone.
-pub(super) async fn delete_recipe(
+/// `DELETE /api/admin/bakery/apps/{app_id}`: a baked application deleted; one baked in place
+/// runs its own image again. Its recipe stays.
+pub(super) async fn unbake(
     State(app): State<Shared>,
     Path(app_id): Path<String>,
     admin: Admin,
 ) -> Result<Response, HttpError> {
     if app.bakery.get(&app_id).is_none() {
-        return Err(HttpError::new(
-            StatusCode::NOT_FOUND,
-            "No such baked application.",
-        ));
+        return Err(not_baked());
     }
     let meta = installed(&app, &app_id)
         .await
@@ -494,11 +719,12 @@ pub(super) async fn delete_recipe(
     }
     app.bakery
         .forget(&app_id)
-        .map_err(|error| super::accounts::internal(&error.to_string()))?;
+        .map_err(|error| unwritten(&error))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /api/admin/bakery/recipes/{app_id}/build`: a saved recipe baked on this node now.
+/// `POST /api/admin/bakery/apps/{app_id}/build`: a baked application baked on this node again
+/// now.
 pub(super) async fn rebuild(
     State(app): State<Shared>,
     Path(app_id): Path<String>,
@@ -507,20 +733,20 @@ pub(super) async fn rebuild(
 ) -> Result<Response, Response> {
     let fresh = query_bool(&query, "fresh")?;
     available(&app)?;
-    let recipe = app.bakery.get(&app_id).ok_or_else(no_recipe)?;
-    let build = start(&app, &recipe, true, fresh, "").await?;
+    let bake = app.bakery.get(&app_id).ok_or_else(not_baked)?;
+    let build = start(&app, &bake, true, fresh, "").await?;
     Ok(answer(StatusCode::OK, &build.view(0)))
 }
 
-/// `GET /api/admin/bakery/recipes/{app_id}/log`: the output of the last build of a saved recipe
-/// on this node.
-pub(super) async fn recipe_log(
+/// `GET /api/admin/bakery/apps/{app_id}/log`: the output of the last build of a baked
+/// application on this node.
+pub(super) async fn bake_log(
     State(app): State<Shared>,
     Path(app_id): Path<String>,
     Admin(_): Admin,
 ) -> Result<Response, HttpError> {
     if app.bakery.get(&app_id).is_none() {
-        return Err(no_recipe());
+        return Err(not_baked());
     }
     Ok(answer(
         StatusCode::OK,

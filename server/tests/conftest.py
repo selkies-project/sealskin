@@ -124,6 +124,7 @@ def isolated_settings(tmp_path, monkeypatch):
     state.sessions.clear()
     state.vpn_profiles.clear()
     state.bake_recipes.clear()
+    state.recipes.clear()
     state.bake_status.clear()
     state.available_gpus.clear()
     state.path_prefix_map.clear()

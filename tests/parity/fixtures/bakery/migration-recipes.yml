@@ -1,0 +1,27 @@
+# Bakery recipes as servers kept them before recipes were records of their own, one per application: on an
+# application baked in place, on one switched off, and on an application nobody installed.
+recipes:
+- app_id: firefox
+  mode: guided
+  steps:
+  - id: tools
+    kind: packages
+    note: Command line tools
+    packages:
+    - curl
+    - jq
+  revision: 4
+- app_id: chromium
+  mode: dockerfile
+  dockerfile: |
+    ARG BASE_IMAGE
+    FROM ${BASE_IMAGE}
+    RUN true
+  enabled: false
+  revision: 2
+- app_id: ghost
+  steps:
+  - id: hello
+    kind: run
+    script: echo hello
+  revision: 1

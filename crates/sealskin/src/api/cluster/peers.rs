@@ -296,7 +296,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
     }
     if hit("bakery/") {
         log::info!("The Bakery's recipes changed; reloading.");
-        app.bakery.reload();
+        app.bakery.reload(&*app.catalog.read().await);
         crate::bakery::builds::reconcile(app).await;
     }
     if hit("keys/users") || hit("keys/admins") || hit("groups/") {

@@ -1313,11 +1313,11 @@
                             <button id="bk-new" class="primary"><i class="fas fa-plus"></i> <span data-i18n="options.bakery.newRecipe">New Recipe</span></button>
                         </div>
                     </div>
-                    <p class="description" data-i18n="options.bakery.help">A recipe bakes a new application on top of one you installed: packages, files, certificates, anything a Dockerfile can do, under a name and icon of its own. Bake as many as you need from the same application. Every node builds on the image it already pulled, and builds again whenever that image is updated from upstream. Sessions run the baked image once it has built, and keep the last good one when a build fails.</p>
+                    <p class="description" data-i18n="options.bakery.intro">A recipe adds a layer of your own to an application you installed: packages, files, certificates, anything a Dockerfile can do. Save it as often as you like: each save is a version, and the last versions are kept to go back to. Bake a version into a new application under a name and icon of its own, as many as you need, or into one baked from the recipe before. Deleting a baked application leaves its recipe. Every node builds on the image it already pulled, and builds again whenever that image is updated from upstream. Sessions run the baked image once it has built, and keep the last good one when a build fails.</p>
                     <p id="bk-unavailable" class="description bk-note" style="display: none;" data-i18n="options.bakery.unavailable">This server runs sessions on Kubernetes, where the Bakery cannot build images yet.</p>
                     <div class="table-container">
                         <table id="bk-table">
-                            <thead><tr><th data-i18n="options.bakery.application">Application</th><th data-i18n="options.bakery.recipe">Recipe</th><th data-i18n="options.prootApps.onThisNode">On this node</th><th class="actions-cell" data-i18n="common.actions">Actions</th></tr></thead>
+                            <thead><tr><th data-i18n="options.bakery.recipe">Recipe</th><th data-i18n="options.bakery.bakedInto">Baked into</th><th class="actions-cell" data-i18n="common.actions">Actions</th></tr></thead>
                             <tbody></tbody>
                         </table>
                     </div>
@@ -1337,8 +1337,8 @@
                         <div class="bk-bar-row">
                             <label class="bk-field"><span data-i18n="options.bakery.baseApp">Build on</span><select id="bk-base-app"></select></label>
                             <label class="bk-field"><span><span data-i18n="options.bakery.name">Name</span> <em class="bk-required">*</em></span><input type="text" id="bk-name" maxlength="80" required></label>
-                            <div class="bk-field" id="bk-icon-field"><span data-i18n="options.bakery.icon">Icon</span>
-                                <div class="bk-icon"><img id="bk-icon-preview" src="icons/icon128.png" alt=""><label class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span><input type="file" id="bk-icon-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" hidden></label></div>
+                            <div class="bk-field" id="bk-versions"><span data-i18n="options.bakery.versions">Version</span>
+                                <div class="bk-icon"><select id="bk-version"></select><button type="button" id="bk-revert" class="secondary"><i class="fas fa-clock-rotate-left"></i> <span data-i18n="options.bakery.revert">Revert</span></button></div>
                             </div>
                             <label class="bk-field"><span data-i18n="options.bakery.family">Distribution</span><select id="bk-family"></select></label>
                             <div class="bk-field bk-grow"><span data-i18n="options.bakery.builtOn">Built on</span><code id="bk-base" class="bk-base"></code></div>
@@ -1352,11 +1352,12 @@
                                 <button type="button" id="bk-close" class="secondary" data-i18n="common.close">Close</button>
                                 <button type="button" id="bk-clear" class="secondary"><i class="fas fa-eraser"></i> <span data-i18n="options.bakery.clear">Clear recipe</span></button>
                                 <button type="button" id="bk-try" class="secondary"><i class="fas fa-hammer"></i> <span data-i18n="options.bakery.tryBuild">Build a trial</span></button>
-                                <button type="button" id="bk-save" class="primary"><i class="fas fa-save"></i> <span data-i18n="options.bakery.saveAndBake">Save &amp; bake</span></button>
+                                <button type="button" id="bk-save" class="secondary"><i class="fas fa-save"></i> <span data-i18n="options.bakery.save">Save</span></button>
+                                <button type="button" id="bk-bake" class="primary"><i class="fas fa-bread-slice"></i> <span data-i18n="options.bakery.bake">Bake</span></button>
                             </div>
                         </div>
                     </div>
-                    <p class="bk-rebake bk-rebake-bar"><i class="fas fa-rotate"></i> <span data-i18n="options.bakery.rebakeHelp">Save &amp; bake builds this recipe now and builds it again, on its own, every time the application's image is updated from upstream.</span></p>
+                    <p class="bk-rebake bk-rebake-bar"><i class="fas fa-rotate"></i> <span data-i18n="options.bakery.saveHelp">Save keeps the recipe as its next version and changes nothing users run. Bake builds a version into a new application, or into one baked from this recipe before, and builds it again, on its own, every time the application's image is updated from upstream.</span></p>
                     <div class="bk-bench">
                         <section class="card bk-left">
                             <div id="bk-guided">
@@ -1623,6 +1624,28 @@
                 <p class="description" data-i18n="options.users.approveHelp">With no group chosen, the user is placed in default: their own settings, and every application, VPN profile, and pool open to all or to default.</p>
                 <div class="button-group"><button type="submit" class="primary" data-i18n="options.users.approve">Approve</button></div>
             </form>
+        </div>
+    </div>
+
+    <div id="bk-bake-modal" class="modal">
+        <div class="modal-content" style="max-width: 520px;">
+            <div class="modal-header">
+                <h3 id="bk-bake-title"></h3>
+                <span class="close-button" data-modal-id="bk-bake-modal">&times;</span>
+            </div>
+            <div class="bk-bake-form">
+                <label class="bk-field"><span data-i18n="options.bakery.versions">Version</span><select id="bk-bake-version"></select></label>
+                <label class="bk-check"><input type="radio" name="bk-bake-into" id="bk-bake-new" checked> <span data-i18n="options.bakery.bakeNew">Into a new application</span></label>
+                <div id="bk-bake-fresh" class="bk-bar-row">
+                    <label class="bk-field"><span><span data-i18n="options.bakery.name">Name</span> <em class="bk-required">*</em></span><input type="text" id="bk-bake-name" maxlength="80"></label>
+                    <div class="bk-field"><span data-i18n="options.bakery.icon">Icon</span>
+                        <div class="bk-icon"><img id="bk-bake-icon" src="icons/icon128.png" alt=""><label class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span><input type="file" id="bk-bake-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" hidden></label></div>
+                    </div>
+                </div>
+                <label class="bk-check"><input type="radio" name="bk-bake-into" id="bk-bake-over"> <span data-i18n="options.bakery.bakeOver">Into an application baked from this recipe, replacing what it runs</span></label>
+                <select id="bk-bake-app"></select>
+            </div>
+            <div class="button-group"><button type="button" id="bk-bake-go" class="primary"><i class="fas fa-bread-slice"></i> <span data-i18n="options.bakery.bake">Bake</span></button></div>
         </div>
     </div>
 

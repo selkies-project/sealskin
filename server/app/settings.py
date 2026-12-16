@@ -177,6 +177,12 @@ SETTING_DEFINITIONS: list[dict[str, Any]] = [
         "help": "Seconds a Bakery build may print nothing before the node gives it up.",
     },
     {
+        "name": "bakery_recipe_versions",
+        "type": "int",
+        "default": 10,
+        "help": "Versions of each Bakery recipe kept, the last saved included; a recipe is reverted to any of them.",
+    },
+    {
         "name": "kubernetes_session_overlay",
         "type": "str",
         "default": "",

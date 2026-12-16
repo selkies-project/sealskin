@@ -1,8 +1,9 @@
 /**
  * The Bakery tab of the admin page: recipes that build a layer on an
- * application's image.
+ * application's image, and the applications baked from them.
  *
- * The list shows every recipe with the state of this node's image. The
+ * The list shows every recipe with the applications baked from it, each with
+ * the version it was baked from and the state of this node's image. The
  * editor is a bench of two panes: on the left the steps of a guided recipe,
  * each a small form, and on the right the Dockerfile the server renders from
  * them as they change (`POST /api/admin/bakery/preview/<app>`), each step's
@@ -14,8 +15,12 @@
  *
  * A build of the draft (`POST /api/admin/bakery/builds/<app>`) changes
  * nothing users run; its output is followed line by line and its image can
- * be opened in a trial session. Saving keeps the recipe and goes back to the
- * list, where the bake is followed to its end.
+ * be opened in a trial session. Saving keeps the recipe as its next version
+ * and bakes nothing; a kept version is saved again as the newest to revert
+ * to it. Baking a version makes a new application or replaces what one baked
+ * from the recipe runs, and goes back to the list, where the bake is
+ * followed to its end. The draft is kept in the tab's session storage, so
+ * leaving the page and coming back finds it as it was left.
  * @module
  */
 
@@ -100,15 +105,13 @@ type Step = Fields & {
 
 /** The recipe in the editor. */
 interface Draft {
-  /** The application baked; none for a new application. */
-  app_id: string;
-  /** The application a new application is built on. */
-  base_app_id?: string;
-  /** The new application's name, or a meta-app's own; undefined keeps the application's. */
-  name?: string;
-  /** A new icon, as a `data:` address. */
-  icon?: string;
-  existing: boolean;
+  /** The recipe; empty for one not saved yet. */
+  id: string;
+  /** The application it builds on. */
+  base_app_id: string;
+  name: string;
+  /** The version it was opened at; 0 for a new recipe. */
+  version: number;
   /** `guided` or `dockerfile`. */
   mode: string;
   family: string;
@@ -116,7 +119,6 @@ interface Draft {
   dockerfile: string;
   /** The recipe's files, `name` and `size`. */
   files: Fields[];
-  enabled: unknown;
 }
 
 /** A step's lines in a rendered Dockerfile. */
@@ -216,7 +218,10 @@ let t: Translator;
 let deps: BakeryOptions;
 let wired = false;
 // What the server said last: the recipes, whether this node builds, the families, and the other nodes' images.
-let data: { available: boolean; recipes: Fields[]; families: Fields; others: Fields[] } = { available: true, recipes: [], families: {}, others: [] };
+let data: { available: boolean; recipes: Fields[]; apps: Fields[]; families: Fields; others: Fields[] } = { available: true, recipes: [], apps: [], families: {}, others: [] };
+// The recipe the bake dialog bakes.
+let baking: Fields | null = null;
+let bakeIcon = '';
 // The recipe in the editor, the base image of its application, and its last rendering.
 let draft: Draft | null = null;
 let base: Fields | null = null;
@@ -237,8 +242,12 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const tk = (key: string, vars?: Record<string, unknown>): string => t(`options.bakery.${key}`, vars);
 const appsList = (): Fields[] => deps.apps();
 const appOf = (id: unknown): Fields | undefined => appsList().find((app) => app.id === id);
-/** The application a draft renders and builds against: its own, or the one a new application is built on. */
-const targetApp = (): string => (draft ? draft.app_id || draft.base_app_id || '' : '');
+/** The application a draft renders and builds against. */
+const targetApp = (): string => (draft ? draft.base_app_id : '');
+const recipeOf = (id: unknown): Fields | undefined => data.recipes.find((recipe) => recipe.id === id);
+/** The applications baked from a recipe. */
+const bakedFrom = (id: unknown): Fields[] => data.apps.filter((app) => app.recipe_id === id);
+const DRAFT_KEY = 'sealskin-bakery-draft';
 
 /**
  * The recipe in the editor.
@@ -260,31 +269,64 @@ function blankStep(kind: string): Step {
 
 function recipeBody(): Fields {
   const edited = editing();
+  return { mode: edited.mode, family: edited.family, steps: edited.steps, dockerfile: edited.dockerfile, files: edited.files };
+}
+
+/**
+ * A draft from what the server or the session storage holds.
+ * @param value A recipe as the server lists it, or a draft as `keepDraft` wrote it.
+ * @returns The draft.
+ */
+function draftOf(value: unknown): Draft {
+  const kept = fields(copy(value));
   return {
-    mode: edited.mode, family: edited.family, steps: edited.steps, dockerfile: edited.dockerfile, files: edited.files, enabled: edited.enabled,
+    id: stringOr(kept.id) ?? '', base_app_id: stringOr(kept.base_app_id) ?? '', name: stringOr(kept.name) ?? '', version: Number(kept.version || 0),
+    mode: kept.mode === 'dockerfile' ? 'dockerfile' : 'guided', family: stringOr(kept.family) ?? '', steps: listOf(kept.steps).map(stepFrom),
+    dockerfile: stringOr(kept.dockerfile) ?? '', files: recordsOf(kept.files),
   };
+}
+
+/** Keep the draft in the tab's session storage, or forget it with none in the editor. */
+function keepDraft(): void {
+  try {
+    if (draft) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else sessionStorage.removeItem(DRAFT_KEY);
+  } catch (e) { /* no storage */ }
+}
+
+/**
+ * The draft a page of this tab left in the session storage.
+ * @returns The draft, or null for none.
+ */
+function keptDraft(): Draft | null {
+  try {
+    const kept = sessionStorage.getItem(DRAFT_KEY);
+    return kept ? draftOf(JSON.parse(kept)) : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 // --- The list ----------------------------------------------------------------
 
 /**
- * A recipe's image on this node, and under it on every other node that answered.
- * @param recipe The recipe as the server lists it.
+ * A baked application's image on this node, and under it on every other node that answered.
+ * @param baked The application as the server lists it.
  * @returns The cell's markup.
  */
-function statusCell(recipe: Fields): string {
+function statusCell(baked: Fields): string {
   const elsewhere = data.others.map((other) => {
-    const status = fields(fields(other.status)[String(recipe.app_id)] || { state: 'pending' });
+    const status = fields(fields(other.status)[String(baked.app_id)] || { state: 'pending' });
     const labels: Record<string, string | undefined> = { building: 'stateBuilding', error: 'stateError', ready: 'stateReady' };
     const label = labels[String(status.state)] || 'statePending';
     return `<div class="bk-sub bk-node${status.state === 'error' ? ' error' : ''}" title="${escapeHtml(status.error || '')}">${escapeHtml(other.node)} · ${escapeHtml(tk(label))}</div>`;
   }).join('');
-  return `${ownStatus(recipe)}${elsewhere}`;
+  return `${ownStatus(baked)}${elsewhere}`;
 }
 
-function ownStatus(recipe: Fields): string {
-  const status = fields(recipe.status);
-  if (!recipe.enabled) return `<span class="pill">${escapeHtml(tk('statePaused'))}</span>`;
+function ownStatus(baked: Fields): string {
+  const status = fields(baked.status);
+  if (!baked.enabled) return `<span class="pill">${escapeHtml(tk('statePaused'))}</span>`;
   if (status.state === 'building') return `<span class="proot-state"><span class="spinner-small"></span>${escapeHtml(tk('stateBuilding'))}</span>`;
   if (status.state === 'error') {
     const kept = status.image ? ` ${tk('stateErrorKept')}` : '';
@@ -295,14 +337,23 @@ function ownStatus(recipe: Fields): string {
 }
 
 /**
- * What a recipe's application is built on: the application a meta-app was made from, and the image.
- * @param recipe The recipe as the server lists it.
- * @returns The line.
+ * An application baked from a recipe: its name, the version it runs, its image here and elsewhere, and what may be done with it.
+ * @param baked The application as the server lists it.
+ * @param latest The recipe's newest version.
+ * @returns The markup.
  */
-function builtOn(recipe: Fields): unknown {
-  const app = appOf(recipe.app_id);
-  const from = app && app.base_app_id ? appOf(app.base_app_id) : null;
-  return from ? tk('listBuiltOn', { name: from.name, image: recipe.image }) : recipe.image;
+function bakedLine(baked: Fields, latest: unknown): string {
+  const version = baked.version === latest ? tk('bakedLatest', { version: baked.version }) : tk('bakedOlder', { version: baked.version, latest });
+  return `
+    <div class="bk-baked" data-app="${escapeHtml(baked.app_id)}">
+      <div><strong>${escapeHtml(baked.app_name || baked.app_id)}</strong> <span class="bk-sub">${escapeHtml(version)}</span></div>
+      <div>${statusCell(baked)}</div>
+      <div class="actions-cell">
+        <button type="button" class="secondary" data-act="log" title="${escapeHtml(tk('logTitle'))}"><i class="fas fa-terminal"></i></button>
+        <button type="button" class="secondary" data-act="rebuild" title="${escapeHtml(tk('rebuildTitle'))}"><i class="fas fa-rotate"></i></button>
+        <button type="button" class="danger" data-act="unbake" title="${escapeHtml(t('common.delete'))}"><i class="fas fa-trash"></i></button>
+      </div>
+    </div>`;
 }
 
 function renderList(): void {
@@ -310,20 +361,20 @@ function renderList(): void {
   $('bk-new', 'button').disabled = !data.available;
   const body = query(document, '#bk-table tbody');
   if (!data.recipes.length) {
-    body.innerHTML = `<tr class="empty-row"><td colspan="4" style="text-align:center; padding: 2rem;">${escapeHtml(tk('none'))}</td></tr>`;
+    body.innerHTML = `<tr class="empty-row"><td colspan="3" style="text-align:center; padding: 2rem;">${escapeHtml(tk('none'))}</td></tr>`;
     return;
   }
   body.innerHTML = data.recipes.map((recipe) => {
     const what = recipe.mode === 'dockerfile' ? tk('listDockerfile') : tk('listSteps', { count: recordsOf(recipe.steps).filter((step) => step.enabled).length });
+    const on = recipe.base_name ? tk('listBuiltOn', { name: recipe.base_name, image: recipe.image }) : recipe.base_app_id;
+    const baked = bakedFrom(recipe.id);
     return `
-      <tr data-app="${escapeHtml(recipe.app_id)}">
-        <td><strong>${escapeHtml(recipe.app_name || recipe.app_id)}</strong><div class="bk-sub">${escapeHtml(builtOn(recipe))}</div></td>
-        <td>${escapeHtml(what)}</td>
-        <td>${statusCell(recipe)}</td>
+      <tr data-recipe="${escapeHtml(recipe.id)}">
+        <td><strong>${escapeHtml(recipe.name)}</strong><div class="bk-sub">${escapeHtml(on)}</div><div class="bk-sub">${escapeHtml(tk('listVersion', { version: recipe.version }))} · ${escapeHtml(what)}</div></td>
+        <td>${baked.length ? baked.map((app) => bakedLine(app, recipe.version)).join('') : `<span class="bk-sub">${escapeHtml(tk('notBaked'))}</span>`}</td>
         <td class="actions-cell">
           <button type="button" class="warning" data-act="edit">${escapeHtml(t('common.edit'))}</button>
-          <button type="button" class="secondary" data-act="log" title="${escapeHtml(tk('logTitle'))}"><i class="fas fa-terminal"></i></button>
-          <button type="button" class="secondary" data-act="rebuild" title="${escapeHtml(tk('rebuildTitle'))}"><i class="fas fa-rotate"></i></button>
+          <button type="button" class="primary" data-act="bake" ${data.available ? '' : 'disabled'}><i class="fas fa-bread-slice"></i> ${escapeHtml(tk('bake'))}</button>
           <button type="button" class="danger" data-act="delete" title="${escapeHtml(t('common.delete'))}"><i class="fas fa-trash"></i></button>
         </td>
       </tr>`;
@@ -333,7 +384,9 @@ function renderList(): void {
 async function refresh(): Promise<void> {
   try {
     const answer = fields(await secureFetch('/api/admin/bakery', { method: 'GET' }));
-    data = { available: Boolean(answer.available), recipes: recordsOf(answer.recipes), families: fields(answer.families), others: recordsOf(answer.others) };
+    data = {
+      available: Boolean(answer.available), recipes: recordsOf(answer.recipes), apps: recordsOf(answer.apps), families: fields(answer.families), others: recordsOf(answer.others),
+    };
   } catch (error) {
     showToast(messageOf(error) ?? '', true);
     return;
@@ -341,36 +394,29 @@ async function refresh(): Promise<void> {
   renderList();
   clearTimeout(listTimer);
   const visible = $('Bakery').classList.contains('active');
-  if (visible && data.recipes.some((recipe) => fields(recipe.status).state === 'building')) listTimer = setTimeout(refresh, 4000);
+  if (visible && data.apps.some((app) => fields(app.status).state === 'building')) listTimer = setTimeout(refresh, 4000);
 }
 
-async function onListClick(event: Event): Promise<void> {
-  const button = closestTo(event, 'button[data-act]');
-  const row = closestTo(event, 'tr');
-  if (!button || !row) return;
-  const recipe = data.recipes.find((item) => item.app_id === row.dataset.app);
-  if (!recipe) return;
-  const name = String(recipe.app_name || recipe.app_id);
-  if (button.dataset.act === 'edit') {
-    await openEditor(recipe);
-  } else if (button.dataset.act === 'log') {
-    await showRecipeBuild(recipe);
+async function onBakedClick(button: HTMLElement, baked: Fields): Promise<void> {
+  const name = String(baked.app_name || baked.app_id);
+  if (button.dataset.act === 'log') {
+    await showRecipeBuild(baked);
   } else if (button.dataset.act === 'rebuild') {
     try {
-      const started = await secureFetch(`/api/admin/bakery/recipes/${String(recipe.app_id)}/build?fresh=true`, { method: 'POST' });
+      const started = await secureFetch(`/api/admin/bakery/apps/${String(baked.app_id)}/build?fresh=true`, { method: 'POST' });
       await refresh();
-      watchBuild(started, { list: true, name, image: recipe.image });
+      watchBuild(started, { list: true, name, image: baked.image });
     } catch (error) {
       showToast(messageOf(error) ?? '', true);
     }
-  } else if (button.dataset.act === 'delete') {
-    const app = appOf(recipe.app_id);
+  } else if (button.dataset.act === 'unbake') {
+    const app = appOf(baked.app_id);
     const sure = await confirmDialog(t, {
-      title: tk('deleteTitle'), message: tk(app && app.is_meta_app ? 'confirmDeleteApp' : 'confirmDelete', { name }), confirm: t('common.delete'), danger: true,
+      title: tk('deleteTitle'), message: tk(app && app.is_meta_app ? 'confirmDeleteBaked' : 'confirmUnbake', { name }), confirm: t('common.delete'), danger: true,
     });
     if (!sure) return;
     try {
-      await secureFetch(`/api/admin/bakery/recipes/${String(recipe.app_id)}`, { method: 'DELETE' });
+      await secureFetch(`/api/admin/bakery/apps/${String(baked.app_id)}`, { method: 'DELETE' });
       await deps.refreshApps();
       if (build && build.list && build.name === name) $('bk-panel-close').click();
       await refresh();
@@ -380,40 +426,132 @@ async function onListClick(event: Event): Promise<void> {
   }
 }
 
+async function onListClick(event: Event): Promise<void> {
+  const button = closestTo(event, 'button[data-act]');
+  const row = closestTo(event, 'tr');
+  if (!button || !row) return;
+  const line = closestTo(event, '[data-app]');
+  const baked = line ? data.apps.find((app) => app.app_id === line.dataset.app) : undefined;
+  if (baked) {
+    await onBakedClick(button, baked);
+    return;
+  }
+  const recipe = recipeOf(row.dataset.recipe);
+  if (!recipe) return;
+  if (button.dataset.act === 'edit') {
+    if (await leaveDraft()) await openEditor(draftOf(recipe));
+  } else if (button.dataset.act === 'bake') {
+    openBake(recipe);
+  } else if (button.dataset.act === 'delete') {
+    const sure = await confirmDialog(t, { title: tk('deleteTitle'), message: tk('confirmDeleteRecipe', { name: recipe.name }), confirm: t('common.delete'), danger: true });
+    if (!sure) return;
+    try {
+      await secureFetch(`/api/admin/bakery/recipes/${String(recipe.id)}`, { method: 'DELETE' });
+      await refresh();
+    } catch (error) {
+      showToast(messageOf(error) ?? '', true);
+    }
+  }
+}
+
+// --- Baking ---------------------------------------------------------------------
+
+/**
+ * Open the bake dialog of a recipe: which version, into a new application or one baked from it.
+ * @param recipe The recipe as the server lists it.
+ */
+function openBake(recipe: Fields): void {
+  baking = recipe;
+  bakeIcon = '';
+  $('bk-bake-title').textContent = tk('bakeTitle', { name: recipe.name });
+  const versions = recordsOf(recipe.versions).reverse();
+  $('bk-bake-version', 'select').innerHTML = versions.map((version) => `<option value="${escapeHtml(version.version)}">${escapeHtml(versionLabel(version, recipe.version))}</option>`).join('');
+  const baked = bakedFrom(recipe.id);
+  $('bk-bake-app', 'select').innerHTML = baked.map((app) => `<option value="${escapeHtml(app.app_id)}">${escapeHtml(app.app_name || app.app_id)} (${escapeHtml(tk('bakedAt', { version: app.version }))})</option>`).join('');
+  $('bk-bake-over', 'input').disabled = !baked.length;
+  $('bk-bake-new', 'input').checked = true;
+  $('bk-bake-name', 'input').value = '';
+  const base = appOf(recipe.base_app_id);
+  const icon = $('bk-bake-icon', 'img');
+  icon.src = 'icons/icon128.png';
+  if (base && base.logo) void formatLogoSrc(stringOr(base.logo)).then((src) => { if (!bakeIcon) icon.src = src; });
+  paintBakeChoice();
+  $('bk-bake-modal').style.display = 'block';
+  $('bk-bake-name').focus();
+}
+
+function paintBakeChoice(): void {
+  const fresh = $('bk-bake-new', 'input').checked;
+  $('bk-bake-fresh').style.display = fresh ? '' : 'none';
+  $('bk-bake-app').style.display = fresh ? 'none' : '';
+}
+
+async function bake(): Promise<void> {
+  if (!baking) return;
+  const recipe = baking;
+  const fresh = $('bk-bake-new', 'input').checked;
+  const name = $('bk-bake-name', 'input').value.trim();
+  if (fresh && !name) {
+    $('bk-bake-name').focus();
+    showToast(tk('bakeNameMissing'), true);
+    return;
+  }
+  const into = fresh ? { name, logo: bakeIcon ? bakeIcon.split(',')[1] : '' } : { app_id: $('bk-bake-app', 'select').value };
+  const button = $('bk-bake-go', 'button');
+  button.disabled = true;
+  try {
+    const baked = await secureFetch(`/api/admin/bakery/recipes/${String(recipe.id)}/bake`, {
+      method: 'POST', body: JSON.stringify({ version: Number($('bk-bake-version', 'select').value), ...into }),
+    });
+    $('bk-bake-modal').style.display = 'none';
+    baking = null;
+    await deps.refreshApps();
+    if (draft && draft.id === recipe.id) await closeEditor();
+    else await refresh();
+    await showRecipeBuild(baked);
+  } catch (error) {
+    showToast(messageOf(error) ?? '', true);
+  }
+  button.disabled = false;
+}
+
 // --- The editor: the bar ---------------------------------------------------------
+
+/**
+ * A kept version as the version pickers name it.
+ * @param version The version's number and when it was saved.
+ * @param latest The recipe's newest version.
+ * @returns The label.
+ */
+function versionLabel(version: Fields, latest: unknown): string {
+  const saved = Number(version.saved_at) ? ` · ${timeAgo(Number(version.saved_at), t)}` : '';
+  return `${tk(version.version === latest ? 'versionLatest' : 'versionLabel', { version: version.version })}${saved}`;
+}
 
 function fillAppSelects(): void {
   const edited = editing();
-  const apps = appsList();
-  const own = appOf(edited.app_id);
-  const shown = edited.existing ? ((own && own.base_app_id) || edited.app_id) : edited.base_app_id;
-  // A new recipe builds on an application as its store gives it, never on one the laboratory or the Bakery made.
-  const bases = apps.filter((app) => !app.is_meta_app || (edited.existing && app.id === shown));
+  // A recipe builds on an application as its store gives it, never on one the laboratory or the Bakery made.
+  const bases = appsList().filter((app) => !app.is_meta_app || app.id === edited.base_app_id);
   const baseApp = $('bk-base-app', 'select');
   baseApp.innerHTML = `<option value="">${escapeHtml(tk('pickBase'))}</option>${bases.map((app) => `<option value="${escapeHtml(app.id)}">${escapeHtml(app.name)}</option>`).join('')}`;
-  baseApp.value = String(shown || '');
-  baseApp.disabled = edited.existing;
+  baseApp.value = edited.base_app_id;
+  baseApp.disabled = Boolean(edited.id);
   const family = $('bk-family', 'select');
   family.innerHTML = `<option value="">${escapeHtml(tk('familyAuto'))}</option>${Object.entries(data.families).map(([key, manager]) => `<option value="${key}">${key} (${String(manager)})</option>`).join('')}`;
   family.value = edited.family;
+  const kept = recipeOf(edited.id);
+  $('bk-versions').style.display = kept ? '' : 'none';
+  if (kept) {
+    const versions = recordsOf(kept.versions).reverse();
+    $('bk-version', 'select').innerHTML = versions.map((version) => `<option value="${escapeHtml(version.version)}">${escapeHtml(versionLabel(version, kept.version))}</option>`).join('');
+    $('bk-version', 'select').value = String(kept.version);
+  }
 }
 
 function renderBar(): void {
   const edited = editing();
-  const own = appOf(edited.app_id);
-  const fresh = !edited.existing;
-  // A name is the new application's, or a baked meta-app's own; an application baked in place keeps its name.
-  const named = fresh || Boolean(edited.existing && own && own.is_meta_app);
   const nameInput = $('bk-name', 'input');
-  nameInput.disabled = !named;
-  const name = String(edited.name ?? (own ? own.name : ''));
-  if (nameInput.value !== name) nameInput.value = name;
-  $('bk-icon-field').style.display = named ? '' : 'none';
-  const shown = edited.existing ? own : appOf(edited.base_app_id);
-  const icon = $('bk-icon-preview', 'img');
-  if (edited.icon) icon.src = edited.icon;
-  else if (shown && shown.logo) void formatLogoSrc(stringOr(shown.logo)).then((src) => { if (!draft || !draft.icon) icon.src = src; });
-  else icon.src = 'icons/icon128.png';
+  if (nameInput.value !== edited.name) nameInput.value = edited.name;
   queryAll($('bk-mode'), 'button').forEach((button) => button.classList.toggle('active', button.dataset.mode === edited.mode));
   const target = targetApp();
   let text = tk('baseNone');
@@ -426,6 +564,9 @@ function renderBar(): void {
   $('bk-base').textContent = text;
   $('bk-base').classList.toggle('warn', Boolean(target && base && base.image && !base.family && !edited.family));
   $('bk-save', 'button').disabled = $('bk-try', 'button').disabled = !target;
+  $('bk-bake', 'button').disabled = !target || !data.available;
+  const kept = recipeOf(edited.id);
+  $('bk-revert', 'button').disabled = !kept || $('bk-version', 'select').value === String(kept.version);
 }
 
 async function loadBase(): Promise<void> {
@@ -952,6 +1093,7 @@ function paintProblems(): void {
 }
 
 function schedulePreview(delay = 350): void {
+  keepDraft();
   clearTimeout(previewTimer);
   previewTimer = setTimeout(runPreview, delay);
 }
@@ -1035,7 +1177,7 @@ function paintBuild(): void {
     $('bk-panel-note').textContent = tk('rebakeNote', { image: build.image || '' });
     $('bk-panel-done').style.display = build.state === 'ready' ? '' : 'none';
   } else {
-    const labels: Record<string, string | undefined> = { queued: 'buildQueued', building: 'buildRunning', ready: 'buildReady', failed: 'buildFailed' };
+    const labels: Record<string, string | undefined> = { queued: 'buildQueued', building: 'buildRunning', ready: 'trialReady', failed: 'buildFailed' };
     const label = labels[build.state] || 'buildRunning';
     state.textContent = tk(label, vars);
     $('bk-trial').style.display = build.state === 'ready' && build.id ? '' : 'none';
@@ -1079,8 +1221,8 @@ function watchBuild(answer: unknown, extra: Partial<Build> = {}): void {
 }
 
 /**
- * Show a saved recipe's build under the list: the one running, followed as it goes, else the output of its last.
- * @param answer The recipe as the server gives it.
+ * Show a baked application's build under the list: the one running, followed as it goes, else the output of its last.
+ * @param answer The baked application as the server gives it.
  */
 async function showRecipeBuild(answer: unknown): Promise<void> {
   clearTimeout(buildTimer);
@@ -1095,7 +1237,7 @@ async function showRecipeBuild(answer: unknown): Promise<void> {
   $('bk-panel-log').textContent = '';
   paintBuild();
   try {
-    const { lines } = fields(await secureFetch(`/api/admin/bakery/recipes/${String(recipe.app_id)}/log`, { method: 'GET' }));
+    const { lines } = fields(await secureFetch(`/api/admin/bakery/apps/${String(recipe.app_id)}/log`, { method: 'GET' }));
     if (build && build.list && build.name === about.name) appendLog(listOf(lines));
   } catch (error) { /* the state line stands without the output */ }
   $('bk-panel').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1145,41 +1287,67 @@ async function launchTrial(): Promise<void> {
   trial.disabled = false;
 }
 
-async function save(): Promise<void> {
+/**
+ * Keep the draft: a new recipe as version 1, else as the recipe's next version where it changed.
+ * @returns The recipe as the server lists it, or null where it was not kept.
+ */
+async function saveDraft(): Promise<Fields | null> {
   const edited = editing();
   if (edited.mode === 'dockerfile') edited.dockerfile = $('bk-text', 'textarea').value;
   else edited.files = edited.files.filter((file) => edited.steps.some((step) => step.files.includes(String(file.name))));
+  const name = edited.name.trim();
+  if (!name || !edited.base_app_id) {
+    $('bk-name').focus();
+    showToast(tk('recipeInvalid'), true);
+    return null;
+  }
+  const body = JSON.stringify({ ...recipeBody(), name, base_app_id: edited.base_app_id });
+  try {
+    const saved = fields(edited.id
+      ? await secureFetch(`/api/admin/bakery/recipes/${edited.id}`, { method: 'PUT', body })
+      : await secureFetch('/api/admin/bakery/recipes', { method: 'POST', body }));
+    const before = edited.version;
+    Object.assign(edited, { id: String(saved.id), version: Number(saved.version) });
+    keepDraft();
+    await refresh();
+    fillAppSelects();
+    renderBar();
+    showToast(tk(edited.version === before ? 'savedSame' : 'saved', { version: edited.version }));
+    return saved;
+  } catch (error) {
+    showToast(messageOf(error) ?? '', true);
+    return null;
+  }
+}
+
+async function save(): Promise<void> {
   const button = $('bk-save', 'button');
   button.disabled = true;
+  await saveDraft();
+  button.disabled = false;
+}
+
+/** Save the draft, then open the bake dialog of the recipe. */
+async function saveAndBake(): Promise<void> {
+  const saved = await saveDraft();
+  if (saved) openBake(recipeOf(saved.id) || saved);
+}
+
+/** Save a kept version again as the recipe's newest, and edit that. */
+async function revert(): Promise<void> {
+  const edited = editing();
+  const version = Number($('bk-version', 'select').value);
+  if (!(await leaveDraft())) return;
+  const sure = await confirmDialog(t, { title: tk('revertTitle'), message: tk('confirmRevert', { version }), confirm: tk('revert') });
+  if (!sure) return;
   try {
-    const name = (edited.name || '').trim();
-    const own = appOf(edited.app_id);
-    let saved: unknown;
-    if (!edited.existing) {
-      if (!name || !edited.base_app_id) {
-        $('bk-name').focus();
-        throw new Error(tk('newAppInvalid'));
-      }
-      // The application and its recipe are made together, or not at all.
-      saved = await secureFetch('/api/admin/bakery/apps', {
-        method: 'POST', body: JSON.stringify({ ...recipeBody(), name, base_app_id: edited.base_app_id, logo: edited.icon ? edited.icon.split(',')[1] : '' }),
-      });
-    } else {
-      if (own && own.is_meta_app && ((name && name !== own.name) || edited.icon)) {
-        const changes: Fields = {};
-        if (name && name !== own.name) changes.name = name;
-        if (edited.icon) changes.logo = edited.icon.split(',')[1];
-        await secureFetch(`/api/admin/apps/installed/${edited.app_id}`, { method: 'PATCH', body: JSON.stringify(changes) });
-      }
-      saved = await secureFetch(`/api/admin/bakery/recipes/${edited.app_id}`, { method: 'PUT', body: JSON.stringify(recipeBody()) });
-    }
-    await deps.refreshApps();
-    await closeEditor();
-    await showRecipeBuild(saved);
+    const saved = await secureFetch(`/api/admin/bakery/recipes/${edited.id}/revert`, { method: 'POST', body: JSON.stringify({ version }) });
+    await refresh();
+    await openEditor(draftOf(saved));
+    showToast(tk('saved', { version: Number(fields(saved).version) }));
   } catch (error) {
     showToast(messageOf(error) ?? '', true);
   }
-  button.disabled = false;
 }
 
 // --- The editor: open and close ---------------------------------------------------------
@@ -1202,20 +1370,18 @@ function renderEditor(): void {
   paintBuild();
 }
 
-async function openEditor(recipe: Fields | null): Promise<void> {
-  const kept = recipe ? fields(copy({ mode: recipe.mode, family: recipe.family, steps: recipe.steps, dockerfile: recipe.dockerfile, files: recipe.files, enabled: recipe.enabled })) : null;
-  draft = recipe && kept
-    ? {
-      mode: String(kept.mode), family: stringOr(kept.family) ?? '', steps: listOf(kept.steps).map(stepFrom), dockerfile: stringOr(kept.dockerfile) ?? '',
-      files: recordsOf(kept.files), enabled: kept.enabled, app_id: String(recipe.app_id), existing: true,
-    }
-    : { app_id: '', base_app_id: '', name: '', existing: false, mode: 'guided', family: '', steps: [], dockerfile: '', files: [], enabled: true };
+/**
+ * Open a draft in the editor.
+ * @param opened The draft, or null for a new recipe.
+ */
+async function openEditor(opened: Draft | null): Promise<void> {
+  draft = opened || { id: '', base_app_id: '', name: '', version: 0, mode: 'guided', family: '', steps: [], dockerfile: '', files: [] };
+  keepDraft();
   preview = null;
   snippet = null;
   build = null;
   openStep = null;
   clearTimeout(buildTimer);
-  $('bk-name', 'input').value = '';
   $('bk-log').textContent = '';
   $('bk-list').style.display = 'none';
   $('bk-editor').style.display = '';
@@ -1223,8 +1389,21 @@ async function openEditor(recipe: Fields | null): Promise<void> {
   await loadBase();
 }
 
+/**
+ * Whether the draft in the editor may be left for another: there is none, it is what was saved, or the administrator says so.
+ * @returns Whether to go on.
+ */
+async function leaveDraft(): Promise<boolean> {
+  if (!draft) return true;
+  const kept = recipeOf(draft.id);
+  const empty = !draft.id && !draft.name.trim() && !draft.steps.length && !draft.dockerfile.trim();
+  const same = kept && JSON.stringify(draftOf(kept)) === JSON.stringify(draftOf(draft));
+  return empty || same || confirmDialog(t, { title: tk('discardTitle'), message: tk('confirmDiscard'), confirm: tk('discard'), danger: true });
+}
+
 async function closeEditor(): Promise<void> {
   draft = null;
+  keepDraft();
   build = null;
   clearTimeout(buildTimer);
   clearTimeout(previewTimer);
@@ -1254,10 +1433,15 @@ async function clearRecipe(): Promise<void> {
 function wire(): void {
   wired = true;
   renderMenus();
-  $('bk-new').addEventListener('click', () => openEditor(null));
+  $('bk-new').addEventListener('click', async () => { if (await leaveDraft()) await openEditor(null); });
   query(document, '#bk-table tbody').addEventListener('click', onListClick);
-  $('bk-close').addEventListener('click', closeEditor);
+  $('bk-close').addEventListener('click', async () => { if (await leaveDraft()) await closeEditor(); });
   $('bk-save').addEventListener('click', save);
+  $('bk-bake').addEventListener('click', saveAndBake);
+  $('bk-version').addEventListener('change', renderBar);
+  $('bk-revert').addEventListener('click', revert);
+  $('bk-bake-modal').addEventListener('change', paintBakeChoice);
+  $('bk-bake-go').addEventListener('click', bake);
   $('bk-try').addEventListener('click', tryBuild);
   $('bk-trial').addEventListener('click', launchTrial);
   const baseApp = $('bk-base-app', 'select');
@@ -1266,16 +1450,19 @@ function wire(): void {
     void loadBase();
   });
   const nameInput = $('bk-name', 'input');
-  nameInput.addEventListener('input', () => { editing().name = nameInput.value; });
-  const iconUpload = $('bk-icon-upload', 'input');
+  nameInput.addEventListener('input', () => {
+    editing().name = nameInput.value;
+    keepDraft();
+  });
+  const iconUpload = $('bk-bake-upload', 'input');
   iconUpload.addEventListener('change', () => {
     const file = iconUpload.files ? iconUpload.files[0] : undefined;
     iconUpload.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      editing().icon = String(reader.result);
-      renderBar();
+      bakeIcon = String(reader.result);
+      $('bk-bake-icon', 'img').src = bakeIcon;
     };
     reader.readAsDataURL(file);
   });
@@ -1369,7 +1556,7 @@ function wire(): void {
 }
 
 /**
- * Show the Bakery tab: the list, read again from the server.
+ * Show the Bakery tab: the list, read again from the server, or the draft a page of this tab left in the editor.
  * @param options The translator, the installed applications, and what reads them again.
  */
 export async function openBakery(options: BakeryOptions): Promise<void> {
@@ -1377,16 +1564,21 @@ export async function openBakery(options: BakeryOptions): Promise<void> {
   deps = options;
   if (!wired) wire();
   if (!appsList().length) await deps.refreshApps();
-  if (!draft) await refresh();
+  if (!draft) {
+    await refresh();
+    const kept = keptDraft();
+    if (kept) await openEditor(kept);
+  }
   paintBuild();
 }
 
 /**
- * Open a baked application's recipe in the editor; the tab is shown first (`openBakery`).
+ * Open the recipe a baked application was baked from in the editor; the tab is shown first (`openBakery`).
  * @param appId The baked application.
  */
 export async function editBaked(appId: unknown): Promise<void> {
   await refresh();
-  const recipe = data.recipes.find((item) => item.app_id === appId);
-  if (recipe) await openEditor(recipe);
+  const baked = data.apps.find((app) => app.app_id === appId);
+  const recipe = baked ? recipeOf(baked.recipe_id) : undefined;
+  if (recipe && (await leaveDraft())) await openEditor(draftOf(recipe));
 }

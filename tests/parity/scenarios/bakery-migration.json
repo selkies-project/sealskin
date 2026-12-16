@@ -1,0 +1,1634 @@
+{
+  "title": "The Bakery's recipes as servers kept them with their applications, read as recipes of their own, then saved, baked into those applications again, and outliving them",
+  "seed": {
+    "config/.config/sealskin/bakery/recipes.yml": "bakery/migration-recipes.yml"
+  },
+  "steps": [
+    {
+      "name": "the recipes kept with their applications are recipes of their own at version 1, named and built on as the applications the server started with, and the applications are baked from them",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/apps/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "id": "chromium",
+              "name": "chromium",
+              "base_app_id": "chromium",
+              "base_name": "",
+              "image": "",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "id": "firefox",
+              "name": "firefox",
+              "base_app_id": "firefox",
+              "base_name": "",
+              "image": "",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "firefox",
+              "enabled": true,
+              "recipe_id": "firefox",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "app_id": "chromium",
+              "enabled": false,
+              "recipe_id": "chromium",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "ghost",
+              "enabled": true,
+              "recipe_id": "ghost",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "the record is as it was until something is saved",
+      "file": "config/.config/sealskin/bakery/recipes.yml",
+      "expect": {
+        "text": "# Bakery recipes as servers kept them before recipes were records of their own, one per application: on an\n# application baked in place, on one switched off, and on an application nobody installed.\nrecipes:\n- app_id: firefox\n  mode: guided\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  revision: 4\n- app_id: chromium\n  mode: dockerfile\n  dockerfile: |\n    ARG BASE_IMAGE\n    FROM ${BASE_IMAGE}\n    RUN true\n  enabled: false\n  revision: 2\n- app_id: ghost\n  steps:\n  - id: hello\n    kind: run\n    script: echo hello\n  revision: 1\n"
+      }
+    },
+    {
+      "name": "going back to the version a recipe is at saves nothing new",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/ghost/revert",
+        "body": {
+          "version": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "ghost",
+          "name": "ghost",
+          "base_app_id": "ghost",
+          "base_name": "",
+          "image": "",
+          "mode": "guided",
+          "family": "",
+          "steps": [
+            {
+              "id": "hello",
+              "kind": "run",
+              "note": "",
+              "enabled": true,
+              "packages": [],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "echo hello",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [],
+          "version": 1,
+          "saved_at": 0,
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the record is written as recipes and the applications baked from them",
+      "file": "config/.config/sealskin/bakery/recipes.yml",
+      "expect": {
+        "text": "recipes:\n- id: firefox\n  name: firefox\n  base_app_id: firefox\n  versions:\n  - steps:\n    - id: tools\n      kind: packages\n      note: Command line tools\n      packages:\n      - curl\n      - jq\n    version: 1\n- id: chromium\n  name: chromium\n  base_app_id: chromium\n  versions:\n  - mode: dockerfile\n    dockerfile: 'ARG BASE_IMAGE\n\n      FROM ${BASE_IMAGE}\n\n      RUN true\n\n      '\n    version: 1\n- id: ghost\n  name: ghost\n  base_app_id: ghost\n  versions:\n  - steps:\n    - id: hello\n      kind: run\n      script: echo hello\n    version: 1\nbakes:\n- app_id: firefox\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  recipe_id: firefox\n  version: 1\n- app_id: chromium\n  mode: dockerfile\n  dockerfile: 'ARG BASE_IMAGE\n\n    FROM ${BASE_IMAGE}\n\n    RUN true\n\n    '\n  enabled: false\n  recipe_id: chromium\n  version: 1\n- app_id: ghost\n  steps:\n  - id: hello\n    kind: run\n    script: echo hello\n  recipe_id: ghost\n  version: 1\n"
+      }
+    },
+    {
+      "name": "the application one recipe is baked into is installed",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/firefox",
+          "source": "SealSkin Apps",
+          "source_app_id": "firefox",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/firefox:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "so is the application another is baked into",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/apps/installed",
+        "body": {
+          "id": "chromium",
+          "name": "Chromium",
+          "logo": "",
+          "url": "https://example.invalid/chromium",
+          "source": "SealSkin Apps",
+          "source_app_id": "chromium",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/chromium:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true
+          },
+          "app_template": "Default"
+        }
+      },
+      "mask": {
+        "/logo": "string"
+      },
+      "expect": {
+        "status": 201,
+        "sealed": true,
+        "body": {
+          "id": "chromium",
+          "name": "Chromium",
+          "logo": "<<string>>",
+          "url": "https://example.invalid/chromium",
+          "source": "SealSkin Apps",
+          "source_app_id": "chromium",
+          "provider": "docker",
+          "home_directories": true,
+          "users": [
+            "all"
+          ],
+          "groups": [
+            "all"
+          ],
+          "provider_config": {
+            "image": "registry.invalid/parity/chromium:latest",
+            "port": 3000,
+            "nvidia_support": true,
+            "dri3_support": true,
+            "type": "browser",
+            "url_support": true,
+            "open_support": false,
+            "extensions": [
+              "html",
+              "htm",
+              "pdf"
+            ],
+            "autostart": true,
+            "custom_autostart_script_b64": null,
+            "custom_autostart_wayland_script_b64": null,
+            "docker_overrides": null,
+            "env": []
+          },
+          "auto_update": true,
+          "app_template": "Default",
+          "browser_policy": null,
+          "is_meta_app": false,
+          "base_app_id": null,
+          "home_template_name": null
+        }
+      }
+    },
+    {
+      "name": "both are listed as baked",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "mask": {
+        "/*/logo": "string",
+        "/*/pull_status": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "chromium",
+            "name": "Chromium",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/chromium",
+            "source": "SealSkin Apps",
+            "source_app_id": "chromium",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/chromium:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": true,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          },
+          {
+            "id": "firefox",
+            "name": "Firefox",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/firefox",
+            "source": "SealSkin Apps",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": true,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a recipe is saved again without baking, renamed: version 2",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/firefox",
+        "body": {
+          "name": "Firefox tools",
+          "mode": "guided",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "packages": [
+                "curl",
+                "jq",
+                "git"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "firefox",
+          "name": "Firefox tools",
+          "base_app_id": "firefox",
+          "base_name": "Firefox",
+          "image": "registry.invalid/parity/firefox:latest",
+          "mode": "guided",
+          "family": "",
+          "steps": [
+            {
+              "id": "tools",
+              "kind": "packages",
+              "note": "Command line tools",
+              "enabled": true,
+              "packages": [
+                "curl",
+                "jq",
+                "git"
+              ],
+              "files": [],
+              "dest": "",
+              "executable": false,
+              "extract": false,
+              "url": "",
+              "sha256": "",
+              "action": "save",
+              "env": [],
+              "script": "",
+              "text": "",
+              "options": {}
+            }
+          ],
+          "dockerfile": "",
+          "files": [],
+          "version": 2,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": 0
+            },
+            {
+              "version": 2,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the application baked from it still runs version 1",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/apps/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "id": "chromium",
+              "name": "chromium",
+              "base_app_id": "chromium",
+              "base_name": "Chromium",
+              "image": "registry.invalid/parity/chromium:latest",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            },
+            {
+              "id": "firefox",
+              "name": "Firefox tools",
+              "base_app_id": "firefox",
+              "base_name": "Firefox",
+              "image": "registry.invalid/parity/firefox:latest",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq",
+                    "git"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 2,
+              "saved_at": "<<time>>",
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                },
+                {
+                  "version": 2,
+                  "saved_at": "<<time>>"
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "ghost",
+              "enabled": true,
+              "recipe_id": "ghost",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "app_id": "chromium",
+              "enabled": false,
+              "recipe_id": "chromium",
+              "version": 1,
+              "app_name": "Chromium",
+              "app_logo": "<<string>>",
+              "image": "registry.invalid/parity/chromium:latest",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "firefox",
+              "enabled": true,
+              "recipe_id": "firefox",
+              "version": 1,
+              "app_name": "Firefox",
+              "app_logo": "<<string>>",
+              "image": "registry.invalid/parity/firefox:latest",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "a recipe that is switched off where it is baked is saved as version 2",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/bakery/recipes/chromium",
+        "body": {
+          "mode": "dockerfile",
+          "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo two\n"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "chromium",
+          "name": "chromium",
+          "base_app_id": "chromium",
+          "base_name": "Chromium",
+          "image": "registry.invalid/parity/chromium:latest",
+          "mode": "dockerfile",
+          "family": "",
+          "steps": [],
+          "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo two\n",
+          "files": [],
+          "version": 2,
+          "saved_at": "<<time>>",
+          "versions": [
+            {
+              "version": 1,
+              "saved_at": 0
+            },
+            {
+              "version": 2,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "its newest version is baked into the application it was baked into, which builds nothing while switched off",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/chromium/bake",
+        "body": {
+          "app_id": "chromium"
+        }
+      },
+      "mask": {
+        "/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "mode": "dockerfile",
+          "family": "",
+          "steps": [],
+          "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo two\n",
+          "files": [],
+          "app_id": "chromium",
+          "enabled": false,
+          "recipe_id": "chromium",
+          "version": 2,
+          "app_name": "Chromium",
+          "app_logo": "<<string>>",
+          "image": "registry.invalid/parity/chromium:latest",
+          "status": {
+            "state": "pending",
+            "image": "",
+            "built_at": 0,
+            "error": "",
+            "build": ""
+          }
+        }
+      }
+    },
+    {
+      "name": "an older version is baked into it again",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/chromium/bake",
+        "body": {
+          "app_id": "chromium",
+          "version": 1
+        }
+      },
+      "mask": {
+        "/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "mode": "dockerfile",
+          "family": "",
+          "steps": [],
+          "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+          "files": [],
+          "app_id": "chromium",
+          "enabled": false,
+          "recipe_id": "chromium",
+          "version": 1,
+          "app_name": "Chromium",
+          "app_logo": "<<string>>",
+          "image": "registry.invalid/parity/chromium:latest",
+          "status": {
+            "state": "pending",
+            "image": "",
+            "built_at": 0,
+            "error": "",
+            "build": ""
+          }
+        }
+      }
+    },
+    {
+      "name": "a version the recipe does not keep is not baked",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/chromium/bake",
+        "body": {
+          "app_id": "chromium",
+          "version": 7
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The recipe keeps no version 7."
+        }
+      }
+    },
+    {
+      "name": "a recipe is not baked into an application baked from another",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/chromium/bake",
+        "body": {
+          "app_id": "firefox"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The application is not baked from this recipe."
+        }
+      }
+    },
+    {
+      "name": "a recipe is not baked into an application not baked at all",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/chromium/bake",
+        "body": {
+          "app_id": "nothing"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The application is not baked from this recipe."
+        }
+      }
+    },
+    {
+      "name": "a bake that is no request is refused",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/chromium/bake",
+        "body": {
+          "version": "newest"
+        }
+      },
+      "mask": {
+        "/detail": "string"
+      },
+      "expect": {
+        "status": 422,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "<<string>>"
+        }
+      }
+    },
+    {
+      "name": "a recipe is not baked into a new application under a name an application has",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/firefox/bake",
+        "body": {
+          "name": " CHROMIUM "
+        }
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "An application named 'CHROMIUM' exists already."
+        }
+      }
+    },
+    {
+      "name": "a recipe is not baked into a new application with no name",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/firefox/bake",
+        "body": {
+          "name": " "
+        }
+      },
+      "expect": {
+        "status": 400,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "A baked application has a name."
+        }
+      }
+    },
+    {
+      "name": "a recipe of an application nobody installed is not baked into a new one",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/bakery/recipes/ghost/bake",
+        "body": {
+          "name": "Ghost"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Installed app not found."
+        }
+      }
+    },
+    {
+      "name": "a recipe is not deleted while an application is baked from it",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/firefox"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Applications are baked from this recipe: Firefox. Delete them first."
+        }
+      }
+    },
+    {
+      "name": "the published application baked from it is deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "its recipe stays, with both its versions, and the application is gone from the Bakery",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/apps/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "id": "chromium",
+              "name": "chromium",
+              "base_app_id": "chromium",
+              "base_name": "Chromium",
+              "image": "registry.invalid/parity/chromium:latest",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo two\n",
+              "files": [],
+              "version": 2,
+              "saved_at": "<<time>>",
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                },
+                {
+                  "version": 2,
+                  "saved_at": "<<time>>"
+                }
+              ]
+            },
+            {
+              "id": "firefox",
+              "name": "Firefox tools",
+              "base_app_id": "firefox",
+              "base_name": "",
+              "image": "",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq",
+                    "git"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 2,
+              "saved_at": "<<time>>",
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                },
+                {
+                  "version": 2,
+                  "saved_at": "<<time>>"
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "ghost",
+              "enabled": true,
+              "recipe_id": "ghost",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            },
+            {
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\n",
+              "files": [],
+              "app_id": "chromium",
+              "enabled": false,
+              "recipe_id": "chromium",
+              "version": 1,
+              "app_name": "Chromium",
+              "app_logo": "<<string>>",
+              "image": "registry.invalid/parity/chromium:latest",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "the recipe is baked into no application, so it is deleted",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/recipes/firefox"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "an application baked in place goes back to its own image, and stays installed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/bakery/apps/chromium"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "the recipes left and the application baked from one",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/apps/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "id": "chromium",
+              "name": "chromium",
+              "base_app_id": "chromium",
+              "base_name": "Chromium",
+              "image": "registry.invalid/parity/chromium:latest",
+              "mode": "dockerfile",
+              "family": "",
+              "steps": [],
+              "dockerfile": "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo two\n",
+              "files": [],
+              "version": 2,
+              "saved_at": "<<time>>",
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                },
+                {
+                  "version": 2,
+                  "saved_at": "<<time>>"
+                }
+              ]
+            },
+            {
+              "id": "ghost",
+              "name": "ghost",
+              "base_app_id": "ghost",
+              "base_name": "",
+              "image": "",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "hello",
+                  "kind": "run",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "echo hello",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "app_id": "ghost",
+              "enabled": true,
+              "recipe_id": "ghost",
+              "version": 1,
+              "app_name": "",
+              "app_logo": "<<string>>",
+              "image": "",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "the application is listed as installed and not baked",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "mask": {
+        "/*/logo": "string",
+        "/*/pull_status": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "chromium",
+            "name": "Chromium",
+            "logo": "<<string>>",
+            "url": "https://example.invalid/chromium",
+            "source": "SealSkin Apps",
+            "source_app_id": "chromium",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "all"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "registry.invalid/parity/chromium:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "browser",
+              "url_support": true,
+              "open_support": false,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": true,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": []
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          }
+        ]
+      }
+    }
+  ]
+}

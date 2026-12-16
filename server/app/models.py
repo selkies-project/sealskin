@@ -597,7 +597,7 @@ class InstalledAppRecord(BaseModel):
 
 
 class InstalledAppWithStatus(InstalledApp):
-    """Installed app plus image status for the admin UI; `baked` says the app has a Bakery recipe, `held_by` names the apps built on it that keep it from being deleted."""
+    """Installed app plus image status for the admin UI; `baked` says the app is baked from a Bakery recipe, `held_by` names the apps built on it that keep it from being deleted."""
 
     image_sha: str | None = None
     last_checked_at: float | None = None
@@ -1152,31 +1152,71 @@ class BakeStep(BaseModel):
     options: dict[str, bool | str | list[str]] = Field(default_factory=dict, max_length=32)
 
 
-class BakeRecipe(BaseModel):
-    """A Bakery recipe: the layer an administrator builds on one application's image.
+class RecipeContent(BaseModel):
+    """What a Bakery recipe builds: the layer an administrator puts on an application's image.
 
     Attributes:
-        app_id: The installed application whose image the recipe builds on, and whose sessions run the result.
         mode: `guided` renders `steps`; `dockerfile` builds `dockerfile` as written.
         family: The distribution family the steps render for, overriding the image's own
             (`alpine`, `arch`, `debian`, `fedora`), or empty.
         steps: The steps of a guided recipe, in order.
         dockerfile: The text of a `dockerfile` recipe; the application's image is its `BASE_IMAGE` build argument.
         files: The files the build context holds under `files/`.
-        enabled: Whether sessions run the baked image; off, they run the application's own.
-        revision: Counts the saves.
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    app_id: str
     mode: Literal["guided", "dockerfile"] = "guided"
     family: str = ""
     steps: list[BakeStep] = Field(default_factory=list, max_length=200)
     dockerfile: str = ""
     files: list[BakeFile] = []
+
+
+class BakeRecipe(RecipeContent):
+    """What a baked application is built from: a copy of the recipe version it was baked from.
+
+    Attributes:
+        app_id: The installed application whose image the recipe builds on, and whose sessions run the result.
+        enabled: Whether sessions run the baked image; off, they run the application's own.
+        recipe_id: The recipe it was baked from.
+        version: The version of that recipe it was baked from.
+    """
+
+    app_id: str
     enabled: bool = True
-    revision: int = 0
+    recipe_id: str = ""
+    version: int = 0
+
+
+class RecipeVersion(RecipeContent):
+    """One saved version of a recipe.
+
+    Attributes:
+        version: Its number, one more than the version saved before it.
+        saved_at: When it was saved, or 0 for a recipe kept before recipes had versions.
+    """
+
+    version: int
+    saved_at: float = 0.0
+
+
+class Recipe(BaseModel):
+    """A Bakery recipe, kept apart from the applications baked from it.
+
+    Attributes:
+        id: Generated identifier.
+        name: What the Bakery lists it by.
+        base_app_id: The installed application whose image it builds on.
+        versions: Its last saved versions, oldest first; the last is the recipe as it is now.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    name: str
+    base_app_id: str
+    versions: list[RecipeVersion] = Field(min_length=1)
 
 
 class ProotCatalogApp(BaseModel):

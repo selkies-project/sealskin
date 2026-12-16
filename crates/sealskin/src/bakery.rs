@@ -4,9 +4,10 @@
 
 //! The Bakery's recipes and files, as the Python server's `bakery` keeps them.
 //!
-//! A recipe belongs to one installed application and is the shared record
-//! `bakery_path/recipes.yml`, written with each recipe's defaults left out; the files it copies
-//! into the image are the shared objects `bakery_path/files/<sha256>`, named by their content.
+//! The recipes, each with its last `bakery_recipe_versions` versions, and what each baked
+//! application was baked from (a copy of one version) are the shared record
+//! `bakery_path/recipes.yml`, written with their defaults left out; the files they copy into the
+//! image are the shared objects `bakery_path/files/<sha256>`, named by their content.
 //! What a node built and why a build failed are its own, under `node_state_path/bakery`: the
 //! state of each recipe's image (`<app id>.yml`) and the output of its last build
 //! (`<app id>.log`).
@@ -125,28 +126,55 @@ fn step_fields() -> Vec<Field> {
     ]
 }
 
-/// The fields of the Python server's `BakeRecipe`, in its order.
-fn recipe_fields() -> Vec<Field> {
+/// The fields of the Python server's `RecipeContent`, in its order: what a recipe builds.
+pub const CONTENT: [&str; 5] = ["mode", "family", "steps", "dockerfile", "files"];
+
+fn content_fields() -> Vec<Field> {
     vec![
-        Field::required("app_id", Kind::Text),
         Field::with_default("mode", Kind::Text, json!("guided")).matching("^(guided|dockerfile)$"),
         Field::with_default("family", Kind::Text, json!("")),
         Field::with_default("steps", Kind::Models(step_fields), json!([])).length(0, 200),
         Field::with_default("dockerfile", Kind::Text, json!("")),
         Field::with_default("files", Kind::Models(file_fields), json!([])),
-        Field::with_default("enabled", Kind::Bool, json!(true)),
-        Field::with_default("revision", Kind::Int, json!(0)),
     ]
 }
 
-/// A recipe as the model takes it, each step without an id given a new one.
-///
-/// # Errors
-///
-/// pydantic's account of what the model refuses.
-pub fn recipe(body: &Map<String, Value>) -> Result<Map<String, Value>, String> {
-    let mut taken = form::validate("BakeRecipe", &recipe_fields(), body)?;
-    if let Some(Value::Array(steps)) = taken.get_mut("steps") {
+/// The fields of the Python server's `BakeRecipe`, the application's id first as the record
+/// writes it.
+fn recipe_fields() -> Vec<Field> {
+    let mut fields = vec![Field::required("app_id", Kind::Text)];
+    fields.extend(content_fields());
+    fields.extend([
+        Field::with_default("enabled", Kind::Bool, json!(true)),
+        Field::with_default("recipe_id", Kind::Text, json!("")),
+        Field::with_default("version", Kind::Int, json!(0)),
+    ]);
+    fields
+}
+
+/// The fields of the Python server's `RecipeVersion`, in its order.
+fn version_fields() -> Vec<Field> {
+    let mut fields = content_fields();
+    fields.extend([
+        Field::required("version", Kind::Int),
+        Field::with_default("saved_at", Kind::Float, json!(0.0)),
+    ]);
+    fields
+}
+
+/// The fields of the Python server's `Recipe`, in its order.
+fn book_fields() -> Vec<Field> {
+    vec![
+        Field::required("id", Kind::Text),
+        Field::required("name", Kind::Text),
+        Field::required("base_app_id", Kind::Text),
+        Field::required("versions", Kind::Models(version_fields)).length(1, usize::MAX),
+    ]
+}
+
+/// Give each step without an id a new one, as the model's default does.
+fn fill_ids(record: &mut Map<String, Value>) {
+    if let Some(Value::Array(steps)) = record.get_mut("steps") {
         for step in steps.iter_mut().filter_map(Value::as_object_mut) {
             if step.get("id").is_none_or(Value::is_null) {
                 step.insert(
@@ -156,14 +184,48 @@ pub fn recipe(body: &Map<String, Value>) -> Result<Map<String, Value>, String> {
             }
         }
     }
+}
+
+/// What an application is baked from as the model takes it, each step without an id given a new
+/// one.
+///
+/// # Errors
+///
+/// pydantic's account of what the model refuses.
+pub fn recipe(body: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut taken = form::validate("BakeRecipe", &recipe_fields(), body)?;
+    fill_ids(&mut taken);
+    Ok(taken)
+}
+
+/// What a recipe builds as the model takes it, each step without an id given a new one.
+///
+/// # Errors
+///
+/// pydantic's account of what the model refuses.
+pub fn content(body: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut taken = form::validate("RecipeContent", &content_fields(), body)?;
+    fill_ids(&mut taken);
+    Ok(taken)
+}
+
+/// A recipe and its versions as the model takes them, each step without an id given a new one.
+fn book(body: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut taken = form::validate("Recipe", &book_fields(), body)?;
+    if let Some(Value::Array(versions)) = taken.get_mut("versions") {
+        versions
+            .iter_mut()
+            .filter_map(Value::as_object_mut)
+            .for_each(fill_ids);
+    }
     Ok(taken)
 }
 
 /// How a nested model is written without its defaults.
 type Trim = fn(&Map<String, Value>) -> Value;
 
-/// A recipe as `model_dump(exclude_defaults=True)` writes it, its id first.
-fn without_defaults(recipe: &Map<String, Value>) -> Value {
+/// A record as `model_dump(exclude_defaults=True)` writes it, in the order of its fields.
+fn without_defaults(record: &Map<String, Value>, fields: &[Field]) -> Value {
     fn trimmed(
         record: &Map<String, Value>,
         fields: &[Field],
@@ -199,107 +261,204 @@ fn without_defaults(recipe: &Map<String, Value>) -> Value {
     fn step(item: &Map<String, Value>) -> Value {
         Value::Object(trimmed(item, &step_fields(), &[("env", env)]))
     }
+    fn version(item: &Map<String, Value>) -> Value {
+        Value::Object(trimmed(
+            item,
+            &version_fields(),
+            &[("steps", step), ("files", file)],
+        ))
+    }
     Value::Object(trimmed(
-        recipe,
-        &recipe_fields(),
-        &[("steps", step), ("files", file)],
+        record,
+        fields,
+        &[("steps", step), ("files", file), ("versions", version)],
     ))
 }
 
-/// The recipes kept, by application id, and where the Bakery keeps its records and state.
+/// The shared record: the recipes, and what each baked application was baked from.
+#[derive(Debug, Default)]
+pub struct Kept {
+    /// The recipes, by id.
+    pub recipes: Map<String, Value>,
+    /// What each baked application is built from, a copy of a recipe's version, by application id.
+    pub bakes: Map<String, Value>,
+}
+
+/// The recipes and baked applications kept, and where the Bakery keeps its records and state.
 #[derive(Debug)]
 pub struct Recipes {
     directory: PathBuf,
     node_state: PathBuf,
-    kept: RwLock<Map<String, Value>>,
+    kept: RwLock<Kept>,
+}
+
+/// What a recipe builds, as its fields hold it.
+#[must_use]
+pub fn content_of(recipe: &Map<String, Value>) -> Map<String, Value> {
+    CONTENT
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), recipe.get(*name)?.clone())))
+        .collect()
+}
+
+/// How a record of the Bakery is taken.
+type Model = fn(&Map<String, Value>) -> Result<Map<String, Value>, String>;
+
+/// Read the shared record: a record written before recipes were kept apart from their
+/// applications holds one recipe per application under `recipes`, each read as a recipe of its
+/// own at version 1 under the application's id, named after the application and built on what
+/// the application is built on, and the application as baked from it.
+fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> Kept {
+    let document = persistence::read_yaml(&directory.join(RECIPES_NAME)).unwrap_or_else(|error| {
+        log::warn!("Could not read the Bakery recipes: {error}");
+        Value::Null
+    });
+    let migrating = document.get("bakes").is_none();
+    let items = |name: &str| {
+        document
+            .get(name)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let take = |item: &Value, model: Model| {
+        let Some(item) = item.as_object() else {
+            log::warn!("Skipping a Bakery recipe that does not validate: not a mapping");
+            return None;
+        };
+        model(item)
+            .inspect_err(|why| log::warn!("Skipping a Bakery recipe that does not validate: {why}"))
+            .ok()
+    };
+    let mut kept = Kept::default();
+    for item in items(if migrating { "recipes" } else { "bakes" }) {
+        if let Some(bake) = take(&item, recipe) {
+            let id = bake["app_id"].as_str().unwrap_or_default().to_owned();
+            kept.bakes.insert(id, Value::Object(bake));
+        }
+    }
+    if !migrating {
+        for item in items("recipes") {
+            if let Some(recipe) = take(&item, book) {
+                let id = recipe["id"].as_str().unwrap_or_default().to_owned();
+                kept.recipes.insert(id, Value::Object(recipe));
+            }
+        }
+        return kept;
+    }
+    for (app_id, bake) in &mut kept.bakes {
+        let installed = catalog.app(app_id);
+        let meta = installed.filter(|app| crate::users::truthy(app.get("is_meta_app")));
+        let base = meta
+            .and_then(|app| app.get("base_app_id"))
+            .and_then(Value::as_str)
+            .filter(|base| !base.is_empty())
+            .unwrap_or(app_id);
+        let name = installed
+            .and_then(|app| app.get("name"))
+            .cloned()
+            .unwrap_or_else(|| json!(app_id));
+        let Some(bake) = bake.as_object_mut() else {
+            continue;
+        };
+        let mut version = content_of(bake);
+        version.insert("version".into(), json!(1));
+        version.insert("saved_at".into(), json!(0.0));
+        kept.recipes.insert(
+            app_id.clone(),
+            json!({ "id": app_id, "name": name, "base_app_id": base, "versions": [version] }),
+        );
+        bake.insert("recipe_id".into(), json!(app_id));
+        bake.insert("version".into(), json!(1));
+    }
+    kept
 }
 
 impl Recipes {
-    /// The recipes of `bakery_path`, each that validates.
+    /// The recipes and baked applications of `bakery_path`, each that validates, read before
+    /// any application is installed: [`Recipes::reload`] reads them again once they are.
     #[must_use]
     pub fn load(directory: &Path, node_state: &Path) -> Self {
-        let document =
-            persistence::read_yaml(&directory.join(RECIPES_NAME)).unwrap_or_else(|error| {
-                log::warn!("Could not read the Bakery recipes: {error}");
-                Value::Null
-            });
-        let mut kept = Map::new();
-        for item in document
-            .get("recipes")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(item) = item.as_object() else {
-                log::warn!("Skipping a Bakery recipe that does not validate: not a mapping");
-                continue;
-            };
-            match recipe(item) {
-                Ok(taken) => {
-                    let id = taken["app_id"].as_str().unwrap_or_default().to_owned();
-                    kept.insert(id, Value::Object(taken));
-                }
-                Err(why) => log::warn!("Skipping a Bakery recipe that does not validate: {why}"),
-            }
-        }
         Self {
             directory: directory.to_path_buf(),
             node_state: node_state.to_path_buf(),
-            kept: RwLock::new(kept),
+            kept: RwLock::new(read_kept(directory, &crate::catalog::Catalog::default())),
         }
     }
 
-    /// The recipes, by application id.
-    pub fn read(&self) -> RwLockReadGuard<'_, Map<String, Value>> {
+    /// The recipes and baked applications.
+    pub fn read(&self) -> RwLockReadGuard<'_, Kept> {
         self.kept
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The recipes, to change and then [`Recipes::save`].
-    pub fn write(&self) -> RwLockWriteGuard<'_, Map<String, Value>> {
+    /// The recipes and baked applications, to change and then [`Recipes::save`].
+    pub fn write(&self) -> RwLockWriteGuard<'_, Kept> {
         self.kept
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The recipe of an application.
+    /// What an application was baked from.
     #[must_use]
     pub fn get(&self, app_id: &str) -> Option<Map<String, Value>> {
-        self.read().get(app_id).and_then(Value::as_object).cloned()
+        self.read()
+            .bakes
+            .get(app_id)
+            .and_then(Value::as_object)
+            .cloned()
     }
 
-    /// The ids of the applications with a recipe.
+    /// A recipe.
+    #[must_use]
+    pub fn recipe(&self, recipe_id: &str) -> Option<Map<String, Value>> {
+        self.read()
+            .recipes
+            .get(recipe_id)
+            .and_then(Value::as_object)
+            .cloned()
+    }
+
+    /// The ids of the baked applications.
     #[must_use]
     pub fn ids(&self) -> Vec<String> {
-        self.read().keys().cloned().collect()
+        self.read().bakes.keys().cloned().collect()
     }
 
-    /// Write the recipes to the shared record.
+    /// Write the recipes and baked applications to the shared record.
     ///
     /// # Errors
     ///
     /// The record could not be written.
-    pub fn save(&self, kept: &Map<String, Value>) -> io::Result<()> {
+    pub fn save(&self, kept: &Kept) -> io::Result<()> {
         let recipes: Vec<Value> = kept
+            .recipes
             .values()
             .filter_map(Value::as_object)
-            .map(without_defaults)
+            .map(|recipe| without_defaults(recipe, &book_fields()))
+            .collect();
+        let bakes: Vec<Value> = kept
+            .bakes
+            .values()
+            .filter_map(Value::as_object)
+            .map(|bake| without_defaults(bake, &recipe_fields()))
             .collect();
         persistence::write_yaml(
             &self.directory.join(RECIPES_NAME),
-            &json!({ "recipes": recipes }),
+            &json!({ "recipes": recipes, "bakes": bakes }),
         )
     }
 
-    /// Drop the recipe of an application that is being removed, if it has one.
+    /// Drop what an application that is being removed was baked from, if it was; its recipe
+    /// stays.
     ///
     /// # Errors
     ///
     /// The record could not be written.
     pub fn forget(&self, app_id: &str) -> io::Result<()> {
         let mut kept = self.write();
-        if kept.shift_remove(app_id).is_some() {
+        if kept.bakes.shift_remove(app_id).is_some() {
             self.save(&kept)?;
         }
         Ok(())
@@ -551,8 +710,71 @@ impl Recipes {
     }
 }
 
-/// A recipe as the editor takes it, with its application's name, logo, and image, and this node's
-/// state of its image.
+/// A recipe as the editor takes it: as it is now, with the versions kept and what it builds on.
+#[must_use]
+pub fn recipe_view(recipe: &Map<String, Value>, base: Option<&Map<String, Value>>) -> Value {
+    let versions = recipe["versions"].as_array().cloned().unwrap_or_default();
+    let mut shown = Map::new();
+    for name in ["id", "name", "base_app_id"] {
+        shown.insert(name.into(), recipe[name].clone());
+    }
+    shown.insert(
+        "base_name".into(),
+        base.and_then(|base| base.get("name").cloned())
+            .unwrap_or(json!("")),
+    );
+    shown.insert(
+        "image".into(),
+        base.and_then(|base| base["provider_config"].get("image").cloned())
+            .unwrap_or(json!("")),
+    );
+    if let Some(Value::Object(head)) = versions.last() {
+        shown.extend(head.clone());
+    }
+    shown.insert(
+        "versions".into(),
+        versions
+            .iter()
+            .map(
+                |version| json!({ "version": version["version"], "saved_at": version["saved_at"] }),
+            )
+            .collect(),
+    );
+    Value::Object(shown)
+}
+
+/// The next version of a recipe with `content`, unless content is what the recipe is now; only
+/// the last `keep` versions are kept. Whether a version was added.
+pub fn add_version(
+    recipe: &mut Map<String, Value>,
+    content: &Map<String, Value>,
+    keep: i64,
+) -> bool {
+    let Some(Value::Array(versions)) = recipe.get_mut("versions") else {
+        return false;
+    };
+    let Some(Value::Object(head)) = versions.last() else {
+        return false;
+    };
+    let content = content_of(content);
+    if content_of(head) == content {
+        return false;
+    }
+    let mut version = content;
+    version.insert(
+        "version".into(),
+        json!(head["version"].as_i64().unwrap_or_default() + 1),
+    );
+    version.insert("saved_at".into(), json!(crate::running::now()));
+    versions.push(Value::Object(version));
+    let keep = usize::try_from(keep.max(1)).unwrap_or(1);
+    let excess = versions.len().saturating_sub(keep);
+    versions.drain(..excess);
+    true
+}
+
+/// A baked application as the Bakery lists it: what it was baked from, with its name, logo, and
+/// image, and this node's state of its image.
 #[must_use]
 pub fn view(
     recipe: &Map<String, Value>,
@@ -614,16 +836,10 @@ pub mod packages;
 pub mod render;
 
 impl Recipes {
-    /// Read the recipes again, as another node or an administrator left them.
-    pub fn reload(&self) {
-        let fresh = Self::load(&self.directory, &self.node_state);
-        *self
-            .kept
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh
-            .kept
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    /// Read the recipes again, as another node or an administrator left them; `catalog` names the
+    /// applications a record from before recipes were kept apart was kept with.
+    pub fn reload(&self, catalog: &crate::catalog::Catalog) {
+        *self.write() = read_kept(&self.directory, catalog);
     }
 }
 
