@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! A stand-in Docker engine on a loopback port, for the cases that need images: it holds images by
-//! reference, pulls and exports by what a case set, and builds by recording the request. While
+//! reference, pulls and exports by what a case set, and builds by recording the request. It keeps
+//! every call, and a case answers the calls on its containers and execs itself
+//! ([`Engine::on_call`]). While
 //! one runs, [`super::client`] reaches it rather than the node's engine on the thread of the case
 //! that started it, whose runtime runs every task the case spawns.
 
@@ -22,9 +24,37 @@ pub(crate) struct Built {
     pub names: Vec<String>,
 }
 
+/// A call the stand-in got: its method, its path under the API version, its query, and its JSON
+/// body.
+#[derive(Clone, Debug)]
+pub(crate) struct Call {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub body: Option<Value>,
+}
+
+/// What a case answers a call with in place of the stand-in: a status with JSON or text, or no
+/// answer at all.
+pub(crate) enum Reply {
+    Json(u16, Value),
+    Text(u16, String),
+    Silence,
+}
+
+/// A case's answer to a call, none to leave it to the stand-in.
+pub(crate) type OnCall = Box<dyn Fn(&Call) -> Option<Reply> + Send>;
+
 /// What the stand-in holds and was asked.
 #[derive(Default)]
 pub(crate) struct Engine {
+    /// The version names Podman's components, not Docker's.
+    pub podman: bool,
+    /// Every call, in order.
+    pub calls: Vec<Call>,
+    /// Answers a call before the stand-in does, where it has an answer: the containers and execs
+    /// of a case.
+    pub on_call: Option<OnCall>,
     /// The id of each image by reference.
     pub images: HashMap<String, String>,
     /// The id a pull gives an image it lacks; none fails the pull.
@@ -123,8 +153,39 @@ async fn answer(engine: &Mutex<Engine>, request: Request<Body>) -> Response {
         None => raw.clone(),
     };
     let held = || engine.lock().unwrap_or_else(PoisonError::into_inner);
+    let call = Call {
+        method: method.clone(),
+        path: path.clone(),
+        query: query.clone(),
+        body: serde_json::from_slice(&body).ok(),
+    };
+    let replied = {
+        let mut engine = held();
+        engine.calls.push(call.clone());
+        engine.on_call.as_ref().and_then(|on_call| on_call(&call))
+    };
+    match replied {
+        Some(Reply::Json(status, body)) => {
+            return json(StatusCode::from_u16(status).expect("a status"), &body);
+        }
+        Some(Reply::Text(status, text)) => {
+            return (StatusCode::from_u16(status).expect("a status"), text).into_response();
+        }
+        Some(Reply::Silence) => std::future::pending().await,
+        None => {}
+    }
     match (method.as_str(), path.as_str()) {
-        ("GET", "/version") => json(StatusCode::OK, &json!({ "ApiVersion": "1.45" })),
+        ("GET", "/version") => {
+            let names = if held().podman {
+                json!([{ "Name": "Podman Engine" }, { "Name": "Conmon" }, { "Name": "OCI Runtime (crun)" }])
+            } else {
+                json!([{ "Name": "Engine" }, { "Name": "containerd" }, { "Name": "runc" }])
+            };
+            json(
+                StatusCode::OK,
+                &json!({ "ApiVersion": "1.45", "Components": names }),
+            )
+        }
         ("GET", "/_ping") => "OK".into_response(),
         ("POST", "/images/create") => {
             let image = format!(

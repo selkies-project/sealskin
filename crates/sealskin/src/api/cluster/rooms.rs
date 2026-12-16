@@ -1667,6 +1667,11 @@ mod tests {
 
     /// A server with the room page of the Python server's test and one room.
     fn room(state: &std::path::Path) -> Shared {
+        room_with(state, &[])
+    }
+
+    /// [`room`] on a server with the settings `own` too.
+    fn room_with(state: &std::path::Path, own: &[(&str, &str)]) -> Shared {
         std::fs::create_dir_all(state.join("ui/room")).expect("a directory");
         std::fs::write(
             state.join("ui/room/room.html"),
@@ -1674,7 +1679,9 @@ mod tests {
         )
         .expect("the template");
         let ui = state.join("ui").to_string_lossy().into_owned();
-        let app = super::super::super::tests::start_with(state, &[("ui_path", ui.as_str())]);
+        let mut own = own.to_vec();
+        own.push(("ui_path", ui.as_str()));
+        let app = super::super::super::tests::start_with(state, &own);
         app.sessions
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1883,6 +1890,312 @@ mod tests {
         assert_eq!(
             absolutize_room_assets(page),
             r#"<link href="/companion/ui/css/a.css"><script src="/companion/ui/room/app.js"></script><img src="/abs.png"><a href="https://x/y">"#
+        );
+    }
+
+    /// A stand-in for the room's Selkies: the session's container answers at it, and it keeps
+    /// each token table pushed to it.
+    async fn selkies(app: &Shared) -> crate::kubernetes::tests::Stand {
+        let stand = crate::kubernetes::tests::Stand::start(std::sync::Arc::new(|_: &_| {
+            crate::kubernetes::tests::Answer::Json(200, json!({}))
+        }))
+        .await;
+        let port: u16 = stand
+            .base
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.parse().ok())
+            .expect("a port");
+        change(app, SESSION, |record| {
+            record.insert("ip".into(), json!("127.0.0.1"));
+            record.insert("port".into(), json!(port));
+        });
+        stand
+    }
+
+    /// The token tables pushed to `stand`, oldest first.
+    fn pushed(stand: &crate::kubernetes::tests::Stand) -> Vec<Value> {
+        stand
+            .calls()
+            .into_iter()
+            .filter(|(call, _)| call.method == "POST" && call.target.ends_with("/api/tokens"))
+            .filter_map(|(call, _)| call.body)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn assigning_adds_a_slot_beside_those_held() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = selkies(&app).await;
+        let mut said = listening(&app);
+        assign_slot(&app, SESSION, Some("v1"), &json!(4)).await;
+        assign_slot(&app, SESSION, Some("v1"), &json!(3)).await;
+        assert_eq!(slot_of(&app, 0), json!([3, 4]));
+        assert_eq!(
+            pushed(&stand)
+                .last()
+                .map(|table| table["v1"]["slot"].clone()),
+            Some(json!([3, 4]))
+        );
+        assert_eq!(
+            notices(&mut said).last().map(String::as_str),
+            Some("Gamepad 3 was assigned to Ann.")
+        );
+    }
+
+    #[tokio::test]
+    async fn releasing_a_slot_keeps_the_holders_others() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = selkies(&app).await;
+        let mut said = listening(&app);
+        assign_slot(&app, SESSION, Some("c"), &json!(1)).await;
+        assign_slot(&app, SESSION, Some("c"), &json!(3)).await;
+        release_slot(&app, SESSION, &json!(1)).await;
+        assert_eq!(
+            session(&app, SESSION).expect("the room")["controller_slot"],
+            json!(3)
+        );
+        assert_eq!(
+            pushed(&stand)
+                .last()
+                .map(|table| table["c"]["slot"].clone()),
+            Some(json!(3))
+        );
+        assert_eq!(
+            notices(&mut said).last().map(String::as_str),
+            Some("Controller was unassigned from Gamepad 1.")
+        );
+    }
+
+    #[tokio::test]
+    async fn slots_outside_the_container_are_ignored() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = selkies(&app).await;
+        let mut said = listening(&app);
+        for refused in [json!(0), json!(5), json!("3"), json!(true), json!([1, 2])] {
+            assign_slot(&app, SESSION, Some("v1"), &refused).await;
+            release_slot(&app, SESSION, &refused).await;
+        }
+        assert_eq!(
+            (slot_of(&app, 0), slot_of(&app, 1)),
+            (Value::Null, json!(2))
+        );
+        assert!(pushed(&stand).is_empty());
+        assert!(notices(&mut said).is_empty());
+    }
+
+    #[test]
+    fn the_room_pages_assets_come_through_the_companion_lane() {
+        let page = absolutize_room_assets(
+            r#"<link href="room.css"><script src="room.js"></script><a href="/room/x">x</a><img src="../icons/i.png">"#,
+        );
+        for part in [
+            r#"href="/companion/ui/room/room.css""#,
+            r#"src="/companion/ui/room/room.js""#,
+            r#"src="/companion/ui/icons/i.png""#,
+            r#"href="/room/x""#,
+        ] {
+            assert!(page.contains(part), "{page}");
+        }
+    }
+
+    async fn answered(app: &Shared, pairs: &[(&str, &str)]) -> (StatusCode, String) {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let answer = page(app, SESSION, &pairs, &HeaderMap::new())
+            .await
+            .unwrap_or_else(IntoResponse::into_response);
+        let status = answer.status();
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .expect("a body");
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn an_invite_the_rules_turn_off_admits_no_one() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let mut rules = crate::collaboration_profiles::default_rules();
+        rules.insert("participant_invites".into(), json!(false));
+        change(&app, SESSION, |record| {
+            record.insert("collaboration_rules".into(), Value::Object(rules));
+        });
+        assert_eq!(
+            answered(&app, &[("token", "participant-invite")]).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let (status, text) = answered(&app, &[("token", "c")]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!text.contains("participantJoinUrl") && text.contains("readonlyJoinUrl"));
+        let joined = answered(&app, &[("token", "readonly-invite")]).await.0;
+        assert!(
+            [
+                StatusCode::FOUND,
+                StatusCode::SEE_OTHER,
+                StatusCode::TEMPORARY_REDIRECT
+            ]
+            .contains(&joined),
+            "{joined}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_room_and_its_socket_turn_away_a_visitor_without_a_token_of_theirs() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        for pairs in [
+            &[][..],
+            &[("token", "wrong")],
+            &[("access_token", "wrong")],
+            &[("token", "access")],
+        ] {
+            assert_eq!(
+                answered(&app, pairs).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{pairs:?}"
+            );
+        }
+        assert_eq!(
+            answered(&app, &[("access_token", "access")]).await.0,
+            StatusCode::OK
+        );
+        // The socket takes the controller's and a viewer's own token; an invite is spent on the page first.
+        let socket = |query: &str| {
+            let app = app.clone();
+            let path = format!("/ws/room/{SESSION}{query}");
+            async move {
+                let headers = vec![
+                    ("x-sealskin-secret", app.proxy_secret.clone()),
+                    ("upgrade", "websocket".to_owned()),
+                    ("connection", "upgrade".to_owned()),
+                    ("sec-websocket-version", "13".to_owned()),
+                    ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==".to_owned()),
+                ];
+                super::super::super::tests::call_full(&app, "GET", &path, &headers, "")
+                    .await
+                    .0
+            }
+        };
+        for query in [
+            "",
+            "?token=wrong",
+            "?token=access",
+            "?token=participant-invite",
+            "?access_token=access",
+        ] {
+            assert_eq!(socket(query).await, StatusCode::FORBIDDEN, "{query}");
+        }
+        // Taken: past the checks, a request the test cannot upgrade.
+        assert_eq!(socket("?token=c").await, StatusCode::UPGRADE_REQUIRED);
+    }
+
+    /// A participant's socket served over an in-memory stream: the client's end of it.
+    fn join(
+        app: &Shared,
+        token: &str,
+    ) -> (
+        tokio_websockets::WebSocketStream<tokio::io::DuplexStream>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let served = tokio::spawn(serve(
+            app.clone(),
+            SESSION.to_owned(),
+            token.to_owned(),
+            false,
+            ServerBuilder::new().serve(theirs),
+        ));
+        (
+            tokio_websockets::ClientBuilder::new().take_over(ours),
+            served,
+        )
+    }
+
+    async fn next_json(
+        client: &mut tokio_websockets::WebSocketStream<tokio::io::DuplexStream>,
+    ) -> Value {
+        let message = tokio::time::timeout(Duration::from_secs(10), client.next())
+            .await
+            .expect("in time")
+            .expect("a message")
+            .expect("a frame");
+        serde_json::from_str(message.as_text().expect("text")).expect("JSON")
+    }
+
+    #[tokio::test]
+    async fn a_full_room_turns_another_viewer_away_and_holds_back_their_stream() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let mut rules = crate::collaboration_profiles::default_rules();
+        rules.insert("max_viewers".into(), json!(1));
+        change(&app, SESSION, |record| {
+            record.insert(
+                "viewers".into(),
+                json!([
+                    { "token": "first", "permission": "participant", "username": "A" },
+                    { "token": "second", "permission": "readonly", "username": "B" },
+                ]),
+            );
+            record.insert("collaboration_rules".into(), Value::Object(rules));
+        });
+        let stand = selkies(&app).await;
+        let (mut first, _first_served) = join(&app, "first");
+        next_json(&mut first).await;
+        let (mut second, second_served) = join(&app, "second");
+        assert_eq!(next_json(&mut second).await, json!({ "type": "room_full" }));
+        // The socket is closed: the close frame answered, its serving ends.
+        let closed = async {
+            while second.next().await.is_some() {}
+            second_served.await
+        };
+        tokio::time::timeout(Duration::from_secs(10), closed)
+            .await
+            .expect("closed in time")
+            .expect("served");
+        let tables = pushed(&stand);
+        let held = tables.first().and_then(Value::as_object).expect("a push");
+        assert!(held.contains_key("first") && !held.contains_key("second"));
+    }
+
+    #[tokio::test]
+    async fn a_container_that_does_not_stop_is_removed_by_force_or_its_session_keeps_it() {
+        use crate::docker::stand_in::{self, Reply};
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room_with(state.path(), &[("default_provider", "docker")]);
+        change(&app, SESSION, |record| {
+            record.insert(
+                "container_registry".into(),
+                json!({ "app": { "instance_id": "c1" } }),
+            );
+        });
+        // An engine where the container neither stops nor goes by force.
+        let _engine = stand_in::start(stand_in::Engine {
+            on_call: Some(Box::new(|call| match call.method.as_str() {
+                _ if call.path == "/version" => None,
+                "GET" => Some(Reply::Json(
+                    200,
+                    json!({ "Id": "c10000000000", "State": { "Status": "running" } }),
+                )),
+                _ => Some(Reply::Json(
+                    500,
+                    json!({ "message": "cannot stop container" }),
+                )),
+            })),
+            ..stand_in::Engine::default()
+        })
+        .await;
+        let stopped = stop_container_in_session(&app, SESSION, "app").await;
+        assert!(stopped.is_err());
+        assert_eq!(
+            session(&app, SESSION).expect("the room")["container_registry"],
+            json!({ "app": { "instance_id": "c1" } }),
+            "kept while it runs"
         );
     }
 }

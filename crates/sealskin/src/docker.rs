@@ -360,6 +360,8 @@ pub struct Client {
     place: Place,
     version: String,
     idle: std::sync::Arc<std::sync::Mutex<Vec<Sender>>>,
+    /// Whether the engine is Podman, once its version answered.
+    podman: std::sync::Arc<tokio::sync::OnceCell<bool>>,
 }
 
 /// A connection to the engine an answer left open.
@@ -417,6 +419,7 @@ impl Client {
             place,
             version: String::new(),
             idle: std::sync::Arc::default(),
+            podman: std::sync::Arc::default(),
         };
         let version = client.call(Method::GET, "/version", None).await?;
         client.version = version
@@ -432,6 +435,28 @@ impl Client {
     #[must_use]
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    /// Whether the engine is Podman, which serves Docker's API with GPUs of its own: a version
+    /// that names a Podman component. An engine that does not answer is taken for Docker and
+    /// asked again next time.
+    pub async fn is_podman(&self) -> bool {
+        if let Some(podman) = self.podman.get() {
+            return *podman;
+        }
+        let Ok(version) = self.call(Method::GET, "/version", None).await else {
+            return false;
+        };
+        let podman = version["Components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|component| {
+                component["Name"]
+                    .as_str()
+                    .is_some_and(|name| name.to_lowercase().contains("podman"))
+            });
+        *self.podman.get_or_init(|| async { podman }).await
     }
 
     /// A call under the API version; its answer's bytes.

@@ -247,7 +247,7 @@ async fn screenshot(
 
 /// `POST /api/sessions/{session_id}/open_url`: an address handed to one of the caller's running
 /// sessions, which its application opens beside what it has open.
-async fn open_url(
+pub(in crate::api) async fn open_url(
     State(app): State<Shared>,
     user: SignedIn,
     Param(session_id): Param<String>,
@@ -330,7 +330,7 @@ async fn open_url(
 }
 
 /// `POST /api/sessions/{session_id}/send_file`: an upload placed in a running session's files.
-async fn send_file(
+pub(in crate::api) async fn send_file(
     State(app): State<Shared>,
     user: SignedIn,
     Param(session_id): Param<String>,

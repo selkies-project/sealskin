@@ -101,7 +101,35 @@ pub(in crate::api) fn validated_path(
     if check_existence && !full.exists() {
         return Err(HttpError::new(StatusCode::NOT_FOUND, "Path not found."));
     }
+    #[cfg(test)]
+    swap_after_validation(&full);
     Ok(full)
+}
+
+/// Paths a test swaps for a link as they are validated: the path, how many levels above it the
+/// swap is made, and the link's target.
+#[cfg(test)]
+pub(in crate::api) static SWAPS: std::sync::Mutex<Vec<(PathBuf, usize, PathBuf)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Make the swap a test asked for once `path` is validated, as a session's user can between the
+/// check and the use.
+#[cfg(test)]
+fn swap_after_validation(path: &Path) {
+    let mut swaps = SWAPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(at) = swaps.iter().position(|(validated, _, _)| validated == path) else {
+        return;
+    };
+    let (_, up, target) = swaps.remove(at);
+    let mut spot = path.to_path_buf();
+    for _ in 0..up {
+        spot.pop();
+    }
+    let aside = PathBuf::from(format!("{}.aside", spot.display()));
+    std::fs::rename(&spot, aside).expect("moved aside");
+    std::os::unix::fs::symlink(target, &spot).expect("a link");
 }
 
 /// `GET /api/files/download/chunk/{home_dir}`: one 2 MiB chunk of a file as base64.

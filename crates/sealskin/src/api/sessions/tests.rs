@@ -1500,6 +1500,7 @@ async fn a_pull_never_writes_through_a_link_a_session_left_in_the_shared_files()
     use crate::filesync::{pull, pull_file, sync};
     use std::os::unix::fs::symlink;
     let state = tempfile::tempdir().expect("a directory");
+    crate::logging::captured::start();
     let (app, root) = shared_files(state.path(), &[]);
     let outside = state.path().join("outside");
     std::fs::create_dir_all(&outside).expect("a directory");
@@ -1523,6 +1524,11 @@ async fn a_pull_never_writes_through_a_link_a_session_left_in_the_shared_files()
         std::fs::read(root.join("planted.txt")).expect("read"),
         b"fine"
     );
+    let warned = crate::logging::captured::containing("were not placed")
+        .iter()
+        .filter(|line| line.contains("link/planted.txt"))
+        .count();
+    assert_eq!(warned, 1);
     assert!(!pull_file(&app, "alice", &root, "link/planted.txt").await);
     assert!(!pull_file(&app, "alice", &root, "linked.txt").await);
     assert!(empty(&outside));
@@ -1531,4 +1537,500 @@ async fn a_pull_never_writes_through_a_link_a_session_left_in_the_shared_files()
     let listed = crate::store::list(&app, "files/alice/");
     assert!(listed.contains_key("files/alice/planted.txt"));
     assert!(listed.contains_key("files/alice/linked.txt"));
+}
+
+#[tokio::test]
+async fn only_a_session_alone_past_its_users_limit_is_overdue() {
+    use super::presence::{alone_seconds, seen_at};
+    use crate::quota::{overdue, watched};
+    let now = crate::running::now;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[]);
+    {
+        let mut users = app.users.write().expect("the users");
+        for (name, extra) in [
+            ("ann", json!({ "session_idle_minutes": 5 })),
+            ("bob", json!({ "session_idle_minutes": -1 })),
+            ("root", json!({ "session_idle_minutes": 5, "admin": true })),
+        ] {
+            let mut settings = crate::users::default_user_settings();
+            settings.extend(extra.as_object().cloned().unwrap_or_default());
+            users.create_user(name, None, &settings).expect("a user");
+        }
+    }
+    for name in ["ann", "bob", "root"] {
+        sessions_of(&app).insert(
+            format!("limit-{name}"),
+            json!({ "ip": "10.0.0.1", "port": 3000, "custom_user": "u", "password": "p", "username": name, "created_at": now() }),
+        );
+    }
+    assert_eq!(watched(&app), ["limit-ann"]);
+    seen_at("limit-ann", now() - 200.0);
+    assert!(overdue(&app, alone_seconds).is_empty());
+    seen_at("limit-ann", now() - 400.0);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            "limit-ann".to_owned(),
+            "nobody was connected to it for 5 minute(s)".to_owned()
+        )]
+    );
+}
+
+/// The signed-in user's home `home1` and bob's, as `test_files_swap.py` lays them out: the
+/// server, the sign-in's headers, and the two homes.
+async fn two_homes(
+    state: &Path,
+) -> (
+    Shared,
+    Vec<(&'static str, String)>,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let (app, headers) = signed_in(state).await;
+    let (status, _) = post(
+        &app,
+        &headers,
+        "/api/homedirs",
+        json!({ "home_name": "home1" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let storage = Path::new(&app.settings.storage_path);
+    let mine = std::fs::read_dir(storage)
+        .expect("the storage")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("home1"))
+        .find(|home| home.is_dir())
+        .expect("the home");
+    let bob = storage.join("bob/home1");
+    for root in [&mine, &bob] {
+        std::fs::create_dir_all(root.join("d")).expect("a home");
+    }
+    for (path, text) in [
+        (mine.join("a.txt"), "alice's"),
+        (mine.join("d/f.txt"), "alice's"),
+        (bob.join("secret.txt"), "bob's secret"),
+        (bob.join("d/f.txt"), "bob's file"),
+        (bob.join("d/bob-only.txt"), "bob's file"),
+    ] {
+        std::fs::write(path, text).expect("a file");
+    }
+    std::fs::create_dir_all(&app.settings.public_storage_path).expect("public storage");
+    (app, headers, mine, bob)
+}
+
+/// Once `path` is validated, move it, or the directory `up` levels above it, aside and put a
+/// link to `target` in its place, as a session's user can.
+fn swap_after_validation(path: &Path, target: &Path, up: usize) {
+    let path = std::fs::canonicalize(path).expect("a path");
+    super::files::SWAPS
+        .lock()
+        .expect("the swaps")
+        .push((path, up, target.to_owned()));
+}
+
+#[tokio::test]
+async fn a_download_reads_no_other_users_file() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("a.txt"), &bob.join("secret.txt"), 0);
+    let (status, _, answer) = call_full(
+        &app,
+        "GET",
+        "/api/files/download/chunk/home1?path=/a.txt&chunk_index=0",
+        &headers,
+        "",
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {answer}");
+}
+
+#[tokio::test]
+async fn a_public_share_publishes_no_other_users_file() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("a.txt"), &bob.join("secret.txt"), 0);
+    let (status, answer) = post(
+        &app,
+        &headers,
+        "/api/files/share",
+        json!({ "home_dir": "home1", "path": "/a.txt" }),
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {answer}");
+    for entry in std::fs::read_dir(&app.settings.public_storage_path).expect("listed") {
+        let path = entry.expect("an entry").path();
+        assert_ne!(
+            std::fs::read(&path).ok().as_deref(),
+            Some(&b"bob's secret"[..])
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_upload_writes_nothing_into_another_users_storage() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("d"), &bob.join("d"), 0);
+    let upload = start_upload(&app, &headers, 14).await;
+    assert_eq!(
+        send(&app, &headers, &upload, 0, b"alice's upload").await,
+        StatusCode::OK
+    );
+    let (status, answer) = post(
+        &app,
+        &headers,
+        "/api/files/upload_to_dir/home1",
+        json!({ "path": "/d", "filename": "x.txt", "upload_id": upload, "total_chunks": 1 }),
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {answer}");
+    assert!(!bob.join("d/x.txt").exists());
+}
+
+#[tokio::test]
+async fn a_download_through_a_swapped_directory_reads_no_other_users_file() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("d/f.txt"), &bob.join("d"), 1);
+    let (status, _, answer) = call_full(
+        &app,
+        "GET",
+        "/api/files/download/chunk/home1?path=/d/f.txt&chunk_index=0",
+        &headers,
+        "",
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {answer}");
+}
+
+#[tokio::test]
+async fn a_delete_removes_nothing_of_another_users() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("d/f.txt"), &bob.join("d"), 1);
+    let (_, started) = post(
+        &app,
+        &headers,
+        "/api/files/delete/home1",
+        json!({ "paths": ["/d/f.txt"] }),
+    )
+    .await;
+    let task = started["task_id"].as_str().expect("a task").to_owned();
+    for _ in 0..50 {
+        let (_, _, answer) = call_full(
+            &app,
+            "GET",
+            &format!("/api/files/delete_status/{task}"),
+            &headers,
+            "",
+        )
+        .await;
+        if answer["status"] != "pending" && answer["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(bob.join("d/f.txt").exists());
+}
+
+#[tokio::test]
+async fn a_new_folder_lands_in_no_other_users_tree() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("d"), &bob.join("d"), 0);
+    let (status, answer) = post(
+        &app,
+        &headers,
+        "/api/files/create_folder/home1",
+        json!({ "path": "/d", "folder_name": "new" }),
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {answer}");
+    assert!(!bob.join("d/new").exists());
+}
+
+#[tokio::test]
+async fn a_listing_shows_nothing_of_another_users() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers, mine, bob) = two_homes(state.path()).await;
+    swap_after_validation(&mine.join("d"), &bob.join("d"), 0);
+    let (status, _, listed) =
+        call_full(&app, "GET", "/api/files/list/home1?path=/d", &headers, "").await;
+    let names: Vec<&str> = if status == StatusCode::OK {
+        listed["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["name"].as_str())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    assert!(!names.contains(&"bob-only.txt"), "{listed}");
+}
+
+fn signed_in_as(app: &Shared, username: &str) -> crate::api::SignedIn {
+    crate::api::SignedIn {
+        username: username.into(),
+        is_admin: false,
+        held: false,
+        effective: app
+            .users
+            .read()
+            .expect("the users")
+            .effective_settings(username, None),
+        groups: Vec::new(),
+        provider_groups: Vec::new(),
+        via: "key".into(),
+        expires: None,
+        sid: None,
+        key_id: None,
+        forwarded: false,
+    }
+}
+
+#[tokio::test]
+async fn a_running_session_takes_an_address_only_from_its_owner_and_only_a_web_one() {
+    use crate::docker::stand_in::{self, Reply};
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[("default_provider", "docker")]);
+    let Value::Object(record) = json!({
+        "id": "ff", "source": "Test Store", "source_app_id": "firefox", "app_template": "Default",
+        "users": ["all"], "groups": [], "auto_update": true, "home_directories": true, "is_meta_app": false,
+        "overrides": { "name": "Firefox", "logo": "", "url": "", "provider": "docker", "provider_config": {
+            "image": "x", "port": 3000, "nvidia_support": false, "dri3_support": true, "type": "browser",
+            "url_support": true, "open_support": false, "extensions": [],
+        } },
+    }) else {
+        unreachable!("an object literal")
+    };
+    assert!(app.catalog.write().await.set_record(record).is_some());
+    sessions_of(&app).insert(
+        "s1".into(),
+        json!({ "username": "alice", "provider_app_id": "ff", "instance_id": "c1", "app_name": "Firefox" }),
+    );
+    sessions_of(&app).insert(
+        "s2".into(),
+        json!({ "username": "alice", "provider_app_id": "gone", "instance_id": "c2" }),
+    );
+    // An engine whose session opens an address unless it names `refused`.
+    let engine = stand_in::start(stand_in::Engine {
+        on_call: Some(Box::new(|call| {
+            match (call.method.as_str(), call.path.as_str()) {
+                ("GET", "/version") => None,
+                ("POST", "/containers/c1/exec") => {
+                    let refused = call.body.as_ref().is_some_and(|body| {
+                        body["Cmd"]
+                            .as_array()
+                            .and_then(|command| command.last())
+                            .and_then(Value::as_str)
+                            .is_some_and(|url| url.contains("refused"))
+                    });
+                    Some(Reply::Json(
+                        201,
+                        json!({ "Id": if refused { "refused" } else { "opened" } }),
+                    ))
+                }
+                ("GET", "/exec/refused/json") => Some(Reply::Json(200, json!({ "ExitCode": 1 }))),
+                ("GET", "/exec/opened/json") => Some(Reply::Json(200, json!({ "ExitCode": 0 }))),
+                ("POST", _) => Some(Reply::Text(200, String::new())),
+                _ => Some(Reply::Json(200, json!({ "Id": "c1" }))),
+            }
+        })),
+        ..stand_in::Engine::default()
+    })
+    .await;
+    let (alice, bob) = (signed_in_as(&app, "alice"), signed_in_as(&app, "bob"));
+    let open = |session: &str, url: &str, user: &crate::api::SignedIn| {
+        let Value::Object(body) = json!({ "url": url }) else {
+            unreachable!("an object literal")
+        };
+        super::own::open_url(
+            axum::extract::State(app.clone()),
+            user.clone(),
+            axum::extract::Path(session.to_owned()),
+            crate::api::Document(body),
+        )
+    };
+    let opened = open("s1", "http://wiki.lan/a?b=c", &alice)
+        .await
+        .expect("opened");
+    assert_eq!(opened.status(), StatusCode::OK);
+    assert_eq!(
+        sessions_of(&app)["s1"]["launch_context"],
+        json!({ "type": "url", "value": "http://wiki.lan/a?b=c" })
+    );
+    for (session, url, user, code) in [
+        ("s1", "http://wiki.lan/", &bob, 404),
+        ("nope", "http://wiki.lan/", &alice, 404),
+        ("s1", "--remote-debugging-port=9222", &alice, 422),
+        ("s1", "javascript:alert(1)", &alice, 422),
+        ("s1", "http://a b", &alice, 422),
+        ("s2", "http://wiki.lan/", &alice, 409),
+        ("s1", "http://refused.lan/", &alice, 409),
+    ] {
+        let refused = open(session, url, user).await.expect_err("refused");
+        assert_eq!(refused.status.as_u16(), code, "{session} {url}");
+    }
+    let handed = || -> Vec<Value> {
+        engine
+            .held()
+            .calls
+            .iter()
+            .filter(|call| call.method == "POST" && call.path == "/containers/c1/exec")
+            .filter_map(|call| call.body.clone())
+            .collect()
+    };
+    assert_eq!(handed().len(), 2);
+    assert_eq!(
+        handed()[0]["Cmd"]
+            .as_array()
+            .and_then(|command| command.last()),
+        Some(&json!("http://wiki.lan/a?b=c"))
+    );
+    // The address travels as an argument of its own, never inside the script's text.
+    let forged = r#"http://x/";touch /tmp/p;""#;
+    crate::provider::open_url("c1", forged)
+        .await
+        .expect("handed");
+    let command = &handed()[2]["Cmd"];
+    assert_eq!(
+        (
+            &command[0],
+            &command[1],
+            command.as_array().and_then(|cmd| cmd.last())
+        ),
+        (&json!("bash"), &json!("-c"), Some(&json!(forged)))
+    );
+    assert!(!command[2].as_str().unwrap_or_default().contains("touch"));
+}
+
+/// The engine stand-in, its containers this server made `listed`, each `(id, running, created)`;
+/// answering 500 to everything where `listed` is none.
+async fn reconciling(
+    listed: Option<Vec<(&'static str, bool, String)>>,
+) -> crate::docker::stand_in::Running {
+    use crate::docker::stand_in::{self, Reply};
+    let on_call = move |call: &stand_in::Call| {
+        let Some(listed) = &listed else {
+            return Some(Reply::Json(
+                500,
+                json!({ "message": "backend unreachable" }),
+            ));
+        };
+        if matches!(call.path.as_str(), "/version" | "/_ping") {
+            return None;
+        }
+        if call.path == "/containers/json" {
+            if call.query.contains("sealskin-vpn") {
+                return Some(Reply::Json(200, json!([])));
+            }
+            let ids: Vec<Value> = listed
+                .iter()
+                .map(|(id, _, _)| json!({ "Id": id }))
+                .collect();
+            return Some(Reply::Json(200, Value::Array(ids)));
+        }
+        let id = call
+            .path
+            .trim_start_matches("/containers/")
+            .split('/')
+            .next()
+            .unwrap_or_default();
+        Some(
+            match (
+                call.method.as_str(),
+                listed.iter().find(|(known, _, _)| *known == id),
+            ) {
+                ("GET", Some((_, running, created))) => Reply::Json(
+                    200,
+                    json!({ "Id": id, "Created": created, "State": { "Status": if *running { "running" } else { "exited" } } }),
+                ),
+                ("GET", None) => Reply::Json(404, json!({ "message": "No such container" })),
+                _ => Reply::Text(204, String::new()),
+            },
+        )
+    };
+    stand_in::start(stand_in::Engine {
+        on_call: Some(Box::new(on_call)),
+        ..stand_in::Engine::default()
+    })
+    .await
+}
+
+/// The containers the engine was asked to stop: a running one stops, as it goes once stopped,
+/// and one that ended is removed.
+fn stopped(engine: &crate::docker::stand_in::Running) -> Vec<String> {
+    engine
+        .held()
+        .calls
+        .iter()
+        .filter(|call| {
+            call.method == "DELETE" || (call.method == "POST" && call.path.ends_with("/stop"))
+        })
+        .map(|call| {
+            call.path
+                .trim_start_matches("/containers/")
+                .split('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn ended_sessions_stop_and_orphans_go() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[("default_provider", "docker")]);
+    let ephemeral = Path::new(&app.settings.storage_path)
+        .join("sealskin_ephemeral")
+        .join("0f000000-0000-4000-8000-000000000001");
+    std::fs::create_dir_all(&ephemeral).expect("a cleanroom home");
+    sessions_of(&app).insert(
+        "live".into(),
+        json!({ "instance_id": "a", "container_registry": { "app1": { "instance_id": "a" }, "app2": { "instance_id": "b" } } }),
+    );
+    sessions_of(&app).insert(
+        "dead".into(),
+        json!({ "instance_id": "c", "provider_app_id": "app1", "container_registry": { "app1": { "instance_id": "c" } },
+            "host_mount_path": ephemeral.to_string_lossy() }),
+    );
+    let old = "2020-01-01T00:00:00Z".to_owned();
+    let engine = reconciling(Some(vec![
+        ("a", true, old.clone()),
+        ("b", false, old.clone()),
+        ("c", false, old.clone()),
+        ("stray", true, old),
+        ("starting", true, jiff::Timestamp::now().to_string()),
+    ]))
+    .await;
+    super::reconcile_sessions(&app).await;
+    let kept: Vec<String> = sessions_of(&app).keys().cloned().collect();
+    assert_eq!(kept, ["live"]);
+    assert_eq!(
+        sessions_of(&app)["live"]["container_registry"],
+        json!({ "app1": { "instance_id": "a" } })
+    );
+    for _ in 0..100 {
+        if !ephemeral.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!ephemeral.exists());
+    assert_eq!(stopped(&engine), ["c", "stray"]);
+}
+
+#[tokio::test]
+async fn backend_outage_changes_nothing() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[("default_provider", "docker")]);
+    sessions_of(&app).insert("s".into(), json!({ "instance_id": "gone" }));
+    let engine = reconciling(None).await;
+    super::reconcile_sessions(&app).await;
+    assert!(sessions_of(&app).contains_key("s"));
+    assert!(stopped(&engine).is_empty());
 }

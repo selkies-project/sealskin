@@ -474,7 +474,7 @@ async fn inspect(client: &Client, kind: &str, name: &str) -> Result<Option<Value
 /// gives the host, and Podman hangs a macvlan network off the host's own interface whatever
 /// `internal` says, so both have a bridge alone.
 async fn sessions_drivers(client: &Client, app: &App) -> &'static [&'static str] {
-    if host(app).network.is_some() && !crate::provider::engine_is_podman(client).await {
+    if host(app).network.is_some() && !client.is_podman().await {
         &["macvlan", "bridge"]
     } else {
         &["bridge"]

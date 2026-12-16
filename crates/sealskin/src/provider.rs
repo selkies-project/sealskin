@@ -466,6 +466,809 @@ mod tests {
         assert_eq!(epoch("2023-11-14T23:13:20+01:00"), Some(1_700_000_000.0));
         assert_eq!(epoch("nonsense"), None);
     }
+
+    use crate::docker::stand_in::{self, Reply};
+    use crate::kubernetes::tests::{Answer, Call, Stand};
+    use std::sync::{Arc, Mutex};
+
+    /// What an engine stand-in was asked and how it answers: the containers it made (their
+    /// names and bodies), the calls that removed or stopped them, and the state of each.
+    #[derive(Default)]
+    struct Engine {
+        podman: bool,
+        host_network: bool,
+        created: Vec<(String, Value)>,
+        removed: Vec<String>,
+        refuse_create: Option<String>,
+        named: Option<(String, String)>,
+        stop_fails: bool,
+        remove_fails: bool,
+        archive_missing: bool,
+        wait_hangs: bool,
+        status: String,
+        /// The port a created container answers HTTP on, where the stand-in serves it.
+        serve_port: Option<u16>,
+        served: Vec<tokio::task::JoinHandle<()>>,
+    }
+
+    type Shared = Arc<Mutex<Engine>>;
+
+    /// Answer every HTTP request on `listener` with 200, as a session's container does once up.
+    fn answering(listener: std::net::TcpListener) -> tokio::task::JoinHandle<()> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        listener.set_nonblocking(true).expect("nonblocking");
+        let listener = tokio::net::TcpListener::from_std(listener).expect("a listener");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let _ = stream.read(&mut request).await;
+                    let _ = stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        )
+                        .await;
+                });
+            }
+        })
+    }
+
+    fn engine_answer(engine: &Shared, call: &stand_in::Call) -> Option<Reply> {
+        let mut engine = engine.lock().expect("not poisoned");
+        let path = format!("{}?{}", call.path, call.query);
+        let (route, query) = (call.path.as_str(), call.query.as_str());
+        let mode = if engine.host_network {
+            "host"
+        } else {
+            "sealskin"
+        };
+        let container = |id: &str, status: &str, session: &str| {
+            json!({
+                "Id": format!("{id}0000000000"), "State": { "Status": status },
+                "Config": { "Labels": { SESSION_LABEL: session }, "Tty": false },
+                "HostConfig": { "NetworkMode": mode },
+                "NetworkSettings": { "Networks": { "sealskin": { "IPAddress": "127.0.0.1" } } },
+            })
+        };
+        Some(match (call.method.as_str(), route) {
+            ("GET", "/version" | "/_ping") => return None,
+            ("GET", route) if route.starts_with("/images/") => Reply::Json(200, json!({})),
+            ("POST", "/containers/create") => {
+                let name = query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("name="))
+                    .unwrap_or_default()
+                    .to_owned();
+                engine
+                    .created
+                    .push((name, call.body.clone().unwrap_or_default()));
+                if let Some(message) = engine.refuse_create.clone() {
+                    return Some(Reply::Json(500, json!({ "message": message })));
+                }
+                if let Some(port) = engine.serve_port.take() {
+                    let listener =
+                        std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port");
+                    let served = answering(listener);
+                    engine.served.push(served);
+                }
+                Reply::Json(201, json!({ "Id": "c1" }))
+            }
+            ("GET", route) if route.starts_with("/containers/") && route.ends_with("/json") => {
+                let id = route
+                    .trim_start_matches("/containers/")
+                    .trim_end_matches("/json");
+                match &engine.named {
+                    Some((status, session)) if id.starts_with("sealskin-") => {
+                        Reply::Json(200, container("u1", status, session))
+                    }
+                    _ if id.starts_with("sealskin-") => {
+                        Reply::Json(404, json!({ "message": "No such container" }))
+                    }
+                    _ => {
+                        let status = if engine.status.is_empty() {
+                            "running".to_owned()
+                        } else {
+                            engine.status.clone()
+                        };
+                        Reply::Json(200, container(id, &status, ""))
+                    }
+                }
+            }
+            ("POST", route) if route.ends_with("/start") => Reply::Text(204, String::new()),
+            ("POST", route) if route.ends_with("/stop") => {
+                if engine.stop_fails {
+                    Reply::Json(500, json!({ "message": "cannot stop container" }))
+                } else {
+                    Reply::Text(204, String::new())
+                }
+            }
+            ("POST", route) if route.ends_with("/wait") => {
+                if engine.wait_hangs {
+                    Reply::Silence
+                } else {
+                    Reply::Json(200, json!({ "StatusCode": 0 }))
+                }
+            }
+            ("GET", route) if route.ends_with("/logs") => {
+                Reply::Text(200, "\u{1}\0\0\0\0\0\0\u{3}ok\n".to_owned())
+            }
+            ("GET", route) if route.ends_with("/archive") => {
+                if engine.archive_missing {
+                    Reply::Json(404, json!({ "message": "missing" }))
+                } else {
+                    Reply::Text(200, "tardata".to_owned())
+                }
+            }
+            ("DELETE", _) => {
+                engine.removed.push(path);
+                if engine.remove_fails && query.contains("force=True") {
+                    Reply::Json(500, json!({ "message": "cannot remove container" }))
+                } else {
+                    Reply::Text(204, String::new())
+                }
+            }
+            _ => Reply::Json(
+                404,
+                json!({ "message": format!("unexpected {} {path}", call.method) }),
+            ),
+        })
+    }
+
+    /// The engine stand-in answering from `engine`.
+    async fn engine_stand(engine: &Shared) -> stand_in::Running {
+        let held = Arc::clone(engine);
+        let podman = engine.lock().expect("not poisoned").podman;
+        stand_in::start(stand_in::Engine {
+            podman,
+            on_call: Some(Box::new(move |call| engine_answer(&held, call))),
+            ..stand_in::Engine::default()
+        })
+        .await
+    }
+
+    /// A free loopback port.
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a port")
+            .port()
+    }
+
+    fn spec(port: u16, overrides: Value, gpu: Option<Value>) -> crate::launch::LaunchSpec {
+        crate::launch::LaunchSpec {
+            env: Map::new(),
+            volumes: Map::new(),
+            gpu_config: gpu,
+            app_config: json!({ "provider_config": { "image": "img:latest", "port": port, "docker_overrides": overrides } })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            launch_context: Value::Null,
+            limits: Map::new(),
+        }
+    }
+
+    fn host() -> crate::running::Host {
+        crate::running::Host {
+            path_prefix_map: Vec::new(),
+            network: None,
+            address: "127.0.0.1".into(),
+            instance_name: "sealskin".into(),
+        }
+    }
+
+    fn quiet(_: &str, _: &[(&str, &str)]) {}
+
+    /// Launch `spec` for `session_id` on `network`.
+    async fn launched(
+        session_id: &str,
+        spec: &crate::launch::LaunchSpec,
+        network: Option<&str>,
+    ) -> Result<Instance, LaunchError> {
+        launch(Launch {
+            session_id,
+            spec,
+            network: network.map(str::to_owned),
+            room: None,
+            host: host(),
+            image_mirrors: "",
+            registry_auth_path: "",
+            step: &quiet,
+            vpn: None,
+        })
+        .await
+    }
+
+    const SESSION: &str = "0123abcd-4567-89ef-0123-456789abcdef";
+
+    #[tokio::test]
+    async fn docker_session_containers_are_named_after_the_session() {
+        let engine = Shared::default();
+        let _engine = engine_stand(&engine).await;
+        async {
+            for _ in 0..2 {
+                let port = free_port();
+                engine.lock().expect("not poisoned").serve_port = Some(port);
+                launched(SESSION, &spec(port, json!({}), None), None)
+                    .await
+                    .map_err(|_| "refused")
+                    .expect("launched");
+            }
+        }
+        .await;
+        let names: Vec<String> = engine
+            .lock()
+            .expect("not poisoned")
+            .created
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        let pattern = regex::Regex::new("^sealskin-0123abcd-[0-9a-f]{6}$").expect("a pattern");
+        assert!(names.iter().all(|name| pattern.is_match(name)), "{names:?}");
+        assert_ne!(names[0], names[1]);
+    }
+
+    #[tokio::test]
+    async fn a_session_on_the_hosts_network_is_reached_at_the_hosts_address() {
+        let engine = Shared::default();
+        let _engine = engine_stand(&engine).await;
+        async {
+            engine.lock().expect("not poisoned").host_network = true;
+            let port = free_port();
+            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let host_mode = spec(port, json!({ "network_mode": "host" }), None);
+            let instance = launched(SESSION, &host_mode, Some("sealskin"))
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+            assert_eq!(
+                (instance.ip.as_str(), instance.port.clone()),
+                ("127.0.0.1", json!(port))
+            );
+            let body = engine.lock().expect("not poisoned").created[0].1.clone();
+            assert_eq!(body["HostConfig"]["NetworkMode"], "host");
+            assert!(body.get("NetworkingConfig").is_none());
+            // Its port taken on the host: refused, and no container made.
+            let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            let taken_port = taken.local_addr().expect("an address").port();
+            let refused = launched(
+                SESSION,
+                &spec(taken_port, json!({ "network_mode": "host" }), None),
+                Some("sealskin"),
+            )
+            .await;
+            assert!(matches!(
+                refused,
+                Err(LaunchError::Refused(status, _)) if status == hyper::StatusCode::CONFLICT
+            ));
+            assert_eq!(engine.lock().expect("not poisoned").created.len(), 1);
+            drop(taken);
+            engine.lock().expect("not poisoned").host_network = false;
+            let port = free_port();
+            engine.lock().expect("not poisoned").serve_port = Some(port);
+            launched(SESSION, &spec(port, json!({}), None), Some("sealskin"))
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+            let body = engine.lock().expect("not poisoned").created[1].1.clone();
+            assert_eq!(body["HostConfig"]["NetworkMode"], "sealskin");
+        }
+        .await;
+    }
+
+    #[tokio::test]
+    async fn launches_on_the_hosts_network_take_its_port_one_at_a_time() {
+        let engine = Shared::default();
+        let _engine = engine_stand(&engine).await;
+        engine.lock().expect("not poisoned").host_network = true;
+        async {
+            for (overrides, network) in [
+                (json!({ "network_mode": "host" }), "sealskin"),
+                (json!({}), "host"),
+            ] {
+                let port = free_port();
+                engine.lock().expect("not poisoned").serve_port = Some(port);
+                let both = spec(port, overrides, None);
+                let (first, second) = tokio::join!(
+                    launched(SESSION, &both, Some(network)),
+                    launched("4567abcd-4567-89ef-0123-456789abcdef", &both, Some(network)),
+                );
+                let first = first.map_err(|_| "refused").expect("launched");
+                assert_eq!(
+                    (first.ip.as_str(), first.port.clone()),
+                    ("127.0.0.1", json!(port))
+                );
+                assert!(matches!(
+                    second,
+                    Err(LaunchError::Refused(status, _)) if status == hyper::StatusCode::CONFLICT
+                ));
+                for served in engine.lock().expect("not poisoned").served.drain(..) {
+                    served.abort();
+                }
+            }
+        }
+        .await;
+        assert_eq!(engine.lock().expect("not poisoned").created.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_nvidia_session_asks_podman_for_its_gpu_as_a_cdi_device() {
+        let gpu = json!({ "type": "nvidia", "index": 1, "device": "/dev/dri/renderD129" });
+        let body_of = |engine: &Shared| {
+            engine
+                .lock()
+                .expect("not poisoned")
+                .created
+                .last()
+                .map(|(_, body)| body.clone())
+                .unwrap_or_default()
+        };
+        let docker_engine = Shared::default();
+        let _engine = engine_stand(&docker_engine).await;
+        async {
+            let port = free_port();
+            docker_engine.lock().expect("not poisoned").serve_port = Some(port);
+            launched(SESSION, &spec(port, json!({}), Some(gpu.clone())), None)
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+        }
+        .await;
+        let docker_run = body_of(&docker_engine);
+        assert_eq!(docker_run["HostConfig"]["Runtime"], "nvidia");
+        assert_eq!(
+            docker_run["HostConfig"]["DeviceRequests"][0]["DeviceIDs"],
+            json!(["1"])
+        );
+        assert!(
+            docker_run["HostConfig"]["Devices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|device| device["PathOnHost"] == "/dev/nvidia-modeset")
+        );
+        let podman = Arc::new(Mutex::new(Engine {
+            podman: true,
+            ..Engine::default()
+        }));
+        let _engine = engine_stand(&podman).await;
+        async {
+            let port = free_port();
+            podman.lock().expect("not poisoned").serve_port = Some(port);
+            launched(SESSION, &spec(port, json!({}), Some(gpu.clone())), None)
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+            let podman_run = body_of(&podman);
+            assert!(podman_run["HostConfig"].get("Runtime").is_none());
+            assert!(podman_run["HostConfig"].get("Devices").is_none());
+            let request = &podman_run["HostConfig"]["DeviceRequests"][0];
+            assert_eq!(
+                (&request["Driver"], &request["DeviceIDs"]),
+                (&json!("cdi"), &json!(["nvidia.com/gpu=1"]))
+            );
+            // Podman leaves the container it created before the start failed, and it goes with the launch.
+            {
+                let mut held = podman.lock().expect("not poisoned");
+                held.refuse_create = Some(
+                    "setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=1".into(),
+                );
+                held.named = Some(("created".into(), SESSION.into()));
+            }
+            match launched(
+                SESSION,
+                &spec(free_port(), json!({}), Some(gpu.clone())),
+                None,
+            )
+            .await
+            {
+                Err(LaunchError::Refused(_, detail)) => {
+                    assert!(detail.contains("nvidia-ctk cdi generate"), "{detail}");
+                }
+                _ => panic!("refused"),
+            }
+            let removed = podman.lock().expect("not poisoned").removed.clone();
+            assert!(
+                removed.len() == 1
+                    && removed[0].starts_with("/containers/u10000000000?")
+                    && removed[0].contains("v=True"),
+                "{removed:?}"
+            );
+            // A launch that fails on a name another session's container holds leaves that
+            // container, running or not, as it does one of this session's that started after all.
+            podman.lock().expect("not poisoned").removed.clear();
+            for (status, session) in [
+                ("running", "fedcba98-7654-3210-fedc-ba9876543210"),
+                ("created", "fedcba98-7654-3210-fedc-ba9876543210"),
+                ("running", SESSION),
+            ] {
+                podman.lock().expect("not poisoned").named = Some((status.into(), session.into()));
+                assert!(
+                    launched(
+                        SESSION,
+                        &spec(free_port(), json!({}), Some(gpu.clone())),
+                        None
+                    )
+                    .await
+                    .is_err()
+                );
+            }
+            assert!(podman.lock().expect("not poisoned").removed.is_empty());
+        }
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_engine_is_podman_when_its_version_names_a_podman_component() {
+        let reach = || async { docker::client().await.expect("the stand-in") };
+        let docker_engine = engine_stand(&Shared::default()).await;
+        assert!(!reach().await.is_podman().await);
+        drop(docker_engine);
+        let podman = Arc::new(Mutex::new(Engine {
+            podman: true,
+            ..Engine::default()
+        }));
+        let _podman = engine_stand(&podman).await;
+        assert!(reach().await.is_podman().await);
+        // An engine that does not answer is taken for Docker, and asked again next time.
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let _flaky = stand_in::start(stand_in::Engine {
+            podman: true,
+            on_call: Some(Box::new(move |call| {
+                if call.path != "/version" {
+                    return None;
+                }
+                // The client asks the version as it connects, then once for each question.
+                let nth = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (nth == 1).then(|| Reply::Json(500, json!({ "message": "unreachable" })))
+            })),
+            ..stand_in::Engine::default()
+        })
+        .await;
+        let client = reach().await;
+        assert!(!client.is_podman().await);
+        assert!(client.is_podman().await);
+    }
+
+    #[tokio::test]
+    async fn a_container_that_does_not_stop_is_removed_by_force_or_its_session_keeps_it() {
+        let engine = Arc::new(Mutex::new(Engine {
+            stop_fails: true,
+            ..Engine::default()
+        }));
+        let _engine = engine_stand(&engine).await;
+        async {
+            stop("c1").await.expect("removed by force");
+            let removed = engine.lock().expect("not poisoned").removed.clone();
+            assert_eq!(removed.len(), 1);
+            assert!(removed[0].contains("v=True") && removed[0].contains("force=True"));
+            engine.lock().expect("not poisoned").remove_fails = true;
+            assert!(stop("c1").await.is_err());
+        }
+        .await;
+    }
+
+    #[tokio::test]
+    async fn docker_provider_removes_anonymous_volumes_with_throwaway_and_stopped_containers() {
+        let engine = Arc::new(Mutex::new(Engine {
+            status: "exited".into(),
+            ..Engine::default()
+        }));
+        let _engine = engine_stand(&engine).await;
+        let client = docker::client().await.expect("the stand-in");
+        async {
+            assert_eq!(
+                export_web_client("img:latest", "/usr/share/selkies", "", "sealskin").await,
+                Ok(b"tardata".to_vec())
+            );
+            engine.lock().expect("not poisoned").archive_missing = true;
+            assert!(
+                export_web_client("img:latest", "/missing", "", "sealskin")
+                    .await
+                    .is_err()
+            );
+            let run = |timeout: u64| {
+                run_script(
+                    &client,
+                    ("img:latest", "echo ok"),
+                    None,
+                    std::time::Duration::from_secs(timeout),
+                )
+            };
+            assert_eq!(run(30).await, Ok((0, "ok\n".to_owned())));
+            engine.lock().expect("not poisoned").wait_hangs = true;
+            assert!(run(1).await.is_err());
+            stop("c1").await.expect("removed");
+        }
+        .await;
+        let removed = engine.lock().expect("not poisoned").removed.clone();
+        let flags: Vec<(bool, bool)> = removed
+            .iter()
+            .map(|call| (call.contains("force=True"), call.contains("v=True")))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                (true, true),
+                (true, true),
+                (true, true),
+                (true, true),
+                (false, true)
+            ],
+            "{removed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_is_ready_once_its_stream_route_answers() {
+        let env = json!({ "SUBFOLDER": "/sess/" })
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        // The page answers a few seconds before Selkies' server takes the stream route, which answers 404 till then.
+        let container = |answers: Vec<u16>| {
+            let queue = Mutex::new(answers);
+            Stand::start(Arc::new(move |call: &Call| {
+                if call.target == "/sess/" {
+                    return Answer::Text(200, "<html>".into());
+                }
+                let mut queue = queue.lock().expect("not poisoned");
+                let status = if queue.len() > 1 {
+                    queue.remove(0)
+                } else {
+                    queue[0]
+                };
+                Answer::Text(status, String::new())
+            }))
+        };
+        let port_of = |stand: &Stand| -> u16 {
+            stand
+                .base
+                .rsplit(':')
+                .next()
+                .and_then(|port| port.parse().ok())
+                .expect("a port")
+        };
+        let ready = |port: u16| {
+            let env = env.clone();
+            async move {
+                wait_until_ready(
+                    || async { Ok(Some("127.0.0.1".to_owned())) },
+                    &json!(port),
+                    &env,
+                    None,
+                    "s",
+                    &quiet,
+                )
+                .await
+                .map_err(|_| "refused")
+            }
+        };
+        for (answers, stream_asks) in [(vec![404, 404, 204], 3), (vec![404, 409], 2)] {
+            let stand = container(answers.clone()).await;
+            assert_eq!(ready(port_of(&stand)).await, Ok("127.0.0.1".to_owned()));
+            let asked = stand
+                .calls()
+                .iter()
+                .filter(|(call, _)| call.target == "/sess/api/websockets")
+                .count();
+            assert_eq!(asked, stream_asks, "{answers:?}");
+        }
+        // An image that never takes the route still opens, after the grace.
+        let stand = container(vec![404]).await;
+        let started = std::time::Instant::now();
+        assert_eq!(ready(port_of(&stand)).await, Ok("127.0.0.1".to_owned()));
+        let waited = started.elapsed().as_secs_f64();
+        #[expect(clippy::cast_precision_loss, reason = "a few seconds")]
+        let grace = STREAM_GRACE_SECONDS as f64;
+        assert!((grace..grace + 2.0).contains(&waited), "{waited}");
+    }
+
+    /// The engine stand-in knowing the containers `known` by name, and a client of it.
+    async fn knowing(known: &Arc<Mutex<Map<String, Value>>>) -> (stand_in::Running, Client) {
+        let held = Arc::clone(known);
+        let running = stand_in::start(stand_in::Engine {
+            on_call: Some(Box::new(move |call| {
+                let name = call
+                    .path
+                    .strip_prefix("/containers/")
+                    .and_then(|rest| rest.strip_suffix("/json"))?;
+                Some(match held.lock().expect("not poisoned").get(name) {
+                    Some(container) => Reply::Json(200, container.clone()),
+                    None => Reply::Json(
+                        404,
+                        json!({ "message": format!("No such container: {name}") }),
+                    ),
+                })
+            })),
+            ..stand_in::Engine::default()
+        })
+        .await;
+        let client = docker::client().await.expect("the stand-in");
+        (running, client)
+    }
+
+    fn container(name: &str, hostname: &str, id: &str, status: &str) -> Value {
+        json!({
+            "Name": format!("/{name}"), "Id": id, "State": { "Status": status },
+            "Config": { "Hostname": hostname }, "Mounts": [],
+        })
+    }
+
+    fn here() -> String {
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    }
+
+    fn own(id: &str, marked: bool) -> Own {
+        Own {
+            hostname: here(),
+            id: id.into(),
+            marked,
+        }
+    }
+
+    fn settings(node_name: &str) -> crate::settings::Settings {
+        let node_name = node_name.to_owned();
+        crate::settings::Settings::read(move |name| {
+            (name == "node_name").then(|| node_name.clone())
+        })
+    }
+
+    #[tokio::test]
+    async fn a_server_takes_only_the_container_with_its_own_host_name_for_itself() {
+        let known = Arc::new(Mutex::new(Map::new()));
+        let (_stand, client) = knowing(&known).await;
+        let mut other = container("sealskin", "another-host", &"f".repeat(64), "running");
+        other["Mounts"] = json!([{ "Source": "/host", "Destination": "/config" }]);
+        known
+            .lock()
+            .expect("not poisoned")
+            .insert("sealskin".into(), other.clone());
+        let (host, _) = inspect_self_as(&settings(""), Ok(client.clone()), &own("", true))
+            .await
+            .expect("inspected");
+        assert_eq!(host.instance_name, here());
+        assert!(host.path_prefix_map.is_empty());
+        other["Config"]["Hostname"] = json!(here());
+        known
+            .lock()
+            .expect("not poisoned")
+            .insert("sealskin".into(), other);
+        let (host, _) = inspect_self_as(&settings(""), Ok(client), &own("", true))
+            .await
+            .expect("inspected");
+        assert_eq!(host.instance_name, "sealskin");
+        assert_eq!(
+            host.path_prefix_map,
+            [("/config".to_owned(), "/host".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_on_no_network_says_its_sessions_will_be_out_of_reach() {
+        crate::logging::captured::start();
+        let known = Arc::new(Mutex::new(Map::new()));
+        let (_stand, client) = knowing(&known).await;
+        let warned = || {
+            crate::logging::captured::containing("on no network")
+                .iter()
+                .filter(|line| line.contains("'pasta'"))
+                .count()
+        };
+        let before = warned();
+        for (networks, out_of_reach) in [
+            (json!({ "sealskin": { "IPAddress": "10.89.0.2" } }), false),
+            (Value::Null, true),
+        ] {
+            let mut found = container("sealskin", &here(), &"f".repeat(64), "running");
+            found["HostConfig"] = json!({ "NetworkMode": "pasta" });
+            found["NetworkSettings"] = json!({ "Networks": networks });
+            known.lock().expect("not poisoned").insert(here(), found);
+            inspect_self_as(
+                &settings(""),
+                Ok(client.clone()),
+                &own(&"f".repeat(64), true),
+            )
+            .await
+            .expect("inspected");
+            assert_eq!(warned() > before, out_of_reach);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_takes_its_own_network_over_a_gateways_left_from_before() {
+        let known = Arc::new(Mutex::new(Map::new()));
+        let (_stand, client) = knowing(&known).await;
+        let mut found = container("sealskin", &here(), &"f".repeat(64), "running");
+        found["NetworkSettings"] = json!({ "Networks": {
+            "sealskin-vpn-433c02a0e64c": { "Gateway": "10.230.0.1" },
+            "sealskin_default": { "Gateway": "172.18.0.1" },
+        } });
+        known.lock().expect("not poisoned").insert(here(), found);
+        let (host, _) = inspect_self_as(&settings(""), Ok(client), &own(&"f".repeat(64), true))
+            .await
+            .expect("inspected");
+        assert_eq!(
+            (host.network.as_deref(), host.address.as_str()),
+            (Some("sealskin_default"), "172.18.0.1")
+        );
+    }
+
+    #[test]
+    fn a_server_finds_its_container_id_in_docker_and_podman_mounts() {
+        let (docker_id, podman_id) = ("d".repeat(64), "e".repeat(64));
+        assert_eq!(
+            own_id_in(&format!(
+                "1 2 0:1 /var/lib/docker/containers/{docker_id}/hostname /etc/hostname rw - ext4 /dev/sda rw\n"
+            )),
+            docker_id
+        );
+        assert_eq!(
+            own_id_in(&format!(
+                "1 2 0:1 / / rw - overlay overlay rw,lowerdir=/home/deck/.local/share/containers/storage/overlay/l/X\n\
+                 3 2 0:2 /containers/overlay-containers/{podman_id}/userdata/hostname /etc/hostname rw - tmpfs tmpfs rw\n"
+            )),
+            podman_id
+        );
+        assert_eq!(own_id_in("1 2 0:1 / / rw - ext4 /dev/sda rw\n"), "");
+    }
+
+    #[tokio::test]
+    async fn a_server_does_not_start_under_a_name_another_container_runs_under() {
+        let known = Arc::new(Mutex::new(Map::new()));
+        let (_stand, client) = knowing(&known).await;
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let inspected = |node_name: &str, own: Own| {
+            let client = client.clone();
+            let settings = settings(node_name);
+            async move { inspect_self_as(&settings, Ok(client), &own).await }
+        };
+        let only = |name: &str, found: Value| {
+            let mut known = known.lock().expect("not poisoned");
+            known.clear();
+            known.insert(name.into(), found);
+        };
+        // In a container that shares its host name with another one: the other is not this process.
+        only("sealskin", container("sealskin", &here(), &b, "running"));
+        assert!(inspected("", own(&a, true)).await.is_err());
+        only("sealskin", container("sealskin", &here(), &a, "running"));
+        assert_eq!(
+            inspected("", own(&a, true))
+                .await
+                .expect("itself")
+                .0
+                .instance_name,
+            "sealskin"
+        );
+        // In a Podman container whose mounts do not show its id, and which has no `/.dockerenv`.
+        assert!(inspected("", own("", true)).await.is_ok());
+        // On a host whose name a running container carries.
+        assert!(inspected("", own("", false)).await.is_err());
+        only("sealskin", container("sealskin", &here(), &a, "exited"));
+        assert!(inspected("", own("", false)).await.is_ok());
+        // A name set for this server that a running container already goes by.
+        only(
+            "render-1",
+            container("render-1", "elsewhere", &c, "running"),
+        );
+        assert!(inspected("render-1", own("", false)).await.is_err());
+        only(
+            "sealskin",
+            container("sealskin", "elsewhere", &c, "running"),
+        );
+        assert_eq!(
+            inspected("render-1", own("", false))
+                .await
+                .expect("on a host")
+                .0
+                .instance_name,
+            here()
+        );
+    }
 }
 
 /// docker-py's `parse_bytes`: a size such as `1g` or `512m`, or a count of bytes.
@@ -1009,27 +1812,6 @@ pub async fn pull(
     pulled
 }
 
-/// Whether the engine is Podman, which serves Docker's API with GPUs of its own.
-pub(crate) async fn engine_is_podman(client: &Client) -> bool {
-    static PODMAN: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-    *PODMAN
-        .get_or_init(|| async {
-            client
-                .call(Method::GET, "/version", None)
-                .await
-                .ok()
-                .and_then(|version| version["Components"].as_array().cloned())
-                .is_some_and(|components| {
-                    components.iter().any(|component| {
-                        component["Name"]
-                            .as_str()
-                            .is_some_and(|name| name.to_lowercase().contains("podman"))
-                    })
-                })
-        })
-        .await
-}
-
 /// The address a container answers at; the host's on the host's network.
 fn container_ip(container: &Value, host_address: &str) -> Option<String> {
     if container["HostConfig"]["NetworkMode"] == "host" {
@@ -1140,7 +1922,7 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
     if let Some(gpu) = &spec.gpu_config {
         let kind = gpu["type"].as_str().unwrap_or_default();
         let index = gpu["index"].clone();
-        if kind == "nvidia" && engine_is_podman(&client).await {
+        if kind == "nvidia" && client.is_podman().await {
             // Podman gives no GPU for the runtime and an index; its GPUs are CDI devices.
             options.insert(
                 "device_requests".into(),
