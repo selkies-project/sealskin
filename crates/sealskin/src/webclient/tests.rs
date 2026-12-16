@@ -52,12 +52,12 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn bzip2_and_xz_exports_are_read_as_tarfile_reads_them() {
+fn bzip2_xz_and_lzma_exports_are_read_as_tarfile_reads_them() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/webclient");
     let files: Value =
         serde_json::from_slice(&std::fs::read(fixtures.join("files.json")).expect("the files"))
             .expect("JSON");
-    for kind in ["bz2", "xz"] {
+    for kind in ["bz2", "xz", "lzma"] {
         let bundle = tempfile::tempdir().expect("a directory");
         let data = std::fs::read(fixtures.join(format!("client.tar.{kind}"))).expect("an archive");
         unpack(&data, bundle.path(), "selkies").expect("unpacked");

@@ -108,7 +108,8 @@ struct Kept {
 }
 
 /// An export as a tar, read through the compression its first bytes name, as `tarfile`'s `r:*`
-/// reads gzip, bzip2 and xz.
+/// reads gzip, bzip2, xz, and (`lzma`'s `FORMAT_AUTO`) the legacy `.lzma` format, whose header
+/// is its properties byte where no tar header starts.
 fn archive(data: &[u8]) -> Result<tar::Archive<Box<dyn std::io::Read + '_>>, String> {
     let reader: Box<dyn std::io::Read> = if data.starts_with(&[0x1f, 0x8b]) {
         Box::new(flate2::read::GzDecoder::new(data))
@@ -116,10 +117,40 @@ fn archive(data: &[u8]) -> Result<tar::Archive<Box<dyn std::io::Read + '_>>, Str
         Box::new(bzip2_rs::DecoderReader::new(data))
     } else if data.starts_with(b"\xfd7zXZ\x00") {
         Box::new(lzma_rust2::XzReader::new(data, true))
+    } else if !is_tar(data)
+        && let Some(legacy) = data
+            .first()
+            .filter(|&&props| props < 225)
+            .and_then(|_| lzma_rust2::LzmaReader::new_mem_limit(data, u32::MAX, None).ok())
+    {
+        Box::new(legacy)
     } else {
         Box::new(data)
     };
     Ok(tar::Archive::new(reader))
+}
+
+/// Whether `data` starts with a tar header: its checksum, as `tarfile` checks it.
+fn is_tar(data: &[u8]) -> bool {
+    let Some(block) = data.get(..512) else {
+        return false;
+    };
+    let stored = std::str::from_utf8(&block[148..156])
+        .ok()
+        .map(|text| text.trim_matches(|c: char| c == '\0' || c == ' '))
+        .and_then(|text| u32::from_str_radix(text, 8).ok());
+    let sum: u32 = block
+        .iter()
+        .enumerate()
+        .map(|(index, &byte)| {
+            if (148..156).contains(&index) {
+                32
+            } else {
+                u32::from(byte)
+            }
+        })
+        .sum();
+    stored == Some(sum)
 }
 
 /// Check every entry of an export as `webclient._unpack` checks it: what is kept, under its name
