@@ -359,7 +359,15 @@ impl Failure {
 pub struct Client {
     place: Place,
     version: String,
+    idle: std::sync::Arc<std::sync::Mutex<Vec<Sender>>>,
 }
+
+/// A connection to the engine an answer left open.
+type Sender = hyper::client::conn::http1::SendRequest<Full<Bytes>>;
+
+/// Connections kept open between calls, as docker-py's session keeps them; past this many, one
+/// that comes free is closed.
+const IDLE: usize = 8;
 
 static CLIENT: tokio::sync::OnceCell<Client> = tokio::sync::OnceCell::const_new();
 
@@ -391,6 +399,7 @@ impl Client {
         let mut client = Self {
             place,
             version: String::new(),
+            idle: std::sync::Arc::default(),
         };
         let version = client.call(Method::GET, "/version", None).await?;
         client.version = version
@@ -549,7 +558,7 @@ impl Client {
         let request = request
             .body(Full::new(Bytes::from(payload)))
             .map_err(Failure::unreachable)?;
-        let (status, bytes) = exchange(self.place.open().await?, request).await?;
+        let (status, bytes) = self.exchange(request).await?;
         if status.is_success() {
             return Ok(bytes);
         }
@@ -569,29 +578,72 @@ impl Client {
     }
 }
 
-async fn exchange<T>(
-    io: TokioIo<T>,
-    request: Request<Full<Bytes>>,
-) -> Result<(StatusCode, Bytes), Failure>
-where
-    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
-        .await
-        .map_err(Failure::unreachable)?;
-    tokio::spawn(connection);
-    let response = sender
-        .send_request(request)
-        .await
-        .map_err(Failure::unreachable)?;
-    let status = response.status();
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(Failure::unreachable)?
-        .to_bytes();
-    Ok((status, bytes))
+impl Client {
+    /// One request on a connection left open by an earlier one, else on a new one; the
+    /// connection kept for the next call where the engine leaves it open.
+    async fn exchange(
+        &self,
+        request: Request<Full<Bytes>>,
+    ) -> Result<(StatusCode, Bytes), Failure> {
+        let mut unsent = Some(request);
+        let mut sent = None;
+        while let Some(request) = unsent.take() {
+            let kept = self
+                .idle
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop();
+            let Some(mut kept) = kept else {
+                unsent = Some(request);
+                break;
+            };
+            if kept.ready().await.is_err() {
+                unsent = Some(request);
+                continue;
+            }
+            // A connection the engine closes while the request leaves hands the request back.
+            match kept.try_send_request(request).await {
+                Ok(response) => sent = Some((kept, response)),
+                Err(mut failed) => match failed.take_message() {
+                    Some(request) => unsent = Some(request),
+                    None => return Err(Failure::unreachable(failed.into_error())),
+                },
+            }
+        }
+        let (mut sender, response) = match (sent, unsent) {
+            (Some(sent), _) => sent,
+            (None, Some(request)) => {
+                let (mut fresh, connection) =
+                    hyper::client::conn::http1::handshake(self.place.open().await?)
+                        .await
+                        .map_err(Failure::unreachable)?;
+                tokio::spawn(connection);
+                let response = fresh
+                    .send_request(request)
+                    .await
+                    .map_err(Failure::unreachable)?;
+                (fresh, response)
+            }
+            (None, None) => return Err(Failure::unreachable("no request to send")),
+        };
+        let status = response.status();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .map_err(Failure::unreachable)?
+            .to_bytes();
+        if sender.ready().await.is_ok() {
+            let mut idle = self
+                .idle
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if idle.len() < IDLE {
+                idle.push(sender);
+            }
+        }
+        Ok((status, bytes))
+    }
 }
 
 /// The bytes of a container's log stream of the streams asked for: a container without a TTY
