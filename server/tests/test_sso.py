@@ -702,6 +702,65 @@ def test_a_wrapped_forged_assertion_is_refused(http, provider):
     assert _refused(http, provider, hide) == ("sso-error", "failed")
 
 
+DS = "http://www.w3.org/2000/09/xmldsig#"
+
+
+def _signature(document):
+    return document.find(f"{{{DS}}}Signature")
+
+
+def _schema_break(document, provider):
+    _signature(document).set("Unknown", "1")
+    return document
+
+
+def _signature_value_emptied(document, provider):
+    _signature(document).find(f"{{{DS}}}SignatureValue").text = None
+    return document
+
+
+def _text_after_the_signature(document, provider):
+    _signature(document).tail = "text"
+    return document
+
+
+def _original_inside_its_signature(document, provider):
+    # XSW1: an evil element carries the signed one inside the signature that covers it.
+    original = copy.deepcopy(document)
+    original.remove(_signature(original))
+    _signature(document).append(original)
+    document.set("ID", "_evil")
+    return document
+
+
+def _key_value_under_pss(document, provider):
+    document.remove(_signature(document))
+    return XMLSigner(signature_algorithm="sha256-rsa-MGF1", digest_algorithm="sha256").sign(
+        document, key=provider.key_pem, cert=provider.cert_pem, reference_uri="#" + document.get("ID"), always_add_key_value=True
+    )
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [_schema_break, _signature_value_emptied, _text_after_the_signature, _original_inside_its_signature, _key_value_under_pss],
+)
+def test_a_signature_signxml_cannot_read_is_refused(http, provider, mutate):
+    # signxml lets lxml's and Python's own errors out on these where it refuses others.
+    request, relay = _saml_start(http)
+    response = _response(provider, request.get("ID"), _assertion(request.get("ID")), sign="response")
+    document = mutate(etree.fromstring(base64.b64decode(response)), provider)
+    acs = _post(http, relay, base64.b64encode(etree.tostring(document)).decode())
+    assert _finish(http, acs) == ("sso-error", "failed")
+    logout = etree.fromstring(
+        f'<samlp:LogoutRequest xmlns:samlp="{SAMLP}" xmlns:saml="{SAML}" ID="_{uuid.uuid4().hex}" Version="2.0" '
+        f'IssueInstant="{_instant()}"><saml:Issuer>{SAML_ENTITY}</saml:Issuer><saml:NameID>alice</saml:NameID>'
+        "</samlp:LogoutRequest>"
+    )
+    document = mutate(_sign(provider, logout), provider)
+    reply = http.post("/api/auth/saml/slo", data={"SAMLRequest": base64.b64encode(etree.tostring(document)).decode()})
+    assert reply.status_code == 400 and reply.json() == {"detail": "failed"}
+
+
 def test_an_unsolicited_or_other_browsers_saml_response_is_refused(http, provider):
     request, relay = _saml_start(http)
     saml_response = _response(provider, request.get("ID"), _assertion(request.get("ID")))

@@ -921,6 +921,11 @@ async def saml_start(base_url: str, binding: str) -> str:
     return f"{idp['sso_url']}{'&' if '?' in idp['sso_url'] else '?'}{query}"
 
 
+# What signxml raises besides its own refusals on a signature its schema, parser or key
+# readers do not take: a malformed document, not a fault of the server.
+_MALFORMED_SIGNATURE = (etree.LxmlError, ValueError, TypeError, KeyError, NotImplementedError)
+
+
 def _verify_xml(document: bytes, location: str, certs: list[x509.Certificate]) -> Any:
     """Return the element a signature at `location` signs, verified against one of `certs`."""
     last: Exception | None = None
@@ -929,9 +934,11 @@ def _verify_xml(document: bytes, location: str, certs: list[x509.Certificate]) -
             return XMLVerifier().verify(
                 document, x509_cert=cert, expect_config=SignatureConfiguration(location=location)
             ).signed_xml
-        except SignXMLException as exc:
+        except (SignXMLException, *_MALFORMED_SIGNATURE) as exc:
             last = exc
-    raise SignInError("failed", f"the signature does not verify: {last}")
+    # A refusal of signxml's says why in its message; another error's message may be its key alone.
+    reason = last if isinstance(last, SignXMLException) else repr(last)
+    raise SignInError("failed", f"the signature does not verify: {reason}")
 
 
 def _signed_assertion(document: bytes, idp: dict[str, Any]) -> Any:

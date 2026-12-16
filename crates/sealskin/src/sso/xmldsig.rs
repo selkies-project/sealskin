@@ -32,7 +32,7 @@
 //! those bytes parsed again, never from the document, so whatever is wrapped around the signed
 //! element, or a comment splitting its text, is never read. Where signxml raises something other
 //! than its own refusals (a schema break, a text after the signature, a key value under RSA-PSS),
-//! the Python server answers 500; this answers a refusal.
+//! the Python server refuses as for any other; so does this.
 //!
 //! Not verified here, though signxml would: DSA keys, SHA3-224, RSA keys under 2048 bits other
 //! than PKCS#1 v1.5 with SHA-256 or SHA-512 (and none under 1024), the P-192 and P-224 curves
@@ -407,7 +407,7 @@ fn curve_of(oid: &str) -> Option<(sig::EcdsaCurve, &'static str)> {
     })
 }
 
-/// The `NamedCurve` URIs signxml knows; another is a `KeyError` there (a 500), a refusal here.
+/// The `NamedCurve` URIs signxml knows; another is refused (a `KeyError` in signxml).
 const KNOWN_CURVES: [&str; 5] = [
     "urn:oid:1.2.840.10045.3.1.7",
     "urn:oid:1.3.132.0.34",

@@ -12,8 +12,8 @@
 //! `base64Binary` values as libxml2 checks them. A strict wildcard admits only elements the
 //! loaded schemas declare, so an `ec:InclusiveNamespaces` under `CanonicalizationMethod` is
 //! refused as it is there; a lax one checks a declared element and passes any other of a foreign
-//! namespace. The Python server answers a signature this refuses with a 500 (signxml raises
-//! `DocumentInvalid`, which it does not catch); here it is a refusal like any other.
+//! namespace. A signature this refuses is refused like any other, as the Python server refuses
+//! the `DocumentInvalid` signxml raises.
 
 use roxmltree::Node;
 

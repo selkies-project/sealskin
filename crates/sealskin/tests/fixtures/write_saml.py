@@ -14,8 +14,8 @@ held to what that answers, case by case:
   key info that matches the certificate or not, schema breaks, and the
   signature wrapping corpus (SAML Raider's XSW1-8, comment injection, duplicate
   IDs, a stripped signature, the wrong certificate, a digest mismatch): what
-  `_verify_xml` answers (the signed bytes, a refusal, or the exception Python
-  answers 500 with), and for a Response what `_signed_assertion` reads from it.
+  `_verify_xml` answers (the signed bytes, a refusal, or an exception it lets
+  out), and for a Response what `_signed_assertion` reads from it.
   Where `xmlsec1` is on `PATH`, its verdict on the same signature is recorded
   beside Python's.
 
