@@ -124,10 +124,25 @@ covers it. On Podman, rootful or rootless, and on SteamOS, which ships Podman
 and no Docker, the server runs from the same image; [Podman](podman.md) covers
 what differs.
 
-The server is also published as a Python wheel on every release. It needs
-Python 3.11 or newer, Caddy on the `PATH`, access to a Docker daemon, and the
-same key and certificate files. That route is meant for developers and is
-described in [Development](development.md#running-it-locally).
+### Which server the image runs
+
+The image runs SealSkin's Rust server, `/app/sealskin/sealskin`. It answers
+every route as the Python server did, reads the same `/config` and `/storage`,
+and takes the same `SEALSKIN_*` settings, so nothing changes on disk or in a
+compose file when an installation moves to it. The Python server is still in
+the image: set `SEALSKIN_SERVER=python` and recreate the container to run it
+instead, and remove the variable to come back. Nodes of a
+[cluster](cluster.md) may run either server, so a cluster switches one node at
+a time.
+
+Outside the image, every release carries the Rust server for Linux on x86_64
+and ARM64 (`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`): one static
+executable with the served UI, the template schema, and the browser policy
+translations beside it, where it reads them from. It needs Caddy on the
+`PATH`, access to a Docker daemon (or a Kubernetes namespace), and the same key
+and certificate files. The Python server is published as a wheel; it needs
+Python 3.11 or newer. Both routes are meant for developers and are described
+in [Development](development.md#running-it-locally).
 
 ## First run
 

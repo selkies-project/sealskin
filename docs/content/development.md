@@ -96,6 +96,13 @@ command with the built UI, the Caddyfile template, and all dependencies
 inside the package, so only the environment above and the key files are
 needed.
 
+The Rust server takes the same environment: run `target/release/sealskin`
+after `cargo build --release -p sealskin` from the repository root, which
+serves `client/dist/ui` and reads `server/app/template_schema.yml` from the
+checkout, or `sealskin` from the folder of a release's
+`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`, which reads them from beside
+itself.
+
 The first start writes the key file of the built-in administrator `admin`,
 `admin.json`, into `~/sealskin-dev/config`, three levels above the keys
 directory, and the root key for the [web sign-in](signin.md) as the same
@@ -188,7 +195,12 @@ RUN apk add --no-cache --virtual=build-dependencies py3-pip && \
 
 (`cp -r client/dist/ui server/app/ui && cp VERSION server/app/VERSION &&
 python -m build --wheel server/` makes the wheel, as the release workflow
-does.) A change to what nodes say to each other is tried as a
+does.) That replaces the Python server, which the image runs with
+`SEALSKIN_SERVER=python`; the Rust server it runs by default is
+`/app/sealskin/sealskin`, which a static build from the checkout replaces
+(`docker run --rm -v "$PWD:/src" -w /src rust:alpine sh -c 'apk add musl-dev
+&& cargo build --release -p sealskin'`, as `server-binaries.yml` builds it,
+then `COPY target/release/sealskin /app/sealskin/sealskin` over the image). A change to what nodes say to each other is tried as a
 [cluster](cluster.md#a-lab-on-one-machine), with two nodes at least.
 
 ### The VPN gateway image

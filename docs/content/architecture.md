@@ -16,14 +16,16 @@ A SealSkin installation is one server container and any number of clients.
  │ iframe: UI served by server  │ ◄───────────────  │                     then proxy  │
  │  launcher, files, options    │  streamed session │   /room/*, /public/*            │
  └──────────────────────────────┘                   │                                 │
-                                                    │  FastAPI :8000 (control plane)  │
+                                                    │  API    :8000 (control plane)   │
                                                     │   handshake, launch, admin, ... │
                                                     │   Docker SDK ─► session         │
                                                     │                 containers      │
                                                     └─────────────────────────────────┘
 ```
 
-* **The API server** (`server/app`, FastAPI on uvicorn) is the control plane:
+* **The API server** (the Rust server in `crates/sealskin`, which the image
+  runs, or the Python server in `server/app`, FastAPI on uvicorn, which it
+  runs with `SEALSKIN_SERVER=python`; both answer alike) is the control plane:
   handshake, authentication, launching, sessions, files, shares, the
   collaboration WebSocket, and everything administrative. It listens on the
   API port (`8000`) over plain HTTP.
