@@ -2414,7 +2414,8 @@
       "created": "बनाया गया",
       "expires": "समाप्त होता है",
       "url": "सार्वजनिक URL",
-      "passwordProtected": "पासवर्ड"
+      "passwordProtected": "पासवर्ड",
+      "selectAll": "सभी चुनें"
     },
     "dropzone": {
       "title": "अपलोड करने के लिए फ़ाइलें यहाँ छोड़ें"

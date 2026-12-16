@@ -2464,7 +2464,8 @@
       "created": "Created",
       "expires": "Expires",
       "url": "Public URL",
-      "passwordProtected": "Password"
+      "passwordProtected": "Password",
+      "selectAll": "Select all"
     },
     "dropzone": {
       "title": "Drop files to upload"

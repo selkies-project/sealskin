@@ -2414,7 +2414,8 @@
       "created": "Creado",
       "expires": "Expira",
       "url": "URL Pública",
-      "passwordProtected": "Contraseña"
+      "passwordProtected": "Contraseña",
+      "selectAll": "Seleccionar todo"
     },
     "dropzone": {
       "title": "Suelta los archivos para subirlos"

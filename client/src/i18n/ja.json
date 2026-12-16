@@ -2414,7 +2414,8 @@
       "created": "作成日時",
       "expires": "有効期限",
       "url": "公開URL",
-      "passwordProtected": "パスワード"
+      "passwordProtected": "パスワード",
+      "selectAll": "すべて選択"
     },
     "dropzone": {
       "title": "ファイルをドロップしてアップロード"

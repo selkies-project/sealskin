@@ -38,7 +38,7 @@
             <button class="sm-tab-btn" data-tab="active" data-i18n="startMenu.activeTab"></button>
         </div>
         <div id="sm-view-launch" class="sm-view active">
-            <div class="sm-search-box"><i class="fas fa-search"></i><input type="text" id="sm-app-search" data-i18n-placeholder="startMenu.searchPlaceholder"></div>
+            <div class="sm-search-box"><i class="fas fa-search"></i><input type="text" id="sm-app-search" data-i18n-placeholder="startMenu.searchPlaceholder" data-i18n-aria-label="startMenu.searchPlaceholder" aria-label="Search apps..."></div>
             <div id="sm-app-grid" class="sm-grid"></div>
         </div>
         <div id="sm-view-active" class="sm-view"><div id="sm-active-list"></div></div>
@@ -66,7 +66,7 @@
                     <span id="people-count" class="people-count">1</span>
                 </button>
                 <div id="stream-volume">
-                    <input type="range" id="stream-volume-slider" min="0" max="1" step="0.01" value="1" data-i18n-title="tooltips.sessionVolume">
+                    <input type="range" id="stream-volume-slider" min="0" max="1" step="0.01" value="1" data-i18n-title="tooltips.sessionVolume" data-i18n-aria-label="tooltips.sessionVolume" aria-label="Session Volume">
                     <div id="stream-buttons">
                         <button id="stream-mute-btn" class="control-btn" data-i18n-title="tooltips.toggleSessionAudio"><i class="fas fa-volume-up"></i></button>
                         <button id="reload-stream-btn" class="control-btn" data-i18n-title="tooltips.reloadStream"><i class="fas fa-sync"></i></button>
@@ -114,7 +114,7 @@
         </div>
         <div id="chat-reply-banner"></div>
         <form id="chat-form">
-            <input type="text" id="chat-input" data-i18n-placeholder="chat.inputPlaceholder" autocomplete="off" maxlength="500">
+            <input type="text" id="chat-input" data-i18n-placeholder="chat.inputPlaceholder" autocomplete="off" maxlength="500" data-i18n-aria-label="chat.inputPlaceholder" aria-label="Type a message...">
             <button type="submit"><i class="fas fa-paper-plane"></i></button>
         </form>
     </div>
@@ -128,7 +128,7 @@
             <h3 data-i18n="usernamePrompt.title"></h3>
             <p data-i18n="usernamePrompt.description"></p>
             <form id="username-form">
-                <input type="text" id="username-input" data-i18n-placeholder="usernamePrompt.placeholder" maxlength="25" required>
+                <input type="text" id="username-input" data-i18n-placeholder="usernamePrompt.placeholder" maxlength="25" required data-i18n-aria-label="usernamePrompt.placeholder" aria-label="Your Name">
                 <button type="submit" data-i18n="usernamePrompt.joinButton"></button>
             </form>
         </div>

@@ -154,7 +154,7 @@ function hasTitle(el: Element): el is HTMLElement {
 }
 
 /**
- * Apply `data-i18n`, `data-i18n-placeholder`, and `data-i18n-title` attributes.
+ * Apply `data-i18n`, `data-i18n-placeholder`, `data-i18n-title`, and `data-i18n-aria-label` attributes.
  * @param scope Element or document to translate.
  * @param t Translator from `loadTranslator`.
  * @param opts `html` writes a `data-i18n` string as markup.
@@ -171,5 +171,8 @@ export function applyTranslations(scope: ParentNode, t: Translator, { html = fal
   scope.querySelectorAll('[data-i18n-title]').forEach((el) => {
     const value = t(el.getAttribute('data-i18n-title') ?? '');
     if (hasTitle(el)) el.title = value;
+  });
+  scope.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label') ?? ''));
   });
 }

@@ -2414,7 +2414,8 @@
       "created": "สร้างเมื่อ",
       "expires": "หมดอายุ",
       "url": "URL สาธารณะ",
-      "passwordProtected": "รหัสผ่าน"
+      "passwordProtected": "รหัสผ่าน",
+      "selectAll": "เลือกทั้งหมด"
     },
     "dropzone": {
       "title": "วางไฟล์เพื่ออัปโหลด"

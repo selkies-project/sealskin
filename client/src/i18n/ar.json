@@ -2414,7 +2414,8 @@
       "created": "تم الإنشاء",
       "expires": "تنتهي الصلاحية",
       "url": "الرابط العام",
-      "passwordProtected": "كلمة المرور"
+      "passwordProtected": "كلمة المرور",
+      "selectAll": "تحديد الكل"
     },
     "dropzone": {
       "title": "أسقط الملفات هنا للرفع"

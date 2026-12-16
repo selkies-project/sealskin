@@ -2414,7 +2414,8 @@
       "created": "Criado",
       "expires": "Expira",
       "url": "URL Pública",
-      "passwordProtected": "Senha"
+      "passwordProtected": "Senha",
+      "selectAll": "Selecionar tudo"
     },
     "dropzone": {
       "title": "Arraste arquivos para carregar"

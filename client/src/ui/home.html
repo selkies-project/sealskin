@@ -14,10 +14,10 @@
         <section class="hero" id="hero">
             <div class="hero-search">
                 <i class="fas fa-search"></i>
-                <input type="text" id="hero-input" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="web.home.searchPlaceholder" placeholder="Search applications, or paste a link to open it in isolation">
-                <button type="button" id="upload-button" class="secondary"><i class="fas fa-upload"></i> <span data-i18n="web.home.upload">Upload a file</span></button>
+                <input type="text" id="hero-input" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="web.home.searchPlaceholder" placeholder="Search applications, or paste a link to open it in isolation" data-i18n-aria-label="web.home.searchPlaceholder" aria-label="Search applications, or paste an address to open it in a session">
+                <button type="button" id="upload-button" class="secondary"><i class="fas fa-upload"></i> <span id="upload-button-label" data-i18n="web.home.upload">Upload a file</span></button>
                 <button type="button" id="edit-button" class="secondary icon-only" hidden data-i18n-title="web.home.customize" title="Customize the page"><i class="fas fa-pen"></i></button>
-                <input type="file" id="file-input" hidden>
+                <input type="file" id="file-input" hidden aria-labelledby="upload-button-label">
             </div>
             <div class="hero-chips" id="status-chips"></div>
         </section>
@@ -178,9 +178,9 @@
             <div id="bg-image-group" hidden>
                 <div class="form-group">
                     <div id="bg-preview" class="bg-preview">
-                        <button type="button" id="bg-pick" class="secondary"><i class="fas fa-image"></i> <span data-i18n="web.home.bgUpload">Upload a picture</span></button>
+                        <button type="button" id="bg-pick" class="secondary"><i class="fas fa-image"></i> <span id="bg-pick-label" data-i18n="web.home.bgUpload">Upload a picture</span></button>
                     </div>
-                    <input type="file" id="bg-file" accept="image/*" hidden>
+                    <input type="file" id="bg-file" accept="image/*" hidden aria-labelledby="bg-pick-label">
                 </div>
                 <div class="form-group">
                     <label data-i18n="web.home.fit">Position</label>

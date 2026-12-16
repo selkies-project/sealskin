@@ -2414,7 +2414,8 @@
       "created": "Gemaakt",
       "expires": "Vervalt",
       "url": "Openbare URL",
-      "passwordProtected": "Wachtwoord"
+      "passwordProtected": "Wachtwoord",
+      "selectAll": "Alles selecteren"
     },
     "dropzone": {
       "title": "Sleep bestanden hierheen om te uploaden"

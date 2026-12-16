@@ -1182,6 +1182,9 @@ function applyTranslations(scope: ParentNode, t: Translator): void {
     const key = el.getAttribute('data-i18n-title') ?? '';
     el.title = t(key);
   });
+  scope.querySelectorAll<HTMLElement>('[data-i18n-aria-label]').forEach(el => {
+    el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label') ?? ''));
+  });
 }
 
 /** What the room's route tells the page of the visitor and of the room. */

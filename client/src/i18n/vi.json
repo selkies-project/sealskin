@@ -2414,7 +2414,8 @@
       "created": "Đã tạo",
       "expires": "Hết hạn",
       "url": "URL công khai",
-      "passwordProtected": "Mật khẩu"
+      "passwordProtected": "Mật khẩu",
+      "selectAll": "Chọn tất cả"
     },
     "dropzone": {
       "title": "Thả tệp vào đây để tải lên"

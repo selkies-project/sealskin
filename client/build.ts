@@ -182,7 +182,7 @@ function lookupKey(dict: unknown, key: string): unknown {
 
 // A quoted literal shaped like a translation key: dotted, no spaces.
 const KEY_LITERAL_RE = /(['"])([a-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\1/g;
-const KEY_ATTR_RE = /data-i18n(?:-placeholder|-title)?\s*=\s*["']([^"']+)["']/g;
+const KEY_ATTR_RE = /data-i18n(?:-placeholder|-title|-aria-label)?\s*=\s*["']([^"']+)["']/g;
 
 /**
  * Translation keys a set of bundled sources reference: `data-i18n*`

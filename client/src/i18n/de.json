@@ -2414,7 +2414,8 @@
       "created": "Erstellt",
       "expires": "Läuft ab",
       "url": "Öffentliche URL",
-      "passwordProtected": "Passwort"
+      "passwordProtected": "Passwort",
+      "selectAll": "Alle auswählen"
     },
     "dropzone": {
       "title": "Dateien zum Hochladen hier ablegen"

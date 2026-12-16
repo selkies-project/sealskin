@@ -281,16 +281,16 @@
             <div id="Admins" class="tab-content">
                  <div class="card">
                     <div class="card-header">
-                        <h3 data-i18n="options.admins.serverKeyTitle">Server Public Key</h3>
+                        <h3 id="server-key-title" data-i18n="options.admins.serverKeyTitle">Server Public Key</h3>
                     </div>
                     <p class="description" data-i18n="options.admins.serverKeyDescription">This is the public key that user configuration files will need to connect to this server.</p>
-                    <textarea id="server-public-key-display" readonly rows="6"></textarea>
+                    <textarea id="server-public-key-display" readonly rows="6" aria-labelledby="server-key-title"></textarea>
                 </div>
 
                 <div class="card">
                     <div class="card-header">
                         <h3 data-i18n="options.admins.title">Admin Management</h3>
-                        <input type="text" id="admins-search" class="search-input" data-i18n-placeholder="options.admins.searchPlaceholder" placeholder="Search admins...">
+                        <input type="text" id="admins-search" class="search-input" data-i18n-placeholder="options.admins.searchPlaceholder" placeholder="Search admins..." data-i18n-aria-label="options.admins.searchPlaceholder" aria-label="Search admins...">
                     </div>
                     <div class="table-container">
                         <table id="admins-table">
@@ -455,8 +455,8 @@
 
                 <div class="card">
                     <div class="card-header">
-                        <h3 data-i18n="options.cluster.usageTitle">Usage</h3>
-                        <select id="cluster-usage-period" style="width: auto;">
+                        <h3 id="cluster-usage-title" data-i18n="options.cluster.usageTitle">Usage</h3>
+                        <select id="cluster-usage-period" style="width: auto;" aria-labelledby="cluster-usage-title">
                             <option value="day" data-i18n="options.periods.day">Day</option>
                             <option value="week" data-i18n="options.periods.week">Week</option>
                             <option value="month" selected data-i18n="options.periods.month">Month</option>
@@ -511,12 +511,12 @@
                                     <div class="field-control"><input type="text" id="brand-name" maxlength="60" required></div>
                                 </div>
                                 <div class="field">
-                                    <div class="field-text"><label data-i18n="options.branding.logo">Logo</label><p class="description" data-i18n="options.branding.logoHelp"></p></div>
+                                    <div class="field-text"><label id="brand-logo-caption" data-i18n="options.branding.logo">Logo</label><p class="description" data-i18n="options.branding.logoHelp"></p></div>
                                     <div class="field-control brand-picture">
                                         <img id="brand-logo-preview" class="brand-logo-preview" src="icons/icon128.png" alt="">
                                         <button type="button" class="secondary" data-pick="logo"><i class="fas fa-upload"></i> <span data-i18n="options.branding.upload">Upload</span></button>
                                         <button type="button" class="secondary" data-clear="logo" hidden><i class="fas fa-times"></i> <span data-i18n="options.branding.remove">Remove</span></button>
-                                        <input type="file" id="brand-logo-file" accept="image/png,image/jpeg,image/webp" hidden>
+                                        <input type="file" id="brand-logo-file" accept="image/png,image/jpeg,image/webp" hidden aria-labelledby="brand-logo-caption">
                                     </div>
                                 </div>
                                 <div class="field">
@@ -524,10 +524,10 @@
                                     <div class="field-control"><input type="url" id="brand-logo-link" placeholder="https://" maxlength="2000"></div>
                                 </div>
                                 <div class="field">
-                                    <div class="field-text"><label for="brand-accent" data-i18n="options.branding.accent">Accent color</label><p class="description" data-i18n="options.branding.accentHelp"></p></div>
+                                    <div class="field-text"><label for="brand-accent" id="brand-accent-label" data-i18n="options.branding.accent">Accent color</label><p class="description" data-i18n="options.branding.accentHelp"></p></div>
                                     <div class="field-control brand-accent">
                                         <input type="color" id="brand-accent" value="#8b7cf6">
-                                        <input type="text" id="brand-accent-text" class="brand-accent-text" maxlength="7" placeholder="#8b7cf6" pattern="^#[0-9a-fA-F]{6}$">
+                                        <input type="text" id="brand-accent-text" class="brand-accent-text" maxlength="7" placeholder="#8b7cf6" pattern="^#[0-9a-fA-F]{6}$" aria-labelledby="brand-accent-label">
                                         <button type="button" class="secondary" id="brand-accent-clear"><i class="fas fa-undo"></i> <span data-i18n="options.branding.accentDefault">Default</span></button>
                                     </div>
                                 </div>
@@ -554,12 +554,12 @@
                             <p class="description" data-i18n="options.branding.wallpaperHelp"></p>
                             <div class="field-list single">
                                 <div class="field">
-                                    <div class="field-text"><label data-i18n="options.branding.wallpaper">Wallpaper</label></div>
+                                    <div class="field-text"><label id="brand-wallpaper-caption" data-i18n="options.branding.wallpaper">Wallpaper</label></div>
                                     <div class="field-control brand-picture">
                                         <div id="brand-wallpaper-preview" class="brand-wallpaper-preview"></div>
                                         <button type="button" class="secondary" data-pick="wallpaper"><i class="fas fa-image"></i> <span data-i18n="options.branding.upload">Upload</span></button>
                                         <button type="button" class="secondary" data-clear="wallpaper" hidden><i class="fas fa-times"></i> <span data-i18n="options.branding.remove">Remove</span></button>
-                                        <input type="file" id="brand-wallpaper-file" accept="image/png,image/jpeg,image/webp" hidden>
+                                        <input type="file" id="brand-wallpaper-file" accept="image/png,image/jpeg,image/webp" hidden aria-labelledby="brand-wallpaper-caption">
                                     </div>
                                 </div>
                                 <div class="field" data-wallpaper-only>
@@ -656,11 +656,11 @@
                 <div class="card">
                     <div class="card-header">
                         <h3 data-i18n="options.audit.title">Audit Log</h3>
-                        <input type="text" id="audit-search" class="search-input" data-i18n-placeholder="options.audit.searchPlaceholder" placeholder="Search events...">
+                        <input type="text" id="audit-search" class="search-input" data-i18n-placeholder="options.audit.searchPlaceholder" placeholder="Search events..." data-i18n-aria-label="options.audit.searchPlaceholder" aria-label="Search events...">
                     </div>
                     <div class="audit-toolbar">
-                        <select id="audit-range" data-i18n-title="options.audit.range" title="Range"></select>
-                        <select id="audit-page-size" data-i18n-title="options.audit.pageSize" title="Events per page">
+                        <select id="audit-range" data-i18n-title="options.audit.range" title="Range" data-i18n-aria-label="options.audit.range" aria-label="Range"></select>
+                        <select id="audit-page-size" data-i18n-title="options.audit.pageSize" title="Events per page" data-i18n-aria-label="options.audit.pageSize" aria-label="Events per page">
                             <option value="25">25</option>
                             <option value="50" selected>50</option>
                             <option value="100">100</option>
@@ -692,7 +692,7 @@
                  <div class="card">
                     <div class="card-header">
                         <h3 data-i18n="options.users.title">User Management</h3>
-                        <input type="text" id="users-search" class="search-input" data-i18n-placeholder="options.users.searchPlaceholder" placeholder="Search users by name or group...">
+                        <input type="text" id="users-search" class="search-input" data-i18n-placeholder="options.users.searchPlaceholder" placeholder="Search users by name or group..." data-i18n-aria-label="options.users.searchPlaceholder" aria-label="Search users by name or group...">
                     </div>
                     <div class="table-container">
                         <table id="users-table">
@@ -725,7 +725,7 @@
                 <div class="card">
                     <div class="card-header">
                         <h3 data-i18n="options.groups.title">Group Management</h3>
-                        <input type="text" id="groups-search" class="search-input" data-i18n-placeholder="options.groups.searchPlaceholder" placeholder="Search groups...">
+                        <input type="text" id="groups-search" class="search-input" data-i18n-placeholder="options.groups.searchPlaceholder" placeholder="Search groups..." data-i18n-aria-label="options.groups.searchPlaceholder" aria-label="Search groups...">
                     </div>
                      <div class="table-container">
                         <table id="groups-table">
@@ -754,7 +754,7 @@
                  <div class="card">
                     <div class="card-header">
                         <h3 data-i18n="options.installedApps.title">Installed Applications</h3>
-                        <input type="text" id="installedApps-search" class="search-input" data-i18n-placeholder="options.installedApps.searchPlaceholder" placeholder="Search installed apps...">
+                        <input type="text" id="installedApps-search" class="search-input" data-i18n-placeholder="options.installedApps.searchPlaceholder" placeholder="Search installed apps..." data-i18n-aria-label="options.installedApps.searchPlaceholder" aria-label="Search installed apps...">
                     </div>
                     <div class="table-container">
                         <table id="installed-apps-table">
@@ -798,8 +798,8 @@
                         <form id="add-app-store-form" class="form-group">
                             <label data-i18n="options.appStore.addLabel">Add New App Store</label>
                             <div style="display: flex; gap: 1rem;">
-                                <input type="text" id="new-app-store-name" data-i18n-placeholder="options.appStore.namePlaceholder" placeholder="Store Name" required style="flex: 1;">
-                                <input type="url" id="new-app-store-url" data-i18n-placeholder="options.appStore.urlPlaceholder" placeholder="Store YAML URL" required style="flex: 2;">
+                                <input type="text" id="new-app-store-name" data-i18n-placeholder="options.appStore.namePlaceholder" placeholder="Store Name" required style="flex: 1;" data-i18n-aria-label="options.appStore.namePlaceholder" aria-label="Store Name">
+                                <input type="url" id="new-app-store-url" data-i18n-placeholder="options.appStore.urlPlaceholder" placeholder="Store YAML URL" required style="flex: 2;" data-i18n-aria-label="options.appStore.urlPlaceholder" aria-label="Store YAML URL">
                                 <button type="submit" class="primary"><i class="fas fa-plus"></i></button>
                             </div>
                         </form>
@@ -808,7 +808,7 @@
                 <div class="card">
                     <div class="card-header">
                         <h3 id="available-apps-title" data-i18n="options.appStore.availableTitle">Available Apps</h3>
-                        <input type="text" id="available-apps-search" class="search-input" data-i18n-placeholder="options.appStore.searchPlaceholder" placeholder="Search available apps...">
+                        <input type="text" id="available-apps-search" class="search-input" data-i18n-placeholder="options.appStore.searchPlaceholder" placeholder="Search available apps..." data-i18n-aria-label="options.appStore.searchPlaceholder" aria-label="Search available apps...">
                     </div>
                     <div id="available-apps-container" class="app-grid-container">
                     </div>
@@ -856,7 +856,7 @@
                     <div id="proot-selected" class="proot-selected"></div>
                     <div class="card-header" style="margin-top: 1rem;">
                         <h4 data-i18n="options.prootApps.remoteTitle">Available apps</h4>
-                        <input type="text" id="proot-remote-search" class="search-input" data-i18n-placeholder="options.prootApps.searchPlaceholder" placeholder="Search apps...">
+                        <input type="text" id="proot-remote-search" class="search-input" data-i18n-placeholder="options.prootApps.searchPlaceholder" placeholder="Search apps..." data-i18n-aria-label="options.prootApps.searchPlaceholder" aria-label="Search apps...">
                     </div>
                     <form id="proot-remote-form" class="form-group">
                         <label for="proot-remote" data-i18n="options.prootApps.remoteLabel">Remote: a GitHub owner/repo, or the base URL of a proot-apps repository and the registry of its images, one space apart</label>
@@ -1066,15 +1066,15 @@
                             <div class="field-control">
                                 <div class="vpn-source-choice">
                                     <label><input type="radio" name="vpn-source" value="file" checked> <span data-i18n="options.vpn.sourceFile">Upload a file</span></label>
-                                    <label><input type="radio" name="vpn-source" value="text"> <span data-i18n="options.vpn.sourceText">Paste the config</span></label>
+                                    <label><input type="radio" name="vpn-source" value="text"> <span id="vpn-source-text-label" data-i18n="options.vpn.sourceText">Paste the config</span></label>
                                 </div>
                                 <div id="vpn-source-file" class="vpn-file-pick">
-                                    <input type="file" id="vpn-import-file" accept=".ovpn,.conf,.zip" hidden>
-                                    <button type="button" id="vpn-import-choose" class="secondary"><i class="fas fa-upload"></i> <span data-i18n="options.vpn.chooseFile">Choose file</span></button>
+                                    <input type="file" id="vpn-import-file" accept=".ovpn,.conf,.zip" hidden aria-labelledby="vpn-import-choose-label">
+                                    <button type="button" id="vpn-import-choose" class="secondary"><i class="fas fa-upload"></i> <span id="vpn-import-choose-label" data-i18n="options.vpn.chooseFile">Choose file</span></button>
                                     <span id="vpn-import-filename" class="description" data-i18n="options.vpn.noFile">No file chosen</span>
                                 </div>
                                 <div id="vpn-source-text" hidden>
-                                    <textarea id="vpn-import-text" rows="12" spellcheck="false"></textarea>
+                                    <textarea id="vpn-import-text" rows="12" spellcheck="false" aria-labelledby="vpn-source-text-label"></textarea>
                                 </div>
                             </div>
                         </div>
@@ -1184,11 +1184,11 @@
                     <h4 data-i18n="options.vpn.endpointsTitle">Endpoints</h4>
                     <p class="description" data-i18n="options.vpn.endpointsHelp">Tick the endpoints users may pick, in the order to offer them; the first is the default. With none ticked, the first endpoint is used and users get no choice. Edit any field, remove an endpoint, or add one by hand or from another config file.</p>
                     <div class="vpn-endpoints-bar">
-                        <input type="text" id="vpn-endpoint-search" class="search-input" data-i18n-placeholder="options.vpn.searchPlaceholder" placeholder="Search endpoints...">
+                        <input type="text" id="vpn-endpoint-search" class="search-input" data-i18n-placeholder="options.vpn.searchPlaceholder" placeholder="Search endpoints..." data-i18n-aria-label="options.vpn.searchPlaceholder" aria-label="Search endpoints...">
                         <span id="vpn-endpoints-summary" class="description"></span>
                         <button type="button" id="vpn-endpoint-add" class="secondary"><i class="fas fa-plus"></i> <span data-i18n="options.vpn.addEndpoint">Add endpoint</span></button>
-                        <button type="button" id="vpn-endpoint-add-file" class="secondary"><i class="fas fa-file-import"></i> <span data-i18n="options.vpn.addFromFile">Add from file</span></button>
-                        <input type="file" id="vpn-endpoint-file" accept=".ovpn,.conf,.zip" hidden>
+                        <button type="button" id="vpn-endpoint-add-file" class="secondary"><i class="fas fa-file-import"></i> <span id="vpn-endpoint-add-file-label" data-i18n="options.vpn.addFromFile">Add from file</span></button>
+                        <input type="file" id="vpn-endpoint-file" accept=".ovpn,.conf,.zip" hidden aria-labelledby="vpn-endpoint-add-file-label">
                     </div>
                     <div id="vpn-endpoints" class="vpn-endpoints"></div>
                     </div>
@@ -1220,7 +1220,7 @@
 
                 <form id="app-template-form">
                     <div class="template-toolbar">
-                        <input type="search" id="template-filter" class="search-input" data-i18n-placeholder="options.appTemplates.filterPlaceholder" placeholder="Filter settings…">
+                        <input type="search" id="template-filter" class="search-input" data-i18n-placeholder="options.appTemplates.filterPlaceholder" placeholder="Filter settings…" data-i18n-aria-label="options.appTemplates.filterPlaceholder" aria-label="Filter settings by name…">
                         <label class="template-toggle" for="template-changed-only"><input type="checkbox" id="template-changed-only"><span data-i18n="options.appTemplates.changedOnly">Changed only</span></label>
                     </div>
                     <div id="template-sections"></div>
@@ -1294,8 +1294,8 @@
                     </div>
                     <details id="bp-paths" class="bp-paths"></details>
                     <div class="bp-toolbar">
-                        <input type="search" id="bp-search">
-                        <select id="bp-group"></select>
+                        <input type="search" id="bp-search" data-i18n-aria-label="common.search" aria-label="Search">
+                        <select id="bp-group" data-i18n-aria-label="common.group" aria-label="Group"></select>
                         <label class="bk-check"><input type="checkbox" id="bp-only-set"> <span data-i18n="options.browserPolicies.onlySet">Only what is set</span></label>
                         <label class="bk-check"><input type="checkbox" id="bp-deprecated"> <span data-i18n="options.browserPolicies.showDeprecated">Show deprecated</span></label>
                         <button type="button" id="bp-json" class="secondary"><i class="fas fa-code"></i> JSON</button>
@@ -1337,8 +1337,8 @@
                         <div class="bk-bar-row">
                             <label class="bk-field"><span data-i18n="options.bakery.baseApp">Build on</span><select id="bk-base-app"></select></label>
                             <label class="bk-field"><span><span data-i18n="options.bakery.name">Name</span> <em class="bk-required">*</em></span><input type="text" id="bk-name" maxlength="80" required></label>
-                            <div class="bk-field" id="bk-versions"><span data-i18n="options.bakery.versions">Version</span>
-                                <div class="bk-icon"><select id="bk-version"></select><button type="button" id="bk-revert" class="secondary"><i class="fas fa-clock-rotate-left"></i> <span data-i18n="options.bakery.revert">Revert</span></button></div>
+                            <div class="bk-field" id="bk-versions"><span id="bk-versions-label" data-i18n="options.bakery.versions">Version</span>
+                                <div class="bk-icon"><select id="bk-version" aria-labelledby="bk-versions-label"></select><button type="button" id="bk-revert" class="secondary"><i class="fas fa-clock-rotate-left"></i> <span data-i18n="options.bakery.revert">Revert</span></button></div>
                             </div>
                             <label class="bk-field"><span data-i18n="options.bakery.family">Distribution</span><select id="bk-family"></select></label>
                             <div class="bk-field bk-grow"><span data-i18n="options.bakery.builtOn">Built on</span><code id="bk-base" class="bk-base"></code></div>
@@ -1383,11 +1383,11 @@
                             </div>
                         </section>
                         <section class="card bk-right">
-                            <div class="card-header"><h4>Dockerfile</h4><button type="button" id="bk-copy" class="secondary" data-i18n-title="common.copy" title="Copy"><i class="fas fa-copy"></i></button></div>
+                            <div class="card-header"><h4 id="bk-text-title">Dockerfile</h4><button type="button" id="bk-copy" class="secondary" data-i18n-title="common.copy" title="Copy"><i class="fas fa-copy"></i></button></div>
                             <div id="bk-code" class="bk-code"></div>
                             <div id="bk-edit" class="bk-edit" style="display: none;">
                                 <pre id="bk-gutter" class="bk-gutter" aria-hidden="true"></pre>
-                                <textarea id="bk-text" class="bk-text" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+                                <textarea id="bk-text" class="bk-text" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-labelledby="bk-text-title"></textarea>
                             </div>
                             <ul id="bk-problems" class="bk-problems"></ul>
                             <div id="bk-build" class="bk-build" style="display: none;">
@@ -1642,8 +1642,8 @@
                         <div class="bk-icon"><img id="bk-bake-icon" src="icons/icon128.png" alt=""><label class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span><input type="file" id="bk-bake-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" hidden></label></div>
                     </div>
                 </div>
-                <label class="bk-check"><input type="radio" name="bk-bake-into" id="bk-bake-over"> <span data-i18n="options.bakery.bakeOver">Into an application baked from this recipe, replacing what it runs</span></label>
-                <select id="bk-bake-app"></select>
+                <label class="bk-check"><input type="radio" name="bk-bake-into" id="bk-bake-over"> <span id="bk-bake-over-label" data-i18n="options.bakery.bakeOver">Into an application baked from this recipe, replacing what it runs</span></label>
+                <select id="bk-bake-app" aria-labelledby="bk-bake-over-label"></select>
             </div>
             <div class="button-group"><button type="button" id="bk-bake-go" class="primary"><i class="fas fa-bread-slice"></i> <span data-i18n="options.bakery.bake">Bake</span></button></div>
         </div>

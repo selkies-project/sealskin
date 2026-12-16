@@ -2414,7 +2414,8 @@
       "created": "Creato",
       "expires": "Scade",
       "url": "URL Pubblico",
-      "passwordProtected": "Password"
+      "passwordProtected": "Password",
+      "selectAll": "Seleziona tutto"
     },
     "dropzone": {
       "title": "Trascina i file per caricarli"

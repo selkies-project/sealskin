@@ -2414,7 +2414,8 @@
       "created": "Oprettet",
       "expires": "Udløber",
       "url": "Offentlig URL",
-      "passwordProtected": "Adgangskode"
+      "passwordProtected": "Adgangskode",
+      "selectAll": "Vælg alle"
     },
     "dropzone": {
       "title": "Træk filer hertil for at uploade"

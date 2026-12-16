@@ -2414,7 +2414,8 @@
       "created": "Создан",
       "expires": "Истекает",
       "url": "Публичный URL",
-      "passwordProtected": "Пароль"
+      "passwordProtected": "Пароль",
+      "selectAll": "Выбрать все"
     },
     "dropzone": {
       "title": "Перетащите файлы для загрузки"

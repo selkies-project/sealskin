@@ -2414,7 +2414,8 @@
       "created": "Oluşturuldu",
       "expires": "Sona Eriyor",
       "url": "Genel URL",
-      "passwordProtected": "Şifre"
+      "passwordProtected": "Şifre",
+      "selectAll": "Tümünü seç"
     },
     "dropzone": {
       "title": "Yüklemek için dosyaları buraya bırakın"

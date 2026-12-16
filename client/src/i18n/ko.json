@@ -2414,7 +2414,8 @@
       "created": "생성됨",
       "expires": "만료",
       "url": "공개 URL",
-      "passwordProtected": "비밀번호"
+      "passwordProtected": "비밀번호",
+      "selectAll": "모두 선택"
     },
     "dropzone": {
       "title": "업로드할 파일을 여기에 놓으세요"

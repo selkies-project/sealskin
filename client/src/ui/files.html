@@ -32,14 +32,14 @@
             <header class="file-manager-header">
                 <nav id="breadcrumb-nav" aria-label="breadcrumb"></nav>
                 <div class="header-actions">
-                    <input type="text" id="files-search-input" class="search-input" data-i18n-placeholder="files.files.searchPlaceholder" placeholder="Search current folder...">
+                    <input type="text" id="files-search-input" class="search-input" data-i18n-placeholder="files.files.searchPlaceholder" placeholder="Search current folder..." data-i18n-aria-label="files.files.searchPlaceholder" aria-label="Search files...">
                     <button id="delete-selected-btn" class="danger" style="display: none;"><i class="fas fa-trash"></i> <span data-i18n="common.delete">Delete</span> (<span id="selection-count">0</span>)</button>
                     <div id="default-actions" class="default-actions">
                         <button id="new-folder-btn" class="secondary"><i class="fas fa-folder-plus"></i> <span data-i18n="files.header.newFolder">New Folder</span></button>
-                        <button id="upload-file-btn" class="secondary"><i class="fas fa-upload"></i> <span data-i18n="files.header.uploadFiles">Upload Files</span></button>
-                        <button id="upload-folder-btn" class="primary"><i class="fas fa-folder-open"></i> <span data-i18n="files.header.uploadFolder">Upload Folder</span></button>
+                        <button id="upload-file-btn" class="secondary"><i class="fas fa-upload"></i> <span id="upload-file-label" data-i18n="files.header.uploadFiles">Upload Files</span></button>
+                        <button id="upload-folder-btn" class="primary"><i class="fas fa-folder-open"></i> <span id="upload-folder-label" data-i18n="files.header.uploadFolder">Upload Folder</span></button>
                     </div>
-                    <input type="file" id="file-upload-input" multiple style="display: none;" /><input type="file" id="folder-upload-input" webkitdirectory style="display: none;" />
+                    <input type="file" id="file-upload-input" multiple style="display: none;" aria-labelledby="upload-file-label" /><input type="file" id="folder-upload-input" webkitdirectory style="display: none;" aria-labelledby="upload-folder-label" />
                 </div>
             </header>
 
@@ -48,7 +48,7 @@
                     <table id="file-list-table">
                         <thead>
                             <tr>
-                                <th class="col-check"><input type="checkbox" id="select-all-check"></th>
+                                <th class="col-check"><input type="checkbox" id="select-all-check" data-i18n-aria-label="files.table.selectAll" aria-label="Select all"></th>
                                 <th class="col-name" data-i18n="files.table.name">Name</th>
                                 <th class="col-size" data-i18n="files.table.size">Size</th>
                                 <th class="col-modified" data-i18n="files.table.lastModified">Last Modified</th>
@@ -78,7 +78,7 @@
                 <h3 data-i18n="files.shares.title">Publicly Shared Files</h3>
                 <div class="header-actions">
                     <button id="delete-selected-shares-btn" class="danger" style="display: none;"><i class="fas fa-trash"></i> <span data-i18n="common.delete">Delete</span> (<span id="selection-count-shares">0</span>)</button>
-                    <input type="text" id="shares-search-input" class="search-input" data-i18n-placeholder="files.shares.searchPlaceholder" placeholder="Search by filename or ID...">
+                    <input type="text" id="shares-search-input" class="search-input" data-i18n-placeholder="files.shares.searchPlaceholder" placeholder="Search by filename or ID..." data-i18n-aria-label="files.shares.searchPlaceholder" aria-label="Search by filename or ID...">
                 </div>
             </header>
             <main class="file-content-area">
@@ -86,7 +86,7 @@
                     <table id="shares-list-table">
                         <thead>
                             <tr>
-                                <th class="col-check"><input type="checkbox" id="select-all-shares-check"></th>
+                                <th class="col-check"><input type="checkbox" id="select-all-shares-check" data-i18n-aria-label="files.table.selectAll" aria-label="Select all"></th>
                                 <th class="col-name" data-i18n="files.table.name">Name</th>
                                 <th class="col-size" data-i18n="files.table.size">Size</th>
                                 <th class="col-date" data-i18n="files.table.created">Created</th>

@@ -2414,7 +2414,8 @@
       "created": "Créé le",
       "expires": "Expire le",
       "url": "URL Publique",
-      "passwordProtected": "Mot de passe"
+      "passwordProtected": "Mot de passe",
+      "selectAll": "Tout sélectionner"
     },
     "dropzone": {
       "title": "Déposez des fichiers pour les téléverser"

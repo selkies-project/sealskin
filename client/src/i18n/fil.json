@@ -2414,7 +2414,8 @@
       "created": "Nilikha",
       "expires": "Mag-e-expire",
       "url": "Pampublikong URL",
-      "passwordProtected": "Password"
+      "passwordProtected": "Password",
+      "selectAll": "Piliin lahat"
     },
     "dropzone": {
       "title": "I-drop ang mga file para i-upload"

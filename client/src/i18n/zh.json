@@ -2414,7 +2414,8 @@
       "created": "创建时间",
       "expires": "过期时间",
       "url": "公开URL",
-      "passwordProtected": "密码"
+      "passwordProtected": "密码",
+      "selectAll": "全选"
     },
     "dropzone": {
       "title": "拖放文件以上传"
