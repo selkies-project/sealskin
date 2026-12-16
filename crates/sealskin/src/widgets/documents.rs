@@ -22,6 +22,8 @@ use serde_json::{Map, Value, json};
 
 use super::{Failure, one_line, web_link};
 
+mod recover;
+
 /// The time now, in seconds since the epoch.
 #[must_use]
 pub fn now() -> f64 {
@@ -464,20 +466,51 @@ fn stamp(value: Option<&Value>) -> Option<f64> {
     .seconds()
 }
 
-fn local_name(node: roxmltree::Node<'_, '_>) -> String {
-    if node.is_element() {
-        node.tag_name().name().to_lowercase()
-    } else {
-        String::new()
+/// An element's lowercased name without its namespace; empty for anything else, an entity
+/// reference lxml keeps as a node among them.
+///
+/// # Errors
+///
+/// An element whose name has an unbound prefix ([`recover::INVALID`]), whose name Python's
+/// `etree.QName` refuses with `ValueError`.
+fn local_name(node: roxmltree::Node<'_, '_>) -> Result<String, Failure> {
+    if !node.is_element() {
+        return Ok(String::new());
+    }
+    match node.tag_name().namespace() {
+        Some(recover::ENTITY) if node.tag_name().name() == recover::INVALID => {
+            Err(Failure::Broken("Invalid tag name".into()))
+        }
+        Some(recover::ENTITY) => Ok(String::new()),
+        _ => Ok(node.tag_name().name().to_lowercase()),
     }
 }
 
+/// The first child named one of `names`, every child before it named on the way.
 fn child<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
     names: &[&str],
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .find(|child| names.contains(&local_name(*child).as_str()))
+) -> Result<Option<roxmltree::Node<'a, 'input>>, Failure> {
+    for child in node.children() {
+        if names.contains(&local_name(child)?.as_str()) {
+            return Ok(Some(child));
+        }
+    }
+    Ok(None)
+}
+
+/// The children of `parents` named `name`, every child named on the way.
+fn children_named<'a, 'input>(
+    parents: &[roxmltree::Node<'a, 'input>],
+    name: &str,
+) -> Result<Vec<roxmltree::Node<'a, 'input>>, Failure> {
+    let mut found = Vec::new();
+    for child in parents.iter().flat_map(|parent| parent.children()) {
+        if local_name(child)? == name {
+            found.push(child);
+        }
+    }
+    Ok(found)
 }
 
 /// The text of an element before its first child, as lxml's `.text`.
@@ -515,7 +548,8 @@ fn entry(title: &Value, link: &Value, published: Option<f64>, source: &str) -> M
     entry
 }
 
-/// The entries of an RSS, Atom, or JSON Feed document as `{title, link, published, source}`.
+/// The entries of an RSS, Atom, or JSON Feed document as `{title, link, published, source}`, an
+/// XML one decoded and recovered as lxml's recovering parser reads it ([`recover`]).
 ///
 /// # Errors
 ///
@@ -559,18 +593,16 @@ pub fn parse_feed(content: &[u8]) -> Result<Vec<Map<String, Value>>, Failure> {
             })
             .collect());
     }
-    let text = String::from_utf8_lossy(content);
-    let document = roxmltree::Document::parse_with_options(&text, crate::xml::options(true))
+    let (text, broken) = recover::decoded(content);
+    let text = recover::recovered(&text, broken).ok_or_else(refused)?;
+    let document = roxmltree::Document::parse_with_options(&text, crate::xml::options(false))
         .map_err(|_| refused())?;
     let root = document.root_element();
     let mut entries = Vec::new();
-    if local_name(root) == "feed" {
-        let source = one_line(Some(&own_text(child(root, &["title"]))), 80);
-        for item in root.children().filter(|node| local_name(*node) == "entry") {
-            let links: Vec<roxmltree::Node<'_, '_>> = item
-                .children()
-                .filter(|node| local_name(*node) == "link")
-                .collect();
+    if local_name(root)? == "feed" {
+        let source = one_line(Some(&own_text(child(root, &["title"])?)), 80);
+        for item in children_named(&[root], "entry")? {
+            let links = children_named(&[item], "link")?;
             let chosen = links
                 .iter()
                 .find(|link| link.attribute("rel").unwrap_or("alternate") == "alternate")
@@ -579,26 +611,23 @@ pub fn parse_feed(content: &[u8]) -> Result<Vec<Map<String, Value>>, Failure> {
                 .and_then(|link| link.attribute("href"))
                 .unwrap_or_default();
             entries.push(entry(
-                &all_text(child(item, &["title"])),
+                &all_text(child(item, &["title"])?),
                 &json!(href),
-                stamp(Some(&own_text(child(item, &["published", "updated"])))),
+                stamp(Some(&own_text(child(item, &["published", "updated"])?))),
                 &source,
             ));
         }
         return Ok(entries);
     }
-    let channel = child(root, &["channel"]).ok_or_else(refused)?;
-    let source = one_line(Some(&own_text(child(channel, &["title"]))), 80);
+    let channel = child(root, &["channel"])?.ok_or_else(refused)?;
+    let source = one_line(Some(&own_text(child(channel, &["title"])?)), 80);
     // RSS 1.0 keeps its items beside the channel, RSS 2.0 inside it.
-    let items = channel
-        .children()
-        .chain(root.children())
-        .filter(|node| local_name(*node) == "item");
-    for item in items {
+    for item in children_named(&[channel, root], "item")? {
+        let (title, link) = (child(item, &["title"])?, child(item, &["link"])?);
         entries.push(entry(
-            &all_text(child(item, &["title"])),
-            &own_text(child(item, &["link"])),
-            stamp(Some(&own_text(child(item, &["pubdate", "date"])))),
+            &all_text(title),
+            &own_text(link),
+            stamp(Some(&own_text(child(item, &["pubdate", "date"])?))),
             &source,
         ));
     }

@@ -139,3 +139,59 @@ fn a_repeat_keeps_its_hour_across_a_change_of_the_clocks() {
     // 09:00 CET on the 25th and the 26th, as Python moves the wall clock.
     assert_eq!(starts, [1_792_915_200.0, 1_793_001_600.0]);
 }
+
+#[test]
+fn a_broken_or_foreign_feed_is_read_as_lxml_recovers_it() {
+    use base64::Engine as _;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/feeds/recovered.json");
+    let cases: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("a fixture")).expect("JSON");
+    let mut differing = Vec::new();
+    let mut read = 0;
+    for case in cases.as_array().expect("cases") {
+        let name = case["name"].as_str().expect("a name");
+        let content = base64::engine::general_purpose::STANDARD
+            .decode(case["content"].as_str().expect("content"))
+            .expect("base64");
+        let ours = parse_feed(&content);
+        let same = match (&ours, case.get("entries"), case.get("refused")) {
+            (Ok(entries), Some(python), _) => {
+                read += 1;
+                &json!(entries) == python
+            }
+            (Err(Failure::Widget(why)), None, Some(python)) => python == why,
+            (Err(_), None, None) => true,
+            _ => false,
+        };
+        if !same {
+            differing.push(format!("{name}: python {case}, here {ours:?}"));
+        }
+    }
+    assert!(read > 100, "{read}");
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
+}
+
+#[test]
+fn a_hostile_feed_is_read_in_near_linear_time() {
+    let namespaces: String = (0..12)
+        .map(|index| format!(" xmlns:p{index}=\"urn:p{index}\""))
+        .collect();
+    let references = "&nbsp;".repeat(100_000);
+    let feed = format!(
+        "<rss{namespaces}><channel><title>T</title><item><title>a{references}</title><link>https://x.example/</link></item></channel></rss>"
+    );
+    let started = std::time::Instant::now();
+    let entries = parse_feed(feed.as_bytes()).expect("read, as lxml reads it");
+    assert_eq!(entries[0]["link"], "https://x.example/");
+    let attributes: String = (0..30_000)
+        .map(|index| format!(" a{index}=\"{index}\" a{index}=\"x\""))
+        .collect();
+    let feed = format!("<rss><channel{attributes}><title>T</title></channel></rss>");
+    assert_eq!(parse_feed(feed.as_bytes()).expect("read").len(), 0);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}

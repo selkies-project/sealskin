@@ -71,7 +71,8 @@
   and HMAC refused, and no
   document type or entity read; any XML the server parses (provider metadata and messages, a widget's feed, a
   store's listing) costs time near-linear in its size and memory bounded by `xml::NAMESPACES_LIMIT` namespace
-  bindings, whatever its declarations and attributes; a user's name is never one of the server's own directories under
+  bindings, whatever its declarations and attributes (a feed's recovery from broken markup, before it is parsed,
+  is one linear pass, and no entity of a feed's document type is expanded); a user's name is never one of the server's own directories under
   `storage_path` (`sealskin_*` is refused, whoever names the user); whatever the server writes into a home
   directory or a user's shared files goes through a descriptor checked inside it, since a session leaves links
   there; a store's YAML sets no variable of the session's identity nor one the image's init or loader runs

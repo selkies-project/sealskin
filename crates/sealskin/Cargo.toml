@@ -75,6 +75,8 @@ notify = { version = "8", default-features = false }
 # Web client archives compressed as Python's tarfile also reads them: bzip2 and xz
 bzip2-rs = "0.1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
+# Feeds in the encoding their XML declaration names, as libxml2 decodes them
+encoding_rs = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
