@@ -835,4 +835,24 @@ mod tests {
         assert!(detail.contains("Remote-Groups"), "{detail}");
         assert_eq!(seen.lock().expect("seen").len(), 2);
     }
+
+    #[tokio::test]
+    async fn a_proxys_groups_are_read_whichever_way_it_separates_them() {
+        let (port, _) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        let barred = with(&named(&app), "remote-groups", "staff|admins");
+        let (code, answer) = status(&app, &barred).await;
+        assert_eq!((code, &answer["is_admin"]), (StatusCode::OK, &json!(true)));
+        assert_eq!(provider_groups(&app, "alice"), json!(["admins", "staff"]));
+    }
+
+    #[tokio::test]
+    async fn no_groups_are_taken_from_a_proxy_until_a_header_is_named() {
+        let (port, _) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[("proxy_auth_groups_header", "")]);
+        let (code, answer) = status(&app, &named(&app)).await;
+        assert_eq!((code, &answer["is_admin"]), (StatusCode::OK, &json!(false)));
+    }
 }

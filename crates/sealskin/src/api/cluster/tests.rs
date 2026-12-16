@@ -98,6 +98,10 @@ async fn the_first_node_of_a_store_approves_itself_and_is_known_by_its_name() {
             .is_some_and(|pem| pem.contains("BEGIN CERTIFICATE"))
     );
     assert_eq!(record["public_key"], json!(app.key.public_pem()));
+    assert_eq!(
+        app.cluster.node_id,
+        crate::server::node_id_for(&app.settings.node_name)
+    );
     assert_eq!(crate::server::node_id_for(" GPU Box #2 "), "gpu-box-2");
     assert_eq!(crate::server::node_id_for("***"), "node");
 }
@@ -369,6 +373,25 @@ async fn the_keeper_serves_shared_objects_to_peers_within_what_each_may_write() 
         StatusCode::FORBIDDEN
     );
     let own = format!("/peer/store/cluster/nodes/{node_id}.yml");
+    // A node with no record has no standing to keep.
+    let record = app.cluster.node(&node_id).expect("its record");
+    persistence::remove(&app.cluster.node_file(&node_id).expect("a record path")).expect("removed");
+    assert_eq!(
+        send(
+            "PUT",
+            own.clone(),
+            "id: x\n",
+            vec![("if-none-match", "*".into())]
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    persistence::write_yaml(
+        &app.cluster.node_file(&node_id).expect("a record path"),
+        &Value::Object(record),
+    )
+    .expect("written");
     assert_eq!(
         send(
             "PUT",
@@ -576,6 +599,15 @@ async fn only_a_frontend_has_another_node_drop_a_users_storage_or_hand_an_upload
             .join("chunk_0"),
     );
     assert_eq!(written.ok(), Some(b"data".to_vec()));
+    let (path, headers, body) = put(&front, &front_key, "..%2Fescape", "data");
+    let escaped = call_full(&app, "PUT", &path, &headers, body).await.0;
+    // The decoded `..` matches no route, as in Starlette, so nothing is written.
+    assert_eq!(escaped, StatusCode::NOT_FOUND);
+    assert!(
+        !Path::new(&app.settings.upload_dir)
+            .join("alice/escape")
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -737,7 +769,11 @@ async fn the_audit_log_is_searched_and_paged_newest_first() {
         (Some(9), Some(3))
     );
     assert_eq!(page["events"][0]["event"], json!("sign_in"));
-    assert_eq!(page["days"].as_array().map(Vec::len), Some(1));
+    let (year, month, day) = crate::quota::civil((cluster::now() / 86_400.0).floor() as i64);
+    assert_eq!(
+        page["days"],
+        json!([format!("{year:04}-{month:02}-{day:02}")])
+    );
     let (_, _, found) = get("/api/admin/cluster/audit?q=ALICE+firefox&limit=50").await;
     assert_eq!(found["total"], json!(3));
     assert!(
@@ -805,7 +841,9 @@ async fn a_recreated_container_takes_over_the_records_of_its_earlier_names_and_s
     );
     assert_eq!(taken["joined_at"].as_f64(), Some(joined));
     assert!(app.cluster.is_approved(None) && !app.cluster.is_clustered());
+    assert!(!crate::filesync::enabled(&app));
     assert_eq!(cluster::members(&app, None, true), ["east"]);
+    assert!(app.cluster.peers().is_empty());
     // A record of another node, under another address and key, makes the new name a new node that waits.
     persistence::remove(&app.cluster.node_file("east").expect("a record path")).expect("removed");
     other_node(&app, "bravo", &["runtime"], true);
@@ -1110,6 +1148,27 @@ async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
         choose(("alice", false, &denied), None, None, None),
         Ok("east".to_owned())
     );
+    // This node has no GPU: a GPU session goes to the node with one, and nowhere once it is held alone.
+    let render_gpu = vec![json!({ "device": "/dev/dri/renderD128" })];
+    status_with_gpus(&app, &charlie, Vec::new(), render_gpu.clone());
+    let wants_gpu = |effective| {
+        cluster::choose_node(
+            &app,
+            ("alice", false, effective),
+            None,
+            None,
+            None,
+            Some(&[]),
+        )
+    };
+    assert_eq!(wants_gpu(&render), Ok(charlie.clone()));
+    status_with_gpus(
+        &app,
+        &charlie,
+        vec![json!({ "session_id": "g", "username": "y", "gpu": true, "gpu_exclusive": true })],
+        render_gpu,
+    );
+    assert!(wants_gpu(&render).is_err());
     let full = json!({ "max_sessions": 1, "roles": ["runtime"], "cpus": 4, "sessions": [{ "session_id": "f" }] });
     app.cluster.peers().get_mut(&charlie).expect("heard").status = Some(full);
     assert_eq!(
@@ -1535,7 +1594,26 @@ async fn a_launch_forwarded_to_a_node_of_the_earlier_version_asks_it_for_any_gpu
     );
     assert_eq!(
         placed(&app, json!({ "selected_gpu": local.0 })).await,
-        Some((bravo, json!("auto")))
+        Some((bravo.clone(), json!("auto")))
+    );
+    assert_eq!(
+        placed(
+            &app,
+            json!({ "selected_gpu": "/dev/dri/renderD128", "node": bravo })
+        )
+        .await,
+        Some((bravo.clone(), json!("/dev/dri/renderD128")))
+    );
+    // A node without GPUs keeps the kind asked for, which it refuses rather than start the session with no GPU.
+    status_with_gpus(&app, &bravo, Vec::new(), Vec::new());
+    install(&app, false).await;
+    assert_eq!(
+        placed(
+            &app,
+            json!({ "selected_gpu": "auto:nvidia", "node": bravo })
+        )
+        .await,
+        Some((bravo, json!("auto:nvidia")))
     );
 }
 
@@ -1563,4 +1641,313 @@ async fn a_capped_vpn_count_is_made_under_the_profiles_lease_in_a_cluster() {
     let held = crate::yaml::parse(&String::from_utf8_lossy(&data)).expect("YAML");
     assert_eq!(held["node"], json!("east"));
     assert!(released(&app, &key), "given back once counted");
+}
+
+/// A user of the settings `extra` as [`launching`] makes one, an administrator or not.
+fn user(extra: Value, is_admin: bool) -> crate::api::SignedIn {
+    let mut user = launching(extra);
+    user.is_admin = is_admin;
+    user
+}
+
+#[tokio::test]
+async fn limits_count_sessions_on_every_node_and_spend_the_allowance() {
+    use super::super::sessions::launch::check_launch;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status(
+        &app,
+        &bravo,
+        vec![json!({ "session_id": "1", "username": "alice", "gpu": false })],
+    );
+    app.cluster.peers().get_mut(&bravo).expect("heard").missed = cluster::MISSED_POLLS;
+    let refused =
+        check_launch(&app, &user(json!({ "session_limit": 1 }), false)).expect_err("limited");
+    assert!(
+        refused
+            .detail
+            .as_str()
+            .is_some_and(|detail| detail.contains("Session limit")),
+        "{:?}",
+        refused.detail
+    );
+    assert!(check_launch(&app, &user(json!({ "session_limit": 2 }), false)).is_ok());
+    assert!(check_launch(&app, &user(json!({ "session_limit": 0 }), true)).is_ok());
+    persistence::write_yaml(
+        &app.cluster.pool_file("default").expect("a record path"),
+        &json!({ "cost": 2.0, "gpu_cost": 8.0 }),
+    )
+    .expect("written");
+    cluster::apply_registry(&app);
+    {
+        let mut sessions = app
+            .sessions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sessions.insert(
+            "s1".into(),
+            json!({ "username": "alice", "created_at": cluster::now() }),
+        );
+        sessions.insert(
+            "s2".into(),
+            json!({ "username": "alice", "created_at": cluster::now(), "gpu_config": { "device": "x" } }),
+        );
+    }
+    app.usage.last_ticked_at(cluster::now() - 180.0);
+    app.usage.tick(&app);
+    let used = app.usage.used_hours(&app.node_id, "alice", "day");
+    let expected = 180.0 * 10.0 / 3600.0;
+    assert!((used - expected).abs() <= expected * 0.05, "{used}");
+    let records = Path::new(&app.settings.cluster_path);
+    app.usage.flush(records, &app.node_id);
+    let (year, month, day) = crate::quota::civil((cluster::now() / 86_400.0).floor() as i64);
+    let written = persistence::read_yaml(
+        &records.join(format!("usage/{year:04}-{month:02}-{day:02}/east.yml")),
+    )
+    .expect("written");
+    let seconds = written["alice"].as_f64().expect("a number");
+    assert!((seconds - 1800.0).abs() <= 1800.0 * 0.05, "{seconds}");
+    let spent = check_launch(
+        &app,
+        &user(
+            json!({ "allowance_hours": 0.4, "allowance_period": "week" }),
+            false,
+        ),
+    )
+    .expect_err("spent");
+    assert!(
+        spent
+            .detail
+            .as_str()
+            .is_some_and(|detail| detail.contains("allowance")),
+        "{:?}",
+        spent.detail
+    );
+    assert!(check_launch(&app, &user(json!({ "allowance_hours": 1 }), false)).is_ok());
+}
+
+#[tokio::test]
+async fn deleting_a_user_forgets_its_homes_here_and_on_the_nodes_that_hold_them() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    app.users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .create_user("alice", None, &crate::users::default_user_settings())
+        .expect("a user");
+    let (other, _) = other_node(&app, "bravo", &["runtime"], true);
+    // A node that answers nothing at once: its address takes no connection.
+    let mut record = app.cluster.node(&other).expect("its record");
+    record.insert("address".into(), json!("127.0.0.1:1"));
+    persistence::write_yaml(
+        &app.cluster.node_file(&other).expect("a record path"),
+        &Value::Object(record),
+    )
+    .expect("written");
+    cluster::apply_registry(&app);
+    let records = Path::new(&app.settings.cluster_path);
+    crate::homes::record_home(records, "alice", "work", Some("east")).expect("recorded");
+    crate::homes::record_home(records, "alice", "games", Some(&other)).expect("recorded");
+    assert_eq!(peer::holders_elsewhere(&app, "alice"), [other]);
+    let (cookie, _) = sign_in(&app, &root_key(state.path())).await;
+    let mut headers = web(&app);
+    headers.push(("cookie", cookie));
+    let (status, _, answer) =
+        call_full(&app, "DELETE", "/api/admin/users/alice", &headers, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert!(crate::homes::record(records, "alice").is_empty());
+    assert!(!records.join("homes/alice.yml").exists());
+}
+
+#[tokio::test]
+async fn a_node_reports_which_sessions_leave_through_a_vpn() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    {
+        let mut sessions = app
+            .sessions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sessions.insert(
+            "s1".into(),
+            json!({ "username": "alice", "provider_app_id": "a", "app_name": "A", "created_at": 1.0,
+                "vpn": { "profile": "p1", "endpoint": "e1", "key": "k", "name": "Nord", "label": "x" } }),
+        );
+        sessions.insert(
+            "s2".into(),
+            json!({ "username": "alice", "provider_app_id": "a", "app_name": "A", "created_at": 1.0 }),
+        );
+    }
+    let reported: Map<String, Value> = cluster::local_status(&app)["sessions"]
+        .as_array()
+        .expect("listed")
+        .iter()
+        .map(|session| {
+            (
+                session["session_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                session["vpn"].clone(),
+            )
+        })
+        .collect();
+    // The other nodes count connections by profile and endpoint; the gateway's key and name stay home.
+    assert_eq!(
+        Value::Object(reported),
+        json!({ "s1": { "profile": "p1", "endpoint": "e1" }, "s2": null })
+    );
+}
+
+#[tokio::test]
+async fn an_app_laboratory_session_is_one_per_admin_and_in_no_session_list() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let lab = json!({
+        "username": "admin", "lab": true, "provider_app_id": "meta", "app_name": "Meta", "app_logo": "",
+        "created_at": cluster::now(), "access_token": "t", "instance_id": "",
+    });
+    let mut plain = lab.clone();
+    plain["lab"] = json!(false);
+    plain["app_name"] = json!("Plain");
+    {
+        let mut sessions = app
+            .sessions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sessions.insert("11111111-1111-4111-8111-111111111111".into(), lab);
+        sessions.insert("22222222-2222-4222-8222-222222222222".into(), plain);
+    }
+    let counted: Vec<String> = cluster::sessions_of(&app, "admin")
+        .iter()
+        .map(|session| session["session_id"].as_str().unwrap_or_default()[..8].to_owned())
+        .collect();
+    assert_eq!(counted, ["22222222"]);
+}
+
+#[tokio::test]
+async fn a_refused_launch_is_reported_as_failed_and_only_to_its_owner() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (cookie, _) = sign_in(&app, &root_key(state.path())).await;
+    let mut headers = web(&app);
+    headers.push(("cookie", cookie));
+    let launch = "123e4567-e89b-12d3-a456-426614174abe";
+    let progress = format!("/api/launch/progress/{launch}");
+    assert_eq!(
+        call_full(&app, "GET", &progress, &headers, "").await.0,
+        StatusCode::NOT_FOUND
+    );
+    let body = json!({ "application_id": "missing", "launch_id": launch }).to_string();
+    let (status, _, _) = call_full(&app, "POST", "/api/launch/simple", &headers, &body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, seen) = call_full(&app, "GET", &progress, &headers, "").await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["stage"], json!("failed"));
+    assert!(
+        seen["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("not found")),
+        "{seen}"
+    );
+    let unsigned = call_full(&app, "GET", &progress, &[], "").await.0;
+    assert!(
+        matches!(unsigned, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED),
+        "{unsigned}"
+    );
+}
+
+#[tokio::test]
+async fn a_secret_cluster_setting_is_sealed_under_the_store_key() {
+    const STORE_KEY: &str = "a-long-random-string-every-node-holds";
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[("store_key", STORE_KEY)]);
+    let path = Path::new(&app.settings.cluster_path).join("settings.yml");
+    let put = |app: Shared, body: Value| {
+        let key = root_key(state.path());
+        async move {
+            let (cookie, _) = sign_in(&app, &key).await;
+            let mut headers = web(&app);
+            headers.push(("cookie", cookie));
+            call_full(
+                &app,
+                "PUT",
+                "/api/admin/cluster/settings",
+                &headers,
+                &body.to_string(),
+            )
+            .await
+        }
+    };
+    let (status, _, written) = put(
+        app.clone(),
+        json!({ "oidc_client_secret": "hunter2", "oidc_client_id": "app" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{written}");
+    assert_eq!(
+        written["written_settings"],
+        json!(["oidc_client_id", "oidc_client_secret"])
+    );
+    let bytes = std::fs::read(&path).expect("the record");
+    assert!(!bytes.windows(7).any(|window| window == b"hunter2"));
+    let record = persistence::read_yaml(&path).expect("the record");
+    assert_eq!(
+        record["oidc_client_secret"]["key_id"],
+        json!(crate::filecrypt::key_id(STORE_KEY))
+    );
+    assert_eq!(record["oidc_client_id"], json!("app"));
+    assert_eq!(
+        (
+            app.settings.oidc_client_secret.as_str(),
+            app.settings.oidc_client_id.as_str()
+        ),
+        ("hunter2", "app")
+    );
+    // A value written before the key was set is read as it is; one sealed under another key is left to the node's own.
+    let records = Path::new(&app.settings.cluster_path);
+    let mut plain = record.clone();
+    plain["oidc_client_secret"] = json!("plain-old");
+    persistence::write_yaml(&path, &plain).expect("written");
+    assert_eq!(
+        cluster::settings_overrides(records, STORE_KEY).get("oidc_client_secret"),
+        Some(&json!("plain-old"))
+    );
+    persistence::write_yaml(&path, &record).expect("written");
+    assert!(
+        cluster::settings_overrides(records, "another-key")
+            .get("oidc_client_secret")
+            .is_none()
+    );
+    // Without a store key the secret is written as it is.
+    let keyless = start(state.path());
+    let (status, _, _) = put(keyless, json!({ "oidc_client_secret": "hunter3" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        persistence::read_yaml(&path).expect("the record")["oidc_client_secret"],
+        json!("hunter3")
+    );
+}
+
+#[tokio::test]
+async fn a_pool_name_reaches_nothing_outside_the_pools() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let outside = Path::new(&app.settings.cluster_path).join("settings.yml");
+    std::fs::write(&outside, "kept: true\n").expect("written");
+    let (cookie, _) = sign_in(&app, &root_key(state.path())).await;
+    let mut headers = web(&app);
+    headers.push(("cookie", cookie));
+    let (status, _, _) = call_full(
+        &app,
+        "DELETE",
+        "/api/admin/cluster/pools/..%2Fsettings",
+        &headers,
+        "",
+    )
+    .await;
+    // The decoded `..` matches no route, as in Starlette; `pool_file` refuses the name itself.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(outside.exists());
 }

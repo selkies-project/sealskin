@@ -644,6 +644,12 @@ async fn a_node_of_a_bucket_is_a_member_as_it_registers() {
         "prod/cluster/nodes/bravo.yml".into(),
         other.as_bytes().to_vec(),
     );
+    // The record of a container this node was before: a bucket's members are its keys, so it stays.
+    let stale = "id: 0123456789ab\nname: 0123456789ab\naddress: east:8444\nroles:\n- frontend\n- runtime\napproved: true\npool: gpu\n";
+    held(&bucket.objects).insert(
+        "prod/cluster/nodes/0123456789ab.yml".into(),
+        stale.as_bytes().to_vec(),
+    );
     std::fs::create_dir_all(state.path().join("ssl")).expect("a directory");
     let key = state.path().join("ssl/server_key.pem");
     std::fs::copy(
@@ -660,6 +666,7 @@ async fn a_node_of_a_bucket_is_a_member_as_it_registers() {
         "store_access_key" => Some("AKIDEXAMPLE".into()),
         "store_secret_key" => Some("secret".into()),
         "node_name" => Some("east".into()),
+        "node_address" => Some("east:8444".into()),
         "node_gpus" => Some("/dev/dri/none".into()),
         "server_private_key_path" => Some(key.to_string_lossy().into_owned()),
         other if other.ends_with("_path") || other == "upload_dir" => {
@@ -680,6 +687,17 @@ async fn a_node_of_a_bucket_is_a_member_as_it_registers() {
             .object("prod/cluster/nodes/east.yml")
             .expect("registered in the bucket");
         assert!(String::from_utf8_lossy(&own).contains("approved: true"));
+        let record = app.cluster.node("east").expect("its record");
+        assert_eq!(
+            sealskin::cluster::node_view(&app, "east", &record)["pending"],
+            json!(false)
+        );
+        assert!(app.cluster.node("0123456789ab").is_some());
+        assert!(
+            bucket
+                .object("prod/cluster/nodes/0123456789ab.yml")
+                .is_some()
+        );
     });
     store::install(None);
 }

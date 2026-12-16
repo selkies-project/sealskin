@@ -2200,3 +2200,124 @@ async fn the_internal_routes_answer_the_proxys_sub_requests_alone() {
         assert_eq!(code, missing);
     }
 }
+
+#[tokio::test]
+async fn root_signs_in_with_the_key_and_the_plain_lane_needs_the_proxy_and_the_apps_own_origin() {
+    const ROOT_KEY: &str = "a-root-key-for-the-tests";
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[("root_key", ROOT_KEY)]);
+    let body = |key: &str| json!({ "key": key }).to_string();
+    let plain = vec![("content-type", "application/json".to_owned())];
+    assert_eq!(
+        call(&app, "POST", "/api/auth/key", &plain, &body(ROOT_KEY))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&app, "POST", "/api/auth/key", &web(&app), &body("wrong"))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, headers, _) =
+        call_full(&app, "POST", "/api/auth/key", &web(&app), &body(ROOT_KEY)).await;
+    assert_eq!(status, StatusCode::OK);
+    let set = header_text(&headers, "set-cookie")
+        .expect("a cookie")
+        .to_owned();
+    assert!(
+        set.contains("HttpOnly") && set.starts_with(&format!("{}=", crate::sso::SESSION_COOKIE))
+    );
+    let cookie = ("cookie", set.split(';').next().expect("a pair").to_owned());
+    let signed = |extra: &[(&'static str, String)]| {
+        let mut headers = web(&app);
+        headers.retain(|(name, _)| !extra.iter().any(|(given, _)| given == name));
+        headers.extend(extra.iter().cloned());
+        headers.push(cookie.clone());
+        headers
+    };
+    let (status, answer) = call(&app, "POST", STATUS_PATH, &signed(&[]), "{}").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        (&answer["username"], &answer["is_admin"], &answer["via"]),
+        (&json!("admin"), &json!(true), &json!("root"))
+    );
+    let bare = call(
+        &app,
+        "POST",
+        STATUS_PATH,
+        std::slice::from_ref(&cookie),
+        "{}",
+    )
+    .await
+    .0;
+    assert!(
+        matches!(bare, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED),
+        "{bare}"
+    );
+    let sibling = signed(&[("sec-fetch-site", "same-site".to_owned())]);
+    assert_eq!(
+        call(&app, "POST", STATUS_PATH, &sibling, "{}").await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, overview) = call(&app, "GET", "/api/admin/cluster", &signed(&[]), "").await;
+    assert_eq!(overview["store"]["kind"], json!("file"));
+    assert_eq!(
+        call(&app, "POST", "/api/auth/signout", &signed(&[]), "{}")
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&app, "POST", STATUS_PATH, &signed(&[]), "{}").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (kept, _) = crate::store::get(&app, "cluster/application_keys.yml")
+        .expect("read")
+        .expect("kept");
+    assert!(!kept.windows(10).any(|window| window == b"a-root-key"));
+}
+
+#[tokio::test]
+async fn the_address_of_a_request_is_what_this_nodes_proxy_resolved() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let address = |pairs: &[(&'static str, &str)]| {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(*name, value.parse().expect("a header value"));
+        }
+        credentials::client_address(&app, &headers)
+    };
+    let secret = app.proxy_secret.clone();
+    assert_eq!(
+        address(&[
+            ("x-sealskin-secret", &secret),
+            ("x-sealskin-client", "198.51.100.7"),
+            ("x-forwarded-for", "6.6.6.6"),
+        ]),
+        "198.51.100.7"
+    );
+    // A session on a network trusted whole says nothing about where a request came from.
+    app.sessions
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            "123e4567-e89b-12d3-a456-426614174000".into(),
+            json!({ "ip": "10.1.2.3" }),
+        );
+    assert_eq!(
+        address(&[
+            ("x-sealskin-secret", &secret),
+            ("x-sealskin-remote", "10.1.2.3"),
+            ("x-sealskin-client", "198.51.100.7"),
+        ]),
+        "10.1.2.3"
+    );
+    // Past the proxy secret, the header is anyone's to write.
+    assert_ne!(
+        address(&[("x-sealskin-client", "198.51.100.7")]),
+        "198.51.100.7"
+    );
+}

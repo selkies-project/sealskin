@@ -737,9 +737,9 @@ pub async fn announce(app: &App) {
     futures_util::future::join_all(others.into_iter().map(tell)).await;
 }
 
-/// Have the nodes that hold a deleted user's home directories drop the storage they hold for the
-/// name, which the next user of the name would otherwise get.
-pub async fn drop_elsewhere(app: &App, username: &str) {
+/// The other nodes that hold home directories of `username`.
+#[must_use]
+pub fn holders_elsewhere(app: &App, username: &str) -> Vec<String> {
     let records = std::path::Path::new(&app.settings.cluster_path);
     let mut holders: Vec<String> = crate::homes::record(records, username)
         .values()
@@ -748,7 +748,13 @@ pub async fn drop_elsewhere(app: &App, username: &str) {
         .collect();
     holders.sort();
     holders.dedup();
-    for node_id in holders {
+    holders
+}
+
+/// Have the nodes that hold a deleted user's home directories drop the storage they hold for the
+/// name, which the next user of the name would otherwise get.
+pub async fn drop_elsewhere(app: &App, username: &str) {
+    for node_id in holders_elsewhere(app, username) {
         let name = app
             .cluster
             .node(&node_id)

@@ -174,6 +174,12 @@ impl Usage {
         }
     }
 
+    /// Count the next tick from `at`.
+    #[cfg(test)]
+    pub(crate) fn last_ticked_at(&self, at: f64) {
+        self.kept().last_tick = at;
+    }
+
     /// Add the time since the last tick to the user of every session running here.
     pub fn tick(&self, app: &App) {
         let pool = app.cluster.pool_record(&app.cluster.pool_of(&app.node_id));
