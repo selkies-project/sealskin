@@ -732,6 +732,9 @@ pub fn create_body(options: &Map<String, Value>) -> Result<(Option<String>, Valu
         body.insert("Env".into(), Value::Array(listed));
     }
     body.insert("HostConfig".into(), Value::Object(host));
+    if let Some(check) = get("healthcheck") {
+        body.insert("Healthcheck".into(), healthcheck(check));
+    }
     body.insert("Image".into(), get("image").cloned().unwrap_or(Value::Null));
     if let Some(labels) = get("labels") {
         body.insert("Labels".into(), labels.clone());
@@ -745,6 +748,32 @@ pub fn create_body(options: &Map<String, Value>) -> Result<(Option<String>, Valu
     body.insert("Tty".into(), json!(false));
     let name = get("name").and_then(Value::as_str).map(str::to_owned);
     Ok((name, Value::Object(body)))
+}
+
+/// docker-py's `Healthcheck` of a `healthcheck` option: every field, in either casing, and a
+/// test given as text run by the shell.
+fn healthcheck(check: &Value) -> Value {
+    let Some(fields) = check.as_object().filter(|fields| !fields.is_empty()) else {
+        return check.clone();
+    };
+    let field = |snake: &str, engine: &str| {
+        fields
+            .get(snake)
+            .or_else(|| fields.get(engine))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let test = match field("test", "Test") {
+        Value::String(command) => json!(["CMD-SHELL", command]),
+        test => test,
+    };
+    json!({
+        "Test": test,
+        "Interval": field("interval", "Interval"),
+        "Timeout": field("timeout", "Timeout"),
+        "Retries": field("retries", "Retries"),
+        "StartPeriod": field("start_period", "StartPeriod"),
+    })
 }
 
 /// Why a launch failed: a refusal the client is told as it is, or a failure it is told is an

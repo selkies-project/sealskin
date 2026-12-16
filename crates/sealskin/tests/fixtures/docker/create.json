@@ -347,6 +347,17 @@
    "devices": [
     "/dev/net/tun:/dev/net/tun"
    ],
+   "healthcheck": {
+    "Test": [
+     "CMD",
+     "/usr/local/bin/sealskin-vpn",
+     "health"
+    ],
+    "Interval": 15000000000,
+    "Timeout": 5000000000,
+    "StartPeriod": 90000000000,
+    "Retries": 3
+   },
    "sysctls": {
     "net.ipv4.ip_forward": "1",
     "net.ipv6.conf.all.disable_ipv6": "1"
@@ -424,6 +435,17 @@
     "sealskin.vpn": "5290d3bca48e",
     "sealskin.vpn.profile": "b3366f9ea988",
     "sealskin.vpn.endpoint": "aa87b62241bd"
+   },
+   "Healthcheck": {
+    "Test": [
+     "CMD",
+     "/usr/local/bin/sealskin-vpn",
+     "health"
+    ],
+    "Interval": 15000000000,
+    "Timeout": 5000000000,
+    "Retries": 3,
+    "StartPeriod": 90000000000
    }
   }
  },

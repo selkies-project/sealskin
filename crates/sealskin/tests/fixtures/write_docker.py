@@ -55,6 +55,8 @@ CASES = [
         "labels": {"sealskin.managed-by": "sealskin-vpn", "app.kubernetes.io/instance": "node", "sealskin.vpn": "5290d3bca48e",
                    "sealskin.vpn.profile": "b3366f9ea988", "sealskin.vpn.endpoint": "aa87b62241bd"},
         "cap_add": ["NET_ADMIN"], "devices": ["/dev/net/tun:/dev/net/tun"],
+        "healthcheck": {"Test": ["CMD", "/usr/local/bin/sealskin-vpn", "health"], "Interval": 15_000_000_000,
+                        "Timeout": 5_000_000_000, "StartPeriod": 90_000_000_000, "Retries": 3},
         "sysctls": {"net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1"},
         "volumes": {"/srv/node/vpn/5290d3bca48e": {"bind": "/run/sealskin-vpn", "mode": "ro"}},
         "restart_policy": {"Name": "on-failure", "MaximumRetryCount": 5}, "network": "sealskin-vpn-5290d3bca48e",
