@@ -412,3 +412,18 @@ async fn https_is_fetched_from_the_internet() {
     .expect("a public page");
     assert_eq!(page.status, 200);
 }
+
+#[tokio::test]
+async fn an_address_that_does_not_parse_keeps_its_query_out_of_the_error() {
+    let refused = get(
+        "http://10.0.0.1:null/s/api/screenshot?token=held",
+        false,
+        Duration::from_secs(1),
+        "",
+        &[],
+        None,
+    )
+    .await
+    .expect_err("no port");
+    assert!(!refused.contains("held"), "{refused}");
+}

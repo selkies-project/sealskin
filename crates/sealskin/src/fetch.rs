@@ -304,7 +304,8 @@ pub fn netrc_authorization(path: &str, host: &str) -> Option<String> {
 }
 
 fn parse(url: &str) -> Result<url::Url, String> {
-    let parsed = url::Url::parse(url).map_err(|error| format!("Invalid URL '{url}': {error}"))?;
+    // Not the address itself: its query may carry a session's token.
+    let parsed = url::Url::parse(url).map_err(|error| format!("Invalid URL: {error}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!(
             "Request URL has an unsupported protocol '{}://'.",
