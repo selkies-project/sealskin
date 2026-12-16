@@ -195,3 +195,16 @@ fn a_hostile_feed_is_read_in_near_linear_time() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_time_without_an_offset_is_taken_in_the_zone_given() {
+    let zone = TimeZone::get("America/New_York").expect("a zone");
+    assert_eq!(
+        instant_in("2026-07-01T12:00:00", zone.clone()).map(|instant| instant.as_second()),
+        Some(1_782_921_600)
+    );
+    assert_eq!(
+        instant_in("2026-07-01T12:00:00+00:00", zone).map(|instant| instant.as_second()),
+        Some(1_782_907_200)
+    );
+}

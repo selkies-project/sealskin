@@ -396,7 +396,7 @@ fn signature_method(uri: &str) -> Result<(Family, Option<&'static digest::Algori
 }
 
 /// An elliptic curve by the OID of its certificate's parameters, with signxml's `NamedCurve` URI.
-fn curve_of(oid: &str) -> Option<(sig::EcdsaCurve, &'static str)> {
+pub(super) fn curve_of(oid: &str) -> Option<(sig::EcdsaCurve, &'static str)> {
     Some(match oid {
         "1.2.840.10045.3.1.7" => (sig::EcdsaCurve::P256, "urn:oid:1.2.840.10045.3.1.7"),
         "1.3.132.0.34" => (sig::EcdsaCurve::P384, "urn:oid:1.3.132.0.34"),
@@ -476,7 +476,7 @@ struct Signed<'a> {
     der_key_value: Option<Node<'a, 'a>>,
 }
 
-fn rsa_parameters(
+pub(super) fn rsa_parameters(
     padding: sig::RsaSignaturePadding,
     hash: &'static digest::Algorithm,
     bits: usize,

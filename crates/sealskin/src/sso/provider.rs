@@ -1063,11 +1063,12 @@ pub async fn frontchannel_logout(
 
 fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
     use aws_lc_rs::signature as sig;
-    /// What a `SigAlg` names: RSA or ECDSA with the SHA-2 of those bits, or an ML-DSA level by
-    /// its algorithm and its key's OID.
+    /// What a `SigAlg` names: the SHA-2 an RSA or ECDSA key signs with, whichever of the two the
+    /// certificate's key is, as the Python server takes it; or an ML-DSA level by its algorithm
+    /// and its key's OID.
+    #[derive(Clone, Copy)]
     enum Method {
-        Rsa(&'static str),
-        Ecdsa(&'static str),
+        Sha(&'static aws_lc_rs::digest::Algorithm),
         MlDsa(&'static sig::PqdsaVerificationAlgorithm, &'static str),
     }
     let mut parts: HashMap<&str, &str> = HashMap::new();
@@ -1081,12 +1082,9 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
         .strip_prefix("http://www.w3.org/2001/04/xmldsig-more#")
         .or_else(|| algorithm.strip_prefix(super::xmldsig::MORE26))
     {
-        Some("rsa-sha256") => Method::Rsa("256"),
-        Some("rsa-sha384") => Method::Rsa("384"),
-        Some("rsa-sha512") => Method::Rsa("512"),
-        Some("ecdsa-sha256") => Method::Ecdsa("256"),
-        Some("ecdsa-sha384") => Method::Ecdsa("384"),
-        Some("ecdsa-sha512") => Method::Ecdsa("512"),
+        Some("rsa-sha256" | "ecdsa-sha256") => Method::Sha(&aws_lc_rs::digest::SHA256),
+        Some("rsa-sha384" | "ecdsa-sha384") => Method::Sha(&aws_lc_rs::digest::SHA384),
+        Some("rsa-sha512" | "ecdsa-sha512") => Method::Sha(&aws_lc_rs::digest::SHA512),
         Some("ml-dsa-44") => Method::MlDsa(&sig::ML_DSA_44, "2.16.840.1.101.3.4.3.17"),
         Some("ml-dsa-65") => Method::MlDsa(&sig::ML_DSA_65, "2.16.840.1.101.3.4.3.18"),
         Some("ml-dsa-87") => Method::MlDsa(&sig::ML_DSA_87, "2.16.840.1.101.3.4.3.19"),
@@ -1111,42 +1109,48 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
         let key = cert.public_key();
         let spki = key.raw;
         let point = key.subject_public_key.data.as_ref();
-        match method {
-            Method::MlDsa(algorithm, oid) => {
+        match (method, key.parsed()) {
+            (Method::MlDsa(algorithm, oid), _) => {
                 key.algorithm.algorithm.to_id_string() == oid
                     && sig::UnparsedPublicKey::new(algorithm, spki)
                         .verify(signed.as_bytes(), &signature)
                         .is_ok()
             }
-            Method::Rsa(bits) => {
-                let parameters: &sig::RsaParameters = match bits {
-                    "256" => &sig::RSA_PKCS1_2048_8192_SHA256,
-                    "384" => &sig::RSA_PKCS1_2048_8192_SHA384,
-                    _ => &sig::RSA_PKCS1_2048_8192_SHA512,
-                };
-                sig::UnparsedPublicKey::new(parameters, spki)
-                    .verify(signed.as_bytes(), &signature)
-                    .is_ok()
+            (Method::Sha(hash), Ok(x509_parser::public_key::PublicKey::RSA(rsa))) => {
+                let modulus = rsa.modulus;
+                let start = modulus
+                    .iter()
+                    .position(|byte| *byte != 0)
+                    .unwrap_or(modulus.len());
+                let bits = modulus[start..].first().map_or(0, |top| {
+                    (modulus.len() - start) * 8 - top.leading_zeros() as usize
+                });
+                super::xmldsig::rsa_parameters(sig::RsaSignaturePadding::PKCS1, hash, bits)
+                    .is_some_and(|parameters| {
+                        sig::UnparsedPublicKey::new(parameters, spki)
+                            .verify(signed.as_bytes(), &signature)
+                            .is_ok()
+                    })
             }
-            Method::Ecdsa(bits) => {
-                let curve = key
-                    .algorithm
-                    .parameters
-                    .as_ref()
-                    .and_then(|parameters| parameters.as_oid().ok())
-                    .map(|oid| oid.to_id_string());
-                let algorithm: &sig::EcdsaVerificationAlgorithm = match (curve.as_deref(), bits) {
-                    (Some("1.2.840.10045.3.1.7"), "256") => &sig::ECDSA_P256_SHA256_ASN1,
-                    (Some("1.2.840.10045.3.1.7"), "384") => &sig::ECDSA_P256_SHA384_ASN1,
-                    (Some("1.3.132.0.34"), "256") => &sig::ECDSA_P384_SHA256_ASN1,
-                    (Some("1.3.132.0.34"), "384") => &sig::ECDSA_P384_SHA384_ASN1,
-                    (Some("1.3.132.0.35"), "512") => &sig::ECDSA_P521_SHA512_ASN1,
-                    _ => return false,
-                };
-                sig::UnparsedPublicKey::new(algorithm, point)
-                    .verify(signed.as_bytes(), &signature)
-                    .is_ok()
-            }
+            (Method::Sha(hash), Ok(x509_parser::public_key::PublicKey::EC(_))) => key
+                .algorithm
+                .parameters
+                .as_ref()
+                .and_then(|parameters| parameters.as_oid().ok())
+                .and_then(|oid| super::xmldsig::curve_of(&oid.to_id_string()))
+                .and_then(|(curve, _)| {
+                    sig::EcdsaVerificationAlgorithm::get(
+                        curve,
+                        hash,
+                        sig::EcdsaSignatureFormat::ASN1,
+                    )
+                })
+                .is_some_and(|algorithm| {
+                    sig::UnparsedPublicKey::new(algorithm, point)
+                        .verify(signed.as_bytes(), &signature)
+                        .is_ok()
+                }),
+            (Method::Sha(_), _) => false,
         }
     })
 }
@@ -1154,7 +1158,7 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
 pub(super) fn parse_time(value: Option<&str>) -> Result<Option<f64>, Failure> {
     match value.filter(|value| !value.is_empty()) {
         None => Ok(None),
-        Some(value) => crate::widgets::documents::instant(&value.replace('Z', "+00:00"))
+        Some(value) => crate::widgets::documents::local_instant(&value.replace('Z', "+00:00"))
             .map(|instant| Some(instant.as_millisecond() as f64 / 1000.0))
             .ok_or_else(|| refused("failed", format!("the time {value:?} is malformed"))),
     }

@@ -248,6 +248,23 @@ pub fn instant(text: &str) -> Option<Timestamp> {
     .instant()
 }
 
+/// The instant an ISO 8601 time names; one without an offset is taken in the host's time zone,
+/// as a naive `datetime`'s `timestamp()` takes it.
+#[must_use]
+pub fn local_instant(text: &str) -> Option<Timestamp> {
+    instant_in(text, TimeZone::system())
+}
+
+/// The instant an ISO 8601 time names, one without an offset taken in `zone`.
+fn instant_in(text: &str, zone: TimeZone) -> Option<Timestamp> {
+    let (wall, offset) = from_iso(text)?;
+    Moment {
+        wall,
+        zone: offset.map_or_else(|| Zone::Named(String::new(), zone), Zone::Fixed),
+    }
+    .instant()
+}
+
 /// An instant as Python's `isoformat()` writes it in UTC.
 #[must_use]
 pub fn iso_utc(instant: &Timestamp) -> String {

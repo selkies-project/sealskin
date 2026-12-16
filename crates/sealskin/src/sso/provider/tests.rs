@@ -230,3 +230,55 @@ fn a_flow_is_taken_once_by_its_protocol_and_finishes_in_its_browser() {
         Err(Failure::Refused("browser", _))
     ));
 }
+
+#[test]
+fn a_logout_by_redirect_is_checked_with_the_digest_it_names_on_the_key_the_certificate_holds() {
+    use aws_lc_rs::signature::{
+        ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P521_SHA256_ASN1_SIGNING, EcdsaKeyPair,
+    };
+    let signed = |certified: &'static rcgen::SignatureAlgorithm,
+                  signing: &'static aws_lc_rs::signature::EcdsaSigningAlgorithm,
+                  sig_alg: &str| {
+        let pair = rcgen::KeyPair::generate_for(certified).expect("a key");
+        let cert = rcgen::CertificateParams::new(vec!["idp.test".to_owned()])
+            .expect("parameters")
+            .self_signed(&pair)
+            .expect("a certificate");
+        let key = EcdsaKeyPair::from_pkcs8(signing, &pair.serialize_der()).expect("a key");
+        let query = urlencode(&[
+            ("SAMLRequest", "x"),
+            ("RelayState", "r"),
+            ("SigAlg", sig_alg),
+        ]);
+        let signature = key
+            .sign(&SystemRandom::new(), query.as_bytes())
+            .expect("signed");
+        let query = format!(
+            "{query}&{}",
+            urlencode(&[("Signature", &STANDARD.encode(signature.as_ref()))])
+        );
+        (query, vec![cert.der().to_vec()])
+    };
+    // The Python server takes the digest from `SigAlg` and the algorithm from the key, so an ECDSA
+    // key's signature under an `rsa-` name verifies, and any curve takes any of the three digests.
+    for (certified, signing, sig_alg) in [
+        (
+            &rcgen::PKCS_ECDSA_P256_SHA256,
+            &ECDSA_P256_SHA256_ASN1_SIGNING,
+            "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+        ),
+        (
+            &rcgen::PKCS_ECDSA_P521_SHA512,
+            &ECDSA_P521_SHA256_ASN1_SIGNING,
+            "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+        ),
+    ] {
+        let (query, certs) = signed(certified, signing, sig_alg);
+        assert!(redirect_signature_valid(&query, &certs), "{sig_alg}");
+        let other = query.replace("sha256", "sha384");
+        assert!(
+            !redirect_signature_valid(&other, &certs),
+            "{sig_alg} as sha384"
+        );
+    }
+}
