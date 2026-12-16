@@ -30,7 +30,11 @@ pub async fn registry_auths(app: &App) -> crate::registries::Auths {
     match kube(app) {
         Some(Ok(kube)) => crate::kubernetes::images::registry_auths(app, kube).await,
         Some(Err(error)) => {
-            log::warn!("The backend's registry credentials were not read: {error}");
+            crate::log_as!(
+                "app.registries",
+                warn,
+                "The backend's registry credentials were not read: {error}"
+            );
             crate::registries::registry_auths(HashMap::new(), &app.settings.registry_auth_path)
         }
         None => crate::registries::registry_auths(HashMap::new(), &app.settings.registry_auth_path),

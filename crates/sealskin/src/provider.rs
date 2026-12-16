@@ -2547,7 +2547,11 @@ where
         let ip = match current_ip().await {
             Ok(ip) => ip,
             Err(failure) => {
-                log::warn!("[{session_id}] Error during readiness check: {failure}");
+                crate::log_as!(
+                    "app.providers.base_provider",
+                    warn,
+                    "[{session_id}] Error during readiness check: {failure}"
+                );
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 continue;
             }
@@ -2570,7 +2574,11 @@ where
             .await
             {
                 Ok(answer) if answer.status == 200 => {
-                    log::info!("[{session_id}] Basic health check passed for {url}");
+                    crate::log_as!(
+                        "app.providers.base_provider",
+                        info,
+                        "[{session_id}] Basic health check passed for {url}"
+                    );
                     passed = true;
                     if room.is_none() {
                         wait_for_stream(session_id, &url, &auth_header).await;
@@ -2581,11 +2589,19 @@ where
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     continue;
                 }
-                Err(_) => log::debug!("[{session_id}] Health check pending..."),
+                Err(_) => crate::log_as!(
+                    "app.providers.base_provider",
+                    debug,
+                    "[{session_id}] Health check pending..."
+                ),
             }
         }
         if passed && let Some(room) = room {
-            log::info!("[{session_id}] Performing collaboration health check...");
+            crate::log_as!(
+                "app.providers.base_provider",
+                info,
+                "[{session_id}] Performing collaboration health check..."
+            );
             let mut stacked = vec![(
                 "Selkies-Authorization",
                 format!("Bearer {}", room.master_token),
@@ -2614,24 +2630,38 @@ where
                 .await
                 {
                     Ok(200) => {
-                        log::info!(
+                        crate::log_as!(
+                            "app.providers.base_provider",
+                            info,
                             "[{session_id}] Collaboration health check passed. Initial tokens set."
                         );
                         return Ok(ip);
                     }
-                    Ok(status) => log::warn!(
+                    Ok(status) => crate::log_as!(
+                        "app.providers.base_provider",
+                        warn,
                         "[{session_id}] Collaboration health check failed with status {status} at {url}"
                     ),
-                    Err(error) => log::debug!(
+                    Err(error) => crate::log_as!(
+                        "app.providers.base_provider",
+                        debug,
                         "[{session_id}] Collaboration control plane not reachable at {url}: {error}"
                     ),
                 }
             }
-            log::warn!("[{session_id}] Collaboration health check failed on all endpoints.");
+            crate::log_as!(
+                "app.providers.base_provider",
+                warn,
+                "[{session_id}] Collaboration health check failed on all endpoints."
+            );
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
-    log::error!("[{session_id}] Instance failed to become ready in time.");
+    crate::log_as!(
+        "app.providers.base_provider",
+        error,
+        "[{session_id}] Instance failed to become ready in time."
+    );
     Err(LaunchError::Refused(
         hyper::StatusCode::GATEWAY_TIMEOUT,
         "Container failed to become ready in time.".into(),
@@ -2659,7 +2689,11 @@ async fn wait_for_stream(session_id: &str, base_url: &str, auth_header: &[(&str,
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
-    log::warn!("[{session_id}] The stream route still answers 404; opening the session as it is.");
+    crate::log_as!(
+        "app.providers.base_provider",
+        warn,
+        "[{session_id}] The stream route still answers 404; opening the session as it is."
+    );
 }
 
 /// The id, short id, and digests of a local image, none where the engine has no such image.
@@ -2842,7 +2876,9 @@ fn published_ports(
         .as_object()
         .filter(|ports| !ports.is_empty());
     let Some(ports) = ports else {
-        log::info!(
+        crate::log_as!(
+            "app.docker_utils",
+            info,
             "Container '{}' has no port mappings to inspect.",
             name_of(container)
         );
@@ -2876,7 +2912,11 @@ pub async fn inspect_self(
     settings: &crate::settings::Settings,
 ) -> Result<(crate::running::Host, (Option<i64>, Option<i64>)), String> {
     if !Path::new("/var/run/docker.sock").exists() {
-        log::info!("Docker socket not found. Assuming running on host.");
+        crate::log_as!(
+            "app.docker_utils",
+            info,
+            "Docker socket not found. Assuming running on host."
+        );
         return Ok((crate::running::Host::on_host(), (None, None)));
     }
     inspect_self_as(settings, client().await, &Own::here().await).await
@@ -2925,12 +2965,18 @@ async fn inspect_self_as(
             return Err(taken);
         }
         Err(Err(error)) => {
-            log::warn!("Could not inspect self in Docker. Path mapping disabled. Error: {error}");
+            crate::log_as!(
+                "app.docker_utils",
+                warn,
+                "Could not inspect self in Docker. Path mapping disabled. Error: {error}"
+            );
             return Ok((host, (None, None)));
         }
     };
     host.instance_name = name_of(&container);
-    log::info!(
+    crate::log_as!(
+        "app.docker_utils",
+        info,
         "Found self-container '{}'. Inspecting mounts.",
         host.instance_name
     );
@@ -2947,7 +2993,11 @@ async fn inspect_self_as(
         }
     }
     if host.path_prefix_map.is_empty() {
-        log::warn!("Could not find any usable mount points on the current container.");
+        crate::log_as!(
+            "app.docker_utils",
+            warn,
+            "Could not find any usable mount points on the current container."
+        );
     }
     let networks = container["NetworkSettings"]["Networks"].as_object();
     let first = networks
@@ -2963,7 +3013,11 @@ async fn inspect_self_as(
             {
                 gateway.clone_into(&mut host.address);
             }
-            log::info!("Discovered self-container network: {name}");
+            crate::log_as!(
+                "app.docker_utils",
+                info,
+                "Discovered self-container network: {name}"
+            );
         }
         None => log::error!(
             "This server's container is on no network (network mode '{}'), so it cannot reach the sessions it starts. Run it on a network of its own, such as one made with `podman network create sealskin` and joined with `--network sealskin`.",

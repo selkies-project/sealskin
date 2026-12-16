@@ -218,7 +218,9 @@ fn own_record(
         roles
     };
     if sorted(written.get("roles")) != sorted(kept.get("roles")) {
-        log::warn!(
+        crate::log_as!(
+            "app.routers.peer",
+            warn,
             "Node '{}' asked for the roles {:?} and keeps {:?}: a node joins again to change its roles.",
             node.get("id").and_then(Value::as_str).unwrap_or_default(),
             written.get("roles"),

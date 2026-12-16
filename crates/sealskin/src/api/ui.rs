@@ -218,7 +218,11 @@ fn renew_root_cookie(app: &App, headers: &HeaderMap, response: &mut Response) {
             set(response, header::CACHE_CONTROL, "private, no-store");
         }
         Ok(None) => {}
-        Err(error) => log::warn!("Could not renew a root sign-in's cookie: {error}"),
+        Err(error) => crate::log_as!(
+            "app.routers.sso",
+            warn,
+            "Could not renew a root sign-in's cookie: {error}"
+        ),
     }
 }
 

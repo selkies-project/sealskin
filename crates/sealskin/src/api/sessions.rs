@@ -119,8 +119,16 @@ pub(in crate::api) async fn save_sessions(app: &Shared) {
         tokio::task::spawn_blocking(move || crate::persistence::write_yaml(&path, &snapshot)).await;
     match written {
         Ok(Ok(())) => log::debug!("Saved the sessions to disk."),
-        Ok(Err(error)) => log::error!("Failed to save sessions to disk: {error}"),
-        Err(error) => log::error!("Failed to save sessions to disk: {error}"),
+        Ok(Err(error)) => crate::log_as!(
+            "app.config_store",
+            error,
+            "Failed to save sessions to disk: {error}"
+        ),
+        Err(error) => crate::log_as!(
+            "app.config_store",
+            error,
+            "Failed to save sessions to disk: {error}"
+        ),
     }
 }
 

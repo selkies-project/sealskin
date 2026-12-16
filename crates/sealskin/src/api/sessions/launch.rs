@@ -688,7 +688,9 @@ fn copytree(source: &Path, target: &Path) {
     let mut errors = Vec::new();
     copy_into(source, target, &mut errors);
     if !errors.is_empty() {
-        log::warn!(
+        crate::log_as!(
+            "app.fsutil",
+            warn,
             "Ignored errors during directory copy from {} to {}: {}",
             source.display(),
             target.display(),
@@ -1078,7 +1080,9 @@ async fn autostart_cache(
         &[&store_name, &format!("{source_app_id}{suffix}")],
     );
     if cache.is_none() {
-        log::error!(
+        crate::log_as!(
+            "app.config_store",
+            error,
             "Refusing autostart cache path for unsafe name {store_name:?}/{source_app_id:?}"
         );
     }

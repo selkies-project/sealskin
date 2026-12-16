@@ -577,7 +577,11 @@ pub async fn test(settings: &Settings, flows: &Flows, kind: &str) -> Value {
         }),
     };
     answer.unwrap_or_else(|failure| {
-        log::warn!("Sign-in test ({kind}) failed: {failure}");
+        crate::log_as!(
+            "app.routers.cluster_admin",
+            warn,
+            "Sign-in test ({kind}) failed: {failure}"
+        );
         json!({ "ok": false, "error": failure.test_words() })
     })
 }

@@ -642,13 +642,15 @@ fn reload_proxy(app: &App) {
             .output();
         match reloaded {
             Ok(output) if output.status.success() => {
-                log::info!("Caddy reloaded its configuration.")
+                crate::log_as!("app.main", info, "Caddy reloaded its configuration.")
             }
-            Ok(output) => log::error!(
+            Ok(output) => crate::log_as!(
+                "app.main",
+                error,
                 "Could not reload Caddy: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
-            Err(error) => log::error!("Could not reload Caddy: {error}"),
+            Err(error) => crate::log_as!("app.main", error, "Could not reload Caddy: {error}"),
         }
     });
 }

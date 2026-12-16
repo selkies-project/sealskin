@@ -428,10 +428,18 @@ pub(crate) async fn pull_and_cache(app: &Shared, image: &str) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(image.to_owned());
     if !newly {
-        log::info!("Pull for image '{image}' is already in progress.");
+        crate::log_as!(
+            "app.docker_utils",
+            info,
+            "Pull for image '{image}' is already in progress."
+        );
         return;
     }
-    log::info!("Starting background pull for image '{image}'...");
+    crate::log_as!(
+        "app.docker_utils",
+        info,
+        "Starting background pull for image '{image}'..."
+    );
     match pull_and_record(app, image).await {
         Ok(_) => {
             if let Some(entry) = app
@@ -443,11 +451,19 @@ pub(crate) async fn pull_and_cache(app: &Shared, image: &str) {
             {
                 entry.insert("last_checked_at".into(), json!(crate::running::now()));
             }
-            log::info!("Background pull for '{image}' completed successfully.");
+            crate::log_as!(
+                "app.docker_utils",
+                info,
+                "Background pull for '{image}' completed successfully."
+            );
             crate::webclient::export_quietly(app, image).await;
             crate::bakery::builds::base_pulled(app, image).await;
         }
-        Err(error) => log::error!("Background pull for image '{image}' failed: {error}"),
+        Err(error) => crate::log_as!(
+            "app.docker_utils",
+            error,
+            "Background pull for image '{image}' failed: {error}"
+        ),
     }
     app.running
         .pulling
@@ -474,7 +490,11 @@ pub(super) fn start_update_job(app: &Shared) {
             catalog::refresh_store_caches(&app.catalog).await;
             catalog::refresh_autostart_caches(&app.catalog).await;
             app.catalog.write().await.resolve_all();
-            log::info!("Starting scheduled app image update check...");
+            crate::log_as!(
+                "app.api",
+                info,
+                "Starting scheduled app image update check..."
+            );
             let mut images: Vec<String> = app
                 .catalog
                 .read()
@@ -493,7 +513,7 @@ pub(super) fn start_update_job(app: &Shared) {
                 pull_and_cache(&app, &image).await;
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             }
-            log::info!("Cleaning up dangling images...");
+            crate::log_as!("app.api", info, "Cleaning up dangling images...");
             crate::backend::prune_images(&app).await;
             crate::webclient::prune_unused(&app).await;
             crate::prootapps::sync::auto_update(&app).await;

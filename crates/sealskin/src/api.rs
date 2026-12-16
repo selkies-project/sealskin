@@ -428,7 +428,11 @@ fn watch_paths(app: &Shared) {
     let mut watcher = match watcher {
         Ok(watcher) => watcher,
         Err(error) => {
-            log::error!("Configuration watcher stopped unexpectedly: {error}");
+            crate::log_as!(
+                "app.persistence",
+                error,
+                "Configuration watcher stopped unexpectedly: {error}"
+            );
             return;
         }
     };
@@ -459,7 +463,9 @@ fn watch_paths(app: &Shared) {
         .map(|(target, _)| target.display().to_string())
         .collect();
     named.sort();
-    log::info!(
+    crate::log_as!(
+        "app.persistence",
+        info,
         "Watching configuration paths for changes: {}",
         named.join(", ")
     );
@@ -493,7 +499,9 @@ fn watch_paths(app: &Shared) {
 /// on its copy of the records, the store away, writes its own record once the store answers.
 fn watch_store(app: &Shared) {
     let watched = app.clone();
-    log::info!(
+    crate::log_as!(
+        "app.persistence",
+        info,
         "Polling the object store for changes every {} s.",
         app.settings.store_poll_seconds
     );
@@ -981,7 +989,11 @@ async fn sealed(State(app): State<Shared>, request: Request, next: Next) -> Resp
     };
     let plain = is_plain(&app, &headers);
     if !HANDSHAKE_PATHS.contains(&path.as_str()) && key.is_none() && !plain {
-        log::warn!("Security: Request to {path} has invalid/missing session key.");
+        crate::log_as!(
+            "app.security",
+            warn,
+            "Security: Request to {path} has invalid/missing session key."
+        );
         return answer(
             StatusCode::BAD_REQUEST,
             &json!({ "detail": SESSION_REQUIRED }),
@@ -1046,7 +1058,11 @@ async fn sealed(State(app): State<Shared>, request: Request, next: Next) -> Resp
             }
         };
     }
-    log::error!("Security Block: Prevented unencrypted JSON response for {path}.");
+    crate::log_as!(
+        "app.security",
+        error,
+        "Security Block: Prevented unencrypted JSON response for {path}."
+    );
     answer(
         StatusCode::BAD_REQUEST,
         &json!({ "detail": SESSION_REQUIRED }),
@@ -1526,7 +1542,12 @@ async fn exchange(State(app): State<Shared>, request: Request) -> Result<Respons
             .handshakes
             .complete(&app.key, handshake_id, &wrapped, kem_ciphertext.as_deref())
             .map_err(|refused| {
-                log::warn!("Refused an E2EE handshake: {}", refused.0);
+                crate::log_as!(
+                    "app.routers.handshake",
+                    warn,
+                    "Refused an E2EE handshake: {}",
+                    refused.0
+                );
                 HttpError::new(
                     StatusCode::BAD_REQUEST,
                     "The handshake was refused; start it again.",
@@ -1538,7 +1559,9 @@ async fn exchange(State(app): State<Shared>, request: Request) -> Result<Respons
         } else {
             "RSA alone"
         };
-        log::info!(
+        crate::log_as!(
+            "app.routers.handshake",
+            info,
             "E2EE handshake (version 2, {agreed}) successful. New crypto session: {}...",
             &crypto_session[..8]
         );
@@ -1559,11 +1582,17 @@ async fn exchange(State(app): State<Shared>, request: Request) -> Result<Respons
         .or_else(|_| STRICT.decode(&lenient))
         .map_err(|_| refused())?;
     let key = app.key.unwrap(&wrapped).map_err(|error| {
-        log::error!("Failed to decrypt session key during handshake: {error}");
+        crate::log_as!(
+            "app.routers.handshake",
+            error,
+            "Failed to decrypt session key during handshake: {error}"
+        );
         refused()
     })?;
     let crypto_session = app.crypto.register(key, ttl);
-    log::info!(
+    crate::log_as!(
+        "app.routers.handshake",
+        info,
         "E2EE handshake successful. New crypto session: {}...",
         &crypto_session[..8]
     );
@@ -1596,7 +1625,11 @@ fn system_stats(app: &App) -> (Value, Value) {
             )
         }
         Err(error) => {
-            log::error!("Failed to get system stats: {error}");
+            crate::log_as!(
+                "app.docker_utils",
+                error,
+                "Failed to get system stats: {error}"
+            );
             (Value::Null, Value::Null)
         }
     }

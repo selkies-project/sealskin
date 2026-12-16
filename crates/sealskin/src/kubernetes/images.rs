@@ -109,7 +109,9 @@ pub fn secret_auths(secret: &Value, label: &str) -> Auths {
     match document {
         Ok(document) => {
             if document.get("credsStore").is_some() || document.get("credHelpers").is_some() {
-                log::warn!(
+                crate::log_as!(
+                    "app.registries",
+                    warn,
                     "{label} names a credential helper, which this server cannot run; only its `auths` serve."
                 );
             }
@@ -168,7 +170,11 @@ pub async fn registry_auths(app: &App, kube: &Kube) -> Auths {
     let secrets = match registry_credentials(app, kube).await {
         Ok(auths) => auths,
         Err(error) => {
-            log::warn!("The backend's registry credentials were not read: {error}");
+            crate::log_as!(
+                "app.registries",
+                warn,
+                "The backend's registry credentials were not read: {error}"
+            );
             Auths::new()
         }
     };

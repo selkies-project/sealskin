@@ -157,7 +157,11 @@ async fn capture(session_id: &str, session: &Map<String, Value>) -> Option<Value
     {
         Ok(answer) => answer,
         Err(error) => {
-            log::debug!("[{session_id}] No screenshot: {error}");
+            crate::log_as!(
+                "app.screenshots",
+                debug,
+                "[{session_id}] No screenshot: {error}"
+            );
             return None;
         }
     };
@@ -172,7 +176,12 @@ async fn capture(session_id: &str, session: &Map<String, Value>) -> Option<Value
         return None;
     }
     if answer.status != 200 || answer.body.is_empty() {
-        log::debug!("[{session_id}] No screenshot: {}", answer.status);
+        crate::log_as!(
+            "app.screenshots",
+            debug,
+            "[{session_id}] No screenshot: {}",
+            answer.status
+        );
         return None;
     }
     let body = answer.body;
@@ -185,7 +194,11 @@ async fn capture(session_id: &str, session: &Map<String, Value>) -> Option<Value
             Some(thumbnail)
         }
         Err(error) => {
-            log::warn!("[{session_id}] Screenshot could not be read: {error}");
+            crate::log_as!(
+                "app.screenshots",
+                warn,
+                "[{session_id}] Screenshot could not be read: {error}"
+            );
             None
         }
     }

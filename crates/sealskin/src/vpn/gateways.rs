@@ -1253,7 +1253,9 @@ pub async fn reconcile(app: &Arc<App>) {
     if let Some(kube) = crate::backend::kube(app) {
         match kube {
             Ok(kube) => super::hubs::reconcile(app, kube).await,
-            Err(error) => log::warn!("Could not list the VPN hubs: {error}"),
+            Err(error) => {
+                crate::log_as!("app.vpn_kube", warn, "Could not list the VPN hubs: {error}")
+            }
         }
         return;
     }

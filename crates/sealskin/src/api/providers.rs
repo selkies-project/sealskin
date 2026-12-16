@@ -332,7 +332,12 @@ fn end_sign_ins(app: &Shared, ends: impl Fn(&serde_json::Value) -> bool) {
     if ended.is_empty() {
         return;
     }
-    log::info!("The identity provider ended {} sign-in(s).", ended.len());
+    crate::log_as!(
+        "app.sso",
+        info,
+        "The identity provider ended {} sign-in(s).",
+        ended.len()
+    );
     let mut directory = app
         .users
         .write()

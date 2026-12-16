@@ -294,10 +294,18 @@ pub fn set_discovered_ports(settings: &Settings, api: Option<i64>, session: Opti
     match serde_json::to_string_pretty(&config) {
         Ok(text) => {
             if let Err(error) = persistence::write_bytes(&path, text.as_bytes()) {
-                log::error!("Failed to write admin config: {error}");
+                crate::log_as!(
+                    "app.user_manager",
+                    error,
+                    "Failed to write admin config: {error}"
+                );
             }
         }
-        Err(error) => log::error!("Failed to write admin config: {error}"),
+        Err(error) => crate::log_as!(
+            "app.user_manager",
+            error,
+            "Failed to write admin config: {error}"
+        ),
     }
 }
 
@@ -358,7 +366,9 @@ pub fn caddyfile(settings: &Settings, proxy_secret: &str, pq_tls: &str) -> Strin
             .replace("{public}", &public_url(settings))
     } else {
         if settings.http_port != 0 {
-            log::error!(
+            crate::log_as!(
+                "app.main",
+                error,
                 "SEALSKIN_HTTP_PORT is set but SEALSKIN_TRUSTED_PROXIES names no reverse proxy: the HTTP listener stays closed."
             );
         }
@@ -420,7 +430,11 @@ fn offered_gpus(found: Vec<Gpu>, node_gpus: &str) -> Vec<Gpu> {
 pub fn render_nodes() -> Vec<Gpu> {
     let root = Path::new("/sys/class/drm");
     let Ok(entries) = std::fs::read_dir(root) else {
-        log::info!("No DRM devices found. No GPUs will be available.");
+        crate::log_as!(
+            "app.docker_utils",
+            info,
+            "No DRM devices found. No GPUs will be available."
+        );
         return Vec::new();
     };
     let mut devices: Vec<(u32, String)> = entries
@@ -571,7 +585,9 @@ fn write_admin_key_file(settings: &Settings, server_public_pem: &str) -> Result<
     if !settings.legacy_auth || !persistence::list_names(&admins).is_empty() {
         return Ok(());
     }
-    log::warn!(
+    crate::log_as!(
+        "app.user_manager",
+        warn,
         "No administrator has a key file. Writing one for '{}'.",
         users::ADMIN
     );
@@ -595,12 +611,21 @@ fn write_admin_key_file(settings: &Settings, server_public_pem: &str) -> Result<
         serde_json::to_string_pretty(&config).map_err(|error| StartError(error.to_string()))?;
     match persistence::write_bytes(&path, text.as_bytes()) {
         Ok(()) => {
-            log::info!("Generated default admin config at {}", path.display());
+            crate::log_as!(
+                "app.user_manager",
+                info,
+                "Generated default admin config at {}",
+                path.display()
+            );
             *ADMIN_KEY_FILE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((path, config));
         }
-        Err(error) => log::error!("Failed to write admin config: {error}"),
+        Err(error) => crate::log_as!(
+            "app.user_manager",
+            error,
+            "Failed to write admin config: {error}"
+        ),
     }
     Ok(())
 }
@@ -770,11 +795,20 @@ impl App {
             Ok(Value::Object(sessions)) => sessions,
             Ok(_) => Map::new(),
             Err(error) => {
-                log::error!("Failed to load sessions from disk: {error}");
+                crate::log_as!(
+                    "app.config_store",
+                    error,
+                    "Failed to load sessions from disk: {error}"
+                );
                 Map::new()
             }
         };
-        log::info!("Loaded {} session(s) from disk.", sessions.len());
+        crate::log_as!(
+            "app.config_store",
+            info,
+            "Loaded {} session(s) from disk.",
+            sessions.len()
+        );
         let running = crate::running::Running::default();
         *running
             .host
@@ -868,10 +902,10 @@ impl App {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| application_keys::write_private(path, text.as_bytes()));
         if let Err(error) = written {
-            log::error!("Failed to generate Caddyfile: {error}");
+            crate::log_as!("app.main", error, "Failed to generate Caddyfile: {error}");
             return None;
         }
-        log::info!("Caddyfile written to {}", path.display());
+        crate::log_as!("app.main", info, "Caddyfile written to {}", path.display());
         let mut command = tokio::process::Command::new("caddy");
         command
             .args([
@@ -885,7 +919,9 @@ impl App {
             .kill_on_drop(false);
         match command.spawn() {
             Ok(child) => {
-                log::info!(
+                crate::log_as!(
+                    "app.main",
+                    info,
                     "Caddy process started with PID: {}",
                     child.id().unwrap_or_default()
                 );
@@ -897,7 +933,7 @@ impl App {
                 Some(child)
             }
             Err(error) => {
-                log::error!("Failed to start Caddy: {error}");
+                crate::log_as!("app.main", error, "Failed to start Caddy: {error}");
                 None
             }
         }
@@ -948,7 +984,7 @@ impl App {
     /// and devices `node_gpus` names that no GPU of this node is.
     fn check_gpu_settings(&self) {
         for warning in self.gpu_setting_warnings() {
-            log::warn!("{warning}");
+            crate::log_as!("app.launch", warn, "{warning}");
         }
     }
 

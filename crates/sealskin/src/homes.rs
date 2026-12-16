@@ -94,7 +94,11 @@ pub fn forget_user(cluster: &Path, username: &str) {
     if let Some(path) = file(cluster, username)
         && let Err(error) = persistence::remove(&path)
     {
-        log::warn!("Could not remove the home directory records of '{username}': {error}");
+        crate::log_as!(
+            "app.cluster",
+            warn,
+            "Could not remove the home directory records of '{username}': {error}"
+        );
     }
 }
 

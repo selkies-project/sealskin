@@ -428,7 +428,11 @@ impl Templates {
             kept.insert(key.clone(), value.clone());
         }
         persistence::write_yaml(&path, &Value::Object(kept)).map_err(|error| {
-            log::error!("Error saving app template: {error}");
+            crate::log_as!(
+                "app.routers.admin",
+                error,
+                "Error saving app template: {error}"
+            );
             refused(500, "Internal server error while saving template.")
         })?;
         self.reload();
@@ -458,7 +462,11 @@ impl Templates {
         }
         let file = known.file_name().map(PathBuf::from).unwrap_or_default();
         persistence::remove(&self.directory.join(file)).map_err(|error| {
-            log::error!("Error deleting template '{name}': {error}");
+            crate::log_as!(
+                "app.routers.admin",
+                error,
+                "Error deleting template '{name}': {error}"
+            );
             refused(500, "Failed to delete template file.")
         })?;
         self.reload();

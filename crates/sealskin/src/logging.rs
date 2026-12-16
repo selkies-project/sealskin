@@ -43,6 +43,15 @@ const PORTED: &[(&str, &str)] = &[
     ("e2ee", "app.security"),
 ];
 
+/// Logs at `$level` (`info`, `warn`, ...) as the Python logger `$logger`, for a line the calling
+/// module writes in the place of another Python module than the one [`logger`] names for it.
+#[macro_export]
+macro_rules! log_as {
+    ($logger:literal, $level:ident, $($arg:tt)+) => {
+        log::$level!(target: $logger, $($arg)+)
+    };
+}
+
 /// The log of the running server, at the level `set_max_level` leaves.
 pub struct Logger;
 

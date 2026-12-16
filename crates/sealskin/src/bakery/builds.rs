@@ -961,7 +961,12 @@ async fn remove_image(client: &Client, reference: &str) -> bool {
         Ok(_) => true,
         Err(failure) if failure.not_found() => true,
         Err(failure) => {
-            log::info!("The image {reference} stays: {}", failure.message);
+            crate::log_as!(
+                "app.providers.docker_provider",
+                info,
+                "The image {reference} stays: {}",
+                failure.message
+            );
             false
         }
     }
