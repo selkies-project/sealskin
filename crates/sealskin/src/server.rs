@@ -35,7 +35,7 @@ use crate::storage_usage::StorageUsage;
 use crate::users::{self, Directory};
 
 /// The Caddyfile template the Python server writes its Caddyfile from.
-const CADDYFILE_TEMPLATE: &str = include_str!("../../../server/app/Caddyfile.tpl");
+pub(crate) const CADDYFILE_TEMPLATE: &str = include_str!("../../../server/app/Caddyfile.tpl");
 
 /// The plain HTTP listener of `http_port`, for a reverse proxy that terminates TLS; the Python
 /// server's `HTTP_SITE`.
@@ -1102,6 +1102,23 @@ pub(crate) mod tests {
         assert_eq!(node_id_for("--x--"), "x");
         assert_eq!(node_id_for("..."), "node");
         assert_eq!(node_id_for(&"n".repeat(80)).len(), 63);
+    }
+
+    #[test]
+    fn the_proxy_leaves_the_groups_to_caddys_defaults() {
+        // A `curves` list replaces Caddy's defaults, which put the hybrid group first, wherever
+        // it is written.
+        let listed = |text: &str| {
+            text.lines().any(|line| {
+                let line = line.trim_start();
+                let rest = line.strip_prefix("tls_").unwrap_or(line);
+                rest.strip_prefix("curves").is_some_and(|after| {
+                    !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                })
+            })
+        };
+        assert!(!listed(CADDYFILE_TEMPLATE));
+        assert!(!listed(&caddyfile(&Settings::read(|_| None), "s3cret", "")));
     }
 
     #[test]

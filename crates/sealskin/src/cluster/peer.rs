@@ -789,6 +789,9 @@ pub fn acting(username: &str, provider_groups: &[String], is_admin: bool, via: &
 }
 
 #[cfg(test)]
+mod tls_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
