@@ -620,11 +620,12 @@ async fn a_home_sent_whole_is_unpacked_in_place_and_one_that_is_not_leaves_nothi
     let source = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(source.path().join("games/saves")).expect("a home");
     std::fs::write(source.path().join("games/saves/one.sav"), "progress").expect("a file");
-    let archive = std::process::Command::new("tar")
+    let archive = tokio::process::Command::new("tar")
         .arg("-C")
         .arg(source.path())
         .args(["-cf", "-", "--", "games"])
         .output()
+        .await
         .expect("tar");
     let path = "/peer/homes/alice/games";
     // A streamed body is not bound: its token says `-`.
