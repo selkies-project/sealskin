@@ -574,7 +574,7 @@ async function handleShareFormSubmit(e: Event): Promise<void> {
 
   const payload: Fields = { home_dir: state.fileToShare.home, path: state.fileToShare.path };
   if (password) payload.password = password;
-  if (expiry) payload.expiry_hours = parseInt(expiry, 10);
+  if (expiry) payload.expiry_hours = Number.parseInt(expiry, 10);
 
   try {
     const response = fields(await secureFetch('/api/files/share', { method: 'POST', body: JSON.stringify(payload) }));
@@ -928,7 +928,7 @@ async function init(): Promise<void> {
   paginationControls.addEventListener('click', (e) => {
     const button = closestTo(e, 'button', 'button');
     if (button && !button.disabled) {
-      state.currentPage = parseInt(button.dataset.page ?? '', 10);
+      state.currentPage = Number.parseInt(button.dataset.page ?? '', 10);
       void fetchFiles();
     }
   });

@@ -171,7 +171,7 @@ export interface Dashboard {
  * @returns The stylesheets' variables.
  */
 function accentVars(color: string): Record<string, string> {
-  const rgb = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+  const rgb = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
   const mix = (toward: number[], amount: number): string => `#${rgb.map((channel, index) => Math.round(channel + (toward[index] - channel) * amount).toString(16).padStart(2, '0')).join('')}`;
   const linear = rgb.map((channel) => (channel / 255 <= 0.03928 ? channel / 255 / 12.92 : ((channel / 255 + 0.055) / 1.055) ** 2.4));
   const light = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] > 0.45;
@@ -1213,8 +1213,8 @@ export function createBoard(host: BoardHost): Dashboard {
   function metrics(grid: Element): { left: number; top: number; stepX: number; stepY: number; base: number; rowAt: (offset: number) => number } {
     const rect = grid.getBoundingClientRect();
     const style = getComputedStyle(grid);
-    const gap = parseFloat(style.columnGap) || 0;
-    const cell = parseFloat(style.getPropertyValue('--cell')) || 104;
+    const gap = Number.parseFloat(style.columnGap) || 0;
+    const cell = Number.parseFloat(style.getPropertyValue('--cell')) || 104;
     // Where each row starts, as rows of headings are shorter than a cell; past the last, rows are a cell high.
     const tops: number[] = [];
     let top = 0;

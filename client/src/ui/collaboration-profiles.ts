@@ -163,7 +163,7 @@ function readForm(): Fields | null {
   if (!edited) return null;
   FEATURES.forEach((feature) => { edited[feature] = $(`cp-${feature}`, 'input').checked; });
   edited.resolution = $('cp-resolution', 'select').value;
-  const limit = parseInt($('cp-max_viewers', 'input').value, 10);
+  const limit = Number.parseInt($('cp-max_viewers', 'input').value, 10);
   edited.max_viewers = Number.isFinite(limit) && limit >= 0 ? limit : -1;
   return edited;
 }

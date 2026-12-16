@@ -1423,7 +1423,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let animationFrameId: number | null = null;
     const WEBCAM_WIDTH = 240;
     const WEBCAM_HEIGHT = 180;
-    let lastKnownVolume = parseFloat(localStorage.getItem('collab_iframe_volume') ?? '') || 1.0;
+    let lastKnownVolume = Number.parseFloat(localStorage.getItem('collab_iframe_volume') ?? '') || 1.0;
     let isIframeMuted = false;
 
     const sendVolumeToIframe = (): void => {
@@ -1444,7 +1444,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     syncStreamVolumeControls();
     streamVolumeSlider.addEventListener('input', () => {
-        const value = parseFloat(streamVolumeSlider.value);
+        const value = Number.parseFloat(streamVolumeSlider.value);
         isIframeMuted = value === 0;
         if (!isIframeMuted) {
             lastKnownVolume = value;
@@ -3094,9 +3094,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const updateBarLayout = (): void => {
             document.documentElement.style.setProperty('--bar-height', `${videoGrid.offsetHeight}px`);
             const styles = getComputedStyle(videoGrid);
-            const gap = parseFloat(styles.columnGap) || 0;
-            const padding = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
-            const fullDock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-dock-width')) || 0;
+            const gap = Number.parseFloat(styles.columnGap) || 0;
+            const padding = (Number.parseFloat(styles.paddingLeft) || 0) + (Number.parseFloat(styles.paddingRight) || 0);
+            const fullDock = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-dock-width')) || 0;
             const needed = videoGridContent.scrollWidth + gap + fullDock + padding;
             document.body.classList.toggle('chat-crowded', needed > videoGrid.clientWidth);
         };
@@ -3217,7 +3217,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const sanitizedMessage = escapeHTML(data.message);
         const linkedMessage = linkify(sanitizedMessage);
-        const timestamp = new Date(typeof data.timestamp === 'number' || typeof data.timestamp === 'string' ? data.timestamp : NaN).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const timestamp = new Date(typeof data.timestamp === 'number' || typeof data.timestamp === 'string' ? data.timestamp : Number.NaN).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
         return `
             <div class="chat-message" data-message-id="${data.messageId}">
@@ -3720,7 +3720,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ws?.send(JSON.stringify({ action: 'assign_mk', token: tokenToAssign }));
             return;
         }
-        const gamepadId = parseInt(source.dataset.gamepadId ?? '', 10);
+        const gamepadId = Number.parseInt(source.dataset.gamepadId ?? '', 10);
         if (over.id === 'gamepad-source-box') {
             const parentContainer = source.parentElement;
             if (parentContainer && parentContainer.id !== 'gamepad-source-box') {

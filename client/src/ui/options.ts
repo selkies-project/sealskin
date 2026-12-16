@@ -615,7 +615,7 @@ async function saveTemplateProfile(): Promise<void> {
 
   const payload: Fields = { name: templateName, settings: settingsBlob };
   TEMPLATE_LIMITS.forEach(([name]) => {
-    const value = parseFloat(templateLimitInput(name)?.value ?? '');
+    const value = Number.parseFloat(templateLimitInput(name)?.value ?? '');
     payload[name] = Number.isFinite(value) ? value : null;
   });
 
@@ -1749,7 +1749,7 @@ function bindClusterEvents(): void {
   $('cluster-pool-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('cluster-pool-name', 'input').value.trim();
-    const number = (id: string): number => parseFloat($(id, 'input').value);
+    const number = (id: string): number => Number.parseFloat($(id, 'input').value);
     const gpuCost = number('cluster-pool-gpu-cost');
     const body = {
       description: $('cluster-pool-description', 'input').value.trim(),
@@ -2332,7 +2332,7 @@ function brandShown(): Brand {
  * @returns CSS variables.
  */
 function accentVars(accent: string): Record<string, string | undefined> {
-  const rgb = [1, 3, 5].map((at) => parseInt(accent.slice(at, at + 2), 16));
+  const rgb = [1, 3, 5].map((at) => Number.parseInt(accent.slice(at, at + 2), 16));
   const hex = (channels: number[]): string => `#${channels.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`;
   const mix = (other: number[], amount: number): string => hex(rgb.map((c, i) => c + (other[i] - c) * amount));
   const linear = (c: number): number => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -3347,7 +3347,7 @@ function readUserSettings(prefix: string): Fields {
   const settings: Fields = {};
   SETTING_SWITCHES.forEach(([name]) => { settings[name] = field(prefix, name, 'input').checked; });
   SETTING_LIMITS.forEach(([name, , whole]) => {
-    const value = parseFloat(field(prefix, name, 'input').value);
+    const value = Number.parseFloat(field(prefix, name, 'input').value);
     settings[name] = Number.isFinite(value) ? (whole ? Math.trunc(value) : value) : -1;
   });
   settings.allowance_period = field(prefix, 'allowance_period', 'select').value;
@@ -3392,7 +3392,7 @@ function readGroupSettings(prefix: string): Fields {
     settings[name] = value === '' ? null : value === 'true';
   });
   SETTING_LIMITS.forEach(([name, , whole]) => {
-    const value = parseFloat(field(prefix, name, 'input').value);
+    const value = Number.parseFloat(field(prefix, name, 'input').value);
     settings[name] = Number.isFinite(value) ? (whole ? Math.trunc(value) : value) : null;
   });
   settings.allowance_period = field(prefix, 'allowance_period', 'select').value || null;

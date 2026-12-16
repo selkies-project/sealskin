@@ -46,7 +46,7 @@ export async function postLaunch(endpoint: string, payload: LaunchPayload, fetch
   try {
     return await fetcher(endpoint, { method: 'POST', body: JSON.stringify(payload) }, { timeout: 0 });
   } catch (error) {
-    if (!GATEWAY_STATUSES.has(statusOf(error) ?? NaN) || !payload.launch_id) throw error;
+    if (!GATEWAY_STATUSES.has(statusOf(error) ?? Number.NaN) || !payload.launch_id) throw error;
     let seen = Date.now();
     for (;;) {
       let progress: unknown = null;

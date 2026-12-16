@@ -42,7 +42,7 @@ export function formatBytes(bytes: number, t: Translator, decimals = 2): string 
   const dm = decimals < 0 ? 0 : decimals;
   const sizes = [t('common.bytes'), t('common.kb'), t('common.mb'), t('common.gb'), t('common.tb'), t('common.pb')];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+  return Number.parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 
 /** Absolute date and time for a unix-seconds timestamp. */
