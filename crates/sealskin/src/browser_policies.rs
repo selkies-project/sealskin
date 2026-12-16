@@ -108,15 +108,21 @@ pub fn localized(engine: &str, language: &str) -> Option<Value> {
         .next()
         .unwrap_or_default()
         .to_lowercase();
-    if !LANGUAGES.contains(&code.as_str()) {
+    // The file is named by the tables' own strings, so nothing of the request reaches its path.
+    let (Some(engine), Some(code)) = (
+        ["chromium", "firefox"]
+            .into_iter()
+            .find(|known| *known == engine),
+        LANGUAGES.into_iter().find(|known| *known == code),
+    ) else {
         return Some(english.clone());
-    }
+    };
     let read = translations()
         .and_then(|folder| std::fs::read(folder.join(format!("{engine}.{code}.json"))).ok())
         .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
     Some(read.map_or_else(
         || english.clone(),
-        |translation| localize(english, &translation, &code),
+        |translation| localize(english, &translation, code),
     ))
 }
 
