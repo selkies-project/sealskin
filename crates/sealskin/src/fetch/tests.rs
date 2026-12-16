@@ -813,3 +813,75 @@ async fn a_checked_address_is_what_the_proxy_is_asked_for() {
         "{named}"
     );
 }
+
+/// What Python's `netrc.netrc` makes of each text (recorded with the server's venv): its hosts,
+/// a later entry of a name over an earlier, or the `NetrcParseError`.
+#[test]
+fn a_netrc_file_is_read_as_python_reads_it() {
+    let cases: &[(&str, &str)] = &[
+        ("machine a.example login u password p\n", "a.example=u:p"),
+        (
+            "machine a.example\n  login u\n  password p\ndefault login d password q\n",
+            "a.example=u:p; default=d:q",
+        ),
+        (
+            "machine a.example login u password p\nmachine a.example login v password w\n",
+            "a.example=v:w",
+        ),
+        (
+            "machine \"quoted host\" login \"u v\" password p\\ q\n",
+            "quoted host=u v:p q",
+        ),
+        (
+            "# a comment\nmachine a.example login u password p\n",
+            "a.example=u:p",
+        ),
+        (
+            "#comment words\nmachine a.example login u password p\n",
+            "error: bad toplevel token 'words'",
+        ),
+        (
+            "machine a.example login u # trailing\n password p\n",
+            "a.example=u:p",
+        ),
+        (
+            "machine a.example login u password p\nmacdef init\ncd /\n\nmachine b.example login b password c\n",
+            "a.example=u:p; b.example=b:c",
+        ),
+        (
+            "macdef init\ncd /\n",
+            "error: Macro definition missing null line terminator.",
+        ),
+        (
+            "machine a.example login u password p\nport 21\n",
+            "error: bad follower token 'port'",
+        ),
+        (
+            "machine a.example login u account x password p\n",
+            "a.example=u:p",
+        ),
+        ("machine\n", "error: missing 'machine' name"),
+        ("login u password p\n", "error: bad toplevel token 'login'"),
+        (
+            "machine a.example login u passwd p\n",
+            "error: bad follower token 'passwd'",
+        ),
+        ("machine default login m password n\n", "default=m:n"),
+        ("", ""),
+    ];
+    for (text, expected) in cases {
+        let found = match netrc_entries(text) {
+            Ok(entries) => {
+                let hosts: std::collections::BTreeMap<String, (String, String)> =
+                    entries.into_iter().collect();
+                hosts
+                    .iter()
+                    .map(|(name, (login, password))| format!("{name}={login}:{password}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }
+            Err(error) => format!("error: {error}"),
+        };
+        assert_eq!(&found, expected, "{text:?}");
+    }
+}

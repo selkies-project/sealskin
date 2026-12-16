@@ -745,50 +745,182 @@ pub fn netrc_authorization(path: &str, host: &str) -> Option<String> {
             return None;
         }
     };
-    let mut tokens = text.split_whitespace();
-    let mut entries: Vec<(Option<String>, String, String)> = Vec::new();
-    let mut current: Option<(Option<String>, String, String)> = None;
-    while let Some(token) = tokens.next() {
-        match token {
-            "machine" | "default" => {
-                entries.extend(current.take());
-                let machine = if token == "machine" {
-                    Some(tokens.next()?.to_owned())
-                } else {
-                    None
-                };
-                current = Some((machine, String::new(), String::new()));
-            }
-            "login" | "user" => {
-                if let Some(entry) = current.as_mut() {
-                    tokens.next()?.clone_into(&mut entry.1);
-                }
-            }
-            "password" => {
-                if let Some(entry) = current.as_mut() {
-                    tokens.next()?.clone_into(&mut entry.2);
-                }
-            }
-            "account" => {
-                tokens.next();
-            }
-            "macdef" => return None,
-            _ => {}
+    let entries = match netrc_entries(&text) {
+        Ok(entries) => entries,
+        Err(_) => {
+            crate::log_as!(
+                "app.registries",
+                warn,
+                "HTTP credentials not read from {path}: NetrcParseError"
+            );
+            return None;
         }
-    }
-    entries.extend(current);
+    };
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
     let found = entries
         .iter()
-        .find(|(machine, _, _)| machine.as_deref() == Some(host))
-        .or_else(|| entries.iter().find(|(machine, _, _)| machine.is_none()))?;
-    if found.2.is_empty() {
+        .rfind(|(machine, _)| machine == host)
+        .or_else(|| entries.iter().rfind(|(machine, _)| machine == "default"))
+        .map(|(_, found)| found)?;
+    if found.1.is_empty() {
         return None;
     }
-    let pair = format!("{}:{}", found.1, found.2);
+    let pair = format!("{}:{}", found.0, found.1);
     Some(format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(pair)
     ))
+}
+
+/// The tokens of a netrc file, as Python's `netrc._netrclex` reads them: whitespace apart, `"`
+/// quoting, `\\` escaping the next character; the line count rises with each newline the lexer
+/// reads, and not with those `readline` skips.
+struct NetrcLexer<'a> {
+    chars: std::str::Chars<'a>,
+    line: usize,
+    pushed: Vec<String>,
+}
+
+impl NetrcLexer<'_> {
+    fn next_char(&mut self) -> Option<char> {
+        let ch = self.chars.next()?;
+        if ch == '\n' {
+            self.line += 1;
+        }
+        Some(ch)
+    }
+
+    fn token(&mut self) -> String {
+        if !self.pushed.is_empty() {
+            return self.pushed.remove(0);
+        }
+        let mut token = String::new();
+        while let Some(ch) = self.next_char() {
+            if matches!(ch, '\n' | '\t' | '\r' | ' ') {
+                continue;
+            }
+            if ch == '"' {
+                while let Some(ch) = self.next_char() {
+                    match ch {
+                        '"' => return token,
+                        '\\' => token.extend(self.next_char()),
+                        ch => token.push(ch),
+                    }
+                }
+                return token;
+            }
+            let mut ch = Some(ch);
+            loop {
+                match ch {
+                    None => return token,
+                    Some('\n' | '\t' | '\r' | ' ') => return token,
+                    Some('\\') => token.extend(self.next_char()),
+                    Some(other) => token.push(other),
+                }
+                ch = self.next_char();
+            }
+        }
+        token
+    }
+
+    /// The rest of the line, its newline included, as `readline` gives it.
+    fn rest_of_line(&mut self) -> String {
+        let mut line = String::new();
+        for ch in self.chars.by_ref() {
+            line.push(ch);
+            if ch == '\n' {
+                break;
+            }
+        }
+        line
+    }
+}
+
+/// A netrc entry's name with its login and password.
+type NetrcEntry = (String, (String, String));
+
+/// The entries of a netrc file, as Python's `netrc.netrc` parses one it is given: each `machine`
+/// (or `default`) with its login and password, a later entry of a name over an earlier.
+///
+/// # Errors
+///
+/// What makes Python raise `NetrcParseError`: a top-level token that is no keyword, a `machine`
+/// or `macdef` without its name, a token of an entry that is no keyword, a macro not ended by an
+/// empty line.
+fn netrc_entries(text: &str) -> Result<Vec<NetrcEntry>, String> {
+    let mut lexer = NetrcLexer {
+        chars: text.chars(),
+        line: 1,
+        pushed: Vec::new(),
+    };
+    let mut entries: Vec<NetrcEntry> = Vec::new();
+    loop {
+        let line = lexer.line;
+        let top = lexer.token();
+        let name = match top.as_str() {
+            "" => return Ok(entries),
+            comment if comment.starts_with('#') => {
+                if lexer.line == line && comment.len() == 1 {
+                    lexer.rest_of_line();
+                }
+                continue;
+            }
+            "machine" => lexer.token(),
+            "default" => "default".to_owned(),
+            "macdef" => {
+                lexer.token();
+                loop {
+                    match lexer.rest_of_line().as_str() {
+                        "" => return Err("Macro definition missing null line terminator.".into()),
+                        "\n" => break,
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            other => {
+                return Err(format!(
+                    "bad toplevel token {}",
+                    crate::users::python_repr(other)
+                ));
+            }
+        };
+        if name.is_empty() {
+            return Err(format!("missing {} name", crate::users::python_repr(&top)));
+        }
+        let (mut login, mut password) = (String::new(), String::new());
+        loop {
+            let line = lexer.line;
+            let token = lexer.token();
+            if token.starts_with('#') {
+                if lexer.line == line {
+                    lexer.rest_of_line();
+                }
+                continue;
+            }
+            match token.as_str() {
+                "" | "machine" | "default" | "macdef" => {
+                    lexer.pushed.push(token);
+                    break;
+                }
+                "login" | "user" => login = lexer.token(),
+                "account" => {
+                    lexer.token();
+                }
+                "password" => password = lexer.token(),
+                other => {
+                    return Err(format!(
+                        "bad follower token {}",
+                        crate::users::python_repr(other)
+                    ));
+                }
+            }
+        }
+        entries.push((name, (login, password)));
+    }
 }
 
 fn parse(url: &str) -> Result<url::Url, String> {
