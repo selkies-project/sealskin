@@ -682,31 +682,80 @@ fn sanitize_for_filename(name: &str) -> String {
     }
 }
 
-/// `shutil.copytree` with links kept as links; what cannot be copied is logged and left out.
+/// `shutil.copytree` with links kept as links: every entry's mode and times kept as `copy2` and
+/// `copystat` keep them; what cannot be copied is left out, the rest copied, and the errors logged.
 fn copytree(source: &Path, target: &Path) {
-    let copied = (|| -> std::io::Result<()> {
-        std::fs::create_dir_all(target)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
+    let mut errors = Vec::new();
+    copy_into(source, target, &mut errors);
+    if !errors.is_empty() {
+        log::warn!(
+            "Ignored errors during directory copy from {} to {}: {}",
+            source.display(),
+            target.display(),
+            errors.join("; ")
+        );
+    }
+}
+
+fn copy_into(source: &Path, target: &Path, errors: &mut Vec<String>) {
+    let entries = match std::fs::create_dir_all(target).and_then(|()| std::fs::read_dir(source)) {
+        Ok(entries) => entries,
+        Err(error) => {
+            errors.push(format!("{}: {error}", source.display()));
+            return;
+        }
+    };
+    for entry in entries {
+        let copied = entry.and_then(|entry| {
             let (from, to) = (entry.path(), target.join(entry.file_name()));
             let kind = entry.file_type()?;
             if kind.is_symlink() {
                 std::os::unix::fs::symlink(std::fs::read_link(&from)?, &to)?;
+                keep_times(&from, &to, false)
             } else if kind.is_dir() {
-                copytree(&from, &to);
+                copy_into(&from, &to, errors);
+                Ok(())
             } else {
                 std::fs::copy(&from, &to)?;
+                keep_times(&from, &to, true)
             }
+        });
+        if let Err(error) = copied {
+            errors.push(error.to_string());
         }
-        std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())
-    })();
-    if let Err(error) = copied {
-        log::warn!(
-            "Ignored errors during directory copy from {} to {}: {error}",
-            source.display(),
-            target.display()
-        );
     }
+    let kept = std::fs::metadata(source)
+        .and_then(|stats| std::fs::set_permissions(target, stats.permissions()))
+        .and_then(|()| keep_times(source, target, true));
+    if let Err(error) = kept {
+        errors.push(format!("{}: {error}", target.display()));
+    }
+}
+
+/// `copystat`'s times: the access and modification times of `from` given to `to`, of the link
+/// itself where `follow` is off.
+fn keep_times(from: &Path, to: &Path, follow: bool) -> std::io::Result<()> {
+    use nix::sys::stat::{UtimensatFlags, utimensat};
+    use nix::sys::time::TimeSpec;
+    use std::os::unix::fs::MetadataExt as _;
+    let stats = if follow {
+        std::fs::metadata(from)?
+    } else {
+        std::fs::symlink_metadata(from)?
+    };
+    let flag = if follow {
+        UtimensatFlags::FollowSymlink
+    } else {
+        UtimensatFlags::NoFollowSymlink
+    };
+    utimensat(
+        nix::fcntl::AT_FDCWD,
+        to,
+        &TimeSpec::new(stats.atime(), stats.atime_nsec()),
+        &TimeSpec::new(stats.mtime(), stats.mtime_nsec()),
+        flag,
+    )
+    .map_err(std::io::Error::from)
 }
 
 fn new_ephemeral_dir(app: &Shared, suffix: &str) -> PathBuf {
