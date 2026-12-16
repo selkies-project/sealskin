@@ -12,10 +12,11 @@
 //! syntax, and one that does not parse leaves the default with an error logged.
 //!
 //! Two defaults are paths into the source tree, the built UI and the template schema, which the
-//! Python server resolves beside its package; [`Default::Here`] resolves them under the repository
-//! this binary was built from.
+//! Python server resolves beside its package; [`Default::Here`] resolves them beside the executable
+//! where a package put them there (`ui/`, `template_schema.yml`), else under the repository this
+//! binary was built from.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A setting's type, as `SETTING_DEFINITIONS` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +38,8 @@ pub enum Default {
     Int(i64),
     /// A flag.
     Bool(bool),
-    /// A path of the repository this binary was built from, relative to its root.
+    /// A path of the repository this binary was built from, relative to its root, or its last
+    /// component beside the executable where that exists.
     Here(&'static str),
 }
 
@@ -55,6 +57,23 @@ pub struct Definition {
 /// The root of the repository this binary was built from.
 fn repository() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+/// A [`Default::Here`] path: its last component in `packaged` where that exists, else under the
+/// repository.
+fn here(packaged: Option<&Path>, relative: &str) -> String {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    packaged
+        .map(|folder| folder.join(name))
+        .filter(|beside| beside.exists())
+        .unwrap_or_else(|| repository().join(relative))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The folder of the running executable, where a package puts what [`Default::Here`] names.
+fn packaged() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
 }
 
 /// Parse an integer as Python's `int()` does: surrounding whitespace, a sign, and `_` between
@@ -128,8 +147,7 @@ macro_rules! setting_value {
         $lookup(stringify!($name)).unwrap_or_else(|| String::from($default))
     };
     ($lookup:ident, $name:ident, Here, $default:expr) => {
-        $lookup(stringify!($name))
-            .unwrap_or_else(|| repository().join($default).to_string_lossy().into_owned())
+        $lookup(stringify!($name)).unwrap_or_else(|| here(packaged().as_deref(), $default))
     };
     ($lookup:ident, $name:ident, Int, $default:expr) => {
         match $lookup(stringify!($name)) {
@@ -550,5 +568,25 @@ mod tests {
         );
         assert_eq!(settings.session_port, 8443);
         assert!(settings.ui_path.ends_with("client/dist/ui"));
+    }
+
+    #[test]
+    fn a_packaged_ui_and_schema_beside_the_executable_are_taken_first() {
+        let folder = tempfile::tempdir().expect("a folder");
+        assert!(here(Some(folder.path()), "client/dist/ui").ends_with("client/dist/ui"));
+        std::fs::create_dir(folder.path().join("ui")).expect("ui");
+        std::fs::write(folder.path().join("template_schema.yml"), "{}").expect("schema");
+        assert_eq!(
+            Path::new(&here(Some(folder.path()), "client/dist/ui")),
+            folder.path().join("ui")
+        );
+        assert_eq!(
+            Path::new(&here(Some(folder.path()), "server/app/template_schema.yml")),
+            folder.path().join("template_schema.yml")
+        );
+        assert!(
+            here(None, "server/app/template_schema.yml")
+                .ends_with("server/app/template_schema.yml")
+        );
     }
 }
