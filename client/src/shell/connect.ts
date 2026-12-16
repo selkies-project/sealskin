@@ -89,7 +89,9 @@ function splitKey(text: string): { key: string; address: string } {
  * @returns The host and the port, or null for a text that names no server.
  */
 function parseAddress(text: string): { host: string; port: string } | null {
-  let value = text.trim().replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '');
+  let value = text.trim().replace(/^[a-z]+:\/\//i, '');
+  const path = value.search(/[/?#]/);
+  if (path >= 0) value = value.slice(0, path);
   if (!value) return null;
   let port = '443';
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(value);

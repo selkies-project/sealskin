@@ -1957,11 +1957,11 @@ export function getTranslator(langCode = 'en'): { t: Translator } {
             return key;
         }
 
-        let processedText = value.replace(/\{(\w+),\s*plural,\s*(.*)\}/g, (match: string, varName: string, rulesStr: string) => {
+        let processedText = value.replace(/\{(\w+),\s*plural,\s*(\S.*|)\}/g, (match: string, varName: string, rulesStr: string) => {
             if (!Object.hasOwn(variables, varName)) return match;
             const count = variables[varName];
             const rules: Record<string, string> = {};
-            const ruleRegex = /(\w+)\s*\{((?:[^{}]|{[^{}]*})*)\}/g;
+            const ruleRegex = /\b(\w+)\s*\{((?:[^{}]|{[^{}]*})*)\}/g;
             let ruleMatch;
             while ((ruleMatch = ruleRegex.exec(rulesStr)) !== null) {
                 rules[ruleMatch[1]] = ruleMatch[2];

@@ -59,7 +59,7 @@ function base64UrlEncode(str: string): string {
   return btoa(str)
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
-    .replace(/=+$/, '');
+    .replace(/=/g, '');
 }
 
 function arrayBufferToBase64Url(buffer: ArrayBuffer): string {

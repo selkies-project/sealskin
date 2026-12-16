@@ -81,11 +81,11 @@ function makeT(dict: Fields, lang?: string): Translator {
     if (typeof value !== 'string') {
       return asTranslated(value);
     }
-    let processedText = value.replace(/\{(\w+),\s*plural,\s*(.*)\}/g, (match: string, varName: string, rulesStr: string) => {
+    let processedText = value.replace(/\{(\w+),\s*plural,\s*(\S.*|)\}/g, (match: string, varName: string, rulesStr: string) => {
       if (!Object.prototype.hasOwnProperty.call(variables, varName)) return match;
       const count = variables[varName];
       const rules: Record<string, string | undefined> = {};
-      const ruleRegex = /(\w+)\s*\{((?:[^{}]|{[^{}]*})*)\}/g;
+      const ruleRegex = /\b(\w+)\s*\{((?:[^{}]|{[^{}]*})*)\}/g;
       let ruleMatch: RegExpExecArray | null;
       while ((ruleMatch = ruleRegex.exec(rulesStr)) !== null) {
         rules[ruleMatch[1]] = ruleMatch[2];

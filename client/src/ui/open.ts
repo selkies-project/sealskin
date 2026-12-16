@@ -208,7 +208,7 @@ async function launch(app: Fields, status: Fields, home: string): Promise<unknow
   if (whereKind === 'pool' && whereName) payload.pool = whereName;
   else if (whereKind === 'node' && whereName) payload.node = whereName;
   // A plain device is one of this node's, in a cluster as on one node; the node that holds any other GPU checks it.
-  const known = listOf(status.gpus).some((item) => isRecord(item) && item.device === gpu) || (status.clustered && /^auto(:|$)|@/.test(gpu));
+  const known = listOf(status.gpus).some((item) => isRecord(item) && item.device === gpu) || (status.clustered && /(?:^auto(?::|$))|@/.test(gpu));
   Object.assign(payload, gpuRequest(known ? gpu : null));
 
   remember(key, id);
