@@ -414,10 +414,12 @@ pub const CLUSTER_SETTINGS: &[&str] = &[
 
 /// The settings a running server reads: the environment's with the cluster's written ones laid
 /// over them, swapped whole when the cluster's change. A swap keeps the settings it replaces,
-/// which readers may hold; there is one per change an administrator writes.
+/// which readers may hold, once per distinct set of cluster values: a set written again is the
+/// one kept before, so the settings kept grow with what administrators wrote, not how often.
 pub struct Live {
     environment: Settings,
     current: std::sync::RwLock<&'static Settings>,
+    kept: std::sync::Mutex<Vec<&'static Settings>>,
 }
 
 impl Live {
@@ -427,26 +429,41 @@ impl Live {
         environment: Settings,
         written: &serde_json::Map<String, serde_json::Value>,
     ) -> Self {
-        let current = Box::leak(Box::new(environment.overlaid(written)));
+        let current: &'static Settings = Box::leak(Box::new(environment.overlaid(written)));
         Self {
             environment,
             current: std::sync::RwLock::new(current),
+            kept: std::sync::Mutex::new(vec![current]),
         }
     }
 
     /// Lay the cluster's written settings over the environment's anew.
     pub fn apply_overrides(&self, written: &serde_json::Map<String, serde_json::Value>) {
         let overlaid = self.environment.overlaid(written);
+        let same = |settings: &Settings| {
+            CLUSTER_SETTINGS
+                .iter()
+                .all(|name| overlaid.value(name) == settings.value(name))
+        };
         let mut current = self
             .current
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if CLUSTER_SETTINGS
-            .iter()
-            .any(|name| overlaid.value(name) != current.value(name))
-        {
-            *current = Box::leak(Box::new(overlaid));
+        if same(&current) {
+            return;
         }
+        let mut kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current = match kept.iter().find(|settings| same(settings)) {
+            Some(settings) => *settings,
+            None => {
+                let settings: &'static Settings = Box::leak(Box::new(overlaid));
+                kept.push(settings);
+                settings
+            }
+        };
     }
 }
 
@@ -466,6 +483,27 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::process::Command;
+
+    #[test]
+    fn cluster_settings_written_again_reuse_the_settings_kept_for_them() {
+        let live = Live::new(Settings::read(|_| None), &serde_json::Map::new());
+        let session_hours = |hours: i64| {
+            let mut written = serde_json::Map::new();
+            written.insert(
+                "web_session_seconds".into(),
+                serde_json::json!(hours * 3600),
+            );
+            written
+        };
+        for _ in 0..50 {
+            live.apply_overrides(&session_hours(1));
+            live.apply_overrides(&session_hours(2));
+            live.apply_overrides(&serde_json::Map::new());
+        }
+        assert_eq!(live.kept.lock().unwrap().len(), 3);
+        live.apply_overrides(&session_hours(2));
+        assert_eq!(live.web_session_seconds, 7200);
+    }
 
     /// The Python server's table as `name type default` JSON, read by the Python of this machine.
     fn python_table() -> serde_json::Value {
