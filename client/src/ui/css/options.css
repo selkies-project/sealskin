@@ -349,11 +349,14 @@ html.shell-web .sidebar-header { display: none; }
   margin-bottom: 1rem;
 }
 
-label {
+label, .caption {
   font-weight: 500;
   font-size: 0.875rem;
   color: var(--text-secondary);
 }
+
+/* A caption of a group keeps the cursor a label has. */
+.caption { cursor: default; }
 
 input[type="text"],
 input[type="password"],
@@ -407,7 +410,7 @@ input.masked { -webkit-text-security: disc; }
 .pill.active { color: var(--color-success-text); background-color: var(--color-success-soft); border-color: rgba(16, 185, 129, 0.35); }
 .pill.off { color: var(--color-warning-text); background-color: var(--color-warning-soft); border-color: rgba(245, 158, 11, 0.35); }
 .signin-card h4 { margin: 1.25rem 0 0.6rem; font-size: 0.9rem; }
-.setting-written .field-text label::after { content: ""; display: inline-block; width: 0.45rem; height: 0.45rem; margin-left: 0.45rem; border-radius: 50%; background-color: var(--accent-primary); }
+.setting-written .field-text label::after, .setting-written .field-text .caption::after { content: ""; display: inline-block; width: 0.45rem; height: 0.45rem; margin-left: 0.45rem; border-radius: 50%; background-color: var(--accent-primary); }
 .copy-rows { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 1rem; }
 .copy-row { display: flex; align-items: center; gap: 0.75rem; }
 .copy-row span { flex: 0 0 11rem; font-size: 0.85rem; color: var(--text-secondary); }
@@ -1196,7 +1199,7 @@ span.close-button:hover { transform: rotate(90deg); }
 .field.icon .field-control .button { margin: 0; }
 .field[hidden] { display: none; }
 .field-text { min-width: 0; cursor: pointer; }
-.field-text label { display: block; font-size: 0.92rem; font-weight: 500; color: var(--text-primary); cursor: pointer; }
+.field-text label, .field-text .caption { display: block; font-size: 0.92rem; font-weight: 500; color: var(--text-primary); cursor: pointer; }
 /* Two lines of the description show; the rest is behind "Show more", which rides the end of the second line over a fade. */
 .field .field-text .description {
   position: relative;
@@ -1237,7 +1240,7 @@ span.close-button:hover { transform: rotate(90deg); }
   .field-list.single .field .field-control > input:not([type="checkbox"]), .field-list.single .field .field-control > select { max-width: none; }
 }
 /* A value that differs from the default shows as such, so a template reads at a glance. */
-.field.changed .field-text label::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 0.45rem 2px 0; border-radius: 50%; background-color: var(--accent-primary); }
+.field.changed .field-text label::before, .field.changed .field-text .caption::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 0.45rem 2px 0; border-radius: 50%; background-color: var(--accent-primary); }
 /* The preview heads the appearance card, above the rows whose toggles it follows. */
 #template-preview { margin: 0 0 0.5rem; }
 #template-preview .field-group { margin-top: 0.75rem; }

@@ -511,8 +511,8 @@
                                     <div class="field-control"><input type="text" id="brand-name" maxlength="60" required></div>
                                 </div>
                                 <div class="field">
-                                    <div class="field-text"><label id="brand-logo-caption" data-i18n="options.branding.logo">Logo</label><p class="description" data-i18n="options.branding.logoHelp"></p></div>
-                                    <div class="field-control brand-picture">
+                                    <div class="field-text"><div class="caption" id="brand-logo-caption" data-i18n="options.branding.logo">Logo</div><p class="description" data-i18n="options.branding.logoHelp"></p></div>
+                                    <div class="field-control brand-picture" role="group" aria-labelledby="brand-logo-caption">
                                         <img id="brand-logo-preview" class="brand-logo-preview" src="icons/icon128.png" alt="">
                                         <button type="button" class="secondary" data-pick="logo"><i class="fas fa-upload"></i> <span data-i18n="options.branding.upload">Upload</span></button>
                                         <button type="button" class="secondary" data-clear="logo" hidden><i class="fas fa-times"></i> <span data-i18n="options.branding.remove">Remove</span></button>
@@ -554,8 +554,8 @@
                             <p class="description" data-i18n="options.branding.wallpaperHelp"></p>
                             <div class="field-list single">
                                 <div class="field">
-                                    <div class="field-text"><label id="brand-wallpaper-caption" data-i18n="options.branding.wallpaper">Wallpaper</label></div>
-                                    <div class="field-control brand-picture">
+                                    <div class="field-text"><div class="caption" id="brand-wallpaper-caption" data-i18n="options.branding.wallpaper">Wallpaper</div></div>
+                                    <div class="field-control brand-picture" role="group" aria-labelledby="brand-wallpaper-caption">
                                         <div id="brand-wallpaper-preview" class="brand-wallpaper-preview"></div>
                                         <button type="button" class="secondary" data-pick="wallpaper"><i class="fas fa-image"></i> <span data-i18n="options.branding.upload">Upload</span></button>
                                         <button type="button" class="secondary" data-clear="wallpaper" hidden><i class="fas fa-times"></i> <span data-i18n="options.branding.remove">Remove</span></button>
@@ -796,8 +796,8 @@
                             </div>
                         </div>
                         <form id="add-app-store-form" class="form-group">
-                            <label data-i18n="options.appStore.addLabel">Add New App Store</label>
-                            <div style="display: flex; gap: 1rem;">
+                            <div class="caption" id="app-store-add-caption" data-i18n="options.appStore.addLabel">Add New App Store</div>
+                            <div style="display: flex; gap: 1rem;" role="group" aria-labelledby="app-store-add-caption">
                                 <input type="text" id="new-app-store-name" data-i18n-placeholder="options.appStore.namePlaceholder" placeholder="Store Name" required style="flex: 1;" data-i18n-aria-label="options.appStore.namePlaceholder" aria-label="Store Name">
                                 <input type="url" id="new-app-store-url" data-i18n-placeholder="options.appStore.urlPlaceholder" placeholder="Store YAML URL" required style="flex: 2;" data-i18n-aria-label="options.appStore.urlPlaceholder" aria-label="Store YAML URL">
                                 <button type="submit" class="primary"><i class="fas fa-plus"></i></button>
@@ -905,34 +905,34 @@
                             <h5 class="field-group" data-i18n="options.collaboration.talking">Talking</h5>
                             <div class="field-list single">
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-chat" data-i18n="options.collaboration.chat"></label><p class="description" data-i18n="options.collaboration.chatHelp"></p></div>
+                                    <div class="field-text"><label for="cp-chat" data-i18n="options.collaboration.chat">Chat</label><p class="description" data-i18n="options.collaboration.chatHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-chat" data-rule="chat"></div>
                                 </div>
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-webcams" data-i18n="options.collaboration.webcams"></label><p class="description" data-i18n="options.collaboration.webcamsHelp"></p></div>
+                                    <div class="field-text"><label for="cp-webcams" data-i18n="options.collaboration.webcams">Cameras</label><p class="description" data-i18n="options.collaboration.webcamsHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-webcams" data-rule="webcams"></div>
                                 </div>
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-microphones" data-i18n="options.collaboration.microphones"></label><p class="description" data-i18n="options.collaboration.microphonesHelp"></p></div>
+                                    <div class="field-text"><label for="cp-microphones" data-i18n="options.collaboration.microphones">Microphones</label><p class="description" data-i18n="options.collaboration.microphonesHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-microphones" data-rule="microphones"></div>
                                 </div>
                             </div>
                             <h5 class="field-group" data-i18n="options.collaboration.control">Control</h5>
                             <div class="field-list single">
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-app_switcher" data-i18n="options.collaboration.appSwitcher"></label><p class="description" data-i18n="options.collaboration.appSwitcherHelp"></p></div>
+                                    <div class="field-text"><label for="cp-app_switcher" data-i18n="options.collaboration.appSwitcher">Application switcher</label><p class="description" data-i18n="options.collaboration.appSwitcherHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-app_switcher" data-rule="app_switcher"></div>
                                 </div>
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-input_handoff" data-i18n="options.collaboration.inputHandoff"></label><p class="description" data-i18n="options.collaboration.inputHandoffHelp"></p></div>
+                                    <div class="field-text"><label for="cp-input_handoff" data-i18n="options.collaboration.inputHandoff">Mouse and keyboard handoff</label><p class="description" data-i18n="options.collaboration.inputHandoffHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-input_handoff" data-rule="input_handoff"></div>
                                 </div>
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-gamepads" data-i18n="options.collaboration.gamepads"></label><p class="description" data-i18n="options.collaboration.gamepadsHelp"></p></div>
+                                    <div class="field-text"><label for="cp-gamepads" data-i18n="options.collaboration.gamepads">Gamepads</label><p class="description" data-i18n="options.collaboration.gamepadsHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-gamepads" data-rule="gamepads"></div>
                                 </div>
                                 <div class="field">
-                                    <div class="field-text"><label for="cp-resolution" data-i18n="options.collaboration.resolution"></label><p class="description" data-i18n="options.collaboration.resolutionHelp"></p></div>
+                                    <div class="field-text"><label for="cp-resolution" data-i18n="options.collaboration.resolution">Stream resolution</label><p class="description" data-i18n="options.collaboration.resolutionHelp"></p></div>
                                     <div class="field-control"><select id="cp-resolution" data-rule="resolution">
                                         <option value="follow" data-i18n="options.collaboration.resolutionFollow"></option>
                                         <option value="controller" data-i18n="options.collaboration.resolutionController"></option>
@@ -943,19 +943,19 @@
                             <p class="description" data-i18n="options.collaboration.invitesHelp"></p>
                             <div class="field-list single">
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-participant_invites" data-i18n="options.collaboration.participantInvites"></label><p class="description" data-i18n="options.collaboration.participantInvitesHelp"></p></div>
+                                    <div class="field-text"><label for="cp-participant_invites" data-i18n="options.collaboration.participantInvites">Collaborator invites</label><p class="description" data-i18n="options.collaboration.participantInvitesHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-participant_invites" data-rule="participant_invites"></div>
                                 </div>
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-readonly_invites" data-i18n="options.collaboration.readonlyInvites"></label><p class="description" data-i18n="options.collaboration.readonlyInvitesHelp"></p></div>
+                                    <div class="field-text"><label for="cp-readonly_invites" data-i18n="options.collaboration.readonlyInvites">Viewer invites</label><p class="description" data-i18n="options.collaboration.readonlyInvitesHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-readonly_invites" data-rule="readonly_invites"></div>
                                 </div>
                                 <div class="field switch">
-                                    <div class="field-text"><label for="cp-participants_share" data-i18n="options.collaboration.participantsShare"></label><p class="description" data-i18n="options.collaboration.participantsShareHelp"></p></div>
+                                    <div class="field-text"><label for="cp-participants_share" data-i18n="options.collaboration.participantsShare">Collaborators share viewer invites</label><p class="description" data-i18n="options.collaboration.participantsShareHelp"></p></div>
                                     <div class="field-control"><input type="checkbox" id="cp-participants_share" data-rule="participants_share"></div>
                                 </div>
                                 <div class="field">
-                                    <div class="field-text"><label for="cp-max_viewers" data-i18n="options.collaboration.maxViewers"></label><p class="description" data-i18n="options.collaboration.maxViewersHelp"></p></div>
+                                    <div class="field-text"><label for="cp-max_viewers" data-i18n="options.collaboration.maxViewers">People at once</label><p class="description" data-i18n="options.collaboration.maxViewersHelp"></p></div>
                                     <div class="field-control"><input type="number" id="cp-max_viewers" data-rule="max_viewers" min="0" max="1000" step="1" data-i18n-placeholder="options.collaboration.noLimit"></div>
                                 </div>
                             </div>
@@ -1062,8 +1062,8 @@
                             <div class="field-control"><select id="vpn-import-kind"><option value="wireguard">WireGuard</option><option value="openvpn">OpenVPN</option><option value="tailscale">Tailscale or Headscale</option></select></div>
                         </div>
                         <div class="field wide">
-                            <div class="field-text"><label data-i18n="options.vpn.sourceLabel">Config</label><p class="description" data-i18n="options.vpn.importHelp">One .ovpn or .conf file, a zip of them as the provider hands it out, or the config pasted in. Files that share a template become one profile with an endpoint per server; a template of its own becomes a profile of its own.</p></div>
-                            <div class="field-control">
+                            <div class="field-text"><div class="caption" id="vpn-source-caption" data-i18n="options.vpn.sourceLabel">Config</div><p class="description" data-i18n="options.vpn.importHelp">One .ovpn or .conf file, a zip of them as the provider hands it out, or the config pasted in. Files that share a template become one profile with an endpoint per server; a template of its own becomes a profile of its own.</p></div>
+                            <div class="field-control" role="group" aria-labelledby="vpn-source-caption">
                                 <div class="vpn-source-choice">
                                     <label><input type="radio" name="vpn-source" value="file" checked> <span data-i18n="options.vpn.sourceFile">Upload a file</span></label>
                                     <label><input type="radio" name="vpn-source" value="text"> <span id="vpn-source-text-label" data-i18n="options.vpn.sourceText">Paste the config</span></label>
@@ -1160,7 +1160,7 @@
                             <div class="field-control"><input type="password" id="vpn-password" autocomplete="new-password"></div>
                         </div>
                         <div class="field" id="vpn-plane-field">
-                            <div class="field-text"><label data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.planeFixedHelp">Set when the profile was made; import another profile to point at a different one.</p></div>
+                            <div class="field-text"><label for="vpn-plane" data-i18n="options.vpn.controlUrlLabel">Coordination plane</label><p class="description" data-i18n="options.vpn.planeFixedHelp">Set when the profile was made; import another profile to point at a different one.</p></div>
                             <div class="field-control"><output id="vpn-plane" class="description"></output></div>
                         </div>
                         <div class="field" id="vpn-egress-field">
@@ -1425,8 +1425,8 @@
                                 <input type="text" id="lab-app-name" required>
                             </div>
                             <div class="form-group">
-                                <label data-i18n="options.appLaboratory.appIcon">App Icon (PNG, 192x192 recommended)</label>
-                                <div style="display: flex; align-items: center; gap: 1rem;">
+                                <div class="caption" id="lab-icon-caption" data-i18n="options.appLaboratory.appIcon">App Icon (PNG, 192x192 recommended)</div>
+                                <div style="display: flex; align-items: center; gap: 1rem;" role="group" aria-labelledby="lab-icon-caption">
                                     <img id="lab-icon-preview" src="icons/icon128.png" alt="Icon Preview" class="lab-icon-preview">
                                     <label for="lab-icon-upload" class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span></label>
                                     <input type="file" id="lab-icon-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" style="display: none;">
@@ -1519,8 +1519,8 @@
                             <div class="field-control"><input type="text" id="wlab-app-name" required></div>
                         </div>
                         <div class="field icon">
-                            <div class="field-text"><label data-i18n="options.appLaboratory.appIcon">App Icon (PNG, 192x192 recommended)</label></div>
-                            <div class="field-control"><img id="wlab-icon-preview" src="icons/icon128.png" alt="Icon Preview" class="lab-icon-preview"><label for="wlab-icon-upload" class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span></label><input type="file" id="wlab-icon-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" style="display: none;"></div>
+                            <div class="field-text"><div class="caption" id="wlab-icon-caption" data-i18n="options.appLaboratory.appIcon">App Icon (PNG, 192x192 recommended)</div></div>
+                            <div class="field-control" role="group" aria-labelledby="wlab-icon-caption"><img id="wlab-icon-preview" src="icons/icon128.png" alt="Icon Preview" class="lab-icon-preview"><label for="wlab-icon-upload" class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span></label><input type="file" id="wlab-icon-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" style="display: none;"></div>
                         </div>
                         <div class="field">
                             <div class="field-text"><label for="wlab-app-users" data-i18n="options.modals.allowedUsersLabel">Allowed Users</label></div>

@@ -150,23 +150,23 @@
         </header>
         <div class="drawer-body">
             <div class="form-group">
-                <label data-i18n="web.home.background">Background</label>
-                <div id="bg-kinds" class="seg">
+                <div class="caption" id="bg-kinds-caption" data-i18n="web.home.background">Background</div>
+                <div id="bg-kinds" class="seg" role="group" aria-labelledby="bg-kinds-caption">
                     <button type="button" data-kind="color" data-i18n="web.home.bgColor">Color</button>
                     <button type="button" data-kind="image" data-i18n="web.home.bgPicture">Picture</button>
                 </div>
             </div>
             <div id="bg-color-group" hidden>
                 <div class="form-group">
-                    <label data-i18n="web.home.color">Color</label>
-                    <div id="bg-swatches" class="swatches">
+                    <div class="caption" id="bg-swatches-caption" data-i18n="web.home.color">Color</div>
+                    <div id="bg-swatches" class="swatches" role="group" aria-labelledby="bg-swatches-caption">
                         <!-- First, so the browser's picker opens toward the page rather than off its right edge. -->
-                        <label class="swatch custom" data-i18n-title="web.home.colorCustom" title="Custom color"><input type="color" id="bg-color" value="#7c6cf0"><i class="fas fa-eye-dropper"></i></label>
+                        <label class="swatch custom" data-i18n-title="web.home.colorCustom" title="Custom color"><input type="color" id="bg-color" value="#7c6cf0" data-i18n-aria-label="web.home.colorCustom" aria-label="Custom color"><i class="fas fa-eye-dropper"></i></label>
                     </div>
                 </div>
                 <div class="form-group">
-                    <label data-i18n="web.home.style">Style</label>
-                    <div id="bg-styles" class="bg-choices">
+                    <div class="caption" id="bg-styles-caption" data-i18n="web.home.style">Style</div>
+                    <div id="bg-styles" class="bg-choices" role="group" aria-labelledby="bg-styles-caption">
                         <button type="button" class="bg-choice paint style-solid" data-style="solid" data-i18n-title="web.home.styleSolid" title="Solid"></button>
                         <button type="button" class="bg-choice paint style-glow" data-style="glow" data-i18n-title="web.home.styleGlow" title="Glow"></button>
                         <button type="button" class="bg-choice paint style-diagonal" data-style="diagonal" data-i18n-title="web.home.styleDiagonal" title="Diagonal"></button>
@@ -183,8 +183,8 @@
                     <input type="file" id="bg-file" accept="image/*" hidden aria-labelledby="bg-pick-label">
                 </div>
                 <div class="form-group">
-                    <label data-i18n="web.home.fit">Position</label>
-                    <div id="bg-fits" class="seg">
+                    <div class="caption" id="bg-fits-caption" data-i18n="web.home.fit">Position</div>
+                    <div id="bg-fits" class="seg" role="group" aria-labelledby="bg-fits-caption">
                         <button type="button" data-fit="cover" data-i18n="web.home.fitFill">Fill</button>
                         <button type="button" data-fit="contain" data-i18n="web.home.fitFit">Fit</button>
                         <button type="button" data-fit="stretch" data-i18n="web.home.fitStretch">Stretch</button>
@@ -203,24 +203,24 @@
             <h4 class="drawer-part" data-i18n="web.board.tiles">Tiles</h4>
             <p id="look-note" class="field-hint"></p>
             <div class="form-group">
-                <label data-i18n="web.board.lookStyle">Cards</label>
-                <div id="look-style" class="seg">
+                <div class="caption" id="look-style-caption" data-i18n="web.board.lookStyle">Cards</div>
+                <div id="look-style" class="seg" role="group" aria-labelledby="look-style-caption">
                     <button type="button" data-value="solid" data-i18n="web.board.lookSolid">Solid</button>
                     <button type="button" data-value="glass" data-i18n="web.board.lookGlass">Glass</button>
                     <button type="button" data-value="flat" data-i18n="web.board.lookFlat">None</button>
                 </div>
             </div>
             <div class="form-group">
-                <label data-i18n="web.board.lookDensity">Rows</label>
-                <div id="look-density" class="seg">
+                <div class="caption" id="look-density-caption" data-i18n="web.board.lookDensity">Rows</div>
+                <div id="look-density" class="seg" role="group" aria-labelledby="look-density-caption">
                     <button type="button" data-value="compact" data-i18n="web.board.lookCompact">Compact</button>
                     <button type="button" data-value="normal" data-i18n="web.board.lookNormal">Normal</button>
                     <button type="button" data-value="roomy" data-i18n="web.board.lookRoomy">Roomy</button>
                 </div>
             </div>
             <div class="form-group">
-                <label data-i18n="web.board.lookWidth">Page width</label>
-                <div id="look-width" class="seg">
+                <div class="caption" id="look-width-caption" data-i18n="web.board.lookWidth">Page width</div>
+                <div id="look-width" class="seg" role="group" aria-labelledby="look-width-caption">
                     <button type="button" data-value="normal" data-i18n="web.board.lookCentered">Centered</button>
                     <button type="button" data-value="wide" data-i18n="web.board.lookWide">Whole window</button>
                 </div>

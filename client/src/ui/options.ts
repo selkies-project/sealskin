@@ -370,7 +370,7 @@ function templateFieldHtml(setting: TemplateSetting): string {
 function bindFieldLists(): void {
   document.addEventListener('click', (event) => {
     const text = closestTo(event, '.field-text');
-    if (!text || closestTo(event, 'label')) return;
+    if (!text || closestTo(event, 'label, .caption')) return;
     const field = text.closest('.field');
     const more = field?.querySelector('.field-more');
     if (!field || !more) return;

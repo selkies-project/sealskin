@@ -91,11 +91,11 @@
                 </div>
                 <div class="popup-checkbox-item">
                     <input type="checkbox" id="collaborationMode">
-                    <label for="collaborationMode" data-i18n="popup.launchView.collaborationMode"></label>
+                    <label for="collaborationMode" data-i18n="popup.launchView.collaborationMode">Collaborative Session</label>
                 </div>
                 <div class="popup-checkbox-item">
                     <input type="checkbox" id="waylandMode" checked>
-                    <label for="waylandMode" data-i18n="popup.launchView.waylandMode"></label>
+                    <label for="waylandMode" data-i18n="popup.launchView.waylandMode">Wayland Mode</label>
                 </div>
                 <div class="button-group-popup">
                     <button id="launch-btn" class="primary" disabled>
@@ -115,7 +115,7 @@
             </main>
 
             <div id="upload-storage-progress-container" style="display: none; padding: 1rem; border-top: 1px solid var(--border-color);">
-                <label id="upload-storage-progress-label" style="display: block; margin-bottom: 0.5rem; font-size: 0.85rem; color: var(--text-muted);" data-i18n="popup.launchView.uploadingFile">Uploading file...</label>
+                <label id="upload-storage-progress-label" for="upload-storage-progress" style="display: block; margin-bottom: 0.5rem; font-size: 0.85rem; color: var(--text-muted);" data-i18n="popup.launchView.uploadingFile">Uploading file...</label>
                 <progress id="upload-storage-progress" value="0" max="100" style="width: 100%;"></progress>
             </div>
 
