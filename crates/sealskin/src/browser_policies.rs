@@ -101,6 +101,11 @@ fn translations() -> Option<PathBuf> {
 /// texts a translation lacks left in English; none for another engine.
 #[must_use]
 pub fn localized(engine: &str, language: &str) -> Option<Value> {
+    localized_from(translations(), engine, language)
+}
+
+/// [`localized`] with the translations of `folder`.
+fn localized_from(folder: Option<PathBuf>, engine: &str, language: &str) -> Option<Value> {
     let english = catalog(engine)?;
     let code = language
         .replace('_', "-")
@@ -117,7 +122,7 @@ pub fn localized(engine: &str, language: &str) -> Option<Value> {
     ) else {
         return Some(english.clone());
     };
-    let read = translations()
+    let read = folder
         .and_then(|folder| std::fs::read(folder.join(format!("{engine}.{code}.json"))).ok())
         .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
     Some(read.map_or_else(
@@ -924,5 +929,116 @@ mod tests {
         assert_eq!(laid["policies"][2], english["policies"][2]);
         assert_eq!(localized("chromium", "xx"), catalog("chromium").cloned());
         assert!(localized("safari", "").is_none());
+    }
+
+    #[test]
+    fn policies_are_kept_shared_and_one_in_use_is_not_deleted() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let (path, files) = (
+            directory.path().join("policies.yml"),
+            directory.path().join("files"),
+        );
+        let policies = Policies::load(&path, &files);
+        policies
+            .put(policy(&json!({"firefox": {"DisableAppUpdate": true}})))
+            .expect("kept");
+        let mut other = policy(&json!({}));
+        other.insert("id".into(), json!("p2"));
+        other.insert("name".into(), json!("kiosk"));
+        assert!(matches!(policies.put(other), Err(Refused::Invalid(_))));
+        policies.mounts_for(Some("p1")).expect("mounts");
+        let policies = Policies::load(&path, &files);
+        assert_eq!(
+            policies.all()[0]["firefox"],
+            json!({"DisableAppUpdate": true})
+        );
+        assert!(matches!(
+            policies.delete("p1", &["Firefox".to_owned()]),
+            Err(Refused::Invalid(_))
+        ));
+        policies.delete("p1", &[]).expect("deleted");
+        assert!(!files.join("p1").exists());
+        assert!(Policies::load(&path, &files).all().is_empty());
+    }
+
+    #[test]
+    fn a_catalog_is_served_in_a_packaged_language_and_in_english_otherwise() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let folder = directory.path().join("l10n");
+        std::fs::create_dir_all(&folder).expect("a directory");
+        let translation = json!({
+            "groups": {"Startup": "Start"},
+            "policies": {
+                "HomepageLocation": {"title": "Startseite"},
+                "RestoreOnStartup": {"labels": ["eins"]},
+            },
+        });
+        std::fs::write(folder.join("chromium.de.json"), translation.to_string()).expect("written");
+        let english = catalog("chromium").expect("Chromium's");
+        let german = localized_from(Some(folder.clone()), "chromium", "de-DE").expect("a catalog");
+        let named = |catalog: &Value, name: &str| {
+            catalog["policies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|policy| policy["name"] == name)
+                .cloned()
+                .expect("the policy")
+        };
+        let home = named(&german, "HomepageLocation");
+        assert_eq!(home["title"], "Startseite");
+        assert_eq!(
+            home["description"],
+            named(english, "HomepageLocation")["description"]
+        );
+        assert_eq!(
+            named(&german, "RestoreOnStartup")["schema"]["x-labels"],
+            named(english, "RestoreOnStartup")["schema"]["x-labels"]
+        );
+        assert!(
+            german["groups"]
+                .as_array()
+                .expect("groups")
+                .contains(&json!({"id": "Startup", "title": "Start"}))
+        );
+        assert_ne!(named(english, "HomepageLocation")["title"], "Startseite");
+        for language in ["fr", "", "../../de", "xx"] {
+            assert_eq!(
+                localized_from(Some(folder.clone()), "chromium", language).as_ref(),
+                Some(english),
+                "{language}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_policy_the_store_refused_is_not_kept_on_this_node() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("policies.yml");
+        let policies = Policies::load(&path, &directory.path().join("files"));
+        policies
+            .put(policy(&json!({"firefox": {"DisableAppUpdate": true}})))
+            .expect("kept");
+        // A directory where the record goes: every write fails.
+        std::fs::remove_file(&path).expect("removed");
+        std::fs::create_dir(&path).expect("a directory");
+        assert!(matches!(
+            policies.put(policy(&json!({"firefox": {"DisableAppUpdate": false}}))),
+            Err(Refused::Failed(_))
+        ));
+        let mut other = policy(&json!({}));
+        other.insert("id".into(), json!("p2"));
+        other.insert("name".into(), json!("Other"));
+        assert!(matches!(policies.put(other), Err(Refused::Failed(_))));
+        assert!(matches!(
+            policies.delete("p1", &[]),
+            Err(Refused::Failed(_))
+        ));
+        let kept = policies.all();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            (&kept[0]["id"], &kept[0]["firefox"]),
+            (&json!("p1"), &json!({"DisableAppUpdate": true}))
+        );
     }
 }

@@ -1944,6 +1944,127 @@ mod rooms;
 mod tests {
     use super::*;
 
+    const FIREFOX: &str = "lscr.io/linuxserver/firefox:latest";
+
+    fn installed(policy: &str) -> Map<String, Value> {
+        json!({
+            "id": "firefox", "name": "Firefox", "source": "Test Store", "app_template": "Default", "browser_policy": policy,
+            "provider_config": { "image": FIREFOX },
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+    }
+
+    /// The spec of a plain launch of `installed`, run from `image` where given.
+    async fn spec_of(
+        app: &Shared,
+        installed: &Map<String, Value>,
+        image: Option<&str>,
+    ) -> Result<spec::LaunchSpec, HttpError> {
+        let effective = Map::new();
+        let container = Container {
+            installed,
+            session_id: "sess",
+            base_env: Map::new(),
+            extra_env: Map::new(),
+            language: None,
+            wayland: false,
+            gpu: None,
+            home: None,
+            shared: None,
+            effective: &effective,
+            image,
+        };
+        container_spec(app, container).await
+    }
+
+    #[tokio::test]
+    async fn a_baked_application_gets_its_empty_template_on_any_node() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let body =
+            json!({ "app_id": "variant", "steps": [{ "kind": "packages", "packages": ["vim"] }] });
+        let recipe = crate::bakery::recipe(body.as_object().expect("an object")).expect("a recipe");
+        app.bakery
+            .write()
+            .bakes
+            .insert("variant".into(), Value::Object(recipe));
+        let templates = Path::new(&app.settings.home_templates_path);
+        for (id, made) in [("variant", true), ("labbed", false)] {
+            let meta = json!({ "id": id, "is_meta_app": true, "base_app_id": "firefox", "home_template_name": format!("meta_{id}") });
+            let template = templates.join(format!("meta_{id}"));
+            ensure_template(&app, meta.as_object().expect("an object"), &template);
+            assert_eq!(template.join("Desktop/files").is_dir(), made, "{id}");
+            assert_eq!(template.exists(), made, "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_launch_is_refused_when_the_policy_is_missing() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let refused = spec_of(&app, &installed("gone"), None).await.err();
+        assert_eq!(
+            refused.map(|refused| refused.status),
+            Some(StatusCode::CONFLICT)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_policy_another_node_wrote_is_taken_up_and_applied_here() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let settings = &app.settings;
+        let (records, files) = (
+            Path::new(&settings.browser_policies_path),
+            Path::new(&settings.browser_policy_files_path),
+        );
+        assert_eq!(
+            crate::store::key_for(settings, records).as_deref(),
+            Some("browser_policies.yml")
+        );
+        assert!(crate::store::WATCHED.contains(&"browser_policies.yml"));
+        assert!(
+            crate::api::watch_targets(settings)
+                .iter()
+                .any(|(path, _)| path == records)
+        );
+        assert_eq!(crate::store::key_for(settings, files), None);
+        let firefox = installed("p1");
+        assert!(spec_of(&app, &firefox, None).await.is_err());
+        let policy =
+            json!([{ "id": "p1", "name": "Kiosk", "firefox": { "DisableAppUpdate": true } }]);
+        crate::persistence::write_yaml(records, &policy).expect("written");
+        app.browser_policies.reload();
+        let built = spec_of(&app, &firefox, None).await.expect("a spec");
+        let mounted = built
+            .volumes
+            .iter()
+            .find(|(_, bind)| bind["bind"] == "/etc/firefox/policies/policies.json")
+            .map(|(path, bind)| (path.clone(), bind["mode"].clone()))
+            .expect("Firefox's policy");
+        assert_eq!(mounted.1, "ro");
+        let written: Value =
+            serde_json::from_slice(&std::fs::read(&mounted.0).expect("written")).expect("JSON");
+        assert_eq!(written, json!({ "policies": { "DisableAppUpdate": true } }));
+        crate::persistence::write_yaml(records, &json!([])).expect("written");
+        app.browser_policies.reload();
+        assert!(!files.join("p1").exists());
+        assert!(spec_of(&app, &firefox, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_baked_image_is_the_one_a_launch_runs() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let firefox = installed("");
+        let baked = format!("{}/firefox:abc", crate::bakery::builds::IMAGE_PREFIX);
+        let built = spec_of(&app, &firefox, Some(&baked)).await.expect("a spec");
+        assert_eq!(built.app_config["provider_config"]["image"], json!(baked));
+        assert_eq!(firefox["provider_config"]["image"], FIREFOX);
+    }
+
     #[tokio::test]
     async fn autostart_cache_never_leaves_its_directory() {
         let state = tempfile::tempdir().expect("a directory");
