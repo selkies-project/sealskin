@@ -59,7 +59,7 @@ diagnose() {
 
 cleanup() {
   local rc=$?
-  [ "$rc" -eq 0 ] || diagnose
+  [[ "$rc" -eq 0 ]] || diagnose
   kind delete cluster --name "$CLUSTER" > /dev/null 2>&1 || true
   docker rm -f "$TAG-server" > /dev/null 2>&1 || true
   rm -rf "$WORK"
@@ -106,7 +106,7 @@ say "The server's code against it, with the image under test"
 "${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py -k "not previous"
 
 say "The server's code against it, with the previous release"
-if [ "${SEALSKIN_KIND_UNLOAD_WG_PROFILE:-}" = 1 ] && [ -f /etc/apparmor.d/wg ]; then
+if [[ "${SEALSKIN_KIND_UNLOAD_WG_PROFILE:-}" = 1 ]] && [[ -f /etc/apparmor.d/wg ]]; then
   sudo apparmor_parser -R /etc/apparmor.d/wg
   say "unloaded the host's AppArmor profile for /usr/bin/wg"
 fi

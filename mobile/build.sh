@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 REPO_DIR="$(cd .. && pwd)"
 VERSION="$(tr -d '[:space:]' < "${REPO_DIR}/VERSION")"
-if [ -z "$VERSION" ]; then
+if [[ -z "$VERSION" ]]; then
     echo "Error: VERSION file is empty"
     exit 1
 fi
@@ -13,14 +13,14 @@ echo "Detected Version: $VERSION"
 # Android versionCode must be an increasing integer: 0.3.0 -> 300.
 VERSION_CODE="${ANDROID_VERSION_CODE:-$(echo "$VERSION" | awk -F. '{printf "%d", $1*10000 + $2*100 + $3}')}"
 
-[ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund
+[[ -d node_modules ]] || npm ci --ignore-scripts --no-audit --no-fund
 
 # Stamp the package version so Capacitor and the stores agree with VERSION.
 npm version --no-git-tag-version --allow-same-version "$VERSION" > /dev/null
 
 # Capacitor refuses to add a platform until the web dir has an index.html.
-mkdir -p www && [ -f www/index.html ] || echo "<html></html>" > www/index.html
-[ -d android ] || node_modules/.bin/cap add android
+mkdir -p www && [[ -f www/index.html ]] || echo "<html></html>" > www/index.html
+[[ -d android ]] || node_modules/.bin/cap add android
 
 npm run build
 node_modules/.bin/cap sync android
@@ -38,7 +38,7 @@ APK_FILENAME="sealskin-v${VERSION}.apk"
 AAB_FILENAME="sealskin-v${VERSION}.aab"
 rm -f "$APK_FILENAME" "$AAB_FILENAME"
 
-if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
     echo "Building release APK signed with provided keystore"
     KEYSTORE=$(mktemp)
     echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"

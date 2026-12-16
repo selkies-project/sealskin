@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 REPO_DIR="$(cd .. && pwd)"
 VERSION="$(tr -d '[:space:]' < "${REPO_DIR}/VERSION")"
-if [ -z "$VERSION" ]; then
+if [[ -z "$VERSION" ]]; then
     echo "Error: VERSION file is empty"
     exit 1
 fi
@@ -17,10 +17,10 @@ echo "Detected Version: $VERSION"
 DIST="${REPO_DIR}/client/dist/extension"
 (
     cd "${REPO_DIR}/client"
-    [ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund
+    [[ -d node_modules ]] || npm ci --ignore-scripts --no-audit --no-fund
     SEALSKIN_BUILD_STRICT=1 npm run build --silent -- --target extension
 )
-if [ ! -f "${DIST}/background.js" ] || [ ! -f "${DIST}/manifest.chrome.json" ]; then
+if [[ ! -f "${DIST}/background.js" ]] || [[ ! -f "${DIST}/manifest.chrome.json" ]]; then
     echo "Error: client build did not produce ${DIST}"
     exit 1
 fi

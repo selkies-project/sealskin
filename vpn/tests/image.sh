@@ -49,7 +49,7 @@ healthy() {
       "running healthy") return 0 ;;
       exited* | dead*) fail "$name exited before its health check passed" ;;
     esac
-    [ "$SECONDS" -lt "$deadline" ] || fail "$name is not healthy after $seconds s ($state)"
+    [[ "$SECONDS" -lt "$deadline" ]] || fail "$name is not healthy after $seconds s ($state)"
     sleep 2
   done
   fail "$name is gone"
@@ -61,7 +61,7 @@ diagnose() {
     name=$(docker inspect -f '{{.Name}}' "$id")
     echo "::group::${name#/}"
     docker logs --tail 60 "$id" 2>&1 || true
-    if [ "$(docker inspect -f '{{.State.Running}}' "$id")" = true ]; then
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$id")" = true ]]; then
       docker exec "$id" sh -c '
         if [ -f /run/sealskin-vpn-state/openvpn.log ]; then echo "--- openvpn.log"; tail -n 40 /run/sealskin-vpn-state/openvpn.log; fi
         echo "--- ip route"; ip route 2>&1
@@ -74,7 +74,7 @@ diagnose() {
 
 cleanup() {
   local rc=$?
-  [ "$rc" -eq 0 ] || diagnose
+  [[ "$rc" -eq 0 ]] || diagnose
   docker ps -aq --filter "label=$TAG" | xargs -r docker rm -f > /dev/null
   docker network rm "$NET" "$SESSIONS" > /dev/null 2>&1 || true
   rm -rf "$WORK"
@@ -135,8 +135,8 @@ gateway_against() {
   log=$(docker exec "$TAG-gateway" cat /run/sealskin-vpn-state/openvpn.log)
   agreement=$(grep -o "key agreement: [A-Za-z0-9-]*" <<< "$log" | tail -n 1 || true)
   say "${agreement:-no key agreement logged}"
-  [ "$agreement" = "key agreement: $expected" ] || fail "the gateway agreed on '${agreement#key agreement: }' with OpenVPN $version, not $expected"
-  if [ "$version" = 2.7 ]; then
+  [[ "$agreement" = "key agreement: $expected" ]] || fail "the gateway agreed on '${agreement#key agreement: }' with OpenVPN $version, not $expected"
+  if [[ "$version" = 2.7 ]]; then
     say "Docker starts the gateway anew"
     docker restart -t 5 "$TAG-gateway" > /dev/null
     healthy "$TAG-gateway"
@@ -174,7 +174,7 @@ HUB_ENDPOINT=$HUB_IP:51820
 HUB_ADDRESS=$HUB_ADDRESS
 LOCAL_CIDRS=$LOCAL_CIDRS
 ENV
-  if [ -n "$psk" ]; then echo "SPOKE_PRESHARED_KEY=$psk" >> "$WORK/$name.env"; fi
+  if [[ -n "$psk" ]]; then echo "SPOKE_PRESHARED_KEY=$psk" >> "$WORK/$name.env"; fi
 }
 
 start_spoke() {
@@ -187,7 +187,7 @@ handshaken() {
   local shakes when
   shakes=$(docker exec "$1" wg show "$2" latest-handshakes)
   when=$(awk -v peer="$3" '$1 == peer {print $2}' <<< "$shakes")
-  [ "${when:-0}" -gt 0 ]
+  [[ "${when:-0}" -gt 0 ]]
 }
 
 # Whether an interface has an endpoint for a peer: a handshake initiation of the peer's arrived.
@@ -214,7 +214,7 @@ spoke_reaches_the_server() {
   handshaken "$TAG-$name" wg0 "$HUB_PUBLIC" || fail "$name has had no handshake with the hub"
   if holds_key "$TAG-hub" hub0 "$public"; then hub=key; fi
   if holds_key "$TAG-$name" wg0 "$HUB_PUBLIC"; then spoke=key; fi
-  [ "$hub $spoke" = "$key $key" ] || fail "with $name, the hub holds a preshared key: $hub, the spoke: $spoke; both should: $key"
+  [[ "$hub $spoke" = "$key $key" ]] || fail "with $name, the hub holds a preshared key: $hub, the spoke: $spoke; both should: $key"
 }
 
 hub_and_spokes() {
