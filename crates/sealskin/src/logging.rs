@@ -80,14 +80,16 @@ impl log::Log for Logger {
     }
 }
 
-/// The level `log_level` names, as Python's `logging` reads the name.
+/// The level `log_level` names, as Python's `logging` reads the name; none for a name it does
+/// not know. `CRITICAL` keeps errors, the level nearest it.
 #[must_use]
-pub fn level(name: &str) -> log::LevelFilter {
+pub fn level(name: &str) -> Option<log::LevelFilter> {
     match name.to_uppercase().as_str() {
-        "DEBUG" => log::LevelFilter::Debug,
-        "WARNING" | "WARN" => log::LevelFilter::Warn,
-        "ERROR" | "CRITICAL" => log::LevelFilter::Error,
-        _ => log::LevelFilter::Info,
+        "DEBUG" | "NOTSET" => Some(log::LevelFilter::Debug),
+        "INFO" => Some(log::LevelFilter::Info),
+        "WARNING" | "WARN" => Some(log::LevelFilter::Warn),
+        "ERROR" | "CRITICAL" | "FATAL" => Some(log::LevelFilter::Error),
+        _ => None,
     }
 }
 
@@ -205,6 +207,25 @@ mod tests {
             ),
             "[t] [INFO] [app.launch] Attempted to stop session x\\r\\n[ERROR] forged\n"
         );
+    }
+
+    #[test]
+    fn a_level_is_named_as_python_names_it() {
+        for (name, expected) in [
+            ("debug", Some(log::LevelFilter::Debug)),
+            ("NOTSET", Some(log::LevelFilter::Debug)),
+            ("Info", Some(log::LevelFilter::Info)),
+            ("WARN", Some(log::LevelFilter::Warn)),
+            ("warning", Some(log::LevelFilter::Warn)),
+            ("ERROR", Some(log::LevelFilter::Error)),
+            ("CRITICAL", Some(log::LevelFilter::Error)),
+            ("fatal", Some(log::LevelFilter::Error)),
+            ("", None),
+            (" INFO", None),
+            ("VERBOSE", None),
+        ] {
+            assert_eq!(level(name), expected, "{name:?}");
+        }
     }
 
     #[test]

@@ -76,15 +76,26 @@ fn packaged() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
 }
 
-/// Parse an integer as Python's `int()` does: surrounding whitespace, a sign, and `_` between
-/// digits are allowed.
+/// The first code point of each run of ten decimal digits (Unicode 16.0's `Nd`), which Python's
+/// `int()` reads as `0` to `9`.
+const DIGIT_RUNS: [u32; 76] = [
+    0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66,
+    0xDE6, 0xE50, 0xED0, 0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90,
+    0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+    0x104A0, 0x10D30, 0x10D40, 0x11066, 0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0,
+    0x11650, 0x116C0, 0x116D0, 0x116DA, 0x11730, 0x118E0, 0x11950, 0x11BF0, 0x11C50, 0x11D50,
+    0x11DA0, 0x11F50, 0x16130, 0x16A60, 0x16AC0, 0x16B50, 0x16D70, 0x1CCF0, 0x1D7CE, 0x1D7D8,
+    0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E5F1, 0x1E950, 0x1FBF0,
+];
+
+/// Parse an integer as Python's `int()` does: surrounding whitespace, a sign, `_` between
+/// digits, and the decimal digits of any script are allowed.
 #[must_use]
 pub fn parse_int(raw: &str) -> Option<i64> {
     let text = raw.trim();
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
+    let (sign, digits) = match text.chars().next() {
+        Some(sign @ ('-' | '+')) => (Some(sign), &text[1..]),
+        _ => (None, text),
     };
     if digits.is_empty()
         || digits.starts_with('_')
@@ -93,14 +104,16 @@ pub fn parse_int(raw: &str) -> Option<i64> {
     {
         return None;
     }
-    if !digits
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || byte == b'_')
-    {
-        return None;
+    let mut ascii: String = sign.into_iter().collect();
+    for ch in digits.chars().filter(|ch| *ch != '_') {
+        let code = u32::from(ch);
+        let run = DIGIT_RUNS
+            .iter()
+            .rfind(|start| **start <= code)
+            .filter(|start| code - **start < 10)?;
+        ascii.push(char::from_digit(code - run, 10)?);
     }
-    let value: i64 = digits.replace('_', "").parse().ok()?;
-    Some(if negative { -value } else { value })
+    ascii.parse().ok()
 }
 
 /// Parse a flag as the Python server does: `true`, `1`, or `yes` in any case, and nothing else.
@@ -153,9 +166,12 @@ macro_rules! setting_value {
         match $lookup(stringify!($name)) {
             None => $default,
             Some(raw) => parse_int(&raw).unwrap_or_else(|| {
-                log::error!(
-                    "Could not parse setting '{}' with value '{raw}'. Using default.",
-                    stringify!($name)
+                crate::log_as!(
+                    "root",
+                    error,
+                    "Could not parse setting '{}' with value '{raw}'. Using default. Error: invalid literal for int() with base 10: {}",
+                    stringify!($name),
+                    crate::users::python_repr(&raw)
                 );
                 $default
             }),
@@ -332,7 +348,10 @@ impl Settings {
     /// Read every setting from this process's environment.
     #[must_use]
     pub fn from_env() -> Self {
-        Self::read(|name| std::env::var(format!("SEALSKIN_{}", name.to_uppercase())).ok())
+        Self::read(|name| {
+            std::env::var_os(format!("SEALSKIN_{}", name.to_uppercase()))
+                .map(|value| value.to_string_lossy().into_owned())
+        })
     }
 
     /// These settings with the cluster's written ones laid over them, as `apply_overrides` lays
@@ -563,6 +582,169 @@ mod tests {
                 }
             };
             assert_eq!(row[2], default, "the default of {}", definition.name);
+        }
+    }
+
+    /// What the Python server's `AppSettings` takes from each environment of `environments`
+    /// (setting name to raw value), and what its `apply_overrides` lays over a bare environment
+    /// from each of `written`: the value of every setting each one names.
+    fn python_reads(
+        environments: &[Vec<(&str, &str)>],
+        written: &[serde_json::Value],
+    ) -> serde_json::Value {
+        let script = "import json, logging, os, sys\nlogging.disable()\n\
+            from app.settings import AppSettings\n\
+            cases = json.load(sys.stdin)\nout = {'env': [], 'written': []}\n\
+            for env in cases['env']:\n\
+            \x20   for name, raw in env:\n\
+            \x20       os.environ['SEALSKIN_' + name.upper()] = raw\n\
+            \x20   taken = AppSettings()\n\
+            \x20   out['env'].append({name: getattr(taken, name) for name, _ in env})\n\
+            \x20   for name, _ in env:\n\
+            \x20       del os.environ['SEALSKIN_' + name.upper()]\n\
+            for values in cases['written']:\n\
+            \x20   taken = AppSettings()\n\
+            \x20   taken.apply_overrides(values)\n\
+            \x20   out['written'].append({name: getattr(taken, name) for name in values})\n\
+            print(json.dumps(out))";
+        let mut child = Command::new(
+            std::env::var("SEALSKIN_TEST_PYTHON").unwrap_or_else(|_| "python3".into()),
+        )
+        .args([
+            "-I",
+            "-c",
+            &format!("import sys; sys.path.insert(0, '.')\n{script}"),
+        ])
+        .env_clear()
+        .current_dir(repository().join("server"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("python3 runs");
+        let cases = serde_json::json!({ "env": environments, "written": written });
+        std::io::Write::write_all(
+            &mut child.stdin.take().expect("stdin"),
+            cases.to_string().as_bytes(),
+        )
+        .expect("the cases are written");
+        let output = child.wait_with_output().expect("python3 ends");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("JSON")
+    }
+
+    #[test]
+    fn every_value_is_read_as_the_python_server_reads_it() {
+        let numbers = [
+            "42",
+            " 42 ",
+            "\t42\n",
+            "+42",
+            "-42",
+            "0042",
+            "1_000",
+            "-0",
+            "",
+            " ",
+            "0x10",
+            "1.5",
+            "ten",
+            "1__0",
+            "_1",
+            "1_",
+            "- 5",
+            "+",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "\u{a0}7\u{3000}",
+            "\u{663}\u{660}",
+            "\u{ff18}0",
+            "1_\u{966}",
+            "\u{1c}7",
+        ];
+        let flags = [
+            "true", "True", "TRUE", "1", "yes", "Yes", "YES", "on", "false", "0", "no", "",
+            " true", "true ", "2", "y", "t", "\u{130}",
+        ];
+        let texts = ["", " x ", "a,b", "\u{e9}"];
+        let mut environments: Vec<Vec<(&str, &str)>> = Vec::new();
+        for raw in numbers {
+            environments.push(vec![("api_port", raw), ("node_max_sessions", raw)]);
+        }
+        for raw in flags {
+            environments.push(vec![("legacy_auth", raw), ("sso_force_login", raw)]);
+        }
+        for raw in texts {
+            environments.push(vec![("node_name", raw), ("log_level", raw)]);
+        }
+        let written: Vec<serde_json::Value> = [
+            serde_json::json!(5),
+            serde_json::json!(-5),
+            serde_json::json!(3.7),
+            serde_json::json!(-3.7),
+            serde_json::json!(true),
+            serde_json::json!(false),
+            serde_json::json!("5"),
+            serde_json::json!(" 5 "),
+            serde_json::json!("1_0"),
+            serde_json::json!("x"),
+            serde_json::json!("yes"),
+            serde_json::json!("True"),
+            serde_json::json!("1.0"),
+            serde_json::json!(""),
+            serde_json::json!(null),
+            serde_json::json!(1.0),
+            serde_json::json!(2),
+            serde_json::json!(["a"]),
+            serde_json::json!({"a": 1}),
+        ]
+        .into_iter()
+        .map(|value| {
+            serde_json::json!({
+                "web_session_seconds": value,
+                "sso_force_login": value,
+                "sso_create_users": value,
+                "oidc_scopes": value,
+                "auto_sign_in": value,
+            })
+        })
+        .collect();
+        let python = python_reads(&environments, &written);
+        for (environment, expected) in environments
+            .iter()
+            .zip(python["env"].as_array().expect("env"))
+        {
+            let settings = Settings::read(|name| {
+                environment
+                    .iter()
+                    .find(|(set, _)| *set == name)
+                    .map(|(_, raw)| (*raw).to_owned())
+            });
+            for (name, raw) in environment {
+                assert_eq!(
+                    settings.value(name).as_ref(),
+                    expected.get(*name),
+                    "{name}={raw:?}"
+                );
+            }
+        }
+        let bare = Settings::read(|_| None);
+        for (values, expected) in written
+            .iter()
+            .zip(python["written"].as_array().expect("written"))
+        {
+            let overlaid = bare.overlaid(values.as_object().expect("a map"));
+            for name in values.as_object().expect("a map").keys() {
+                assert_eq!(
+                    overlaid.value(name).as_ref(),
+                    expected.get(name),
+                    "{name} written as {values}"
+                );
+            }
         }
     }
 

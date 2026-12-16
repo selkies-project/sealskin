@@ -149,9 +149,20 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
-    let settings = Settings::from_env();
+    // The settings' own errors are logged as they are read, before the level is known.
     let _ = log::set_logger(&sealskin::logging::Logger);
-    log::set_max_level(sealskin::logging::level(&settings.log_level));
+    log::set_max_level(log::LevelFilter::Warn);
+    let settings = Settings::from_env();
+    let level = sealskin::logging::level(&settings.log_level);
+    log::set_max_level(level.unwrap_or(log::LevelFilter::Info));
+    if level.is_none() {
+        sealskin::log_as!(
+            "root",
+            warn,
+            "Unknown level: {}; logging at INFO.",
+            sealskin::users::python_repr(&settings.log_level.to_uppercase())
+        );
+    }
     log::info!(
         target: "root",
         "Logging configured with level: {}",
