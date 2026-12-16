@@ -264,7 +264,7 @@ fn a_hostile_document_is_refused_before_it_costs() {
             reference.repeat(references)
         )
     };
-    // The parser's cost grows with the square of one element's namespace declarations.
+    // The canonicalizer's work grows with one element's namespace declarations times the tags.
     let namespaces: String = (0..30_000)
         .map(|index| format!(" xmlns:p{index}=\"urn:p{index}\""))
         .collect();

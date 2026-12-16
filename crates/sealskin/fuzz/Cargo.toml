@@ -31,6 +31,10 @@ bench = false
 [workspace]
 members = ["."]
 
+# The workspace's roxmltree, with SealSkin's fix (crates/sealskin/vendor/roxmltree).
+[patch.crates-io]
+roxmltree = { path = "../vendor/roxmltree" }
+
 # The workspace's lint tables, which a crate outside the workspace does not inherit.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

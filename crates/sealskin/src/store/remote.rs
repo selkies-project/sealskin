@@ -385,11 +385,13 @@ impl S3Store {
             let answer = self.request("GET", None, &query, &[], Vec::new())?;
             Self::check(&answer, prefix)?;
             let text = String::from_utf8_lossy(&answer.body);
-            let document = roxmltree::Document::parse(&text).map_err(|error| {
-                Failed::Io(std::io::Error::other(format!(
-                    "The object store's listing is not XML: {error}"
-                )))
-            })?;
+            let options = crate::xml::options(false);
+            let document =
+                roxmltree::Document::parse_with_options(&text, options).map_err(|error| {
+                    Failed::Io(std::io::Error::other(format!(
+                        "The object store's listing is not XML: {error}"
+                    )))
+                })?;
             let root = document.root_element();
             let children = |node: roxmltree::Node<'_, '_>, name: &str| -> Vec<String> {
                 node.children()

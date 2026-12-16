@@ -440,11 +440,7 @@ fn child<'a, 'input>(
 /// certificate.
 pub fn parse_metadata(document: &[u8]) -> Result<Idp, Failure> {
     let text = std::str::from_utf8(document).map_err(|error| Failure::Xml(error.to_string()))?;
-    let options = roxmltree::ParsingOptions {
-        allow_dtd: true,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let tree = roxmltree::Document::parse_with_options(text, options)
+    let tree = roxmltree::Document::parse_with_options(text, crate::xml::options(true))
         .map_err(|error| Failure::Xml(error.to_string()))?;
     let entity = tree
         .descendants()
@@ -1209,7 +1205,8 @@ pub async fn saml_logout(
         )
     };
     let text = String::from_utf8(document).map_err(|error| malformed(error.to_string()))?;
-    let tree = roxmltree::Document::parse(&text).map_err(|error| malformed(error.to_string()))?;
+    let tree = roxmltree::Document::parse_with_options(&text, crate::xml::options(false))
+        .map_err(|error| malformed(error.to_string()))?;
     let root = tree.root_element();
     let child_text = |ns: &str, name: &str| {
         root.children()

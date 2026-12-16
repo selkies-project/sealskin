@@ -98,8 +98,8 @@ fn push_escaped_attribute(out: &mut Vec<u8>, value: &str) {
 }
 
 /// FNV-1a, the hash of the namespace scopes' index: a prefix is a few bytes, which SipHash costs
-/// more to hash than the lookup saves, and the parser's budget on namespace declarations leaves
-/// no flooding to resist.
+/// more to hash than the lookup saves, and the parser's budget on namespace declarations
+/// (`xmldsig::parse`) leaves no flooding to resist.
 struct Fnv(u64);
 
 impl Default for Fnv {

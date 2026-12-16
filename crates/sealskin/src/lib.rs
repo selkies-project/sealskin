@@ -52,4 +52,5 @@ pub mod users;
 pub mod vpn;
 pub mod webclient;
 pub mod widgets;
+pub mod xml;
 pub mod yaml;

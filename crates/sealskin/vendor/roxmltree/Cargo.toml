@@ -1,0 +1,31 @@
+# roxmltree 0.21.3 (https://github.com/RazrFalcon/roxmltree, MIT/Apache-2.0), vendored with
+# SealSkin's fix of its superlinear namespace and attribute checks applied on top; the
+# workspace's `[patch.crates-io]` points the `roxmltree` dependency here.
+# `roxmltree-sealskin.patch` beside it is the diff against the published crate, the shape
+# the fix takes upstream.
+
+[package]
+name = "roxmltree"
+version = "0.21.3"
+authors = ["Yevhenii Reizner <razrfalcon@gmail.com>"]
+keywords = ["xml", "parser", "tree", "dom"]
+categories = ["parser-implementations"]
+license = "MIT OR Apache-2.0"
+description = "Represent an XML as a read-only tree."
+repository = "https://github.com/RazrFalcon/roxmltree"
+documentation = "https://docs.rs/roxmltree/"
+readme = "README.md"
+edition = "2021"
+rust-version = "1.60"
+publish = false
+
+[features]
+default = ["std", "positions"]
+std = ["memchr/std"]
+# Enables Nodes and Attributes position in the original document preserving.
+# Increases memory usage by `Range<usize>` for each Node.
+# Increases memory usage by `Range<usize>` + 2 * `u32` for each Attribute.
+positions = []
+
+[dependencies]
+memchr = { version = "2", default-features = false }

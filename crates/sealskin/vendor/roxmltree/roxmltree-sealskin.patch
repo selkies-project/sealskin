@@ -1,0 +1,541 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index a715962..89344c3 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -753,6 +753,12 @@ impl<'input> Namespaces<'input> {
+             .any(|idx| self.values[idx.0 as usize].name == prefix)
+     }
+ 
++    /// The namespace the last declaration bound.
++    #[inline]
++    fn last(&self) -> NamespaceIdx {
++        self.tree_order[self.tree_order.len() - 1]
++    }
++
+     fn shrink_to_fit(&mut self) {
+         self.values.shrink_to_fit();
+         self.tree_order.shrink_to_fit();
+diff --git a/src/parse.rs b/src/parse.rs
+index 63d9c96..3b4d827 100644
+--- a/src/parse.rs
++++ b/src/parse.rs
+@@ -1,6 +1,7 @@
+ use alloc::string::{String, ToString};
+ use alloc::{vec, vec::Vec};
+ use alloc::borrow::Cow;
++use alloc::collections::{BTreeMap, BTreeSet};
+ use core::ops::Range;
+ use core::mem::take;
+ use core::fmt;
+@@ -109,6 +110,10 @@ pub enum Error {
+     AttributesLimitReached,
+ 
+     /// Indicates that too many namespaces were parsed.
++    ///
++    /// Raised when more than `u16::MAX` unique namespaces are declared, or
++    /// when the elements' namespace bindings reach
++    /// [`ParsingOptions::namespaces_limit`].
+     NamespacesLimitReached,
+ 
+     /// An invalid name.
+@@ -277,7 +282,7 @@ impl core::fmt::Display for Error {
+                 write!(f, "too many attributes were parsed")
+             }
+             Error::NamespacesLimitReached => {
+-                write!(f, "more than 2^16 unique namespaces were parsed")
++                write!(f, "too many namespaces were parsed")
+             }
+             Error::InvalidName(pos) => {
+                 write!(f, "invalid name token at {}", pos)
+@@ -355,6 +360,17 @@ pub struct ParsingOptions<'input> {
+     /// Default: u32::MAX (no limit)
+     pub nodes_limit: u32,
+ 
++    /// Sets the maximum number of namespace bindings all elements hold.
++    ///
++    /// An element that declares a namespace holds every binding in scope at
++    /// it, its own and the inherited ones, so a document that declares
++    /// namespaces on many elements under many inherited ones takes memory
++    /// that grows with their product. Useful when dealing with random input
++    /// to limit memory usage.
++    ///
++    /// Default: u32::MAX (no limit)
++    pub namespaces_limit: u32,
++
+     /// Function to resolve external entities
+     ///
+     /// See [`EntityResolver`] for the signature
+@@ -383,6 +399,7 @@ impl Default for ParsingOptions<'_> {
+         ParsingOptions {
+             allow_dtd: false,
+             nodes_limit: u32::MAX,
++            namespaces_limit: u32::MAX,
+             entity_resolver: None,
+         }
+     }
+@@ -399,6 +416,7 @@ impl fmt::Debug for ParsingOptions<'_> {
+         fmt.debug_struct("ParsingOptions")
+             .field("allow_dtd", &self.allow_dtd)
+             .field("nodes_limit", &self.nodes_limit)
++            .field("namespaces_limit", &self.namespaces_limit)
+             .field("entity_resolver", &entity_resolver)
+             .finish()
+     }
+@@ -559,6 +577,7 @@ struct Context<'input> {
+     current_attributes: Vec<TempAttributeData<'input>>,
+     awaiting_subtree: Vec<NodeId>,
+     parent_prefixes: Vec<&'input str>,
++    scope: Scope<'input>,
+     entities: Vec<Entity<'input>>,
+     after_text: Vec<Cow<'input, str>>,
+     parent_id: NodeId,
+@@ -696,6 +715,7 @@ fn parse<'input>(text: &'input str, opt: ParsingOptions<'input>) -> Result<Docum
+         entities: Vec::new(),
+         awaiting_subtree: Vec::new(),
+         parent_prefixes: vec![""],
++        scope: Scope::default(),
+         after_text: Vec::with_capacity(1),
+         parent_id: NodeId::new(0),
+         tag_name: TagNameSpan::new_null(),
+@@ -782,6 +802,100 @@ impl<'input> tokenizer::XmlEvents<'input> for Context<'input> {
+ 
+ }
+ 
++/// The namespace bindings in scope while the document is parsed: each
++/// declaration in document order with the level of the element that made it,
++/// dropped when that element closes.
++///
++/// An element's own declarations are told apart from inherited ones by their
++/// level. A few bindings are searched from the latest; past [`Scope::INDEXED`],
++/// an index from each prefix to its nearest declaration answers instead, each
++/// declaration keeping the binding it shadows so that closing an element
++/// restores it. Declaring, checking and resolving a prefix then cost O(log n)
++/// whatever the number of declarations in scope.
++#[derive(Default)]
++struct Scope<'input> {
++    declarations: Vec<Declaration<'input>>,
++    index: Option<BTreeMap<Option<&'input str>, Binding>>,
++}
++
++/// A prefix's namespace and the level of the element that declared it.
++type Binding = (NamespaceIdx, usize);
++
++struct Declaration<'input> {
++    prefix: Option<&'input str>,
++    binding: Binding,
++    shadowed: Option<Binding>,
++}
++
++impl<'input> Scope<'input> {
++    const INDEXED: usize = 32;
++
++    fn nearest(&self, prefix: Option<&str>) -> Option<Binding> {
++        match &self.index {
++            Some(index) => index.get(&prefix).copied(),
++            None => self
++                .declarations
++                .iter()
++                .rev()
++                .find(|declaration| declaration.prefix == prefix)
++                .map(|declaration| declaration.binding),
++        }
++    }
++
++    fn declared_at(&self, prefix: Option<&str>, level: usize) -> bool {
++        matches!(self.nearest(prefix), Some((_, at)) if at == level)
++    }
++
++    fn lookup(&self, prefix: Option<&str>) -> Option<NamespaceIdx> {
++        self.nearest(prefix).map(|(idx, _)| idx)
++    }
++
++    fn bind(&mut self, prefix: Option<&'input str>, level: usize, idx: NamespaceIdx) {
++        let binding = (idx, level);
++        let shadowed = self.index.as_mut().and_then(|index| index.insert(prefix, binding));
++        self.declarations.push(Declaration {
++            prefix,
++            binding,
++            shadowed,
++        });
++        if self.index.is_none() && self.declarations.len() > Self::INDEXED {
++            let mut index = BTreeMap::new();
++            for declaration in &mut self.declarations {
++                declaration.shadowed = index.insert(declaration.prefix, declaration.binding);
++            }
++            self.index = Some(index);
++        }
++    }
++
++    /// Drop the declarations made at `level` or deeper.
++    #[inline]
++    fn leave(&mut self, level: usize) {
++        if matches!(self.declarations.last(), Some(declaration) if declaration.binding.1 >= level) {
++            self.restore(level);
++        }
++    }
++
++    #[inline(never)]
++    fn restore(&mut self, level: usize) {
++        while let Some(declaration) = self.declarations.last() {
++            if declaration.binding.1 < level {
++                break;
++            }
++            let (prefix, shadowed) = (declaration.prefix, declaration.shadowed);
++            self.declarations.pop();
++            if let Some(index) = &mut self.index {
++                match shadowed {
++                    Some(binding) => index.insert(prefix, binding),
++                    None => index.remove(&prefix),
++                };
++            }
++        }
++        if self.declarations.is_empty() {
++            self.index = None;
++        }
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn process_attribute<'input>(
+     range: Range<usize>,
+@@ -820,8 +934,8 @@ fn process_attribute<'input>(
+         }
+ 
+         // Check for duplicated namespaces.
+-        let own_ns = ctx.namespace_start_idx..ctx.doc.namespaces.tree_order.len();
+-        if ctx.doc.namespaces.exists(own_ns, Some(local)) {
++        let level = ctx.parent_prefixes.len();
++        if ctx.scope.declared_at(Some(local), level) {
+             let pos = ctx.doc.text_pos_at(range.start);
+             return Err(Error::DuplicatedNamespace(local.to_string(), pos));
+         }
+@@ -829,6 +943,7 @@ fn process_attribute<'input>(
+         // Xml namespace should not be added to the namespaces.
+         if !is_xml_ns_uri {
+             ctx.doc.namespaces.push_ns(Some(local), value)?;
++            ctx.scope.bind(Some(local), level, ctx.doc.namespaces.last());
+         }
+     } else if local == XMLNS {
+         // The xml namespace MUST NOT be declared as the default namespace.
+@@ -843,13 +958,14 @@ fn process_attribute<'input>(
+             return Err(Error::UnexpectedXmlnsUri(pos));
+         }
+ 
+-        let own_ns = ctx.namespace_start_idx..ctx.doc.namespaces.tree_order.len();
+-        if ctx.doc.namespaces.exists(own_ns, None) {
++        let level = ctx.parent_prefixes.len();
++        if ctx.scope.declared_at(None, level) {
+             let pos = ctx.doc.text_pos_at(range.start);
+             return Err(Error::DuplicatedNamespace(String::new(), pos));
+         }
+ 
+         ctx.doc.namespaces.push_ns(None, value)?;
++        ctx.scope.bind(None, level, ctx.doc.namespaces.last());
+     } else {
+         #[cfg(not(feature = "positions"))]
+         let _ = (qname_len, eq_len);
+@@ -888,7 +1004,7 @@ fn process_element<'input>(
+         }
+     }
+ 
+-    let namespaces = ctx.resolve_namespaces();
++    let namespaces = ctx.resolve_namespaces()?;
+     ctx.namespace_start_idx = ctx.doc.namespaces.tree_order.len();
+ 
+     let attributes = resolve_attributes(namespaces, ctx)?;
+@@ -899,7 +1015,7 @@ fn process_element<'input>(
+                 namespaces,
+                 ctx.tag_name.prefix_pos,
+                 ctx.tag_name.prefix,
+-                &ctx.doc,
++                ctx,
+             )?;
+             let new_element_id = ctx.append_node(
+                 NodeKind::Element {
+@@ -913,6 +1029,7 @@ fn process_element<'input>(
+                 ctx.tag_name.pos..token_range.end,
+             )?;
+             ctx.awaiting_subtree.push(new_element_id);
++            ctx.scope.leave(ctx.parent_prefixes.len());
+         }
+         tokenizer::ElementEnd::Close(prefix, local) => {
+             let parent_node = &mut ctx.doc.nodes[ctx.parent_id.get_usize()];
+@@ -938,6 +1055,7 @@ fn process_element<'input>(
+ 
+             if let Some(id) = parent_node.parent {
+                 ctx.parent_id = id;
++                ctx.scope.leave(ctx.parent_prefixes.len() - 1);
+                 ctx.parent_prefixes.pop();
+                 debug_assert!(!ctx.parent_prefixes.is_empty());
+             } else {
+@@ -955,7 +1073,7 @@ fn process_element<'input>(
+                 namespaces,
+                 ctx.tag_name.prefix_pos,
+                 ctx.tag_name.prefix,
+-                &ctx.doc,
++                ctx,
+             )?;
+             ctx.parent_id = ctx.append_node(
+                 NodeKind::Element {
+@@ -976,33 +1094,53 @@ fn process_element<'input>(
+ }
+ 
+ impl Context<'_> {
+-    fn resolve_namespaces(&mut self) -> ShortRange {
++    fn resolve_namespaces(&mut self) -> Result<ShortRange> {
+         if let NodeKind::Element { ref namespaces, .. } =
+             self.doc.nodes[self.parent_id.get_usize()].kind
+         {
+             let parent_ns = *namespaces;
+             if self.namespace_start_idx == self.doc.namespaces.tree_order.len() {
+-                return parent_ns;
++                return Ok(parent_ns);
+             }
+ 
+             // An inherited binding is shadowed only by the element's own
+             // declarations. Those have distinct prefixes (a repeated `xmlns`
+             // or `xmlns:p` is an error), and so do the parent's bindings,
+             // so the ones copied here need not be searched again.
++            let total = self.doc.namespaces.tree_order.len() + parent_ns.to_urange().len();
++            if total > self.opt.namespaces_limit as usize {
++                return Err(Error::NamespacesLimitReached);
++            }
++
++            // Past a few own declarations, they are sorted once and searched,
++            // so this stays O(n log n) in them.
+             let own_ns = self.namespace_start_idx..self.doc.namespaces.tree_order.len();
++            let mut own: Vec<Option<&str>> = Vec::new();
++            if own_ns.len() > 8 {
++                own = self.doc.namespaces.tree_order[own_ns.clone()]
++                    .iter()
++                    .map(|idx| self.doc.namespaces.get(*idx).name)
++                    .collect();
++                own.sort_unstable();
++            }
+             for i in parent_ns.to_urange() {
+                 let name = self
+                     .doc
+                     .namespaces
+                     .get(self.doc.namespaces.tree_order[i])
+                     .name;
+-                if !self.doc.namespaces.exists(own_ns.clone(), name) {
++                let shadowed = if own.is_empty() {
++                    self.doc.namespaces.exists(own_ns.clone(), name)
++                } else {
++                    own.binary_search(&name).is_ok()
++                };
++                if !shadowed {
+                     self.doc.namespaces.push_ref(i);
+                 }
+             }
+         }
+ 
+-        (self.namespace_start_idx..self.doc.namespaces.tree_order.len()).into()
++        Ok((self.namespace_start_idx..self.doc.namespaces.tree_order.len()).into())
+     }
+ }
+ 
+@@ -1011,9 +1149,8 @@ fn resolve_attributes(namespaces: ShortRange, ctx: &mut Context) -> Result<Short
+         return Ok(ShortRange::new(0, 0));
+     }
+ 
+-    // Duplicate-attribute checks are O(n²) in the current element's
+-    // attributes. Cap one element at u16::MAX so a huge attribute list
+-    // cannot turn into a parse DoS. The document-wide list still uses u32.
++    // One element keeps at most u16::MAX attributes. The document-wide list
++    // still uses u32.
+     if ctx.current_attributes.len() > u16::MAX as usize
+         || ctx.doc.attributes.len() + ctx.current_attributes.len() >= u32::MAX as usize
+     {
+@@ -1021,8 +1158,13 @@ fn resolve_attributes(namespaces: ShortRange, ctx: &mut Context) -> Result<Short
+     }
+ 
+     let start_idx = ctx.doc.attributes.len();
++    // A few attributes are compared pairwise; past that, each name is looked
++    // up among the ones before it, so the check stays O(n log n).
++    let mut seen = BTreeSet::new();
++    let indexed = ctx.current_attributes.len() > 8;
+ 
+-    for attr in ctx.current_attributes.drain(..) {
++    let mut current = take(&mut ctx.current_attributes);
++    for attr in current.drain(..) {
+         let namespace_idx = if attr.prefix == NS_XML_PREFIX {
+             // The prefix 'xml' is by definition bound to the namespace name
+             // http://www.w3.org/XML/1998/namespace. This namespace is added
+@@ -1033,7 +1175,7 @@ fn resolve_attributes(namespaces: ShortRange, ctx: &mut Context) -> Result<Short
+             // always has no value.'
+             None
+         } else {
+-            get_ns_idx_by_prefix(namespaces, attr.range.start, attr.prefix, &ctx.doc)?
++            get_ns_idx_by_prefix(namespaces, attr.range.start, attr.prefix, ctx)?
+         };
+ 
+         let attr_name = ExpandedNameIndexed {
+@@ -1043,10 +1185,15 @@ fn resolve_attributes(namespaces: ShortRange, ctx: &mut Context) -> Result<Short
+ 
+         // Check for duplicated attributes. Local names are compared first,
+         // so a long namespace URI isn't compared for every pair.
+-        if ctx.doc.attributes[start_idx..].iter().any(|attr| {
+-            attr.name.local_name == attr_name.local_name
+-                && attr.name.as_expanded_name(&ctx.doc) == attr_name.as_expanded_name(&ctx.doc)
+-        }) {
++        let duplicated = if indexed {
++            !first_seen(&mut seen, attr.local, namespace_idx, &ctx.doc.namespaces)
++        } else {
++            ctx.doc.attributes[start_idx..].iter().any(|attr| {
++                attr.name.local_name == attr_name.local_name
++                    && attr.name.as_expanded_name(&ctx.doc) == attr_name.as_expanded_name(&ctx.doc)
++            })
++        };
++        if duplicated {
+             let pos = ctx.doc.text_pos_at(attr.range.start);
+             return Err(Error::DuplicatedAttribute(attr.local.to_string(), pos));
+         }
+@@ -1063,9 +1210,22 @@ fn resolve_attributes(namespaces: ShortRange, ctx: &mut Context) -> Result<Short
+         });
+     }
+ 
++    ctx.current_attributes = current;
+     Ok((start_idx..ctx.doc.attributes.len()).into())
+ }
+ 
++/// Whether `seen` lacks this expanded attribute name, which it now holds.
++#[inline(never)]
++fn first_seen<'a>(
++    seen: &mut BTreeSet<(&'a str, Option<&'a str>)>,
++    local: &'a str,
++    namespace_idx: Option<NamespaceIdx>,
++    namespaces: &'a Namespaces<'_>,
++) -> bool {
++    let uri: Option<&str> = namespace_idx.map(|idx| namespaces.get(idx).uri.as_ref());
++    seen.insert((local, uri))
++}
++
+ fn process_text<'input>(
+     text: &'input str,
+     range: Range<usize>,
+@@ -1288,7 +1448,7 @@ fn get_ns_idx_by_prefix(
+     namespaces: ShortRange,
+     prefix_pos: usize,
+     prefix: &str,
+-    doc: &Document<'_>,
++    ctx: &Context<'_>,
+ ) -> Result<Option<NamespaceIdx>> {
+     // Prefix CAN be empty when the default namespace was defined.
+     //
+@@ -1300,12 +1460,21 @@ fn get_ns_idx_by_prefix(
+         Some(prefix)
+     };
+ 
+-    let idx = doc.namespaces.tree_order[namespaces.to_urange()]
+-        .iter()
+-        .find(|idx| doc.namespaces.get(**idx).name == prefix_opt);
++    // A few bindings in scope are searched in order; past that, the scope's
++    // index answers, so a lookup costs O(log n) in the bindings.
++    let doc = &ctx.doc;
++    let range = namespaces.to_urange();
++    let idx = if range.len() > 16 {
++        ctx.scope.lookup(prefix_opt)
++    } else {
++        doc.namespaces.tree_order[range]
++            .iter()
++            .find(|idx| doc.namespaces.get(**idx).name == prefix_opt)
++            .copied()
++    };
+ 
+     match idx {
+-        Some(idx) => Ok(Some(*idx)),
++        Some(idx) => Ok(Some(idx)),
+         None => {
+             if !prefix.is_empty() {
+                 // If an URI was not found and prefix IS NOT empty than
+diff --git a/tests/api.rs b/tests/api.rs
+index 284566a..3eab364 100644
+--- a/tests/api.rs
++++ b/tests/api.rs
+@@ -522,3 +522,85 @@ fn duplicated_attributes_with_equal_local_names_are_found() {
+         );
+     }
+ }
++
++fn many(count: usize, item: impl Fn(usize) -> String) -> String {
++    (0..count).map(item).collect::<Vec<_>>().join(" ")
++}
++
++#[test]
++fn a_duplicate_among_many_declarations_is_found_where_it_is() {
++    let decls = many(20, |i| format!("xmlns:p{i}='u{i}'"));
++    let data = format!("<e {decls} xmlns:p7='v'/>");
++    let err = Document::parse(&data).unwrap_err();
++    let column = data.find("xmlns:p7='v'").unwrap() as u32 + 1;
++    assert_eq!(err, Error::DuplicatedNamespace("p7".to_string(), TextPos::new(1, column)));
++
++    // The same prefixes on a child shadow the parent's instead.
++    let data = format!("<e {decls}><f {decls} xmlns='d'/></e>");
++    assert!(Document::parse(&data).is_ok());
++}
++
++#[test]
++fn a_duplicate_among_many_attributes_is_found_where_it_is() {
++    for (extra, local_name) in [
++        ("a9='x'", "a9"),
++        ("xml:lang='en' xml:lang='de'", "lang"),
++        ("p:x='1' q:x='2'", "x"),
++    ] {
++        let attrs = many(20, |i| format!("a{i}='1'"));
++        let data = format!("<e xmlns:p='A' xmlns:q='&#65;' {attrs} {extra}/>");
++        let err = Document::parse(&data).unwrap_err();
++        assert!(
++            matches!(err, Error::DuplicatedAttribute(ref name, _) if name == local_name),
++            "{extra}: {err:?}"
++        );
++    }
++    let attrs = many(20, |i| format!("p:a{i}='1' q:b{i}='1' a{i}='1'"));
++    let data = format!("<e xmlns:p='A' xmlns:q='B' {attrs}/>");
++    let doc = Document::parse(&data).unwrap();
++    assert_eq!(doc.root_element().attributes().len(), 60);
++    assert_eq!(doc.root_element().attribute(("B", "b19")), Some("1"));
++}
++
++#[test]
++fn a_binding_an_element_shadows_comes_back_when_it_closes() {
++    let decls = many(20, |i| format!("xmlns:p{i}='u{i}'"));
++    let shadowing = many(20, |i| format!("xmlns:p{i}='v{i}'"));
++    let data = format!(
++        "<r {decls}><e {shadowing}><p3:x/></e><p3:y/><f {shadowing} xmlns:p30='w'/><p5:z/></r>"
++    );
++    let doc = Document::parse(&data).unwrap();
++    let uri = |name: &str| {
++        let node = doc.descendants().find(|n| n.tag_name().name() == name).unwrap();
++        node.tag_name().namespace().unwrap().to_string()
++    };
++    assert_eq!(uri("x"), "v3");
++    assert_eq!(uri("y"), "u3");
++    assert_eq!(uri("z"), "u5");
++    let f = doc.descendants().find(|n| n.tag_name().name() == "f").unwrap();
++    let in_scope: Vec<_> = f.namespaces().map(|ns| ns.uri()).collect();
++    assert_eq!(in_scope.len(), 21);
++    assert_eq!(in_scope[0], "v0");
++    assert_eq!(in_scope[20], "w");
++
++    let err = Document::parse("<r><e xmlns:a='u'/><a:f/></r>").unwrap_err();
++    assert!(matches!(err, Error::UnknownNamespace(ref name, _) if name == "a"), "{err:?}");
++}
++
++#[test]
++fn namespaces_limit_bounds_the_inherited_bindings() {
++    let decls = many(100, |i| format!("xmlns:p{i}='u{i}'"));
++    let children = "<e xmlns:q='v'/>".repeat(100);
++    let data = format!("<r {decls}>{children}</r>");
++    let opt = ParsingOptions {
++        namespaces_limit: 5000,
++        ..ParsingOptions::default()
++    };
++    let err = Document::parse_with_options(&data, opt).unwrap_err();
++    assert_eq!(err, Error::NamespacesLimitReached);
++    let opt = ParsingOptions {
++        namespaces_limit: 20_000,
++        ..ParsingOptions::default()
++    };
++    assert!(Document::parse_with_options(&data, opt).is_ok());
++}

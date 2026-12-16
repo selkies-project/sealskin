@@ -65,8 +65,8 @@ const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 /// libxml2's nesting limit without `XML_PARSE_HUGE`.
 const MAX_DEPTH: usize = 256;
 /// What a document's namespace declarations times its tags (or its declarations squared) may come
-/// to: tens of milliseconds of roxmltree's work, above the 32 million of a Response with 2,000
-/// group values that each declare two namespaces.
+/// to: above the 32 million of a Response with 2,000 group values that each declare two
+/// namespaces, and low enough that the canonicalizer's unkeyed index of them has nothing to flood.
 const PARSE_BUDGET: usize = 50_000_000;
 
 /// Why a signature was refused, worded after signxml.
@@ -112,16 +112,15 @@ pub fn text_of(document: &[u8]) -> Result<Cow<'_, str>, Refusal> {
 
 /// Parse a document as the Python server's parsers take it: no DTD, at most 256 levels deep. Unlike
 /// them, a document whose namespace declarations times its tags exceed [`PARSE_BUDGET`] is refused,
-/// as roxmltree's cost grows with that product.
+/// as the canonicalization of its elements works through that product.
 ///
 /// # Errors
 ///
 /// Text that is no well-formed XML, carries a document type, nests deeper, or is over the budget.
 pub fn parse(text: &str) -> Result<Document<'_>, Refusal> {
-    // roxmltree resolves each element's names against every namespace in scope and checks each
-    // declaration against its element's others, so its cost grows with the declarations times the
-    // tags, and with their square; lxml's does not. A document too short to reach the budget is
-    // not counted.
+    // A canonicalized element declares what is in scope at it and its descendants what changes,
+    // through an index of the declarations an attacker names; a document too short to reach the
+    // budget is not counted.
     if text.len() > 32 * 1024 {
         let declarations = text.matches("xmlns").count();
         let tags = text.bytes().filter(|byte| *byte == b'<').count();
@@ -131,16 +130,15 @@ pub fn parse(text: &str) -> Result<Document<'_>, Refusal> {
             ));
         }
     }
-    let options = roxmltree::ParsingOptions {
-        allow_dtd: false,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let tree = Document::parse_with_options(text, options).map_err(|error| match error {
-        roxmltree::Error::DtdDetected => {
-            Refusal("DTD declarations are not supported in XML input".into())
-        }
-        other => Refusal(other.to_string()),
-    })?;
+    let tree =
+        Document::parse_with_options(text, crate::xml::options(false)).map_err(
+            |error| match error {
+                roxmltree::Error::DtdDetected => {
+                    Refusal("DTD declarations are not supported in XML input".into())
+                }
+                other => Refusal(other.to_string()),
+            },
+        )?;
     let mut stack = vec![(tree.root_element(), 1usize)];
     while let Some((node, depth)) = stack.pop() {
         if depth > MAX_DEPTH {

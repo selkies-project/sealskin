@@ -560,12 +560,8 @@ pub fn parse_feed(content: &[u8]) -> Result<Vec<Map<String, Value>>, Failure> {
             .collect());
     }
     let text = String::from_utf8_lossy(content);
-    let options = roxmltree::ParsingOptions {
-        allow_dtd: true,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let document =
-        roxmltree::Document::parse_with_options(&text, options).map_err(|_| refused())?;
+    let document = roxmltree::Document::parse_with_options(&text, crate::xml::options(true))
+        .map_err(|_| refused())?;
     let root = document.root_element();
     let mut entries = Vec::new();
     if local_name(root) == "feed" {

@@ -33,6 +33,11 @@ rc_buffer = "deny"
 redundant_clone = "deny"
 trivially_copy_pass_by_ref = "deny"
 
+# roxmltree carries SealSkin's fix of its superlinear namespace and attribute checks until it lands
+# upstream (crates/sealskin/vendor/roxmltree/roxmltree-sealskin.patch).
+[patch.crates-io]
+roxmltree = { path = "crates/sealskin/vendor/roxmltree" }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

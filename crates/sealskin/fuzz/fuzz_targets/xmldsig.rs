@@ -18,6 +18,9 @@ use libfuzzer_sys::fuzz_target;
 
 // The module compiled on its own: what the server alone calls of it is unused here.
 #[allow(dead_code)]
+#[path = "../../src/xml.rs"]
+mod xml;
+
 #[path = "../../src/sso"]
 mod sso {
     pub mod xmldsig;
