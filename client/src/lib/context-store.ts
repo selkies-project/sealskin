@@ -24,7 +24,7 @@ function openDb(): Promise<IDBDatabase> {
       req.result.createObjectStore(STORE);
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => reject(req.error ?? new Error('The database could not be opened.'));
   });
 }
 
@@ -34,8 +34,10 @@ function run(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => { readonly
     const store = tx.objectStore(STORE);
     const req = fn(store);
     tx.oncomplete = () => { db.close(); resolve(req && req.result); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.onabort = () => { db.close(); reject(tx.error); };
+    // An abort with no failure behind it leaves the transaction's error null.
+    const failed = (): void => { db.close(); reject(tx.error ?? new Error('The transaction was aborted.')); };
+    tx.onerror = failed;
+    tx.onabort = failed;
   }));
 }
 

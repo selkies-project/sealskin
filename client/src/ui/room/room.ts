@@ -3978,9 +3978,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!doc || !target || typeof target.requestPointerLock !== 'function') return;
             if (doc.pointerLockElement === target) return;
             // The frame's promise, or nothing where an older engine locks without one.
+            const lock = (): Promise<void> | undefined => target.requestPointerLock();
             let request: Promise<void>;
             try {
-                request = Promise.resolve(target.requestPointerLock());
+                request = Promise.resolve(lock());
             } catch (err) {
                 request = Promise.reject(err);
             }

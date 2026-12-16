@@ -83,7 +83,8 @@ function readBlobAsBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = (error) => reject(error);
+    // The event carries no message; the reader's own error does.
+    reader.onerror = () => reject(reader.error ?? new Error('The blob could not be read.'));
     reader.readAsDataURL(blob);
   });
 }

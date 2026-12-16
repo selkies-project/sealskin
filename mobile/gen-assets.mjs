@@ -107,4 +107,4 @@ async function androidAssets() {
   return written + 2;
 }
 
-main();
+await main();
