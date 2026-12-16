@@ -109,7 +109,7 @@ MANIFEST_TYPES = (
 #: Seconds the session template's pull secrets are kept before they are read again.
 PULL_SECRET_SECONDS = 60
 _pull_secrets: tuple[float, dict[str, tuple[str, str]]] = (-math.inf, {})
-_DOCKER_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([bkmgt]?)b?\s*$", re.IGNORECASE)
+_DOCKER_SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([bkmgt]?)b?", re.IGNORECASE)
 
 
 class KubeError(Exception):
@@ -331,7 +331,7 @@ def gpu_options() -> list[dict[str, Any]]:
 
 def _docker_quantity(value: Any) -> str:
     """Translate a Docker size (`2g`, `512m`, bytes) into a Kubernetes quantity."""
-    match = _DOCKER_SIZE_RE.match(str(value))
+    match = _DOCKER_SIZE_RE.fullmatch(str(value).strip())
     if not match:
         return str(value)
     number, unit = match.groups()

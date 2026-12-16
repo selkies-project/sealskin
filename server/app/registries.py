@@ -175,7 +175,7 @@ def docker_auth(reference: str) -> dict[str, str] | None:
 def challenge(response: httpx.Response) -> tuple[str, dict[str, str]]:
     """Return the scheme and parameters of a response's `WWW-Authenticate`, `("", {})` without one."""
     scheme, _, rest = response.headers.get("WWW-Authenticate", "").strip().partition(" ")
-    return scheme.lower(), dict(re.findall(r'(\w+)="([^"]*)"', rest))
+    return scheme.lower(), dict(re.findall(r'\b(\w+)="([^"]*)"', rest))
 
 
 def basic(found: tuple[str, str]) -> str:

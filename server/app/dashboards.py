@@ -143,7 +143,7 @@ def check_link(url: str, web_only: bool = False) -> str:
     allowed = WEB_SCHEMES if web_only else link_schemes()
     if scheme not in allowed:
         raise ValueError(f"A link starts with one of: {', '.join(f'{name}:' for name in allowed)}.")
-    if scheme in WEB_SCHEMES and not re.fullmatch(r"https?://[^/?#]+.*", url, re.IGNORECASE):
+    if scheme in WEB_SCHEMES and not re.fullmatch(r"https?://[^/?#]+(?:[/?#].*)?", url, re.IGNORECASE):
         raise ValueError("A web link names a host.")
     return url
 

@@ -55,7 +55,7 @@ _own: dict[str, dict[str, float]] = {}
 _dirty: set[str] = set()
 _last_tick = 0.0
 
-_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)b?\s*$", re.IGNORECASE)
+_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmgt]?)b?", re.IGNORECASE)
 
 
 def _today() -> str:
@@ -204,7 +204,7 @@ def _bytes(value: Any) -> int | None:
     """Parse a Docker memory size (`512m`, `4g`, a byte count) into bytes."""
     if isinstance(value, int | float):
         return int(value)
-    match = _SIZE.match(str(value or ""))
+    match = _SIZE.fullmatch(str(value or "").strip())
     if not match:
         return None
     scale = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}[match.group(2).lower()]

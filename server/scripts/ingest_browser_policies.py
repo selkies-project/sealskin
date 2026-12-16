@@ -159,7 +159,7 @@ FIREFOX_COMMON = (
 )
 
 SCHEMA_KEYS = ("type", "enum", "items", "properties", "required", "minimum", "maximum", "description")
-_PLACEHOLDER = re.compile(r'<ph\b[^>]*?name="([^"]*)"[^>]*>(.*?)</ph>', re.S)
+_PLACEHOLDER = re.compile(r'<ph\b(?:[^>n]|n(?!ame="))*name="([^"]*)"[^>]*>(.*?)</ph>', re.S)
 _EXAMPLE = re.compile(r"<ex>(.*?)</ex>", re.S)
 _TRANSLATION = re.compile(r'<translation id="(\d+)">(.*?)</translation>', re.S)
 _TRANSLATED_PLACEHOLDER = re.compile(r'<ph name="([^"]*)"\s*/>')
@@ -385,7 +385,7 @@ def firefox_translation(catalog: dict[str, Any], locale: str, revision: str) -> 
             stem = key.rstrip("0123456789")
             name, version = stem, int(key[len(stem):] or 0)
         if name in names and version >= found.get(name, (-1, ""))[0]:
-            found[name] = (version, re.sub(r"\{\s*-[a-z-]*brand[a-z-]*\s*\}", "Firefox", text))
+            found[name] = (version, re.sub(r"\{\s*-(?=[a-z-]*brand)[a-z-]*\s*\}", "Firefox", text))
     policies = {name: {"description": text} for name, (_version, text) in sorted(found.items()) if "{" not in text}
     return {"revision": revision, "locale": locale, "groups": {}, "policies": policies}
 
