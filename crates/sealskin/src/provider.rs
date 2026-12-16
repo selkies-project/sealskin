@@ -1967,12 +1967,41 @@ const VPN_NETWORK_PREFIX: &str = "sealskin-vpn-";
 const CONTAINER_MARKERS: [&str; 2] = ["/.dockerenv", "/run/.containerenv"];
 
 /// The id of the container this process runs in, as its mounts show it; empty on a host.
-fn own_id() -> String {
-    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+fn own_id_in(mounts: &str) -> String {
     let pattern = regex::Regex::new(r"/(?:overlay-)?containers/([0-9a-f]{64})/").ok();
     pattern
-        .and_then(|pattern| pattern.captures(&mounts).map(|found| found[1].to_owned()))
+        .and_then(|pattern| pattern.captures(mounts).map(|found| found[1].to_owned()))
         .unwrap_or_default()
+}
+
+/// What tells this process's container apart: its host name, its id where its mounts show it,
+/// and whether an engine's marker file is in it.
+struct Own {
+    hostname: String,
+    id: String,
+    marked: bool,
+}
+
+impl Own {
+    async fn here() -> Self {
+        tokio::task::spawn_blocking(|| {
+            let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            Self {
+                hostname: hostname.trim().to_owned(),
+                id: own_id_in(&mounts),
+                marked: CONTAINER_MARKERS
+                    .iter()
+                    .any(|marker| Path::new(marker).exists()),
+            }
+        })
+        .await
+        .unwrap_or(Self {
+            hostname: String::new(),
+            id: String::new(),
+            marked: false,
+        })
+    }
 }
 
 fn taken(name: &str) -> String {
@@ -1994,14 +2023,9 @@ fn name_of(container: &Value) -> String {
 async fn own_container(
     client: &Client,
     node_name: &str,
+    own: &Own,
 ) -> Result<Option<Value>, Result<String, Error>> {
-    let hostname = tokio::task::spawn_blocking(|| {
-        std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default();
-    let hostname = hostname.trim();
-    let own = own_id();
+    let hostname = own.hostname.as_str();
     for candidate in [hostname, "sealskin"] {
         let Some(found) = inspect(client, candidate).await.map_err(Err)? else {
             continue;
@@ -2009,10 +2033,8 @@ async fn own_container(
         let id = found["Id"].as_str().unwrap_or_default();
         if found["Config"]["Hostname"] == hostname || id.starts_with(hostname) {
             let running = status_of(&found) == "running";
-            let marked = CONTAINER_MARKERS
-                .iter()
-                .any(|marker| Path::new(marker).exists());
-            if (!own.is_empty() && id != own) || (own.is_empty() && !marked && running) {
+            if (!own.id.is_empty() && id != own.id) || (own.id.is_empty() && !own.marked && running)
+            {
                 return Err(Ok(taken(&name_of(&found))));
             }
             return Ok(Some(found));
@@ -2021,7 +2043,7 @@ async fn own_container(
     if !node_name.is_empty()
         && let Some(named) = inspect(client, node_name).await.map_err(Err)?
         && status_of(&named) == "running"
-        && named["Id"].as_str() != Some(own.as_str())
+        && named["Id"].as_str() != Some(own.id.as_str())
     {
         return Err(Ok(taken(&name_of(&named))));
     }
@@ -2071,14 +2093,40 @@ fn published_ports(
 pub async fn inspect_self(
     settings: &crate::settings::Settings,
 ) -> Result<(crate::running::Host, (Option<i64>, Option<i64>)), String> {
-    let node_name = settings.node_name.as_str();
-    let mut host = crate::running::Host::on_host();
     if !Path::new("/var/run/docker.sock").exists() {
         log::info!("Docker socket not found. Assuming running on host.");
-        return Ok((host, (None, None)));
+        return Ok((crate::running::Host::on_host(), (None, None)));
     }
-    let found = match client().await {
-        Ok(client) => own_container(&client, node_name).await,
+    inspect_self_as(settings, client().await, &Own::here().await).await
+}
+
+/// The name of the server's own container in Docker, none on a host or where the engine does not
+/// say; the node's name where `node_name` sets none.
+pub async fn own_container_name(settings: &crate::settings::Settings) -> String {
+    if !Path::new("/var/run/docker.sock").exists() {
+        return String::new();
+    }
+    let Ok(client) = client().await else {
+        return String::new();
+    };
+    match own_container(&client, &settings.node_name, &Own::here().await).await {
+        Ok(Some(container)) => name_of(&container),
+        // A name another container runs under stops the start in `inspect_self`.
+        _ => String::new(),
+    }
+}
+
+/// [`inspect_self`] with the engine's client and this process as `own` tells it.
+async fn inspect_self_as(
+    settings: &crate::settings::Settings,
+    client: Result<Client, Error>,
+    own: &Own,
+) -> Result<(crate::running::Host, (Option<i64>, Option<i64>)), String> {
+    let node_name = settings.node_name.as_str();
+    let mut host = crate::running::Host::on_host();
+    host.instance_name.clone_from(&own.hostname);
+    let found = match client {
+        Ok(client) => own_container(&client, node_name, own).await,
         Err(error) => Err(Err(error)),
     };
     let container = match found {

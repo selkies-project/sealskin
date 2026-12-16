@@ -615,13 +615,36 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// This node's name: `node_name`, else the host's.
+/// The name of the server's own container in Docker, as the start found it.
+static CONTAINER_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Name this node after its container where `node_name` names it nothing: a container's host
+/// name is its short id, new each time it is made again, while its name stays. Called once,
+/// before the server's state is read.
+pub fn set_container_name(name: String) {
+    let _ = CONTAINER_NAME.set(name);
+}
+
+/// This node's name: `node_name`, else its container's, else the host's.
 fn node_name_of(settings: &Settings) -> String {
-    if settings.node_name.is_empty() {
+    let host = || {
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
         host.trim().to_owned()
+    };
+    node_name_from(
+        &settings.node_name,
+        CONTAINER_NAME.get().map_or("", String::as_str),
+        host,
+    )
+}
+
+fn node_name_from(node_name: &str, container: &str, host: impl FnOnce() -> String) -> String {
+    if !node_name.is_empty() {
+        node_name.to_owned()
+    } else if !container.is_empty() {
+        container.to_owned()
     } else {
-        settings.node_name.clone()
+        host()
     }
 }
 
@@ -1296,6 +1319,23 @@ pub(crate) mod tests {
             allowed[1]
                 .split(',')
                 .any(|name| name.trim() == "X-SealSkin-App")
+        );
+    }
+
+    #[test]
+    fn a_node_in_docker_is_named_after_its_container_unless_a_name_is_set() {
+        // Without Docker, as on a host or in tests, the host name stands in.
+        assert_eq!(
+            node_id_for(&node_name_from("", "", || "Host 1".into())),
+            "host-1"
+        );
+        assert_eq!(
+            node_id_for(&node_name_from("", "Sealskin Box", || "0123456789ab".into())),
+            "sealskin-box"
+        );
+        assert_eq!(
+            node_id_for(&node_name_from("alpha", "Sealskin Box", || "0123456789ab".into())),
+            "alpha"
         );
     }
 }

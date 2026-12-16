@@ -55,6 +55,7 @@ impl std::error::Error for StartupFailed {}
 
 async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     let port = u16::try_from(settings.api_port)?;
+    sealskin::server::set_container_name(sealskin::provider::own_container_name(&settings).await);
     App::open_store(&settings).map_err(|error| StartupFailed(error.0))?;
     let app = App::start(settings)?;
     let caddy = app.run_caddy();
