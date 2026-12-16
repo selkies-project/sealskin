@@ -6,12 +6,15 @@
 //! server's `storage_usage` measures it.
 //!
 //! A measure walks every file under the directory and adds up their sizes, one walk at a time on
-//! the node, off the request threads. It is kept for [`MEASURE_SECONDS`], in `storage_usage.yml`
+//! the node, off the request threads: an ask somebody waits on goes ahead of background walks,
+//! asks for a user already queued or walking join that walk, and bytes the server stores during a
+//! walk are added to it. It is kept for [`MEASURE_SECONDS`], in `storage_usage.yml`
 //! under `node_state_path` as well, so a restart keeps it; an ask with an older measure is
 //! answered with it while the next walk runs, and one with none waits for a walk. A change the
 //! server makes in bulk under a user's storage drops their measure ([`StorageUsage::changed`]).
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -25,13 +28,39 @@ pub const MEASURE_SECONDS: f64 = 15.0 * 60.0;
 /// When each kept measure's walk started, and the bytes it found.
 type Measures = HashMap<String, (f64, u64)>;
 
+/// A walk of one user's storage, asked for or under way.
+#[derive(Debug)]
+struct Walk {
+    /// Its measure, for those who wait on it.
+    done: tokio::sync::watch::Sender<Option<u64>>,
+    /// Bytes stored while it ran, which it may have passed by.
+    stored: u64,
+    /// Whether its measure is kept: not when the storage changed in bulk under it.
+    keep: bool,
+}
+
+/// The walks asked for, most wanted first, and the one under way.
+#[derive(Debug, Default)]
+struct Queue {
+    waiting: HashMap<String, Walk>,
+    order: BinaryHeap<Reverse<(u8, u64, String)>>,
+    count: u64,
+    /// The walk under way, and whether a later ask still joins it.
+    running: Option<(String, Walk, bool)>,
+    worker: bool,
+}
+
+const URGENT: u8 = 0;
+const BACKGROUND: u8 = 1;
+
 /// The measures of this node.
 #[derive(Debug)]
 pub struct StorageUsage {
     storage: PathBuf,
     file: PathBuf,
     measures: Mutex<Option<Measures>>,
-    walking: tokio::sync::Mutex<()>,
+    queue: Mutex<Queue>,
+    wake: tokio::sync::Notify,
 }
 
 fn now() -> f64 {
@@ -71,7 +100,8 @@ impl StorageUsage {
             storage: storage.to_path_buf(),
             file: node_state.join("storage_usage.yml"),
             measures: Mutex::new(None),
-            walking: tokio::sync::Mutex::new(()),
+            queue: Mutex::new(Queue::default()),
+            wake: tokio::sync::Notify::new(),
         }
     }
 
@@ -79,6 +109,10 @@ impl StorageUsage {
         let mut held = self.measures.lock().unwrap_or_else(PoisonError::into_inner);
         let measures = held.get_or_insert_with(|| self.load());
         change(measures)
+    }
+
+    fn queue(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn load(&self) -> Measures {
@@ -114,44 +148,116 @@ impl StorageUsage {
         }
     }
 
-    /// Walk a user's storage now, one walk at a time on the node, and keep the measure.
-    async fn measure(self: &Arc<Self>, username: &str) -> u64 {
-        let _turn = self.walking.lock().await;
-        let started = now();
-        let path = self.storage.join(username);
-        let total = tokio::task::spawn_blocking(move || walk(&path))
-            .await
-            .unwrap_or_default();
-        self.with_measures(|measures| {
-            measures.insert(username.to_owned(), (started, total));
-            self.save(measures);
-        });
-        total
+    /// Ask for a walk of a user's storage, or join the one asked for already; one somebody waits
+    /// on goes ahead of the background walks.
+    fn ask(
+        self: &Arc<Self>,
+        username: &str,
+        urgent: bool,
+    ) -> tokio::sync::watch::Receiver<Option<u64>> {
+        let mut queue = self.queue();
+        if let Some((name, walk, true)) = &queue.running
+            && name == username
+        {
+            return walk.done.subscribe();
+        }
+        let receiver = match queue.waiting.get(username) {
+            Some(walk) if !urgent => return walk.done.subscribe(),
+            Some(walk) => walk.done.subscribe(),
+            None => {
+                let (done, receiver) = tokio::sync::watch::channel(None);
+                let walk = Walk {
+                    done,
+                    stored: 0,
+                    keep: true,
+                };
+                queue.waiting.insert(username.to_owned(), walk);
+                receiver
+            }
+        };
+        queue.count += 1;
+        let entry = (
+            if urgent { URGENT } else { BACKGROUND },
+            queue.count,
+            username.to_owned(),
+        );
+        queue.order.push(Reverse(entry));
+        if !queue.worker {
+            queue.worker = true;
+            let usage = Arc::clone(self);
+            tokio::spawn(async move { usage.work().await });
+        }
+        drop(queue);
+        self.wake.notify_one();
+        receiver
+    }
+
+    /// Walk what is asked for, most wanted first, one walk at a time on the node.
+    async fn work(self: Arc<Self>) {
+        loop {
+            let next = {
+                let mut queue = self.queue();
+                loop {
+                    let Some(Reverse((_, _, name))) = queue.order.pop() else {
+                        break None;
+                    };
+                    // The copy an entry left behind when it went ahead of the queue.
+                    if let Some(walk) = queue.waiting.remove(&name) {
+                        queue.running = Some((name.clone(), walk, true));
+                        break Some(name);
+                    }
+                }
+            };
+            let Some(name) = next else {
+                self.wake.notified().await;
+                continue;
+            };
+            let started = now();
+            let path = self.storage.join(&name);
+            let found = tokio::task::spawn_blocking(move || walk(&path))
+                .await
+                .unwrap_or_default();
+            let Some((_, walk, _)) = self.queue().running.take() else {
+                continue;
+            };
+            let total = found + walk.stored;
+            if walk.keep {
+                self.with_measures(|measures| {
+                    measures.insert(name.clone(), (started, total));
+                    self.save(measures);
+                });
+            }
+            walk.done.send_replace(Some(total));
+        }
+    }
+
+    async fn measured(self: &Arc<Self>, username: &str, current: bool) -> u64 {
+        let kept = self.with_measures(|measures| measures.get(username).copied());
+        if let Some((started, total)) = kept
+            && now() - started < MEASURE_SECONDS
+        {
+            return total;
+        }
+        let waits = current || kept.is_none();
+        let mut done = self.ask(username, waits);
+        if let (Some((_, total)), false) = (kept, waits) {
+            return total;
+        }
+        match done.wait_for(Option::is_some).await {
+            Ok(total) => total.unwrap_or_default(),
+            Err(_) => 0,
+        }
     }
 
     /// The bytes under a user's storage directory on this node (see the module's account).
     pub async fn used(self: &Arc<Self>, username: &str) -> u64 {
-        let kept = self.with_measures(|measures| measures.get(username).copied());
-        match kept {
-            Some((started, total)) if now() - started < MEASURE_SECONDS => total,
-            Some((_, total)) => {
-                let usage = Arc::clone(self);
-                let username = username.to_owned();
-                tokio::spawn(async move { usage.measure(&username).await });
-                total
-            }
-            None => self.measure(username).await,
-        }
+        self.measured(username, false).await
     }
 
     /// The bytes under a user's storage directory, walked again where the kept measure is
     /// older than [`MEASURE_SECONDS`], as a storage limit asks for them.
     pub async fn current(self: &Arc<Self>, username: &str) -> u64 {
-        let kept = self.with_measures(|measures| measures.get(username).copied());
-        match kept {
-            Some((started, total)) if now() - started < MEASURE_SECONDS => total,
-            _ => self.measure(username).await,
-        }
+        self.measured(username, true).await
     }
 
     /// The name of the storage directory that holds `path`, none for a path outside them.
@@ -169,6 +275,11 @@ impl StorageUsage {
         let Some(owner) = self.owner(path) else {
             return;
         };
+        if let Some((name, walk, true)) = &mut self.queue().running
+            && *name == owner
+        {
+            walk.stored += size;
+        }
         self.with_measures(|measures| {
             if let Some(measure) = measures.get_mut(&owner) {
                 measure.1 += size;
@@ -187,6 +298,14 @@ impl StorageUsage {
                 self.save(measures);
             }
         });
+        // Those who wait on a walk already past the change still get its answer; the next ask
+        // walks again.
+        if let Some((name, walk, joined)) = &mut self.queue().running
+            && *name == owner
+        {
+            walk.keep = false;
+            *joined = false;
+        }
     }
 }
 
@@ -246,5 +365,25 @@ mod tests {
         );
         usage.changed(&home.join("upload"));
         assert_eq!(usage.current("ann").await, 20);
+    }
+
+    #[tokio::test]
+    async fn asks_for_one_user_at_once_share_one_walk() {
+        let state = tempfile::tempdir().expect("a directory");
+        let storage = state.path().join("storage");
+        std::fs::create_dir_all(storage.join("cy")).expect("a home");
+        std::fs::write(storage.join("cy/a"), [b'x'; 4]).expect("a file");
+        let usage = Arc::new(StorageUsage::new(&storage, state.path()));
+        let asks: Vec<_> = (0..20)
+            .map(|_| {
+                let usage = Arc::clone(&usage);
+                tokio::spawn(async move { usage.current("cy").await })
+            })
+            .collect();
+        for ask in asks {
+            assert_eq!(ask.await.expect("answered"), 4);
+        }
+        let queue = usage.queue();
+        assert!(queue.waiting.is_empty() && queue.running.is_none() && queue.count <= 20);
     }
 }
