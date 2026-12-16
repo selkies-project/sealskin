@@ -761,9 +761,7 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
                             {"type": "error", "message": "This application is not open to the session's owner."}
                         )
                     elif target_app_id:
-                        asyncio.create_task(
-                            handle_restart_app(target_app_id, data.get("timezone"))
-                        )
+                        state.spawn(handle_restart_app(target_app_id, data.get("timezone")))
 
                 elif action == "swap_app" and is_controller:
                     target_app_id = data.get("app_id")
@@ -772,9 +770,7 @@ async def room_websocket(websocket: WebSocket, session_id: UUID) -> None:
                             {"type": "error", "message": "This application is not open to the session's owner."}
                         )
                     elif target_app_id:
-                        asyncio.create_task(
-                            handle_swap_app(target_app_id, data.get("timezone"))
-                        )
+                        state.spawn(handle_swap_app(target_app_id, data.get("timezone")))
 
                 elif action == "request_resolutions" and is_controller:
                     await broadcast_to_room(session_id_str, {"type": "request_resolutions"})

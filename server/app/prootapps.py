@@ -645,7 +645,7 @@ def reconcile() -> None:
         folders = []
     for entry in folders:
         if entry not in state.proot_catalogs and os.path.isdir(os.path.join(settings.proot_apps_path, entry)):
-            asyncio.create_task(discard(entry))
+            state.spawn(discard(entry))
 
 
 def _remove_content(catalog_id: str) -> None:

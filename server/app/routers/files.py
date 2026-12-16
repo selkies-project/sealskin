@@ -223,7 +223,7 @@ async def initiate_deletion(
         raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
     task_id = str(uuid.uuid4())
     state.deletion_tasks[task_id] = {"status": "pending", "username": user["username"]}
-    asyncio.create_task(_perform_deletion(task_id, user["username"], home_dir, req.paths))
+    state.spawn(_perform_deletion(task_id, user["username"], home_dir, req.paths))
     return {"message": "Deletion task started.", "task_id": task_id}
 
 

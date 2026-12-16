@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -147,6 +148,24 @@ class RuntimeState:
     server_private_key: Any = None
     server_public_key_pem: str = ""
     branding: Branding = field(default_factory=Branding)
+    background: set[asyncio.Task[Any]] = field(default_factory=set)
+
+    def spawn(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        """Run a coroutine no caller awaits, holding its task until it ends.
+
+        The event loop keeps only a weak reference to a task, so one nothing else holds could be
+        collected before it finishes.
+
+        Args:
+            work: The coroutine to run.
+
+        Returns:
+            Its task.
+        """
+        task = asyncio.create_task(work)
+        self.background.add(task)
+        task.add_done_callback(self.background.discard)
+        return task
 
 
 state = RuntimeState()

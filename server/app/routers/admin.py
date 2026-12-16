@@ -473,7 +473,7 @@ async def install_app(decrypted_body: dict[str, Any] = Depends(get_decrypted_req
     await config_store.save_installed_apps()
     if not resolved:
         raise HTTPException(status_code=422, detail="Application could not be resolved against its store.")
-    asyncio.create_task(pull_and_cache_image(resolved.provider_config.image))
+    state.spawn(pull_and_cache_image(resolved.provider_config.image))
     return resolved
 
 
@@ -508,7 +508,7 @@ async def update_installed_app(
         raise HTTPException(status_code=422, detail="Application could not be resolved against its store.")
     app_icons.forget(app_id, resolved.logo)
     if old_image != resolved.provider_config.image:
-        asyncio.create_task(pull_and_cache_image(resolved.provider_config.image))
+        state.spawn(pull_and_cache_image(resolved.provider_config.image))
     return resolved
 
 
@@ -545,7 +545,7 @@ async def patch_installed_app(
         raise HTTPException(status_code=422, detail="Application could not be resolved against its store.")
     app_icons.forget(app_id, resolved.logo)
     if old_image != resolved.provider_config.image:
-        asyncio.create_task(pull_and_cache_image(resolved.provider_config.image))
+        state.spawn(pull_and_cache_image(resolved.provider_config.image))
     return resolved
 
 
