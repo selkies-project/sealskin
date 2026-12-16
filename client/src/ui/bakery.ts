@@ -183,7 +183,7 @@ const offersOf = (value: unknown): Offers => {
     hidden: listOf(offered.hidden),
   };
 };
-const problemsOf = (value: unknown): Problem[] => recordsOf(value).map((problem) => ({ step: problem.step, line: Number(problem.line || 0), level: String(problem.level), message: String(problem.message) }));
+const problemsOf = (value: unknown): Problem[] => recordsOf(value).map((problem) => ({ step: problem.step, line: Number(problem.line || 0), level: problem.level === 'error' ? 'error' : 'warning', message: String(problem.message) }));
 
 /**
  * A step as a recipe holds it, field by field.
@@ -1061,7 +1061,7 @@ function paintCode(): void {
     const tinted = line.trimStart().startsWith('#')
       ? `<span class="c">${escapeHtml(line)}</span>`
       : escapeHtml(line).replace(INSTRUCTION, '$1<span class="k">$2</span>');
-    return `<div class="bk-ln${step && step === openStep ? ' hot' : ''}" data-step="${String(step)}"><span class="bk-no">${index + 1}</span><span class="bk-tx">${tinted || ' '}</span></div>`;
+    return `<div class="bk-ln${step && step === openStep ? ' hot' : ''}" data-step="${escapeHtml(step)}"><span class="bk-no">${index + 1}</span><span class="bk-tx">${tinted || ' '}</span></div>`;
   }).join('');
 }
 
