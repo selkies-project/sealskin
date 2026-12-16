@@ -100,7 +100,7 @@ export interface Step {
   /** A file of the state directory, read as text. */
   file?: string;
   restart?: boolean;
-  /** Values kept for later steps, each by the JSON pointer of the answer's document it is read at, or `header:<name>` for a header of the answer. */
+  /** Values kept for later steps, each by the JSON pointer of the answer's document it is read at, `header:<name>` for a header of the answer, or `header:<name>?<parameter>` for a query parameter of the address a header holds. */
   capture?: Record<string, string>;
   /** Matcher kinds by JSON pointer of the answer's document. */
   mask?: Record<string, string>;
@@ -335,7 +335,13 @@ export class World {
   /** Keep what a step captures of the answer it just had. */
   keep(step: Step): void {
     for (const [name, pointer] of Object.entries(step.capture ?? {})) {
-      this._variables.set(name, pointer.startsWith('header:') ? this._headers[pointer.slice(7)] : at(this._document, pointer));
+      if (!pointer.startsWith('header:')) {
+        this._variables.set(name, at(this._document, pointer));
+        continue;
+      }
+      const [header, parameter] = pointer.slice(7).split('?');
+      const value = this._headers[header];
+      this._variables.set(name, parameter === undefined || typeof value !== 'string' ? value : new URL(value, 'http://answer.invalid').searchParams.get(parameter) ?? undefined);
     }
   }
 

@@ -236,6 +236,121 @@
             "sealskin_sso=<<value>>; HttpOnly; Max-Age=600; Path=/api/auth/; SameSite=lax"
           ]
         }
+      },
+      "capture": {
+        "relay": "header:location?RelayState"
+      }
+    },
+    {
+      "name": "a SAML response wrapped around the one its signature covers, which sits inside that signature (XSW1), is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/acs",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/acs-xsw1.txt}&RelayState=${relay}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=failed",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the SAML login starts another flow",
+      "as": "web:b",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/sso",
+            "query": {
+              "SAMLRequest": "<<base64>>",
+              "RelayState": "<<token>>"
+            }
+          },
+          "set-cookie": [
+            "sealskin_sso=<<value>>; HttpOnly; Max-Age=600; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      },
+      "capture": {
+        "relay2": "header:location?RelayState"
+      }
+    },
+    {
+      "name": "a SAML response whose signed assertion sits inside an evil assertion's signature (XSW6) is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/acs",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/acs-xsw6.txt}&RelayState=${relay2}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=failed",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the SAML login starts another flow",
+      "as": "web:b",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/login"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/sso",
+            "query": {
+              "SAMLRequest": "<<base64>>",
+              "RelayState": "<<token>>"
+            }
+          },
+          "set-cookie": [
+            "sealskin_sso=<<value>>; HttpOnly; Max-Age=600; Path=/api/auth/; SameSite=lax"
+          ]
+        }
+      },
+      "capture": {
+        "relay3": "header:location?RelayState"
+      }
+    },
+    {
+      "name": "a SAML response with text after its signature is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/acs",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/acs-signature-tail.txt}&RelayState=${relay3}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": "/#sso-error=failed",
+          "set-cookie": [
+            "sealskin_sso=; Max-Age=0; Path=/api/auth/; SameSite=lax"
+          ]
+        }
       }
     },
     {
@@ -320,6 +435,46 @@
           "Content-Type": "application/x-www-form-urlencoded"
         },
         "text": "SAMLRequest=bm90aGluZw%3D%3D"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by form whose signature the XML Signature schema refuses is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/logout-post-schema-break.txt}"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by form with an empty signature value is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/logout-post-signature-empty.txt}"
       },
       "expect": {
         "status": 400,
