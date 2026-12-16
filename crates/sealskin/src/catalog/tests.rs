@@ -163,6 +163,167 @@ fn legacy_snapshot_is_migrated_and_file_rewritten() {
 }
 
 #[test]
+fn store_update_applies_after_reload() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut catalog = with_firefox(directory.path());
+    catalog.set_record(record_of(
+        json!({ "id": "app-3", "source": "Test Store", "source_app_id": "firefox" }),
+    ));
+    let image = |catalog: &Catalog| {
+        catalog.app("app-3").expect("resolved")["provider_config"]["image"]
+            .as_str()
+            .expect("an image")
+            .to_owned()
+    };
+    assert!(image(&catalog).ends_with(":latest"));
+    let mut updated = store_app();
+    updated["provider_config"]["image"] = json!("lscr.io/linuxserver/firefox:2.0");
+    let cache = catalog.cache_file("Test Store").expect("a cache file");
+    std::fs::write(cache, yaml::dump(&json!({ "apps": [updated] }), true)).expect("written");
+    catalog.load_entries();
+    catalog.resolve_all();
+    assert!(image(&catalog).ends_with(":2.0"));
+}
+
+#[tokio::test]
+async fn the_autostart_refresh_fetches_a_few_at_a_time_over_one_client() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = socket.local_addr().expect("an address").port();
+    let (running, most) = (
+        std::sync::Arc::new(AtomicUsize::new(0)),
+        std::sync::Arc::new(AtomicUsize::new(0)),
+    );
+    let (counting, peak) = (running.clone(), most.clone());
+    // Answers every script after a moment, and leaves one unanswered.
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = socket.accept().await {
+            let (counting, peak) = (counting.clone(), peak.clone());
+            tokio::spawn(async move {
+                let mut request = vec![0u8; 4096];
+                let read = stream.read(&mut request).await.unwrap_or_default();
+                let text = String::from_utf8_lossy(&request[..read]).into_owned();
+                let path = text
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_owned();
+                let now = counting.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                counting.fetch_sub(1, Ordering::SeqCst);
+                if path.ends_with("/app7-wayland") {
+                    return;
+                }
+                let body = "#!/bin/sh\n";
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(body.as_bytes()).await;
+            });
+        }
+    });
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut catalog = with_firefox(directory.path());
+    catalog.stores.push(store(
+        "Big Store",
+        &format!("http://127.0.0.1:{port}/apps.yml"),
+    ));
+    let apps: Vec<Value> = (0..30)
+        .map(|n| json!({ "id": format!("app{n}"), "name": format!("App {n}"), "provider_config": { "image": "x", "autostart": true } }))
+        .collect();
+    let cache = catalog.cache_file("Big Store").expect("a cache file");
+    std::fs::write(cache, yaml::dump(&json!({ "apps": apps }), true)).expect("written");
+    catalog.load_entries();
+    let scripts = catalog.autostart_directory().join("Big Store");
+    refresh_autostart_caches(&tokio::sync::RwLock::new(catalog)).await;
+    let most = most.load(Ordering::SeqCst);
+    assert!(1 < most && most <= AUTOSTART_FETCHES, "{most}");
+    assert_eq!(
+        std::fs::read_to_string(scripts.join("app0-wayland")).expect("a script"),
+        "#!/bin/sh\n"
+    );
+    assert!(scripts.join("app7").exists() && !scripts.join("app7-wayland").exists());
+}
+
+#[tokio::test]
+async fn a_refresh_prefetches_the_stores_pictures_and_prunes_the_rest() {
+    let _turn = logos::tests::TURNS.lock().await;
+    let (port, seen) = crate::fetch::tests::listener(vec![(
+        "/firefox.png",
+        200,
+        "image/png",
+        b"\x89PNG\r\n\x1a\n picture".to_vec(),
+    )])
+    .await;
+    let picture = format!("http://127.0.0.1:{port}/firefox.png");
+    let mut entry = store_app();
+    entry["logo"] = json!(picture);
+    let document = yaml::dump(&json!({ "apps": [entry] }), true).into_bytes();
+    let (store_port, _) =
+        crate::fetch::tests::listener(vec![("/apps.yml", 200, "text/yaml", document)]).await;
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut catalog = with_firefox(directory.path());
+    catalog.stores = vec![store(
+        "Test Store",
+        &format!("http://127.0.0.1:{store_port}/apps.yml"),
+    )];
+    // A test's listener is on the loopback address: the trusted path stands in for the public one.
+    let _ = logos::local(&picture, true);
+    let logos = directory.path().join("cache/logos");
+    std::fs::create_dir_all(&logos).expect("a directory");
+    let stale = logos.join(format!("{}.png", "0".repeat(32)));
+    std::fs::write(&stale, b"").expect("written");
+    refresh_store_caches(&tokio::sync::RwLock::new(catalog)).await;
+    let asked: Vec<String> = seen
+        .lock()
+        .expect("the notes")
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect();
+    assert_eq!(asked, ["/firefox.png"]);
+    assert!(
+        std::fs::read_dir(&logos)
+            .expect("the logos")
+            .filter_map(Result::ok)
+            .any(|file| file
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&logos::name_of(&picture)))
+    );
+    assert!(!stale.exists());
+}
+
+#[test]
+fn apps_sessions_and_links_hand_out_the_served_address() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let catalog = with_firefox(directory.path());
+    let address = "https://example.invalid/firefox.png";
+    let served = logos::local(address, false);
+    assert_eq!(
+        catalog.entries["Test Store"]["firefox"]["logo"],
+        json!(served)
+    );
+    let record = record_of(json!({
+        "id": "app-1", "source": "Test Store", "source_app_id": "firefox", "app_template": "Default",
+        "users": ["all"], "overrides": { "logo": address },
+    }));
+    assert_eq!(
+        catalog.resolve(&record).expect("resolved")["logo"],
+        json!(served)
+    );
+    let updated = catalog
+        .apply_partial_update(&record, &object(json!({ "logo": address })))
+        .expect("updated");
+    assert_eq!(updated["overrides"], json!({}));
+}
+
+#[test]
 fn invalid_record_does_not_wipe_list() {
     let directory = tempfile::tempdir().expect("a directory");
     let mut catalog = with_firefox(directory.path());

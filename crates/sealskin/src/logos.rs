@@ -353,7 +353,7 @@ pub async fn serve(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fetch::tests::listener;
     use axum::body::to_bytes;
@@ -361,7 +361,7 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n picture";
 
     /// The tests that fetch take turns: a prefetch fetches every name handed out in the process.
-    static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     async fn picture_listener() -> (u16, std::sync::Arc<Mutex<Vec<(String, Option<String>)>>>) {
         listener(vec![

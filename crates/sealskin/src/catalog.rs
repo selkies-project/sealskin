@@ -1339,7 +1339,7 @@ pub async fn refresh_store_caches(catalog: &tokio::sync::RwLock<Catalog>) {
 
 /// Fetch one autostart script into the cache with its `ETag`; an address that answers 404 leaves
 /// an empty file.
-async fn fetch_script(
+pub(crate) async fn fetch_script(
     directory: PathBuf,
     netrc: String,
     store: String,

@@ -470,6 +470,66 @@ fn shared_paths_map_to_keys_and_a_nodes_own_files_to_none() {
 }
 
 #[test]
+fn keys_outside_the_shared_objects_are_refused() {
+    let state = tempfile::tempdir().expect("a directory");
+    let settings = settings(state.path());
+    for key in [
+        "../etc/passwd",
+        "keys/../../x",
+        "sessions.yml",
+        "keys/users/.tmp-x",
+        "keys//x",
+    ] {
+        assert_eq!(store::path_for(&settings, key), None, "{key}");
+    }
+}
+
+#[test]
+fn file_store_keeps_objects_where_the_settings_say_and_writes_conditionally() {
+    let state = tempfile::tempdir().expect("a directory");
+    let settings = settings(state.path());
+    let files = store::FileStore::default();
+    let key = "keys/users/alice";
+    let tag = files
+        .put(&settings, key, b"one", None, true)
+        .expect("written");
+    assert_eq!(
+        std::fs::read(state.path().join("keys_base_path/users/alice")).expect("the file"),
+        b"one"
+    );
+    assert!(matches!(
+        files.put(&settings, key, b"two", None, true),
+        Err(Failed::Conflict)
+    ));
+    let newer = files
+        .put(&settings, key, b"two", Some(&tag), false)
+        .expect("written");
+    assert!(matches!(
+        files.put(&settings, key, b"three", Some(&tag), false),
+        Err(Failed::Conflict)
+    ));
+    assert!(matches!(
+        files.delete(&settings, key, Some(&tag)),
+        Err(Failed::Conflict)
+    ));
+    assert_eq!(
+        files.get(&settings, key),
+        Some((b"two".to_vec(), newer.clone()))
+    );
+    files
+        .put(&settings, "installed_apps.yml", b"[]", None, false)
+        .expect("written");
+    let listed =
+        |prefix: &str| -> Vec<String> { files.list(&settings, prefix).keys().cloned().collect() };
+    let mut everything = listed("");
+    everything.sort();
+    assert_eq!(everything, ["installed_apps.yml", key]);
+    assert_eq!(listed("keys/"), [key]);
+    files.delete(&settings, key, Some(&newer)).expect("deleted");
+    assert_eq!(files.get(&settings, key), None);
+}
+
+#[test]
 fn a_record_removed_as_read_keeps_what_another_node_wrote_meanwhile() {
     let _turn = one_at_a_time();
     let state = tempfile::tempdir().expect("a directory");

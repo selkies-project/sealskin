@@ -226,6 +226,46 @@ mod tests {
         );
     }
 
+    fn temporaries(directory: &Path) -> Vec<String> {
+        fs::read_dir(directory)
+            .expect("a directory")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with(".tmp-"))
+            .collect()
+    }
+
+    #[test]
+    fn write_yaml_sync_is_atomic_and_records_hash() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("data.yml");
+        let document = serde_json::json!({"a": 1, "b": [1, 2]});
+        write_yaml(&path, &document).expect("written");
+        assert_eq!(read_yaml(&path).expect("read"), document);
+        assert!(written_by_us(&path));
+        assert!(temporaries(directory.path()).is_empty());
+        fs::write(&path, "a: 2\n").expect("edited");
+        assert!(!written_by_us(&path));
+    }
+
+    #[test]
+    fn write_yaml_serialises_concurrent_writers() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("concurrent.yml");
+        std::thread::scope(|scope| {
+            for value in 0..10 {
+                let path = &path;
+                scope.spawn(move || {
+                    write_yaml(path, &serde_json::json!({ "value": value })).expect("written");
+                });
+            }
+        });
+        let data = read_yaml(&path).expect("read");
+        let keys: Vec<&String> = data.as_object().expect("a mapping").keys().collect();
+        assert_eq!(keys, ["value"]);
+        assert!((0..10).contains(&data["value"].as_i64().expect("a number")));
+        assert!(temporaries(directory.path()).is_empty());
+    }
+
     #[test]
     fn a_missing_file_reads_as_none_and_a_directory_lists_its_files_alone() {
         let directory = tempfile::tempdir().expect("a directory");

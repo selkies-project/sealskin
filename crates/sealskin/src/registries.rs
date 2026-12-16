@@ -578,6 +578,95 @@ mod tests {
         assert_eq!(mirror("ghcr.io/a/b:1", ""), "ghcr.io/a/b:1");
     }
 
+    const MIRRORS: &str = "lscr.io=registry.example/lscr, docker.io=registry.example/hub/,ghcr.io=registry.example/ghcr";
+
+    #[test]
+    fn mirrors_rewrite_the_registry_of_a_reference() {
+        let digest = format!("sha256:{}", "b".repeat(64));
+        for (image, expected) in [
+            (
+                "lscr.io/linuxserver/firefox:latest".to_owned(),
+                "registry.example/lscr/linuxserver/firefox:latest".to_owned(),
+            ),
+            (
+                "nginx".to_owned(),
+                "registry.example/hub/library/nginx:latest".to_owned(),
+            ),
+            (
+                "docker.io/linuxserver/webtop:ubuntu".to_owned(),
+                "registry.example/hub/linuxserver/webtop:ubuntu".to_owned(),
+            ),
+            (
+                format!("ghcr.io/x/y@{digest}"),
+                format!("registry.example/ghcr/x/y@{digest}"),
+            ),
+            (
+                "quay.io/team/app:1".to_owned(),
+                "quay.io/team/app:1".to_owned(),
+            ),
+        ] {
+            assert_eq!(mirror(&image, MIRRORS), expected, "{image}");
+        }
+    }
+
+    #[test]
+    fn without_mirrors_a_reference_is_left_as_it_is() {
+        assert_eq!(mirror("nginx", ""), "nginx");
+    }
+
+    #[test]
+    fn docker_config_serves_hosts_however_it_spells_them() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("config.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "auths": {
+                    "https://index.docker.io/v1/": { "auth": STANDARD.encode("hubuser:hubpass") },
+                    "registry.example:5000": { "username": "u", "password": "p" },
+                    "ghcr.io": { "identitytoken": "only-a-token" },
+                },
+                "credsStore": "desktop",
+            })
+            .to_string(),
+        )
+        .expect("written");
+        let path = path.to_string_lossy();
+        let pair = |user: &str, password: &str| Some((user.to_owned(), password.to_owned()));
+        let auths = registry_auths(Auths::new(), &path);
+        assert_eq!(
+            auths,
+            [
+                (
+                    DOCKER_HUB.to_owned(),
+                    ("hubuser".to_owned(), "hubpass".to_owned())
+                ),
+                (
+                    "registry.example:5000".to_owned(),
+                    ("u".to_owned(), "p".to_owned())
+                ),
+            ]
+            .into()
+        );
+        assert_eq!(credential("docker.io", &auths), pair("hubuser", "hubpass"));
+        assert_eq!(credential("ghcr.io", &auths), None);
+        assert_eq!(docker_auth("nginx", &path), pair("hubuser", "hubpass"));
+        assert_eq!(
+            docker_auth("registry.example:5000/team/app:v2", &path),
+            pair("u", "p")
+        );
+        assert_eq!(docker_auth("lscr.io/linuxserver/firefox", &path), None);
+    }
+
+    #[test]
+    fn no_file_means_no_credentials() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let missing = directory.path().join("missing.json");
+        let missing = missing.to_string_lossy();
+        assert!(registry_auths(Auths::new(), &missing).is_empty());
+        assert_eq!(docker_auth("nginx", &missing), None);
+    }
+
     #[test]
     fn a_config_file_gives_a_credential_per_host() {
         let document = serde_json::json!({

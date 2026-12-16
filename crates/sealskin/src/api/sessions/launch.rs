@@ -1944,6 +1944,47 @@ mod rooms;
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn autostart_cache_never_leaves_its_directory() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let victim = state.path().join("victim");
+        std::fs::write(&victim, "kept").expect("written");
+        let escape = format!(
+            "{}{}",
+            "../".repeat(8),
+            victim.to_string_lossy().trim_start_matches('/')
+        );
+        // A store that has no script for the id, which empties the cache file.
+        let (port, _) = crate::fetch::tests::listener(Vec::new()).await;
+        crate::catalog::fetch_script(
+            PathBuf::from(&app.settings.autostart_cache_path),
+            String::new(),
+            "SealSkin Apps".into(),
+            format!("http://127.0.0.1:{port}"),
+            escape.clone(),
+            "",
+        )
+        .await;
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "kept");
+        let installed = |app_id: &str| {
+            json!({ "source": "SealSkin Apps", "source_app_id": app_id })
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            autostart_cache(&app, &installed(&escape), false).await,
+            None
+        );
+        assert!(
+            autostart_cache(&app, &installed("firefox"), false)
+                .await
+                .expect("a path")
+                .ends_with("SealSkin Apps/firefox")
+        );
+    }
+
     #[test]
     fn a_launch_takes_web_ftp_and_magnet_addresses_alone() {
         let take = |url: &str| {

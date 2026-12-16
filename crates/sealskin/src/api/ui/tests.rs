@@ -504,6 +504,161 @@ fn the_template_schema_is_the_one_python_reads() {
     assert_eq!(names.len(), count, "no setting is named twice");
 }
 
+const WEBRTC_GROUPS: [&str; 7] = [
+    "mode",
+    "transport",
+    "stun",
+    "turn",
+    "turnRest",
+    "cloudflare",
+    "extra",
+];
+
+/// The schema the server serves, read from the repository's file.
+fn served_schema() -> Value {
+    template_schema(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../server/app/template_schema.yml"
+    ))
+    .expect("the schema")
+}
+
+fn texts(values: &Value, field: &str) -> Vec<String> {
+    values
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value[field].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn schema_entries_are_well_formed() {
+    let schema = served_schema();
+    let entries = schema["settings"].as_array().expect("settings");
+    let mut names = texts(&schema["settings"], "name");
+    let count = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), count, "duplicate names");
+    let sections = texts(&schema["sections"], "id");
+    let mut unique = sections.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert!(!sections.is_empty() && unique.len() == sections.len());
+    assert!(
+        schema["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .all(|section| crate::users::truthy(section.get("icon")))
+    );
+    let categories = ["ui", "app", "hardening", "general", "webrtc", "docker"];
+    for entry in entries {
+        let name = entry["name"].as_str().expect("a name");
+        let text = |field: &str| entry[field].as_str().unwrap_or_default();
+        assert!(categories.contains(&text("category")), "{name}");
+        assert!(sections.iter().any(|id| id == text("section")), "{name}");
+        assert_eq!(
+            text("category") == "webrtc",
+            text("section") == "webrtc",
+            "{name}"
+        );
+        assert_eq!(
+            text("category") == "docker",
+            text("section") == "container",
+            "{name}"
+        );
+        if text("category") == "webrtc" {
+            assert!(WEBRTC_GROUPS.contains(&text("group")), "{name}");
+        } else {
+            assert!(text("group").is_empty(), "{name}");
+        }
+        assert!(
+            ["text", "boolean", "select", "yaml"].contains(&text("type")),
+            "{name}"
+        );
+        if text("type") == "boolean" {
+            assert!(["true", "false"].contains(&text("default")), "{name}");
+        }
+        let options = entry["options"].as_array().cloned().unwrap_or_default();
+        if text("type") == "select" {
+            let values = texts(&entry["options"], "value");
+            assert!(
+                !values.is_empty() && values.iter().any(|value| value == text("default")),
+                "{name}"
+            );
+            assert!(
+                options
+                    .iter()
+                    .all(|option| crate::users::truthy(option.get("label"))
+                        || crate::users::truthy(option.get("label_key"))),
+                "{name}"
+            );
+        } else {
+            assert!(options.is_empty(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn every_locale_labels_every_setting() {
+    let schema = served_schema();
+    let keys = |value: &Value| -> std::collections::BTreeSet<String> {
+        value
+            .as_object()
+            .map(|object| object.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    let sections: std::collections::BTreeSet<String> =
+        texts(&schema["sections"], "id").into_iter().collect();
+    let names: std::collections::BTreeSet<String> =
+        texts(&schema["settings"], "name").into_iter().collect();
+    let groups: std::collections::BTreeSet<String> = WEBRTC_GROUPS
+        .iter()
+        .map(|group| (*group).to_owned())
+        .collect();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/src/i18n");
+    let mut locales: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+        .expect("the translations")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect();
+    locales.sort();
+    assert!(!locales.is_empty());
+    for locale in locales {
+        let document: Value =
+            serde_json::from_slice(&std::fs::read(&locale).expect("a locale")).expect("JSON");
+        let texts = &document["options"]["appTemplates"];
+        let label = locale.display();
+        assert_eq!(keys(&texts["sections"]), sections, "{label}");
+        assert_eq!(keys(&texts["groups"]), groups, "{label}");
+        assert_eq!(keys(&texts["settings"]), names, "{label}");
+        for entry in schema["settings"].as_array().expect("settings") {
+            let name = entry["name"].as_str().expect("a name");
+            let text = &texts["settings"][name];
+            assert!(
+                crate::users::truthy(text.get("label"))
+                    && crate::users::truthy(text.get("description")),
+                "{label} {name}"
+            );
+            let wanted: std::collections::BTreeSet<String> = label_keys(&entry["options"]);
+            assert_eq!(keys(&text["options"]), wanted, "{label} {name}");
+        }
+    }
+}
+
+/// The `label_key`s of a select's options.
+fn label_keys(options: &Value) -> std::collections::BTreeSet<String> {
+    texts(options, "label_key")
+        .into_iter()
+        .filter(|key| !key.is_empty())
+        .collect()
+}
+
 #[tokio::test]
 async fn manifest_opens_what_installed_apps_open() {
     let state = tempfile::tempdir().expect("a directory");

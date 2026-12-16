@@ -168,6 +168,216 @@ fn no_group_file_may_take_a_reserved_name_and_the_default_group_stays() {
     ));
 }
 
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn named(list: &[&str]) -> Vec<Value> {
+    list.iter().map(|name| json!(name)).collect()
+}
+
+#[test]
+fn a_user_in_no_group_keeps_their_own_settings_and_is_judged_by_the_default_group() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    directory
+        .create_user(
+            "bob",
+            Some(""),
+            &settings_with(&json!({"group": "staff", "public_sharing": true})),
+        )
+        .expect("made");
+    directory
+        .create_user(
+            "carol",
+            Some(""),
+            &settings_with(&json!({"session_limit": 3, "gpu": false})),
+        )
+        .expect("made");
+    let effective = directory.effective_settings("carol", None);
+    assert_eq!(
+        json!([
+            effective["session_limit"],
+            effective["gpu"],
+            effective["groups"],
+            effective["group"]
+        ]),
+        json!([3, false, ["default"], "default"])
+    );
+    assert!(directory.groups_of("carol", None).is_empty());
+    // The group of an older record's `none` is no group.
+    directory
+        .update_user_settings(
+            "carol",
+            &settings_with(&json!({"group": "none", "groups": ["none", "default"]})),
+        )
+        .expect("updated");
+    let again =
+        Directory::load(&root.path().join("keys"), &root.path().join("groups"), "").expect("read");
+    let stored = again
+        .get("carol")
+        .expect("carol")
+        .settings
+        .expect("settings");
+    assert_eq!(
+        (&stored["groups"], &stored["group"]),
+        (&json!([]), &json!("default"))
+    );
+}
+
+#[test]
+fn a_user_a_sign_in_creates_in_no_group_is_held_until_grouped_or_approved() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    directory
+        .ensure_user(
+            "erin",
+            "oidc",
+            "oidc https://idp sub-9",
+            &names(&["nobody"]),
+            true,
+            true,
+        )
+        .expect("made");
+    let approved = |directory: &Directory, name: &str| {
+        directory
+            .get(name)
+            .expect("the user")
+            .settings
+            .expect("settings")
+            .get("approved")
+            .cloned()
+    };
+    assert_eq!(approved(&directory, "erin"), Some(json!(false)));
+    assert!(directory.held("erin", Some(&named(&["nobody"]))));
+    // A group the provider names later lets the user in, as does one by mapping.
+    assert!(!directory.held("erin", Some(&named(&["power"]))));
+    assert!(!directory.held("erin", Some(&named(&["employees"]))));
+    directory
+        .update_user_settings("erin", &settings_with(&json!({"groups": ["power"]})))
+        .expect("updated");
+    assert!(!directory.held("erin", None));
+    directory
+        .update_user_settings("erin", &default_user_settings())
+        .expect("updated");
+    assert!(directory.held("erin", None));
+    assert_eq!(approved(&directory, "erin"), Some(json!(false)));
+    directory.approve("erin", &[]).expect("approved");
+    assert!(!directory.held("erin", None));
+    assert_eq!(approved(&directory, "erin"), Some(json!(true)));
+    assert_eq!(
+        directory.effective_settings("erin", None)["groups"],
+        json!(["default"])
+    );
+    // Off, the setting stops holding new users and releases nobody already held.
+    directory
+        .ensure_user("ed", "proxy", "", &[], true, true)
+        .expect("made");
+    assert!(directory.held("ed", None));
+    directory
+        .ensure_user("frank", "proxy", "", &[], true, false)
+        .expect("made");
+    assert_eq!(approved(&directory, "frank"), None);
+    assert!(!directory.held("frank", None));
+    assert!(directory.held("ed", None));
+}
+
+#[test]
+fn a_user_the_provider_puts_in_a_group_or_an_administrator_made_is_never_held() {
+    let root = tempfile::tempdir().expect("a directory");
+    policy(root.path());
+    // The provider's administrator group counts as a group, with no SealSkin group of that name.
+    let mut directory = Directory::load(
+        &root.path().join("keys"),
+        &root.path().join("groups"),
+        "/sealskin-admins",
+    )
+    .expect("read");
+    directory
+        .ensure_user(
+            "gina",
+            "oidc",
+            "oidc https://idp sub-2",
+            &names(&["employees"]),
+            true,
+            true,
+        )
+        .expect("made");
+    let settings = directory
+        .get("gina")
+        .expect("gina")
+        .settings
+        .expect("settings");
+    assert_eq!(settings["approved"], json!(false));
+    assert!(!directory.held("gina", None));
+    directory
+        .ensure_user(
+            "greg",
+            "oidc",
+            "oidc https://idp sub-4",
+            &names(&["sealskin-admins"]),
+            true,
+            true,
+        )
+        .expect("made");
+    assert!(!directory.held("greg", None));
+    assert!(!directory.held("greg", Some(&named(&["sealskin-admins"]))));
+    assert!(directory.held("greg", Some(&named(&["nobody"]))));
+    // As the dashboard lists them: held, and whether they administer.
+    let listed = |name: &str| (directory.held(name, None), directory.administers(name));
+    assert_eq!(listed("gina"), (false, false));
+    assert_eq!(listed("greg"), (false, true));
+    directory
+        .create_user("hank", Some(""), &default_user_settings())
+        .expect("made");
+    assert!(!directory.held("hank", None));
+    assert!(!directory.held(ADMIN, None));
+}
+
+#[test]
+fn the_catalog_is_the_users_own_else_the_first_groups() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    for (name, settings) in [
+        ("staff", json!({"proot_catalog": "cat-staff"})),
+        ("lab", json!({"proot_catalog": "cat-lab"})),
+        ("plain", json!({"gpu": false})),
+    ] {
+        directory
+            .write_group(name, settings.as_object().expect("an object"))
+            .expect("written");
+    }
+    for (name, settings) in [
+        ("alice", json!({"groups": ["plain", "lab", "staff"]})),
+        (
+            "bob",
+            json!({"groups": ["staff"], "proot_catalog": "cat-own"}),
+        ),
+        ("carol", json!({})),
+    ] {
+        directory
+            .create_user(name, Some(""), &settings_with(&settings))
+            .expect("made");
+    }
+    directory
+        .write_user_file(
+            "dan",
+            "",
+            &settings_with(&json!({"admin": true, "proot_catalog": "cat-own"})),
+        )
+        .expect("written");
+    directory.reload().expect("read");
+    let catalog = |name: &str| directory.effective_settings(name, None)["proot_catalog"].clone();
+    assert_eq!(catalog("alice"), json!("cat-lab"));
+    assert_eq!(catalog("bob"), json!("cat-own"));
+    assert_eq!(catalog("carol"), Value::Null);
+    let dan = directory.effective_settings("dan", None);
+    assert_eq!(
+        (&dan["admin"], &dan["proot_catalog"]),
+        (&json!(true), &json!("cat-own"))
+    );
+}
+
 #[test]
 fn approving_places_the_user_in_the_groups_named_beside_those_the_record_has() {
     let root = tempfile::tempdir().expect("a directory");

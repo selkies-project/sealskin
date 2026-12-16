@@ -152,6 +152,31 @@ fn links_and_the_logo_link_are_checked() {
 }
 
 #[test]
+fn apps_sessions_and_links_hand_out_the_served_address() {
+    let (_directory, mut brand) = brand();
+    let record = validate(&object(json!({ "links": [
+        { "name": "Wiki", "url": "https://wiki", "icon": "https://example.invalid/wiki.png" },
+        { "name": "Docs", "url": "https://docs", "icon": "fa-book" },
+    ] })))
+    .expect("valid");
+    brand.save(record).expect("saved");
+    let view = brand.view("");
+    let links = &view["links"];
+    assert_eq!(links[0]["icon"], "https://example.invalid/wiki.png");
+    assert!(
+        links[0]["image"]
+            .as_str()
+            .is_some_and(|image| image.starts_with(crate::logos::ROUTE))
+    );
+    assert_eq!(links[1]["image"], "");
+    let again = validate(view.as_object().expect("a brand")).expect("valid");
+    assert_eq!(
+        again["links"][0]["icon"],
+        "https://example.invalid/wiki.png"
+    );
+}
+
+#[test]
 fn a_variant_is_worn_at_its_host_names_and_by_its_groups_with_its_own_pictures() {
     let (_directory, mut brand) = brand();
     let record = validate(&object(json!({

@@ -820,6 +820,21 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_default_remote_keeps_short_names() {
+        let custom = "http://10.0.0.5:8889 harbor1.test/sealskin/proot-apps";
+        assert_eq!(
+            default_repo(custom).as_deref(),
+            Some("harbor1.test/sealskin/proot-apps")
+        );
+        assert_eq!(install_name(custom, "kind", custom).as_deref(), Ok("kind"));
+        assert_eq!(
+            install_name(DEFAULT, "firefox", custom).as_deref(),
+            Ok("ghcr.io/linuxserver/proot-apps:firefox")
+        );
+        assert_eq!(default_repo("not a remote"), None);
+    }
+
+    #[test]
     fn a_catalog_is_held_to_its_model() {
         let catalog = |body: Value| model(body.as_object().expect("an object"));
         let taken =

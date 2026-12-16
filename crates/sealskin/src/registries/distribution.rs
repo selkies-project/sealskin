@@ -237,3 +237,45 @@ pub async fn authorize(
         _ => Ok(None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answered(header: Option<&str>) -> hyper::HeaderMap {
+        let mut headers = hyper::HeaderMap::new();
+        if let Some(header) = header {
+            headers.insert("www-authenticate", header.parse().expect("a header"));
+        }
+        headers
+    }
+
+    #[test]
+    fn a_challenge_is_read_by_scheme() {
+        let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            challenge(&answered(Some(
+                r#"Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:x/y:pull""#
+            ))),
+            (
+                "bearer".to_owned(),
+                pairs(&[
+                    ("realm", "https://ghcr.io/token"),
+                    ("service", "ghcr.io"),
+                    ("scope", "repository:x/y:pull")
+                ])
+            )
+        );
+        assert_eq!(
+            challenge(&answered(Some(r#"Basic realm="Registry""#))),
+            ("basic".to_owned(), pairs(&[("realm", "Registry")]))
+        );
+        assert_eq!(challenge(&answered(None)), (String::new(), Vec::new()));
+        assert_eq!(basic(&("u".to_owned(), "p".to_owned())), "Basic dTpw");
+    }
+}
