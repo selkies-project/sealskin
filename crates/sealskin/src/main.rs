@@ -82,6 +82,13 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         Ok(listener) => listener,
         Err(_) => tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await?,
     };
+    // Each reply leaves at once, as asyncio's sockets do: TCP_NODELAY, or a reply's last segment
+    // waits out the client's delayed acknowledgement (40 ms on Linux).
+    let listener = axum::serve::ListenerExt::tap_io(listener, |stream| {
+        if let Err(error) = stream.set_nodelay(true) {
+            log::warn!("Could not set TCP_NODELAY on a connection: {error}");
+        }
+    });
     let served = axum::serve(
         listener,
         sealskin::api::router(app.clone())
