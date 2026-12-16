@@ -152,10 +152,11 @@ to what signxml and lxml decide in the Python server.
 writes that record: canonical forms of hand-written and random documents under
 the six canonicalization methods, base64 texts, and signed Responses and
 logout requests (Keycloak, Okta and Azure AD shapes, every signature and digest
-method, key info, schema breaks, and the signature wrapping corpus), each with
-Python's verdict, the bytes it signs, and `xmlsec1`'s verdict where `xmlsec1`
-is on the `PATH` (conda-forge's `xmlsec`, for this only). `cargo test` reads
-them without Python. `cargo +nightly fuzz run xmldsig` in
+method, key info, schema breaks, and the signature wrapping corpus; ML-DSA under
+a `SignatureContext` in a file of its own), each with Python's verdict, the
+bytes it signs, and `xmlsec1`'s verdict where `xmlsec1` is on the `PATH`
+(conda-forge's `xmlsec`, for this only); naming a fixture writes only that one.
+`cargo test` reads them without Python. `cargo +nightly fuzz run xmldsig` in
 `crates/sealskin/fuzz` fuzzes the parser, the canonicalizer, and the verifier
 from the seeds under `fuzz/seeds`, and `cargo bench -p sealskin --bench
 xmldsig` times a check beside `tests/fixtures/time_saml.py`'s timing of the

@@ -27,7 +27,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 nix = { version = "0.31", features = ["dir", "fs", "signal", "process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "process", "sync", "time", "io-util"] }
 x509-parser = "0.18"
-aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "unstable"] }
 base64 = "0.23"
 indexmap = "2"
 rustls-pki-types = { version = "1", features = ["std"] }

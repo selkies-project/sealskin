@@ -11,9 +11,11 @@ const METADATA: &str =
     include_str!("../../../../../tests/parity/fixtures/origin/saml/metadata.xml");
 const REDIRECT_QUERY: &str =
     include_str!("../../../../../tests/parity/fixtures/saml/logout-redirect.txt");
+const REDIRECT_QUERY_ML_DSA: &str =
+    include_str!("../../../../../tests/parity/fixtures/saml/logout-redirect-mldsa.txt");
 
 #[test]
-fn a_providers_metadata_names_its_entity_its_sign_on_and_logout_and_its_certificate() {
+fn a_providers_metadata_names_its_entity_its_sign_on_and_logout_and_its_certificates() {
     let found = parse_metadata(METADATA.as_bytes()).expect("read");
     assert_eq!(
         found.entity_id.as_deref(),
@@ -21,7 +23,7 @@ fn a_providers_metadata_names_its_entity_its_sign_on_and_logout_and_its_certific
     );
     assert!(found.sso_url.ends_with("/saml/sso"));
     assert!(found.slo.iter().any(|(binding, _)| binding == REDIRECT));
-    assert_eq!(found.certs.len(), 1);
+    assert_eq!(found.certs.len(), 2);
     let feed = "<rss><channel><title>x</title></channel></rss>";
     assert_eq!(
         parse_metadata(feed.as_bytes())
@@ -64,6 +66,20 @@ fn a_logout_by_redirect_is_checked_over_the_query_as_the_provider_encoded_it() {
         String::from_utf8(inflated(&unquote_plus(parts["SAMLRequest"])).expect("inflated"))
             .expect("text");
     assert!(request.contains("LogoutRequest"));
+}
+
+#[test]
+fn a_logout_by_redirect_signed_with_ml_dsa_is_checked_against_a_key_of_its_level() {
+    let certs = parse_metadata(METADATA.as_bytes()).expect("read").certs;
+    let query = REDIRECT_QUERY_ML_DSA.trim();
+    assert!(redirect_signature_valid(query, &certs));
+    assert!(!redirect_signature_valid(query, &certs[..1]), "RSA alone");
+    assert!(!redirect_signature_valid(
+        &format!("{query}&RelayState=other"),
+        &certs
+    ));
+    let other_level = query.replace("ml-dsa-65", "ml-dsa-44");
+    assert!(!redirect_signature_valid(&other_level, &certs));
 }
 
 #[test]

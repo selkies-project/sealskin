@@ -82,7 +82,7 @@
       }
     },
     {
-      "name": "the sign-in test reads the SAML provider's metadata: its entity, its redirect sign-on address, its logout, its certificates",
+      "name": "the sign-in test reads the SAML provider's metadata: its entity, its redirect sign-on address, its logout, its certificates (RSA and ML-DSA)",
       "as": "admin",
       "request": {
         "method": "POST",
@@ -99,7 +99,7 @@
           "entity_id": "https://idp.parity.invalid/saml",
           "sso_url": "${origin}/saml/sso",
           "single_logout": true,
-          "certificates": 1
+          "certificates": 2
         }
       }
     },
@@ -510,6 +510,72 @@
       }
     },
     {
+      "name": "a SAML logout request by form the provider signed with its ML-DSA-65 key is answered the same",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/logout-post-mldsa.txt}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/slo-done",
+            "query": {
+              "SAMLResponse": "<<base64>>",
+              "RelayState": "parity-relay"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an ML-DSA-65 logout request signed under the SignatureContext it carries is answered the same",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/logout-post-mldsa-context.txt}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/slo-done",
+            "query": {
+              "SAMLResponse": "<<base64>>",
+              "RelayState": "parity-relay"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an ML-DSA-65 logout request whose SignatureContext was changed after signing is refused",
+      "request": {
+        "method": "POST",
+        "path": "/api/auth/saml/slo",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "text": "${fixture:saml/logout-post-mldsa-context-changed.txt}"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
       "name": "a SAML logout request by redirect that the provider signed is answered the same",
       "request": {
         "method": "GET",
@@ -533,6 +599,41 @@
       "request": {
         "method": "GET",
         "path": "/api/auth/saml/slo?${fixture:saml/logout-redirect.txt}&RelayState=other"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "failed"
+        }
+      }
+    },
+    {
+      "name": "a SAML logout request by redirect the provider signed with its ML-DSA-65 key is answered the same",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/slo?${fixture:saml/logout-redirect-mldsa.txt}"
+      },
+      "expect": {
+        "status": 303,
+        "headers": {
+          "location": {
+            "to": "${origin}/saml/slo-done",
+            "query": {
+              "SAMLResponse": "<<base64>>",
+              "RelayState": "parity-relay"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "an ML-DSA-65 signed redirect whose relay state was changed on the way is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/auth/saml/slo?${fixture:saml/logout-redirect-mldsa.txt}&RelayState=other"
       },
       "expect": {
         "status": 400,

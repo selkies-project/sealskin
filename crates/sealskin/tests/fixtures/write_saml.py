@@ -18,12 +18,16 @@ held to what that answers, case by case:
   out), and for a Response what `_signed_assertion` reads from it.
   Where `xmlsec1` is on `PATH`, its verdict on the same signature is recorded
   beside Python's.
+* `saml/verify-mldsa.json`: the same for ML-DSA signatures under a
+  SignatureContext: signed with the one they carry, with another, or with none,
+  contexts the schema or signxml's strict base64 refuses, and the wrapping
+  corpus signed so.
 
 Keys are made at run time and thrown away; only certificates are written. The
 documents are signed here by applying signxml's own verification steps, so a
 signature Python accepts is one its verifier computed. Run from the repository
-root with the server's Python:
-`python crates/sealskin/tests/fixtures/write_saml.py`.
+root with the server's Python, naming the fixtures to write (all by default):
+`python crates/sealskin/tests/fixtures/write_saml.py verify-mldsa`.
 """
 
 import base64
@@ -347,8 +351,8 @@ SIGNATURE_METHODS = {
 }
 
 
-def raw_signature(key, method, data):
-    """Sign `data` with `key` as the XML signature method `method` encodes the signature."""
+def raw_signature(key, method, data, context=b""):
+    """Sign `data` with `key` as the XML signature method `method` encodes the signature (ML-DSA under `context`)."""
     _, family, digest = SIGNATURE_METHODS[method]
     if family == "rsa":
         return key.sign(data, padding.PKCS1v15(), HASHES[digest]())
@@ -363,7 +367,7 @@ def raw_signature(key, method, data):
         r, s = utils.decode_dss_signature(key.sign(data, HASHES[digest]()))
         return r.to_bytes(32, "big") + s.to_bytes(32, "big")
     if family == "mldsa":
-        return key.sign(data)
+        return key.sign(data, context)
     return b"\0" * 32
 
 
@@ -385,6 +389,7 @@ def signature_xml(
     key_info="x509",
     cert="rsa2048",
     extra_signed_info="",
+    method_children="",
     extra_reference_attributes="",
     extra_signature="",
     reference_count=1,
@@ -420,9 +425,11 @@ def signature_xml(
         "keyname": f'<{ds(p, "KeyInfo")}><{ds(p, "KeyName")}>kid-1</{ds(p, "KeyName")}><{ds(p, "X509Data")}><{ds(p, "X509Certificate")}>{der(cert)}</{ds(p, "X509Certificate")}></{ds(p, "X509Data")}></{ds(p, "KeyInfo")}>',
     }
     key_xml = keys.get(key_info, key_info)
+    method_end = f'>{method_children}</{ds(p, "SignatureMethod")}>' if method_children else "/>"
     return (
         f'<{ds(p, "Signature")}{declaration}><{ds(p, "SignedInfo")}>{canonicalization}'
-        f'<{ds(p, "SignatureMethod")} Algorithm="{SIGNATURE_METHODS[method][0]}"/>{reference * reference_count}{extra_signed_info}</{ds(p, "SignedInfo")}>'
+        f'<{ds(p, "SignatureMethod")} Algorithm="{SIGNATURE_METHODS[method][0]}"{method_end}'
+        f'{reference * reference_count}{extra_signed_info}</{ds(p, "SignedInfo")}>'
         f'<{ds(p, "SignatureValue")}></{ds(p, "SignatureValue")}>{key_xml}{extra_signature}</{ds(p, "Signature")}>'
     )
 
@@ -432,11 +439,14 @@ def find_signature(root, location):
     return root.find(f"{location}{{{DS}}}Signature")
 
 
-def sign(document, location, key_name="rsa2048", method="rsa-sha256", c14n="exc", c14n_prefixes=None, signature_index=0):
+def sign(
+    document, location, key_name="rsa2048", method="rsa-sha256", c14n="exc", c14n_prefixes=None, signature_index=0, context=b""
+):
     """Fill in the digest and signature values of the signature at `location` in `document`.
 
     The digest is the one signxml's verifier computes for the reference, and the
-    signature is over the SignedInfo as its verifier canonicalizes it.
+    signature is over the SignedInfo as its verifier canonicalizes it (an ML-DSA
+    one under `context`, whatever the document's SignatureContext says).
     """
     root = etree.fromstring(document.encode(), parser=etree.XMLParser(resolve_entities=False))
     signatures = list(root.iter(f"{{{DS}}}Signature"))
@@ -463,7 +473,7 @@ def sign(document, location, key_name="rsa2048", method="rsa-sha256", c14n="exc"
     signed_info = standalone.find(f"{{{DS}}}SignedInfo")
     prefixes = c14n_prefixes.split(" ") if c14n_prefixes is not None else None
     canonical = VERIFIER._c14n(signed_info, CanonicalizationMethod(C14N[c14n]), inclusive_ns_prefixes=prefixes)
-    value = raw_signature(KEYS[key_name], method, canonical)
+    value = raw_signature(KEYS[key_name], method, canonical, context)
     signature.find(f"{{{DS}}}SignatureValue").text = base64.b64encode(value).decode()
     return etree.tostring(root).decode()
 
@@ -862,13 +872,27 @@ def structure_corpus():
     return cases
 
 
-def wrapping_corpus():
-    """Signature wrapping: SAML Raider's XSW1-8 and the other ways a signed element is swapped for another."""
+def wrapping_corpus(key="rsa2048", method="rsa-sha256", context=b"", label=""):
+    """Signature wrapping: SAML Raider's XSW1-8 and the other ways a signed element is swapped for another.
+
+    The signatures are `method`'s with `key` (an ML-DSA one under `context`), and
+    each case's name starts with `label`.
+    """
     cases = []
-    response_signature = signature_xml("#ID_r1")
-    signed_response = sign(keycloak(signature=response_signature), "./")
-    assertion_signature = signature_xml("#ID_a1")
-    signed_assertion = sign(keycloak(assertion_signature=assertion_signature), ASSERTION)
+    children = f'<m:SignatureContext xmlns:m="{MORE26}">{base64.b64encode(context).decode()}</m:SignatureContext>' if context else ""
+
+    def signature(uri, **options):
+        return signature_xml(uri, method=method, cert=key, method_children=children, **options)
+
+    def signed(document, location, **options):
+        return sign(document, location, key, method, context=context, **options)
+
+    def case(name, document, location, certs=None):
+        return record(label + name, document, location, certs or [key])
+    response_signature = signature("#ID_r1")
+    signed_response = signed(keycloak(signature=response_signature), "./")
+    assertion_signature = signature("#ID_a1")
+    signed_assertion = signed(keycloak(assertion_signature=assertion_signature), ASSERTION)
 
     def text(element):
         return etree.tostring(element).decode()
@@ -883,13 +907,13 @@ def wrapping_corpus():
     attacker.set("ID", "ID_evil")
     attacker_signature = attacker.find(f"{{{DS}}}Signature")
     attacker_signature.append(clone)
-    cases.append(record("XSW1 evil response, original inside its signature", text(attacker), "./", ["rsa2048"]))
+    cases.append(case("XSW1 evil response, original inside its signature", text(attacker), "./"))
     # XSW2: the same with the original before the signature, detached
     attacker = etree.fromstring(evil(signed_response).encode())
     attacker.set("ID", "ID_evil")
     attacker_signature = attacker.find(f"{{{DS}}}Signature")
     attacker_signature.addprevious(clone)
-    cases.append(record("XSW2 evil response, original before its signature", text(attacker), "./", ["rsa2048"]))
+    cases.append(case("XSW2 evil response, original before its signature", text(attacker), "./"))
     # XSW3: an evil assertion before the signed one
     document = etree.fromstring(signed_assertion.encode())
     assertion = document.find(f"{{{SAML}}}Assertion")
@@ -897,7 +921,7 @@ def wrapping_corpus():
     copy.remove(copy.find(f"{{{DS}}}Signature"))
     copy.set("ID", "ID_evil")
     assertion.addprevious(copy)
-    cases.append(record("XSW3 evil assertion before the signed one", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("XSW3 evil assertion before the signed one", text(document), ASSERTION))
     # XSW4: the signed assertion inside an evil one
     document = etree.fromstring(signed_assertion.encode())
     assertion = document.find(f"{{{SAML}}}Assertion")
@@ -906,19 +930,19 @@ def wrapping_corpus():
     copy.set("ID", "ID_evil")
     document.replace(assertion, copy)
     copy.append(assertion)
-    cases.append(record("XSW4 signed assertion inside an evil one", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("XSW4 signed assertion inside an evil one", text(document), ASSERTION))
     # XSW5: the evil assertion carries the signature, the original appended unsigned
     document = etree.fromstring(evil(signed_assertion).encode())
     original_assertion = etree.fromstring(signed_assertion.encode()).find(f"{{{SAML}}}Assertion")
     original_assertion.remove(original_assertion.find(f"{{{DS}}}Signature"))
     document.append(original_assertion)
-    cases.append(record("XSW5 evil assertion signed, original appended", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("XSW5 evil assertion signed, original appended", text(document), ASSERTION))
     # XSW6: the evil assertion carries the signature, the original inside it
     document = etree.fromstring(evil(signed_assertion).encode())
     original_assertion = etree.fromstring(signed_assertion.encode()).find(f"{{{SAML}}}Assertion")
     original_assertion.remove(original_assertion.find(f"{{{DS}}}Signature"))
     document.find(f"{{{SAML}}}Assertion").find(f"{{{DS}}}Signature").append(original_assertion)
-    cases.append(record("XSW6 evil assertion signed, original inside its signature", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("XSW6 evil assertion signed, original inside its signature", text(document), ASSERTION))
     # XSW7: an Extensions element carrying an evil copy
     document = etree.fromstring(signed_assertion.encode())
     copy = etree.fromstring(evil(text(document.find(f"{{{SAML}}}Assertion"))).encode())
@@ -926,80 +950,140 @@ def wrapping_corpus():
     extensions = etree.SubElement(document, f"{{{SAMLP}}}Extensions")
     extensions.append(copy)
     document.insert(1, extensions)
-    cases.append(record("XSW7 evil copy in Extensions", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("XSW7 evil copy in Extensions", text(document), ASSERTION))
     # XSW8: the original in an Object of the evil assertion's signature
     document = etree.fromstring(evil(signed_assertion).encode())
     original_assertion = etree.fromstring(signed_assertion.encode()).find(f"{{{SAML}}}Assertion")
     original_assertion.remove(original_assertion.find(f"{{{DS}}}Signature"))
     holder = etree.SubElement(document.find(f"{{{SAML}}}Assertion").find(f"{{{DS}}}Signature"), f"{{{DS}}}Object")
     holder.append(original_assertion)
-    cases.append(record("XSW8 original in an Object of the evil signature", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("XSW8 original in an Object of the evil signature", text(document), ASSERTION))
     # A second assertion beside the signed one
     document = etree.fromstring(signed_assertion.encode())
     copy = etree.fromstring(evil(text(document.find(f"{{{SAML}}}Assertion"))).encode())
     copy.remove(copy.find(f"{{{DS}}}Signature"))
     copy.set("ID", "ID_evil")
     document.append(copy)
-    cases.append(record("a second assertion after the signed one", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("a second assertion after the signed one", text(document), ASSERTION))
     # Duplicate IDs: the evil assertion takes the signed one's ID
     for attribute in ("ID", "Id", "id", "{urn:x}ID"):
         document = etree.fromstring(signed_response.encode())
         holder = etree.SubElement(document, f"{{{SAMLP}}}Extensions")
         decoy = etree.SubElement(holder, "decoy")
         decoy.set(attribute, "ID_r1")
-        cases.append(record(f"a decoy with {attribute}=the signed ID", text(document), "./", ["rsa2048"]))
+        cases.append(case(f"a decoy with {attribute}=the signed ID", text(document), "./"))
     document = etree.fromstring(signed_assertion.encode())
     holder = etree.SubElement(document, f"{{{SAMLP}}}Extensions")
     decoy = etree.SubElement(holder, "decoy")
     decoy.set("ID", "ID_a1")
-    cases.append(record("a decoy with the signed assertion's ID", text(document), ASSERTION, ["rsa2048"]))
+    cases.append(case("a decoy with the signed assertion's ID", text(document), ASSERTION))
     # Comment injection into the name: signed as one name, read as another where the comment splits the text
-    injected = sign(keycloak(signature=signature_xml("#ID_r1"), name_id="alice@example.test.evil.test"), "./")
-    cases.append(record("comment injected into the name", injected.replace("alice@example.test.evil.test", "alice@example.test<!---->.evil.test"), "./", ["rsa2048"]))
-    injected = sign(keycloak(assertion_signature=signature_xml("#ID_a1", c14n="exc#c", transforms=(ENVELOPED, "exc#c")), name_id="alice@example.test.evil.test"), ASSERTION, c14n="exc#c")
-    cases.append(record("comment injected into the name under with-comments", injected.replace("alice@example.test.evil.test", "alice@example.test<!---->.evil.test"), ASSERTION, ["rsa2048"]))
-    injected = sign(keycloak(assertion_signature=signature_xml("#ID_a1"), name_id="alice@example.test.evil.test"), ASSERTION)
-    cases.append(record("processing instruction injected into the name", injected.replace("alice@example.test.evil.test", "alice@example.test<?x?>.evil.test"), ASSERTION, ["rsa2048"]))
+    injected = signed(keycloak(signature=signature("#ID_r1"), name_id="alice@example.test.evil.test"), "./")
+    cases.append(case("comment injected into the name", injected.replace("alice@example.test.evil.test", "alice@example.test<!---->.evil.test"), "./"))
+    injected = signed(keycloak(assertion_signature=signature("#ID_a1", c14n="exc#c", transforms=(ENVELOPED, "exc#c")), name_id="alice@example.test.evil.test"), ASSERTION, c14n="exc#c")
+    cases.append(case("comment injected into the name under with-comments", injected.replace("alice@example.test.evil.test", "alice@example.test<!---->.evil.test"), ASSERTION))
+    injected = signed(keycloak(assertion_signature=signature("#ID_a1"), name_id="alice@example.test.evil.test"), ASSERTION)
+    cases.append(case("processing instruction injected into the name", injected.replace("alice@example.test.evil.test", "alice@example.test<?x?>.evil.test"), ASSERTION))
     # A stripped signature, the wrong certificate, a digest mismatch, a signature value changed
     stripped = signed_response.replace(signed_response[signed_response.index("<ds:Signature") : signed_response.index("</ds:Signature>") + 15], "")
-    cases.append(record("signature stripped", stripped, "./", ["rsa2048"]))
-    cases.append(record("signature stripped, assertion location", stripped, ASSERTION, ["rsa2048"]))
-    cases.append(record("wrong certificate", signed_response, "./", ["other"]))
-    cases.append(record("digest mismatch: the name changed", evil(signed_response), "./", ["rsa2048"]))
-    cases.append(record("digest mismatch: the assertion's name changed", evil(signed_assertion), ASSERTION, ["rsa2048"]))
+    cases.append(case("signature stripped", stripped, "./"))
+    cases.append(case("signature stripped, assertion location", stripped, ASSERTION))
+    cases.append(case("wrong certificate", signed_response, "./", ["other"]))
+    cases.append(case("digest mismatch: the name changed", evil(signed_response), "./"))
+    cases.append(case("digest mismatch: the assertion's name changed", evil(signed_assertion), ASSERTION))
     value = signed_response[signed_response.index("<ds:SignatureValue>") + 19 : signed_response.index("</ds:SignatureValue>")]
     flipped = value[:10] + ("A" if value[10] != "A" else "B") + value[11:]
-    cases.append(record("signature value changed", signed_response.replace(value, flipped), "./", ["rsa2048"]))
+    cases.append(case("signature value changed", signed_response.replace(value, flipped), "./"))
     # The response signature pointing at the assertion, or the assertion's at the whole document
-    to_assertion = sign(keycloak(signature=signature_xml("#ID_a1")), "./")
-    cases.append(record("response signature covers the assertion only", to_assertion, "./", ["rsa2048"]))
-    whole = sign(keycloak(assertion_signature=signature_xml("")), ASSERTION)
-    cases.append(record("assertion signature covers the whole document", whole, ASSERTION, ["rsa2048"]))
+    to_assertion = signed(keycloak(signature=signature("#ID_a1")), "./")
+    cases.append(case("response signature covers the assertion only", to_assertion, "./"))
+    whole = signed(keycloak(assertion_signature=signature("")), ASSERTION)
+    cases.append(case("assertion signature covers the whole document", whole, ASSERTION))
     # Two assertions, and an encrypted one
     two = signed_assertion.replace("</samlp:Response>", f'<saml:Assertion ID="ID_a2" Version="2.0"><saml:Issuer>{IDP}</saml:Issuer></saml:Assertion></samlp:Response>')
-    cases.append(record("two assertions", two, ASSERTION, ["rsa2048"]))
+    cases.append(case("two assertions", two, ASSERTION))
     encrypted = signed_response.replace("</samlp:Response>", "<saml:EncryptedAssertion/></samlp:Response>")
-    cases.append(record("an encrypted assertion beside", encrypted, "./", ["rsa2048"]))
+    cases.append(case("an encrypted assertion beside", encrypted, "./"))
     # Logout: a signature over an inner element, or of another document
-    inner = sign(logout(signature=signature_xml("#n1")).replace("<saml:NameID>", '<saml:NameID ID="n1">'), "./")
-    cases.append(record("logout signature over the name only", inner, "./", ["rsa2048"]))
+    inner = signed(logout(signature=signature("#n1")).replace("<saml:NameID>", '<saml:NameID ID="n1">'), "./")
+    cases.append(case("logout signature over the name only", inner, "./"))
     return cases
 
 
-def main():
-    """Write the three fixtures."""
-    os.makedirs(HERE, exist_ok=True)
-    corpus = methods_corpus() + shapes_corpus() + key_info_corpus() + structure_corpus() + wrapping_corpus()
+def mldsa_corpus():
+    """ML-DSA signatures under a SignatureContext: signed with it, without it, or with another one, and wrapped."""
+    cases = []
+
+    def context_xml(text, prefix="m"):
+        return f'<{prefix}:SignatureContext xmlns:{prefix}="{MORE26}">{text}</{prefix}:SignatureContext>'
+
+    def signed_with(name, context_text, context, level="65", children=None, cert=None, shape=keycloak):
+        method = f"ml-dsa-{level}"
+        key = f"mldsa{level}"
+        children = context_xml(context_text) if children is None and context_text is not None else children or ""
+        document = shape(signature=signature_xml("#ID_r1", method=method, cert=cert or key, method_children=children))
+        cases.append(record(name, sign(document, "./", key, method, context=context), "./", [cert or key]))
+
+    for level in ("44", "65", "87"):
+        signed_with(f"ml-dsa-{level} under a context", base64.b64encode(b"sealskin").decode(), b"sealskin", level)
+        signed_with(f"ml-dsa-{level} under a context it does not carry", None, b"sealskin", level)
+        signed_with(f"ml-dsa-{level} without the context it carries", base64.b64encode(b"sealskin").decode(), b"", level)
+    longest = bytes(range(255))
+    signed_with("context of 255 bytes", base64.b64encode(longest).decode(), longest)
+    signed_with("context of 256 bytes", base64.b64encode(longest + b"x").decode(), longest)
+    signed_with("context empty element", "", b"")
+    signed_with("context of whitespace", " \n\t", b"")
+    wrapped = base64.b64encode(bytes(range(120))).decode()
+    signed_with("context wrapped over lines", "\n".join(wrapped[i : i + 76] for i in range(0, len(wrapped), 76)), bytes(range(120)))
+    signed_with("context with inner spaces", "c2Vh bHNr aW4=", b"sealskin")
+    signed_with("context without its padding", "c2VhbHNraW4", b"sealskin")
+    signed_with("context with a stray character", "c2VhbHNr*aW4=", b"sealskin")
+    signed_with("context with non-zero trailing bits", "AB==", b"\0")
+    signed_with("context with non-zero trailing bits under one pad", "AAB=", b"\0\0")
+    signed_with("context with padding inside", "AA==AA==", b"\0\0")
+    signed_with("context changed after signing", base64.b64encode(b"other").decode(), b"sealskin")
+    signed_with("context twice", None, b"sealskin", children=context_xml("c2VhbHNraW4=") * 2)
+    signed_with("context with a comment inside", "c2Vh<!-- x -->bHNraW4=", b"sealskin")
+    signed_with("context with an element inside", 'c2Vh<m:x xmlns:m="urn:x"/>bHNraW4=', b"sealskin")
+    signed_with("context in the signature namespace", None, b"sealskin", children="<ds:SignatureContext>c2VhbHNraW4=</ds:SignatureContext>")
+    signed_with("context in another namespace", None, b"sealskin", children='<m:SignatureContext xmlns:m="urn:x">c2VhbHNraW4=</m:SignatureContext>')
+    signed_with("context with the default namespace", None, b"sealskin", children=f'<SignatureContext xmlns="{MORE26}">c2VhbHNraW4=</SignatureContext>')
+    signed_with("context after an hmac output length", None, b"sealskin", children=f"<ds:HMACOutputLength>256</ds:HMACOutputLength>{context_xml('c2VhbHNraW4=')}")
+    signed_with("context under a key of another level", base64.b64encode(b"sealskin").decode(), b"sealskin", cert="mldsa44")
+    signed_with("context, logout request", base64.b64encode(b"sealskin").decode(), b"sealskin", shape=lambda signature: logout(signature=signature.replace('"#ID_r1"', '"#_logout-1"')))
+    both = okta(
+        response_signature=signature_xml("#id9381012", method="ml-dsa-87", cert="mldsa87", method_children=context_xml("b2t0YQ==")),
+        assertion_signature=signature_xml("#id9381013", method="ml-dsa-44", cert="mldsa44", method_children=context_xml("YXNzZXJ0aW9u")),
+    )
+    both = sign(both, ASSERTION, "mldsa44", "ml-dsa-44", context=b"assertion")
+    cases.append(record("context, okta response and assertion signed", sign(both, "./", "mldsa87", "ml-dsa-87", context=b"okta"), "./", ["mldsa87"]))
+    return cases + wrapping_corpus("mldsa65", "ml-dsa-65", b"sealskin", "ml-dsa-65 under a context: ")
+
+
+FIXTURES = {
+    "c14n": c14n_corpus,
+    "base64": base64_corpus,
+    "verify": lambda: verification(methods_corpus() + shapes_corpus() + key_info_corpus() + structure_corpus() + wrapping_corpus()),
+    "verify-mldsa": lambda: verification(mldsa_corpus()),
+}
+
+
+def verification(corpus):
+    """The verification fixture of `corpus`: its cases, xmlsec1's verdicts where it is installed, and the certificates."""
     for entry in corpus:
         verdict = xmlsec1_verdict(entry)
         if verdict is not None:
             entry["xmlsec1"] = verdict
-    certs = {name: der(name) for name in CERTS}
-    for name, path, value in (
-        ("c14n", "c14n.json", c14n_corpus()),
-        ("base64", "base64.json", base64_corpus()),
-        ("verify", "verify.json", {"now": NOW.isoformat(), "certs": certs, "cases": corpus}),
-    ):
+    used = sorted({name for entry in corpus for name in entry["certs"]})
+    return {"now": NOW.isoformat(), "certs": {name: der(name) for name in used}, "cases": corpus}
+
+
+def main():
+    """Write the fixtures named on the command line, or all of them."""
+    os.makedirs(HERE, exist_ok=True)
+    for name in sys.argv[1:] or FIXTURES:
+        value = FIXTURES[name]()
+        path = f"{name}.json"
         with open(os.path.join(HERE, path), "w", encoding="utf-8") as handle:
             json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
             handle.write("\n")

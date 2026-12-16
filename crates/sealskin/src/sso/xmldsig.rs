@@ -16,9 +16,9 @@
 //! 2. Its `SignedInfo` is canonicalized as its `CanonicalizationMethod` says and checked against
 //!    each certificate in turn: the certificate's validity at `now`, a key of the kind the
 //!    `SignatureMethod` needs, the signature itself (RSA PKCS#1 v1.5 or PSS with the salt as long
-//!    as the digest, ECDSA as `r || s` of the curve's width, ML-DSA without a context), and
-//!    any `KeyValue` or `DEREncodedKeyValue` beside it naming the same key. SHA-1 and HMAC are
-//!    refused, as signxml's default configuration refuses them.
+//!    as the digest, ECDSA as `r || s` of the curve's width, ML-DSA under the `SignatureContext`
+//!    it carries or an empty one), and any `KeyValue` or `DEREncodedKeyValue` beside it naming the
+//!    same key. SHA-1 and HMAC are refused, as signxml's default configuration refuses them.
 //! 3. The references are read from the canonical `SignedInfo` that verified, never from the
 //!    document, and there has to be exactly one. Its `URI` is empty (the whole document) or
 //!    `#id`: the one element whose attribute of local name `Id`, else `ID`, else `id` has that
@@ -36,8 +36,9 @@
 //!
 //! Not verified here, though signxml would: DSA keys, SHA3-224, RSA keys under 2048 bits other
 //! than PKCS#1 v1.5 with SHA-256 or SHA-512 (and none under 1024), the P-192 and P-224 curves
-//! (aws-lc has none of them), an ML-DSA `SignatureContext` (aws-lc-rs verifies one only behind its
-//! `unstable` feature), a base64 transform, and documents not in UTF-8. Each is refused.
+//! (aws-lc has none of them), a base64 transform, and documents not in UTF-8. Each is refused.
+//! ML-DSA's context goes through aws-lc-rs's `PqdsaVerifier`, which the crate's `unstable` feature
+//! exposes; that feature changes nothing aws-lc itself is built with.
 
 mod c14n;
 pub mod schema;
@@ -563,10 +564,13 @@ fn check_certificate(signed: &Signed<'_>, der: &[u8], now: f64) -> Result<(), Re
             if oid != expected {
                 return refuse("Signature method ML-DSA requires a matching ML-DSA public key");
             }
-            if !signed.context.is_empty() {
-                return refuse("an ML-DSA signature context is not supported here");
-            }
-            sig::UnparsedPublicKey::new(algorithm, spki.raw).verify(signed.canonical, signed.value)
+            sig::ParsedPublicKey::new(algorithm, spki.raw)
+                .ok()
+                .and_then(|key| sig::PqdsaVerifier::new(&key).ok())
+                .ok_or(aws_lc_rs::error::Unspecified)
+                .and_then(|verifier| {
+                    verifier.verify_with_context(signed.canonical, signed.context, signed.value)
+                })
         }
         (Family::MlDsa(_), _) => {
             return refuse("Signature method ML-DSA requires a matching ML-DSA public key");
@@ -1027,13 +1031,7 @@ pub fn verify(
 }
 
 #[cfg(test)]
-mod tests;
-
-/// What signxml accepts and this verifier refuses, for the tests that read the same corpus.
-#[cfg(test)]
-pub(crate) fn tests_gaps() -> &'static [&'static str] {
-    &tests::GAPS
-}
+pub(crate) mod tests;
 
 /// What a reference of the document's own signature at `location` digests, its signature left
 /// unchecked: the dereference, the transforms, and the canonicalization a fuzzer reaches only

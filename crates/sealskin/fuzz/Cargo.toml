@@ -16,7 +16,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "unstable"] }
 base64 = "0.23"
 roxmltree = "0.21"
 x509-parser = "0.18"

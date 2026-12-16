@@ -66,7 +66,9 @@
 - Rules the entry points are held to: a SAML Response or logout request by form is read only from the
   canonical bytes the one reference of its signature covers, that reference resolved by ID with an ambiguous ID
   refused, the signature held to the XML Signature schema and checked against a certificate of the provider's
-  metadata valid at the time (a key value beside it naming the same key), SHA-1 and HMAC refused, and no
+  metadata valid at the time (a key value beside it naming the same key; an ML-DSA one under the
+  `SignatureContext` the signed `SignatureMethod` carries, so one made for another context is refused), SHA-1
+  and HMAC refused, and no
   document type or entity read; any XML the server parses (provider metadata and messages, a widget's feed, a
   store's listing) costs time near-linear in its size and memory bounded by `xml::NAMESPACES_LIMIT` namespace
   bindings, whatever its declarations and attributes; a user's name is never one of the server's own directories under
@@ -157,7 +159,8 @@
   ones and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and
   Kubernetes are never touched.
 - `cargo test -p sealskin` holds the Rust server's XML signature checks to what the Python server decides on
-  the signed corpus `crates/sealskin/tests/fixtures/write_saml.py` writes (signature wrapping included), and
+  the signed corpora `crates/sealskin/tests/fixtures/write_saml.py` writes (signature wrapping and ML-DSA
+  contexts included), and
   `cargo +nightly fuzz run xmldsig` in `crates/sealskin/fuzz` fuzzes them.
 - `cd client && npm run build` builds the three client targets, and `npm test` runs the handshake against a
   server written in its test (the ML-KEM-768 cases on Node 26 or later) and the shell host's panels for a refused

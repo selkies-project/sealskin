@@ -67,7 +67,7 @@ import yaml
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature as CryptoInvalidSignature
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa, padding, rsa
 from lxml import etree
 from signxml import SignatureConfiguration, XMLVerifier
 from signxml.exceptions import SignXMLException
@@ -110,6 +110,12 @@ REDIRECT_SIGNATURES = {
     "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256": hashes.SHA256,
     "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384": hashes.SHA384,
     "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512": hashes.SHA512,
+}
+#: The ML-DSA `SigAlg` values of the HTTP-Redirect binding (XML Signature's identifiers, empty context), by the key each takes.
+REDIRECT_ML_DSA = {
+    "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44": mldsa.MLDSA44PublicKey,
+    "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65": mldsa.MLDSA65PublicKey,
+    "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87": mldsa.MLDSA87PublicKey,
 }
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
 
@@ -1070,8 +1076,9 @@ def saml_done(ticket: str, binding: str) -> dict[str, Any]:
 def _redirect_signature_valid(raw_query: str, certs: list[x509.Certificate]) -> bool:
     """Check an HTTP-Redirect binding signature over the query parameters as the provider encoded them."""
     parts = dict(p.split("=", 1) for p in raw_query.split("&") if "=" in p)
-    algorithm = REDIRECT_SIGNATURES.get(unquote_plus(parts.get("SigAlg", "")))
-    if not algorithm or "Signature" not in parts or "SAMLRequest" not in parts:
+    sig_alg = unquote_plus(parts.get("SigAlg", ""))
+    algorithm, ml_dsa = REDIRECT_SIGNATURES.get(sig_alg), REDIRECT_ML_DSA.get(sig_alg)
+    if not (algorithm or ml_dsa) or "Signature" not in parts or "SAMLRequest" not in parts:
         return False
     signed = "&".join(f"{k}={parts[k]}" for k in ("SAMLRequest", "RelayState", "SigAlg") if k in parts).encode()
     try:
@@ -1081,7 +1088,11 @@ def _redirect_signature_valid(raw_query: str, certs: list[x509.Certificate]) -> 
     for cert in certs:
         key = cert.public_key()
         try:
-            if isinstance(key, rsa.RSAPublicKey):
+            if ml_dsa:
+                if not isinstance(key, ml_dsa):
+                    continue
+                key.verify(signature, signed)
+            elif isinstance(key, rsa.RSAPublicKey):
                 key.verify(signature, signed, padding.PKCS1v15(), algorithm())
             elif isinstance(key, ec.EllipticCurvePublicKey):
                 key.verify(signature, signed, ec.ECDSA(algorithm()))

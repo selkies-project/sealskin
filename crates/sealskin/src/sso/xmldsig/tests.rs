@@ -136,19 +136,61 @@ fn base64_reads_as_python_and_its_schema_check_as_libxml2() {
     assert!(differing.is_empty(), "{}", differing.join("\n"));
 }
 
+/// A case of the signed corpora: its record, the certificates it names, and the time Python
+/// checked it at.
+pub(crate) struct Case {
+    pub(crate) record: Value,
+    pub(crate) certs: Vec<Vec<u8>>,
+    pub(crate) now: f64,
+}
+
+/// The cases of `verify.json` and of `verify-mldsa.json`, each with its own certificates.
+pub(crate) fn signed_corpus() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for file in ["verify.json", "verify-mldsa.json"] {
+        let corpus = fixture(file);
+        let now = corpus["now"]
+            .as_str()
+            .and_then(|text| text.parse::<jiff::Timestamp>().ok())
+            .expect("a time");
+        #[expect(clippy::cast_precision_loss, reason = "seconds")]
+        let now = now.as_millisecond() as f64 / 1000.0;
+        let certs = corpus["certs"].as_object().expect("certificates");
+        for record in corpus["cases"].as_array().expect("cases") {
+            let named = record["certs"]
+                .as_array()
+                .expect("names")
+                .iter()
+                .map(|cert| {
+                    STANDARD
+                        .decode(
+                            certs[cert.as_str().expect("a name")]
+                                .as_str()
+                                .expect("base64"),
+                        )
+                        .expect("DER")
+                })
+                .collect();
+            cases.push(Case {
+                record: record.clone(),
+                certs: named,
+                now,
+            });
+        }
+    }
+    cases
+}
+
 #[test]
 fn signatures_are_accepted_and_refused_as_signxml_decides() {
-    let corpus = fixture("verify.json");
-    let now = corpus["now"]
-        .as_str()
-        .and_then(|text| text.parse::<jiff::Timestamp>().ok())
-        .expect("a time");
-    #[expect(clippy::cast_precision_loss, reason = "seconds")]
-    let now = now.as_millisecond() as f64 / 1000.0;
-    let certs = corpus["certs"].as_object().expect("certificates");
     let mut differing = Vec::new();
     let mut counted = (0, 0);
-    for case in corpus["cases"].as_array().expect("cases") {
+    for Case {
+        record: case,
+        certs,
+        now,
+    } in signed_corpus()
+    {
         let name = case["name"].as_str().expect("a name");
         let document = case["document"].as_str().expect("a document");
         let location = if case["location"] == "root" {
@@ -156,22 +198,8 @@ fn signatures_are_accepted_and_refused_as_signxml_decides() {
         } else {
             Location::Assertion
         };
-        let keys: Vec<Vec<u8>> = case["certs"]
-            .as_array()
-            .expect("names")
-            .iter()
-            .map(|cert| {
-                STANDARD
-                    .decode(
-                        certs[cert.as_str().expect("a name")]
-                            .as_str()
-                            .expect("base64"),
-                    )
-                    .expect("DER")
-            })
-            .collect();
         let ours = text_of(document.as_bytes())
-            .and_then(|text| verify(&parse(&text)?, location, &keys, now));
+            .and_then(|text| verify(&parse(&text)?, location, &certs, now));
         let python = case["python"].as_str().expect("an outcome");
         let gap = GAPS.contains(&name);
         let same = match (&ours, python) {
@@ -197,13 +225,13 @@ fn signatures_are_accepted_and_refused_as_signxml_decides() {
             differing.push(format!("{name}: listed as a gap, but verifies here"));
         }
     }
-    assert!(counted.0 > 100 && counted.1 > 60, "{counted:?}");
+    assert!(counted.0 > 110 && counted.1 > 80, "{counted:?}");
     assert!(differing.is_empty(), "{}", differing.join("\n"));
 }
 
 /// What signxml accepts and this verifier refuses: algorithms and keys aws-lc has no
 /// implementation of.
-pub(super) const GAPS: [&str; 9] = [
+pub(crate) const GAPS: [&str; 9] = [
     "method pss-sha3-224 rsa2048",
     "method ecdsa-sha3-224 p256",
     "method ecdsa-sha3-224 p384",
@@ -249,6 +277,68 @@ fn a_template_signed_here_verifies_and_yields_its_signed_element() {
     let changed = signed.replace("alice", "mallory");
     let tree = parse(&changed).expect("XML");
     assert!(verify(&tree, Location::Root, &certs, crate::running::now()).is_err());
+}
+
+#[test]
+fn an_ml_dsa_signature_verifies_under_the_context_it_carries_and_no_other() {
+    use aws_lc_rs::signature::{
+        ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, ML_DSA_87_SIGNING, PqdsaKeyPair,
+    };
+    let levels = [
+        ("44", &rcgen::PKCS_ML_DSA_44, &ML_DSA_44_SIGNING),
+        ("65", &rcgen::PKCS_ML_DSA_65, &ML_DSA_65_SIGNING),
+        ("87", &rcgen::PKCS_ML_DSA_87, &ML_DSA_87_SIGNING),
+    ];
+    for (level, certified, signing) in levels {
+        let pair = rcgen::KeyPair::generate_for(certified).expect("a key");
+        let cert = rcgen::CertificateParams::new(vec!["idp.test".to_owned()])
+            .expect("parameters")
+            .self_signed(&pair)
+            .expect("a certificate");
+        let key = PqdsaKeyPair::from_pkcs8(signing, &pair.serialize_der()).expect("a key");
+        let certs = [cert.der().to_vec()];
+        let template = |context: &str| {
+            format!(
+                "<r xmlns=\"urn:r\" ID=\"x1\"><n>alice</n><ds:Signature xmlns:ds=\"{DS}\"><ds:SignedInfo>\
+                 <ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>\
+                 <ds:SignatureMethod Algorithm=\"{MORE26}ml-dsa-{level}\">{context}</ds:SignatureMethod>\
+                 <ds:Reference URI=\"#x1\"><ds:Transforms><ds:Transform Algorithm=\"{ENVELOPED}\"/></ds:Transforms>\
+                 <ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><ds:DigestValue>DIGEST</ds:DigestValue>\
+                 </ds:Reference></ds:SignedInfo><ds:SignatureValue>SIGNATURE</ds:SignatureValue></ds:Signature></r>"
+            )
+        };
+        let signed_under = |context: &[u8], carried: &str| {
+            sign_template(&template(carried), Location::Root, |data| {
+                let mut signature = vec![0; signing.signature_len()];
+                let length = key
+                    .sign_with_context(data, context, &mut signature)
+                    .expect("signed");
+                signature.truncate(length);
+                signature
+            })
+        };
+        let verified = |document: &str| {
+            verify(
+                &parse(document).expect("XML"),
+                Location::Root,
+                &certs,
+                crate::running::now(),
+            )
+        };
+        let carried =
+            format!("<m:SignatureContext xmlns:m=\"{MORE26}\">c2VhbHNraW4=</m:SignatureContext>");
+        let signed = signed_under(b"sealskin", &carried);
+        assert_eq!(
+            verified(&signed),
+            Ok("<r xmlns=\"urn:r\" ID=\"x1\"><n>alice</n></r>".to_owned()),
+            "ML-DSA-{level} under its context"
+        );
+        assert!(verified(&signed.replace("c2VhbHNraW4=", "b3RoZXI=")).is_err());
+        assert!(verified(&signed.replace(&carried, "")).is_err());
+        assert!(verified(&signed_under(b"sealskin", "")).is_err());
+        assert!(verified(&signed_under(b"", &carried)).is_err());
+        assert!(verified(&signed_under(b"", "")).is_ok());
+    }
 }
 
 #[test]

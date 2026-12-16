@@ -3,52 +3,29 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The assertion a Response yields, held to what the Python server's `_signed_assertion` reads
-//! from the same documents (`tests/fixtures/saml/verify.json`), the wrapping corpus included.
+//! from the same documents (`tests/fixtures/saml/verify.json` and `verify-mldsa.json`), the
+//! wrapping corpus included.
 
-use std::path::PathBuf;
-
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use serde_json::Value;
-
+use super::super::xmldsig::tests::{Case, GAPS, signed_corpus};
 use super::*;
 
 #[test]
 fn responses_yield_the_assertion_python_reads_or_are_refused_as_there() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saml/verify.json");
-    let corpus: Value =
-        serde_json::from_slice(&std::fs::read(path).expect("readable")).expect("JSON");
-    let now = corpus["now"]
-        .as_str()
-        .and_then(|text| text.parse::<jiff::Timestamp>().ok())
-        .expect("a time");
-    #[expect(clippy::cast_precision_loss, reason = "seconds")]
-    let now = now.as_millisecond() as f64 / 1000.0;
-    let certs = corpus["certs"].as_object().expect("certificates");
     let mut differing = Vec::new();
     let mut read = 0;
-    for case in corpus["cases"].as_array().expect("cases") {
+    for Case {
+        record: case,
+        certs: keys,
+        now,
+    } in signed_corpus()
+    {
         let Some(expected) = case.get("assertion") else {
             continue;
         };
         let name = case["name"].as_str().expect("a name");
-        if super::super::xmldsig::tests_gaps().contains(&name) {
+        if GAPS.contains(&name) {
             continue;
         }
-        let keys: Vec<Vec<u8>> = case["certs"]
-            .as_array()
-            .expect("names")
-            .iter()
-            .map(|cert| {
-                STANDARD
-                    .decode(
-                        certs[cert.as_str().expect("a name")]
-                            .as_str()
-                            .expect("base64"),
-                    )
-                    .expect("DER")
-            })
-            .collect();
         let document = case["document"].as_str().expect("a document");
         let ours = signed_assertion(document.as_bytes(), &keys, now, |response, assertion| {
             let status = child(response, SAMLP, "Status")

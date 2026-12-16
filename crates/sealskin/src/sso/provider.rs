@@ -1063,6 +1063,13 @@ pub async fn frontchannel_logout(
 
 fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
     use aws_lc_rs::signature as sig;
+    /// What a `SigAlg` names: RSA or ECDSA with the SHA-2 of those bits, or an ML-DSA level by
+    /// its algorithm and its key's OID.
+    enum Method {
+        Rsa(&'static str),
+        Ecdsa(&'static str),
+        MlDsa(&'static sig::PqdsaVerificationAlgorithm, &'static str),
+    }
     let mut parts: HashMap<&str, &str> = HashMap::new();
     for pair in raw_query.split('&') {
         if let Some((name, value)) = pair.split_once('=') {
@@ -1070,14 +1077,19 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
         }
     }
     let algorithm = unquote_plus(parts.get("SigAlg").copied().unwrap_or_default());
-    let hash = match algorithm.rsplit_once("-sha") {
-        Some((family, bits))
-            if (family.ends_with("#rsa") || family.ends_with("#ecdsa"))
-                && algorithm.starts_with("http://www.w3.org/2001/04/xmldsig-more#")
-                && ["256", "384", "512"].contains(&bits) =>
-        {
-            (family.ends_with("#rsa"), bits.to_owned())
-        }
+    let method = match algorithm
+        .strip_prefix("http://www.w3.org/2001/04/xmldsig-more#")
+        .or_else(|| algorithm.strip_prefix(super::xmldsig::MORE26))
+    {
+        Some("rsa-sha256") => Method::Rsa("256"),
+        Some("rsa-sha384") => Method::Rsa("384"),
+        Some("rsa-sha512") => Method::Rsa("512"),
+        Some("ecdsa-sha256") => Method::Ecdsa("256"),
+        Some("ecdsa-sha384") => Method::Ecdsa("384"),
+        Some("ecdsa-sha512") => Method::Ecdsa("512"),
+        Some("ml-dsa-44") => Method::MlDsa(&sig::ML_DSA_44, "2.16.840.1.101.3.4.3.17"),
+        Some("ml-dsa-65") => Method::MlDsa(&sig::ML_DSA_65, "2.16.840.1.101.3.4.3.18"),
+        Some("ml-dsa-87") => Method::MlDsa(&sig::ML_DSA_87, "2.16.840.1.101.3.4.3.19"),
         _ => return false,
     };
     let (Some(signature), true) = (parts.get("Signature"), parts.contains_key("SAMLRequest"))
@@ -1099,8 +1111,14 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
         let key = cert.public_key();
         let spki = key.raw;
         let point = key.subject_public_key.data.as_ref();
-        match (hash.0, hash.1.as_str()) {
-            (true, bits) => {
+        match method {
+            Method::MlDsa(algorithm, oid) => {
+                key.algorithm.algorithm.to_id_string() == oid
+                    && sig::UnparsedPublicKey::new(algorithm, spki)
+                        .verify(signed.as_bytes(), &signature)
+                        .is_ok()
+            }
+            Method::Rsa(bits) => {
                 let parameters: &sig::RsaParameters = match bits {
                     "256" => &sig::RSA_PKCS1_2048_8192_SHA256,
                     "384" => &sig::RSA_PKCS1_2048_8192_SHA384,
@@ -1110,7 +1128,7 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
                     .verify(signed.as_bytes(), &signature)
                     .is_ok()
             }
-            (false, bits) => {
+            Method::Ecdsa(bits) => {
                 let curve = key
                     .algorithm
                     .parameters

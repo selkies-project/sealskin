@@ -178,9 +178,14 @@ Set `SEALSKIN_SAML_METADATA_URL` to the provider's metadata, and register
 SealSkin with the provider from `https://<server>/api/auth/saml/metadata`: its
 entity ID is that URL, assertions go to `/api/auth/saml/acs` over HTTP-POST,
 and single logout to `/api/auth/saml/slo`. The provider signs the response or
-the assertion; encrypted assertions are not supported. The sign-in lasts until
-the assertion's `SessionNotOnOrAfter`, or until the provider sends a signed
-logout request.
+the assertion; encrypted assertions are not supported. The signature may be
+RSA, ECDSA, or ML-DSA-44, -65, or -87 (the post-quantum signature, with or
+without a `SignatureContext`); SHA-1 is refused. The
+metadata may carry several signing certificates, an ML-DSA one beside a
+classical one while the provider moves over, and each is tried in turn. A
+logout request by redirect may name an ML-DSA `SigAlg` as well. The sign-in
+lasts until the assertion's `SessionNotOnOrAfter`, or until the provider sends
+a signed logout request.
 
 Both protocols reuse the provider's own session, so a user signed in there
 goes straight through. `SEALSKIN_SSO_FORCE_LOGIN=true` makes the provider ask

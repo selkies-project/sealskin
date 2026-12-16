@@ -15,7 +15,7 @@ import jwt
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import mldsa, padding, rsa
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from lxml import etree
@@ -48,7 +48,7 @@ def _certificate(key):
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - datetime.timedelta(days=1))
         .not_valid_after(now + datetime.timedelta(days=30))
-        .sign(key, hashes.SHA256())
+        .sign(key, None if isinstance(key, mldsa.MLDSA65PrivateKey) else hashes.SHA256())
     )
 
 
@@ -67,6 +67,8 @@ class Provider:
         self.token_calls = []
         #: What the UserInfo endpoint answers; the provider publishes none while this is None.
         self.userinfo = None
+        #: Certificates the metadata names beside the RSA one.
+        self.other_certs = []
 
     def id_token(self, claims, key=None, kid="k1"):
         now = int(time.time())
@@ -79,13 +81,17 @@ class Provider:
         return code
 
     def metadata(self):
-        cert = base64.b64encode(self.cert.public_bytes(serialization.Encoding.DER)).decode()
+        descriptors = "".join(
+            f'<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>'
+            f"{base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()}"
+            "</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+            for cert in [self.cert, *self.other_certs]
+        )
         return (
             f'<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" '
             f'xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="{SAML_ENTITY}">'
             '<md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">'
-            f'<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{cert}'
-            "</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+            f"{descriptors}"
             '<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
             'Location="https://idp.example/saml/slo"/>'
             '<md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
@@ -664,6 +670,35 @@ def test_a_signed_assertion_for_elsewhere_or_past_its_time_is_refused(http, prov
     assert _refused(http, provider, **kwargs) == ("sso-error", "failed")
 
 
+@pytest.mark.parametrize("context", [b"", b"sealskin"])
+def test_an_ml_dsa_signed_assertion_signs_in_under_the_context_it_carries(http, provider, context):
+    key = mldsa.MLDSA65PrivateKey.generate()
+    cert = _certificate(key)
+    provider.other_certs = [cert]
+    signer = XMLSigner(
+        signature_algorithm="ml-dsa-65",
+        digest_algorithm="sha256",
+        c14n_algorithm="http://www.w3.org/2001/10/xml-exc-c14n#",
+        signature_context=context,
+    )
+
+    def response(request_id, changed_context=None):
+        assertion = _assertion(request_id)
+        signed = signer.sign(assertion, key=key, cert=[cert], reference_uri="#" + assertion.get("ID"))
+        document = base64.b64decode(_response(provider, request_id, signed, sign=None))
+        if changed_context is not None:
+            document = document.replace(base64.b64encode(context), changed_context, 1)
+        return base64.b64encode(document).decode()
+
+    request, relay = _saml_start(http)
+    kind, grant = _finish(http, _post(http, relay, response(request.get("ID"))))
+    assert kind == "sso", grant
+    if context:
+        request, relay = _saml_start(http)
+        refused = _finish(http, _post(http, relay, response(request.get("ID"), changed_context=b"b3RoZXI=")))
+        assert refused == ("sso-error", "failed")
+
+
 def test_an_assertion_for_another_request_is_refused(http, provider):
     request, relay = _saml_start(http)
     saml_response = _response(provider, "_other", _assertion("_other"))
@@ -771,7 +806,7 @@ def test_an_unsolicited_or_other_browsers_saml_response_is_refused(http, provide
         assert _fragment(done) == ("sso-error", "browser")
 
 
-def _logout_query(provider, name_id, sign=True):
+def _logout_query(provider, name_id, sign=True, ml_dsa=None, sig_alg="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"):
     request = (
         f'<samlp:LogoutRequest xmlns:samlp="{SAMLP}" xmlns:saml="{SAML}" ID="_{uuid.uuid4().hex}" Version="2.0" '
         f'IssueInstant="{_instant()}" Destination="{BASE}/api/auth/saml/slo">'
@@ -780,9 +815,12 @@ def _logout_query(provider, name_id, sign=True):
     )
     compressor = zlib.compressobj(wbits=-15)
     encoded = base64.b64encode(compressor.compress(request.encode()) + compressor.flush()).decode()
-    query = urlencode({"SAMLRequest": encoded, "RelayState": "r", "SigAlg": "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"})
+    query = urlencode({"SAMLRequest": encoded, "RelayState": "r", "SigAlg": sig_alg})
     if sign:
-        signature = provider.key.sign(query.encode(), padding.PKCS1v15(), hashes.SHA256())
+        if ml_dsa:
+            signature = ml_dsa.sign(query.encode())
+        else:
+            signature = provider.key.sign(query.encode(), padding.PKCS1v15(), hashes.SHA256())
         query += "&Signature=" + quote(base64.b64encode(signature).decode(), safe="")
     return query
 
@@ -797,6 +835,25 @@ def test_a_signed_logout_request_ends_the_saml_sign_in(http, provider):
     assert client.call("POST", "/api/admin/status", {})[0] == 200
     reply = http.get("/api/auth/saml/slo?" + _logout_query(provider, "alice"), follow_redirects=False)
     assert reply.status_code == 303 and reply.headers["location"].startswith("https://idp.example/saml/slo?SAMLResponse=")
+    assert client.call("POST", "/api/admin/status", {})[0] == 401
+
+
+def test_a_logout_request_by_redirect_signed_with_ml_dsa_is_checked_against_a_key_of_its_level(http, provider):
+    key = mldsa.MLDSA65PrivateKey.generate()
+    provider.other_certs = [_certificate(key)]
+    more26 = "http://www.w3.org/2026/08/xmldsig-more#"
+    request, relay = _saml_start(http)
+    kind, grant = _finish(http, _post(http, relay, _response(provider, request.get("ID"), _assertion(request.get("ID")))))
+    response, priv = _register(http, grant)
+    client = SignedIn(http, response.json(), priv)
+    for refused in (
+        _logout_query(provider, "alice", ml_dsa=key, sig_alg=more26 + "ml-dsa-44"),
+        _logout_query(provider, "alice", ml_dsa=key, sig_alg=more26 + "ml-dsa-65") + "&RelayState=other",
+    ):
+        assert http.get("/api/auth/saml/slo?" + refused, follow_redirects=False).status_code == 400
+    assert client.call("POST", "/api/admin/status", {})[0] == 200
+    query = _logout_query(provider, "alice", ml_dsa=key, sig_alg=more26 + "ml-dsa-65")
+    assert http.get("/api/auth/saml/slo?" + query, follow_redirects=False).status_code == 303
     assert client.call("POST", "/api/admin/status", {})[0] == 401
 
 
