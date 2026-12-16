@@ -580,4 +580,4 @@ pub(super) async fn register(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

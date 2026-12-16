@@ -36,7 +36,7 @@ enum Refresh {
 }
 
 /// A stand-in identity provider serving discovery, keys, tokens, and UserInfo.
-struct Provider {
+pub(crate) struct Provider {
     issuer: String,
     key: EcdsaKeyPair,
     codes: HashMap<String, (String, Value)>,
@@ -160,11 +160,11 @@ impl Provider {
     }
 }
 
-type Shared = Arc<Mutex<Provider>>;
+pub(crate) type Shared = Arc<Mutex<Provider>>;
 
 /// Serve a stand-in provider on the loopback address; a reply of `None` closes the connection
 /// unanswered.
-async fn provider() -> Shared {
+pub(crate) async fn provider() -> Shared {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -240,7 +240,11 @@ async fn provider() -> Shared {
     shared
 }
 
-fn server(state: &std::path::Path, idp: &Shared, own: &[(&str, &str)]) -> crate::api::Shared {
+pub(crate) fn server(
+    state: &std::path::Path,
+    idp: &Shared,
+    own: &[(&str, &str)],
+) -> crate::api::Shared {
     let issuer = idp.lock().expect("the provider").issuer.clone();
     let mut settings = vec![
         ("oidc_issuer", issuer.as_str()),
@@ -344,9 +348,9 @@ async fn register(
 }
 
 /// The web app's requests with a sign-in's cookie.
-struct SignedIn {
-    cookie: String,
-    kid: String,
+pub(crate) struct SignedIn {
+    pub(crate) cookie: String,
+    pub(crate) kid: String,
 }
 
 impl SignedIn {
@@ -368,7 +372,12 @@ impl SignedIn {
     }
 }
 
-async fn sign_in(app: &crate::api::Shared, idp: &Shared, claims: Value, tokens: Value) -> SignedIn {
+pub(crate) async fn sign_in(
+    app: &crate::api::Shared,
+    idp: &Shared,
+    claims: Value,
+    tokens: Value,
+) -> SignedIn {
     let (browser, (kind, grant)) = sign_in_callback(app, idp, claims, tokens).await;
     assert_eq!(kind, "sso", "{grant}");
     let (status, set, answer) = register(app, &browser.flow, &grant).await;
