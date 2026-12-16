@@ -233,7 +233,6 @@ async function launch(app: Fields, status: Fields, home: string): Promise<unknow
 async function start(): Promise<void> {
   t = await loadTranslator(navigator.language);
   view = createLaunchView(t, $);
-  $('app-name').textContent = '…';
   $('close').textContent = t('web.open.openSealSkin');
   $('close').addEventListener('click', () => location.assign('/'));
   setInterval(() => view.tick(), 1000);
