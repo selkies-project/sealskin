@@ -129,7 +129,8 @@ what differs.
 The image runs SealSkin's Rust server, `/app/sealskin/sealskin`. It answers
 every route as the Python server did, reads the same `/config` and `/storage`,
 and takes the same `SEALSKIN_*` settings, so nothing changes on disk or in a
-compose file when an installation moves to it. The Python server is still in
+compose file when an installation moves to it; its log has the same format,
+`[time] [LEVEL] [logger] message` on standard output. The Python server is still in
 the image: set `SEALSKIN_SERVER=python` and recreate the container to run it
 instead, and remove the variable to come back. Nodes of a
 [cluster](cluster.md) may run either server, so a cluster switches one node at

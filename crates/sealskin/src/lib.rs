@@ -33,6 +33,7 @@ pub mod jwt;
 pub mod keys;
 pub mod kubernetes;
 pub mod launch;
+pub mod logging;
 pub mod logos;
 pub mod mimetypes;
 pub mod persistence;

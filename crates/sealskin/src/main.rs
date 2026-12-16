@@ -5,49 +5,10 @@
 //! The `sealskin` executable: the settings from the environment, the server's state, its proxy,
 //! and the API on `api_port` until `SIGINT` or `SIGTERM`, which end the proxy's process group too.
 
-use std::io::Write as _;
 use std::process::ExitCode;
 
 use sealskin::server::App;
 use sealskin::settings::Settings;
-
-/// Log lines to standard error at the level `log_level` names.
-struct Logger;
-
-impl log::Log for Logger {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::max_level()
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            let _ = writeln!(
-                std::io::stderr(),
-                "{} - {} - {}",
-                record.target(),
-                record.level(),
-                one_line(&record.args().to_string())
-            );
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-/// A message with its line breaks written as `\r` and `\n`, as the Python server's `OneLine`
-/// writes them, so no logged value can start a line of its own.
-fn one_line(message: &str) -> String {
-    message.replace('\r', "\\r").replace('\n', "\\n")
-}
-
-fn level(name: &str) -> log::LevelFilter {
-    match name.to_uppercase().as_str() {
-        "DEBUG" => log::LevelFilter::Debug,
-        "WARNING" | "WARN" => log::LevelFilter::Warn,
-        "ERROR" | "CRITICAL" => log::LevelFilter::Error,
-        _ => log::LevelFilter::Info,
-    }
-}
 
 /// Wait for `SIGINT` or `SIGTERM`.
 async fn shutdown() {
@@ -136,8 +97,13 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     let settings = Settings::from_env();
-    let _ = log::set_logger(&Logger);
-    log::set_max_level(level(&settings.log_level));
+    let _ = log::set_logger(&sealskin::logging::Logger);
+    log::set_max_level(sealskin::logging::level(&settings.log_level));
+    log::info!(
+        target: "root",
+        "Logging configured with level: {}",
+        settings.log_level.to_uppercase()
+    );
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -159,17 +125,5 @@ fn main() -> ExitCode {
             log::error!("{error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_logged_value_cannot_start_a_line_of_its_own() {
-        assert_eq!(
-            super::one_line("Attempted to stop session x\r\n[ERROR] forged"),
-            "Attempted to stop session x\\r\\n[ERROR] forged"
-        );
-        assert_eq!(super::one_line("plain"), "plain");
     }
 }
