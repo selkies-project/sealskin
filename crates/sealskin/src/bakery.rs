@@ -179,7 +179,7 @@ fn fill_ids(record: &mut Map<String, Value>) {
             if step.get("id").is_none_or(Value::is_null) {
                 step.insert(
                     "id".into(),
-                    json!(&crate::catalog::uuid4().replace('-', "")[..8]),
+                    json!(&crate::catalog::random_uuid().replace('-', "")[..8]),
                 );
             }
         }

@@ -255,7 +255,7 @@ fn a_store_sets_only_the_docker_overrides_that_stay_in_the_container() {
 
 #[test]
 fn a_uuid_is_of_version_four() {
-    let id = uuid4();
+    let id = random_uuid();
     assert_eq!(id.len(), 36);
     assert_eq!(&id[14..15], "4");
     assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));

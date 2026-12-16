@@ -95,7 +95,7 @@ pub(super) async fn create_policy(
     Admin(_): Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
-    let id = crate::catalog::uuid4().replace('-', "");
+    let id = crate::catalog::random_uuid().replace('-', "");
     let policy = policy_from(&id, &body)?;
     let kept = app.browser_policies.put(policy).map_err(refused)?;
     Ok(answer(StatusCode::CREATED, &listed(&app, kept).await))

@@ -413,7 +413,7 @@ pub(super) async fn create_recipe(
     let mut version = bakery::content_of(&content);
     version.insert("version".into(), json!(1));
     version.insert("saved_at".into(), json!(crate::running::now()));
-    let id = crate::catalog::uuid4();
+    let id = crate::catalog::random_uuid();
     let recipe = json!({ "id": id, "name": name, "base_app_id": base_id, "versions": [version] });
     let recipe = recipe.as_object().cloned().unwrap_or_default();
     {

@@ -1092,9 +1092,9 @@ impl FromRequest<Shared> for Document {
                 )),
             };
         }
-        let session_id = header_text(&headers, "x-session-id").unwrap_or_default();
-        let key = (!session_id.is_empty())
-            .then(|| app.crypto.touch(session_id))
+        let crypto_session = header_text(&headers, "x-session-id").unwrap_or_default();
+        let key = (!crypto_session.is_empty())
+            .then(|| app.crypto.touch(crypto_session))
             .flatten();
         let key = key.ok_or_else(|| {
             HttpError::new(StatusCode::BAD_REQUEST, "Invalid or missing session ID")
@@ -1102,7 +1102,7 @@ impl FromRequest<Shared> for Document {
         let refused = || {
             log::warn!(
                 "Failed to decrypt request for session {}...",
-                session_id.get(..8).unwrap_or(session_id)
+                crypto_session.get(..8).unwrap_or(crypto_session)
             );
             HttpError::new(StatusCode::BAD_REQUEST, "Failed to decrypt request")
         };
@@ -1502,7 +1502,7 @@ async fn exchange(State(app): State<Shared>, request: Request) -> Result<Respons
                     "The handshake was refused; start it again.",
                 )
             })?;
-        let session_id = app.crypto.register(key.to_vec(), ttl);
+        let crypto_session = app.crypto.register(key.to_vec(), ttl);
         let agreed = if kem_ciphertext.is_some() {
             "ML-KEM-768 and RSA"
         } else {
@@ -1510,11 +1510,11 @@ async fn exchange(State(app): State<Shared>, request: Request) -> Result<Respons
         };
         log::info!(
             "E2EE handshake (version 2, {agreed}) successful. New crypto session: {}...",
-            &session_id[..8]
+            &crypto_session[..8]
         );
         return Ok(answer(
             StatusCode::OK,
-            &json!({ "session_id": session_id, "confirm": STANDARD.encode(confirmation) }),
+            &json!({ "session_id": crypto_session, "confirm": STANDARD.encode(confirmation) }),
         ));
     }
     // Python's `b64decode` without `validate` skips what is not of the alphabet.
@@ -1532,12 +1532,15 @@ async fn exchange(State(app): State<Shared>, request: Request) -> Result<Respons
         log::error!("Failed to decrypt session key during handshake: {error}");
         refused()
     })?;
-    let session_id = app.crypto.register(key, ttl);
+    let crypto_session = app.crypto.register(key, ttl);
     log::info!(
         "E2EE handshake successful. New crypto session: {}...",
-        &session_id[..8]
+        &crypto_session[..8]
     );
-    Ok(answer(StatusCode::OK, &json!({ "session_id": session_id })))
+    Ok(answer(
+        StatusCode::OK,
+        &json!({ "session_id": crypto_session }),
+    ))
 }
 
 /// The protocol of the bridge between the served UI and the shells.

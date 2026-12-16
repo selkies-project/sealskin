@@ -727,7 +727,7 @@ pub async fn start(
         return Ok(Arc::clone(running));
     }
     let build = Arc::new(Build {
-        id: crate::catalog::uuid4(),
+        id: crate::catalog::random_uuid(),
         app_id: recipe["app_id"].as_str().unwrap_or_default().to_owned(),
         tag: plan.tag.clone(),
         username: username.to_owned(),

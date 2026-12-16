@@ -887,7 +887,7 @@ pub(super) async fn create_meta_app(
             "A meta-app is made from an installed application or a baked one, not from another meta-app.",
         ));
     }
-    let new_id = catalog::uuid4();
+    let new_id = catalog::random_uuid();
     let template_name = format!("meta_{new_id}");
     let failed = |why: String| {
         log::error!("Error creating meta app: {why}");

@@ -608,8 +608,10 @@ fn write_once(path: &Path, data: &[u8]) -> io::Result<()> {
     if std::fs::read(path).is_ok_and(|held| held == data) {
         return Ok(());
     }
-    let temporary =
-        path.with_extension(format!("tmp-{}", crate::catalog::uuid4().replace('-', "")));
+    let temporary = path.with_extension(format!(
+        "tmp-{}",
+        crate::catalog::random_uuid().replace('-', "")
+    ));
     std::fs::write(&temporary, data)?;
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o644))?;
     std::fs::rename(&temporary, path)

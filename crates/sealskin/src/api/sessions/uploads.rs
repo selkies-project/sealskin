@@ -197,7 +197,7 @@ async fn initiate(
             "Too many uploads in progress; finish or wait for one.",
         ));
     }
-    let upload_id = crate::catalog::uuid4();
+    let upload_id = crate::catalog::random_uuid();
     let directory = upload_path(&app, &user.username, &upload_id)?;
     let mut builder = std::fs::DirBuilder::new();
     std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);

@@ -149,7 +149,7 @@ fn head(text: &str, count: usize) -> String {
 }
 
 fn hex_id() -> String {
-    crate::catalog::uuid4().replace('-', "")[..12].to_owned()
+    crate::catalog::random_uuid().replace('-', "")[..12].to_owned()
 }
 
 fn digits(text: &str) -> bool {

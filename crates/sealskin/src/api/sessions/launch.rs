@@ -709,7 +709,7 @@ fn copytree(source: &Path, target: &Path) {
 }
 
 fn new_ephemeral_dir(app: &Shared, suffix: &str) -> PathBuf {
-    let path = ephemeral_base(app).join(format!("{}{suffix}", crate::catalog::uuid4()));
+    let path = ephemeral_base(app).join(format!("{}{suffix}", crate::catalog::random_uuid()));
     let mut builder = std::fs::DirBuilder::new();
     std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
     let _ = builder.create(&path);
@@ -773,7 +773,7 @@ async fn resolve_storage(
             }
             return Ok((home, Some(shared)));
         }
-        let home = ephemeral_base(app).join(crate::catalog::uuid4());
+        let home = ephemeral_base(app).join(crate::catalog::random_uuid());
         log::info!(
             "[{session_id}] Launching meta-app in cleanroom mode. Copying template '{template_name}' to ephemeral storage."
         );
@@ -1556,7 +1556,7 @@ pub(in crate::api) async fn launch_application(
         None => None,
     };
     let native = user.via != "key";
-    let session_id = crate::catalog::uuid4();
+    let session_id = crate::catalog::random_uuid();
     let access_token = crate::application_keys::token_urlsafe(32);
     let (rules, master, controller, viewer) = if room {
         let rules = rules_for(app, effective)?;
@@ -1569,8 +1569,8 @@ pub(in crate::api) async fn launch_application(
     } else {
         (None, None, None, None)
     };
-    let custom_user = crate::catalog::uuid4();
-    let password = crate::catalog::uuid4();
+    let custom_user = crate::catalog::random_uuid();
+    let password = crate::catalog::random_uuid();
     let timezone = spec::resolve_timezone(&[timezone.as_deref()]);
     app.running.step(followed, "storage", &[]);
     let (home, shared) = resolve_storage(

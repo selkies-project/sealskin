@@ -79,7 +79,7 @@ pub(super) async fn create_profile(
     Admin(_): Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
-    let id = crate::catalog::uuid4().replace('-', "");
+    let id = crate::catalog::random_uuid().replace('-', "");
     let profile = profile_from(&id, &body)?;
     let kept = app.collaboration_profiles.put(profile).map_err(refused)?;
     Ok(answer(StatusCode::CREATED, &listed(&app, kept)))

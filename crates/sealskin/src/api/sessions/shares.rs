@@ -136,7 +136,7 @@ async fn create(
     if !source.is_file() {
         return Err(not_a_file());
     }
-    let share_id = crate::catalog::uuid4();
+    let share_id = crate::catalog::random_uuid();
     let base = home_base(&app, &username, home)?;
     let public = PathBuf::from(&app.settings.public_storage_path);
     let target = public.join(&share_id);

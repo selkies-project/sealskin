@@ -182,14 +182,14 @@ pub fn store_fields() -> Vec<Field> {
 /// `uuid.uuid4()`.
 fn with_id(mut body: Map<String, Value>) -> Map<String, Value> {
     if !body.contains_key("id") {
-        body.insert("id".into(), json!(uuid4()));
+        body.insert("id".into(), json!(random_uuid()));
     }
     body
 }
 
 /// A random UUID, as `str(uuid.uuid4())` writes it.
 #[must_use]
-pub fn uuid4() -> String {
+pub fn random_uuid() -> String {
     let mut bytes = [0u8; 16];
     let _ = aws_lc_rs::rand::fill(&mut bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

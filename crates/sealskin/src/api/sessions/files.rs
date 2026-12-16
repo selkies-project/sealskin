@@ -316,7 +316,7 @@ async fn delete(
         .flatten()
         .filter_map(|path| path.as_str().map(str::to_owned))
         .collect();
-    let task_id = crate::catalog::uuid4();
+    let task_id = crate::catalog::random_uuid();
     let mut task = Map::new();
     task.insert("status".into(), json!("pending"));
     task.insert("username".into(), json!(user.username));

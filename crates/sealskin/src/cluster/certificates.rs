@@ -75,25 +75,25 @@ fn write_pair(
     std::fs::write(cert, pem)
 }
 
-/// The PEM of a certificate kept at `cert` beside its key, issued once with `algorithm`.
+/// The PEM of a certificate kept at `cert_path` beside its key, issued once with `algorithm`.
 fn ensure(
     state: &Path,
-    cert: &Path,
-    key: &Path,
+    cert_path: &Path,
+    key_path: &Path,
     algorithm: &'static rcgen::SignatureAlgorithm,
 ) -> Option<String> {
-    if cert.exists() && key.exists() {
-        return std::fs::read_to_string(cert).ok();
+    if cert_path.exists() && key_path.exists() {
+        return std::fs::read_to_string(cert_path).ok();
     }
     let issued = KeyPair::generate_for(algorithm)
         .and_then(|pair| self_signed(&pair).map(|pem| (pair.serialize_pem(), pem)));
     match issued {
-        Ok((key_pem, pem)) => match write_pair(state, cert, key, &key_pem, &pem) {
+        Ok((key_pem, pem)) => match write_pair(state, cert_path, key_path, &key_pem, &pem) {
             Ok(()) => Some(pem),
             Err(error) => {
                 log::error!(
                     "Could not write the peer certificate {}: {error}",
-                    cert.display()
+                    cert_path.display()
                 );
                 None
             }
@@ -161,11 +161,12 @@ impl Certificates {
 
     /// [`Certificates::init`], asking `loads` whether Caddy loads the ML-DSA key.
     pub(super) fn init_with(state: &Path, loads: impl Fn(&Path, &Path, &Path) -> bool) -> Self {
-        let (cert, key, trust) = paths(state);
-        let ecdsa = ensure(state, &cert, &key, &rcgen::PKCS_ECDSA_P384_SHA384).unwrap_or_default();
-        let (pq_cert, pq_key) = pq_paths(state);
-        let pq = ensure(state, &pq_cert, &pq_key, &rcgen::PKCS_ML_DSA_65)
-            .filter(|_| loads(state, &pq_cert, &pq_key))
+        let (cert_path, key_path, trust) = paths(state);
+        let ecdsa = ensure(state, &cert_path, &key_path, &rcgen::PKCS_ECDSA_P384_SHA384)
+            .unwrap_or_default();
+        let (pq_cert_path, pq_key_path) = pq_paths(state);
+        let pq = ensure(state, &pq_cert_path, &pq_key_path, &rcgen::PKCS_ML_DSA_65)
+            .filter(|_| loads(state, &pq_cert_path, &pq_key_path))
             .unwrap_or_default();
         let certificates = Self {
             state: state.to_path_buf(),

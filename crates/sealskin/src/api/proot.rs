@@ -148,7 +148,7 @@ pub(super) async fn create_catalog(
     Admin(_): Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
-    let catalog = catalog_from(&app, &body, &crate::catalog::uuid4(), 1)?;
+    let catalog = catalog_from(&app, &body, &crate::catalog::random_uuid(), 1)?;
     kept(&app, catalog, StatusCode::CREATED)
 }
 
