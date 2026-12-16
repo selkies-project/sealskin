@@ -631,15 +631,24 @@ async fn poll_one(app: &App, node_id: &str, timeout: Duration) {
         .node(node_id)
         .and_then(|node| node.get("name").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| node_id.to_owned());
-    let asked = call(
-        app,
-        node_id,
-        "GET",
-        "/peer/status",
-        Call::default(),
-        timeout,
-    )
-    .await;
+    #[cfg(test)]
+    let answered = tests::polled(node_id);
+    #[cfg(not(test))]
+    let answered = None;
+    let asked = match answered {
+        Some(answered) => answered,
+        None => {
+            call(
+                app,
+                node_id,
+                "GET",
+                "/peer/status",
+                Call::default(),
+                timeout,
+            )
+            .await
+        }
+    };
     let outcome = asked.and_then(|answer| {
         if answer.status != StatusCode::OK {
             let reason = serde_json::from_slice::<Value>(&answer.body)
@@ -798,9 +807,59 @@ pub fn acting(username: &str, provider_groups: &[String], is_admin: bool, via: &
 mod tls_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    /// The status each other node answers a poll with, by node id, and the nodes polled.
+    struct Polls {
+        statuses: HashMap<String, Value>,
+        asked: Vec<String>,
+    }
+
+    thread_local! {
+        /// The polls of this thread's case, answered in place of asking the nodes.
+        static POLLS: std::cell::RefCell<Option<Polls>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Have the other nodes answer the polls of this thread's case from `statuses`, by node id;
+    /// one not there does not answer.
+    pub(crate) fn answer_polls(statuses: HashMap<String, Value>) {
+        POLLS.set(Some(Polls {
+            statuses,
+            asked: Vec::new(),
+        }));
+    }
+
+    /// The nodes this thread's case polled.
+    pub(crate) fn polls() -> Vec<String> {
+        POLLS.with_borrow(|polls| {
+            polls
+                .as_ref()
+                .map(|polls| polls.asked.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    pub(super) fn polled(node_id: &str) -> Option<Result<Answer, String>> {
+        POLLS.with_borrow_mut(|polls| {
+            let polls = polls.as_mut()?;
+            polls.asked.push(node_id.to_owned());
+            Some(
+                polls
+                    .statuses
+                    .get(node_id)
+                    .map(|status| Answer {
+                        status: StatusCode::OK,
+                        headers: HeaderMap::new(),
+                        body: Bytes::from(status.to_string()),
+                    })
+                    .ok_or_else(|| "connection refused".to_owned()),
+            )
+        })
+    }
 
     /// A peer listener serving the certificate of `state`: the key exchange group it agreed on.
     async fn listener(state: &std::path::Path) -> (u16, tokio::task::JoinHandle<Option<String>>) {

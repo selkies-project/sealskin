@@ -4,7 +4,14 @@
 
 #![expect(clippy::unwrap_used, reason = "tests")]
 
+use std::path::Path;
+
 use super::*;
+use crate::cluster::peer::tests::{answer_polls, polls};
+use crate::docker::stand_in::{self, Engine, Running};
+
+mod fleet;
+use fleet::Fleet;
 
 fn capped(cap: i64) -> (Map<String, Value>, Map<String, Value>, Map<String, Value>) {
     let record = json!({
@@ -97,13 +104,48 @@ fn the_profile_cap_is_atomic_across_endpoints() {
     assert_eq!(gateways.reserve(&record, &second, &[], "alpha"), Ok(()));
 }
 
-#[test]
-fn a_capped_start_waits_for_no_other_gateway() {
+#[tokio::test]
+async fn a_capped_start_waits_for_no_other_gateway() {
     let gateways = Gateways::default();
     let (record, first, second) = capped(2);
     assert_eq!(gateways.reserve(&record, &first, &[], "alpha"), Ok(()));
     assert_eq!(gateways.reserve(&record, &second, &[], "alpha"), Ok(()));
     assert_eq!(gateways.held().len(), 2);
+
+    // A start whose tunnel is slow to come up holds back no start of another endpoint.
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("capped", 2);
+    let (first, second) = (endpoint(&record, 0), endpoint(&record, 1));
+    let slow = name_of(&render::key_for("capped", "one"));
+    fleet(&running, |fleet| fleet.slow.push(slow.clone()));
+    let starting = {
+        let (app, record, first) = (Arc::clone(&app), record.clone(), first.clone());
+        tokio::spawn(async move { acquire(&app, &record, &first, "one", &no_step).await })
+    };
+    until(|| {
+        fleet(&running, |fleet| {
+            fleet
+                .containers
+                .get(&slow)
+                .is_some_and(|gateway| gateway.health == "starting")
+        })
+    })
+    .await;
+    let (_, other) = tokio::time::timeout(
+        Duration::from_secs(3),
+        acquire(&app, &record, &second, "two", &no_step),
+    )
+    .await
+    .expect("not held back")
+    .unwrap();
+    fleet(&running, |fleet| {
+        fleet.containers.get_mut(&slow).unwrap().health = "healthy".into();
+    });
+    let (_, one) = starting.await.unwrap().unwrap();
+    assert_eq!(fleet(&running, |fleet| fleet.gateways().len()), 2);
+    drop((one, other));
+    assert!(app.gateways.held().is_empty());
 }
 
 #[test]
@@ -166,8 +208,8 @@ fn connections_are_counted_across_the_deployment() {
     );
 }
 
-#[test]
-fn the_cap_counts_a_gateway_another_node_holds_for_a_launch() {
+#[tokio::test]
+async fn the_cap_counts_a_gateway_another_node_holds_for_a_launch() {
     let gateways = Gateways::default();
     let (record, _, second) = capped(1);
     let reports = vec![(
@@ -186,6 +228,63 @@ fn the_cap_counts_a_gateway_another_node_holds_for_a_launch() {
         .unwrap_err();
     assert!(refused.contains("1 of its 1 connections"), "{refused}");
     assert!(gateways.held().is_empty());
+
+    // What another node says of the gateway it holds, while its tunnel comes up or once it is
+    // up and its launch has yet to register, refuses a start here over the cap.
+    for phase in ["starting", "launching"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, running) = on_docker(dir.path(), &[]).await;
+        let record = wireguard("capped", 1);
+        let (first, second) = (endpoint(&record, 0), endpoint(&record, 1));
+        let name = name_of(&render::key_for("capped", "one"));
+        let (hold, (node_id, status)) = if phase == "starting" {
+            fleet(&running, |fleet| fleet.slow.push(name.clone()));
+            let start = {
+                let (app, record, first) = (Arc::clone(&app), record.clone(), first.clone());
+                tokio::spawn(async move { acquire(&app, &record, &first, "one", &no_step).await })
+            };
+            until(|| {
+                fleet(&running, |fleet| {
+                    fleet
+                        .containers
+                        .get(&name)
+                        .is_some_and(|gateway| gateway.health == "starting")
+                })
+            })
+            .await;
+            let peer = as_peer(&app);
+            fleet(&running, |fleet| {
+                fleet.containers.get_mut(&name).unwrap().health = "healthy".into();
+            });
+            (start.await.unwrap().unwrap().1, peer)
+        } else {
+            let (_, hold) = acquire(&app, &record, &first, "one", &no_step)
+                .await
+                .unwrap();
+            (hold, as_peer(&app))
+        };
+        drop(hold);
+        fleet(&running, |fleet| {
+            fleet.containers.remove(&name);
+            fleet.networks.remove(&name);
+        });
+        answer(&app, &node_id, status);
+        let Err(LaunchError::Refused(code, detail)) =
+            acquire(&app, &record, &second, "two", &no_step).await
+        else {
+            panic!("{phase}: started over the cap");
+        };
+        assert_eq!(code, StatusCode::CONFLICT, "{phase}");
+        assert!(
+            detail.contains("1 of its 1 connections"),
+            "{phase}: {detail}"
+        );
+        assert!(
+            fleet(&running, |fleet| fleet.gateways().is_empty()),
+            "{phase}"
+        );
+        assert!(app.gateways.held().is_empty(), "{phase}");
+    }
 }
 
 #[test]
@@ -219,4 +318,550 @@ fn a_sessions_count_goes_by_its_gateways_key() {
     });
     assert_eq!(sessions_using(sessions.as_object().unwrap(), "k1"), 2);
     assert_eq!(sessions_using(sessions.as_object().unwrap(), "k2"), 0);
+}
+
+const IMAGE: &str = "ghcr.io/selkies-project/sealskin-vpn:latest";
+
+fn no_step(_: &str, _: &[(&str, &str)]) {}
+
+/// A WireGuard profile of two endpoints, `one` and `two`, capped at `cap` (none at 0).
+fn wireguard(id: &str, cap: i64) -> Map<String, Value> {
+    json!({
+        "id": id, "name": id, "kind": "wireguard", "max_tunnels": cap,
+        "secret": { "template": "[Interface]\nPrivateKey = cGVlci1wcml2YXRlLWtleS1wZWVyLXByaXZhdGUta2V5MQ=\nAddress = 10.64.0.5/32\nDNS = 10.64.0.1\n" },
+        "endpoints": [
+            { "id": "one", "label": "One", "host": "1.1.1.1", "port": 51820, "proto": "udp", "public_key": "cDE=" },
+            { "id": "two", "label": "Two", "host": "2.2.2.2", "port": 51820, "proto": "udp", "public_key": "cDI=" },
+        ],
+    })
+    .as_object()
+    .unwrap()
+    .clone()
+}
+
+fn endpoint(record: &Map<String, Value>, at: usize) -> Map<String, Value> {
+    record["endpoints"][at].as_object().unwrap().clone()
+}
+
+/// A node on Docker, and its stand-in engine holding the gateway image and a bridge on the first
+/// `/24` of the pool.
+async fn on_docker(dir: &Path, own: &[(&str, &str)]) -> (Arc<App>, Docker) {
+    let own: Vec<(&str, &str)> = [("default_provider", "docker")]
+        .into_iter()
+        .chain(own.iter().copied())
+        .collect();
+    let app = crate::api::tests::start_with(dir, &own);
+    let mut fleet = Fleet::default();
+    fleet.network("bridge", "10.230.0.0/24");
+    let fleet = Arc::new(Mutex::new(fleet));
+    let engine = Engine {
+        images: [(IMAGE.to_owned(), "sha256:gateway".to_owned())].into(),
+        on_call: Some(fleet::on_call(&fleet)),
+        ..Engine::default()
+    };
+    let running = stand_in::start(engine).await;
+    (app, Docker { running, fleet })
+}
+
+/// A stand-in engine, and the containers and networks it answers for.
+struct Docker {
+    running: Running,
+    fleet: Arc<Mutex<Fleet>>,
+}
+
+fn fleet<T>(docker: &Docker, look: impl FnOnce(&mut Fleet) -> T) -> T {
+    look(&mut docker.fleet.lock().unwrap())
+}
+
+async fn until(done: impl Fn() -> bool) {
+    for _ in 0..100 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not done in 5 seconds");
+}
+
+/// The gateway of `record`'s first endpoint, already there: the endpoint, its key, and its name.
+fn gateway_of(
+    running: &Docker,
+    record: &Map<String, Value>,
+    status: &str,
+    health: &str,
+    created: &str,
+) -> (Map<String, Value>, String, String) {
+    let endpoint = endpoint(record, 0);
+    let key = render::key_for(&text(record, "id"), &text(&endpoint, "id"));
+    let name = name_of(&key);
+    fleet(running, |fleet| {
+        fleet.gateway(&name, status, health, created)
+    });
+    (endpoint, key, name)
+}
+
+/// Make the server the container `sealskin` on `network` (none: on the host), of Docker or
+/// Podman.
+fn server_on(app: &App, running: &Docker, network: Option<&str>, podman: bool) {
+    {
+        let mut host = app.running.host.write().unwrap();
+        host.network = network.map(str::to_owned);
+        host.instance_name = "sealskin".into();
+    }
+    running.running.held().podman = podman;
+    fleet(running, |fleet| {
+        fleet.network("sealskin", "172.18.0.0/16");
+        if network.is_some() {
+            fleet.container("sealskin");
+        }
+    });
+}
+
+/// The helpers run that held the server's container to forwarding nothing: their namespace,
+/// capabilities, and labels.
+fn held(running: &Docker) -> Vec<Value> {
+    fleet(running, |fleet| {
+        fleet
+            .ran
+            .iter()
+            .filter(|run| run["Cmd"] == json!(["nft", SERVER_RULES]))
+            .map(|run| {
+                json!({
+                    "network_mode": run["HostConfig"]["NetworkMode"],
+                    "cap_add": run["HostConfig"]["CapAdd"],
+                    "labels": run["Labels"],
+                })
+            })
+            .collect()
+    })
+}
+
+/// Another approved node, `bravo`, at an address nothing answers on.
+fn other_node(app: &App) -> String {
+    let node_id = "bravo-node".to_owned();
+    let record = json!({
+        "id": node_id, "name": "bravo", "address": "127.0.0.1:9", "roles": ["runtime"],
+        "approved": true, "pool": "default", "public_key": "", "peer_cert": "",
+    });
+    crate::persistence::write_yaml(&app.cluster.node_file(&node_id).unwrap(), &record).unwrap();
+    crate::cluster::apply_registry(app);
+    node_id
+}
+
+/// Approve this node, so that it polls the others.
+fn approve_self(app: &App) {
+    let mut own = app.cluster.node(&app.node_id).unwrap_or_default();
+    own.insert("id".into(), json!(app.node_id));
+    own.insert("name".into(), json!(app.node_name));
+    own.insert("public_key".into(), json!(app.key.public_pem()));
+    own.insert("approved".into(), json!(true));
+    crate::persistence::write_yaml(
+        &app.cluster.node_file(&app.node_id).unwrap(),
+        &Value::Object(own),
+    )
+    .unwrap();
+    crate::cluster::apply_registry(app);
+}
+
+/// What this node says of itself made the status of another node, `bravo`: its id and that
+/// status.
+fn as_peer(app: &App) -> (String, Value) {
+    let mut status = crate::cluster::local_status(app);
+    approve_self(app);
+    let node_id = other_node(app);
+    status["id"] = json!(node_id);
+    status["name"] = json!("bravo");
+    (node_id, status)
+}
+
+/// Have `node_id`, last heard of before it had any gateway, answer its next poll with `status`.
+fn answer(app: &App, node_id: &str, status: Value) {
+    let stale = json!({ "id": node_id, "name": "bravo", "roles": ["runtime"], "sessions": [] });
+    app.cluster.peers().insert(
+        node_id.into(),
+        crate::cluster::Peer {
+            seen: 1.0,
+            missed: 0,
+            status: Some(stale),
+            error: String::new(),
+        },
+    );
+    answer_polls([(node_id.to_owned(), status)].into());
+}
+
+#[tokio::test]
+async fn the_nodes_addresses_are_read_in_its_own_namespace_and_keep_the_address_it_is_reached_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[("node_address", "198.51.100.7:8444")]).await;
+    fleet(&running, |fleet| {
+        fleet.addresses = "198.51.100.7\n10.52.3.146\n".into();
+    });
+    let client = docker::client().await.unwrap();
+    assert_eq!(
+        own_addresses(&client, &app, &no_step).await,
+        ["10.52.3.146", "198.51.100.7"]
+    );
+    // Only the node's own namespace holds its addresses, so that is where the image is run.
+    let (run, removed) = fleet(&running, |fleet| {
+        (fleet.ran.last().unwrap().clone(), fleet.removed.len())
+    });
+    assert_eq!(run["Cmd"], json!(["addresses"]));
+    assert_eq!(run["HostConfig"]["NetworkMode"], "host");
+    assert_eq!(run["Image"], IMAGE);
+    assert_eq!(removed, 1);
+    // A run that cannot be made leaves the address the node is reached on.
+    fleet(&running, |fleet| fleet.refuse_runs = true);
+    assert_eq!(
+        own_addresses(&client, &app, &no_step).await,
+        ["198.51.100.7"]
+    );
+    drop(running);
+
+    // And a node reached by a name alone has nothing to add to what the run found.
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[("node_address", "node.example.com:8444")]).await;
+    fleet(&running, |fleet| fleet.addresses = "198.51.100.7\n".into());
+    let client = docker::client().await.unwrap();
+    assert_eq!(
+        own_addresses(&client, &app, &no_step).await,
+        ["198.51.100.7"]
+    );
+}
+
+#[tokio::test]
+async fn a_launch_in_progress_holds_the_gateway_against_a_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (endpoint, key, name) = gateway_of(
+        &running,
+        &record,
+        "running",
+        "healthy",
+        "2026-10-14T00:00:00Z",
+    );
+    let (got, hold) = acquire(&app, &record, &endpoint, "launching", &no_step)
+        .await
+        .unwrap();
+    assert_eq!(got["key"], key.as_str());
+    assert_eq!((app.gateways.in_flight(&key), in_use(&app, &key)), (1, 1));
+    // Another session of the endpoint ends while the launch has not registered its session yet.
+    release(&app, &json!({ "key": key })).await;
+    let there = |running: &Docker| {
+        fleet(running, |fleet| {
+            (
+                fleet.containers.contains_key(&name),
+                fleet.networks.contains_key(&name),
+            )
+        })
+    };
+    assert_eq!(there(&running), (true, true));
+    drop(hold);
+    assert_eq!(app.gateways.in_flight(&key), 0);
+    release(&app, &json!({ "key": key })).await;
+    assert_eq!(there(&running), (false, false));
+}
+
+#[tokio::test]
+async fn reconcile_leaves_a_gateway_a_launch_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (endpoint, _, name) = gateway_of(
+        &running,
+        &record,
+        "running",
+        "healthy",
+        "2020-01-01T00:00:00Z",
+    );
+    let (_, hold) = acquire(&app, &record, &endpoint, "launching", &no_step)
+        .await
+        .unwrap();
+    reconcile(&app).await;
+    assert!(fleet(&running, |fleet| fleet
+        .containers
+        .contains_key(&name)));
+    drop(hold);
+    reconcile(&app).await;
+    assert!(!fleet(&running, |fleet| fleet
+        .containers
+        .contains_key(&name)));
+}
+
+#[tokio::test]
+async fn a_gateway_with_sessions_is_brought_back_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (endpoint, key, name) = gateway_of(
+        &running,
+        &record,
+        "exited",
+        "unhealthy",
+        "2026-10-14T00:00:00Z",
+    );
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("s".into(), json!({ "vpn": { "key": key } }));
+    let id = fleet(&running, |fleet| fleet.containers[&name].id.clone());
+    let (got, hold) = acquire(&app, &record, &endpoint, "another", &no_step)
+        .await
+        .unwrap();
+    fleet(&running, |fleet| {
+        assert_eq!(fleet.containers[&name].actions, ["start"]);
+        assert_eq!(fleet.containers[&name].id, id);
+        assert!(fleet.networks.contains_key(&name));
+    });
+    assert_eq!(
+        (got["gateway_ip"].as_str(), got["network"].as_str()),
+        (Some("10.230.0.2"), Some(name.as_str()))
+    );
+    drop(hold);
+
+    fleet(&running, |fleet| {
+        let gateway = fleet.containers.get_mut(&name).unwrap();
+        gateway.health = "unhealthy".into();
+        gateway.actions.clear();
+    });
+    acquire(&app, &record, &endpoint, "third", &no_step)
+        .await
+        .unwrap();
+    fleet(&running, |fleet| {
+        assert_eq!(fleet.containers[&name].actions, ["restart"]);
+        assert_eq!(fleet.containers[&name].id, id);
+    });
+}
+
+#[tokio::test]
+async fn a_gateway_nobody_uses_is_rebuilt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (endpoint, _, name) = gateway_of(
+        &running,
+        &record,
+        "exited",
+        "unhealthy",
+        "2026-10-14T00:00:00Z",
+    );
+    let old = fleet(&running, |fleet| fleet.containers[&name].id.clone());
+    let (got, _hold) = acquire(&app, &record, &endpoint, "first", &no_step)
+        .await
+        .unwrap();
+    fleet(&running, |fleet| {
+        let removed: Vec<_> = fleet.removed.iter().filter(|gone| gone.id == old).collect();
+        assert_eq!(removed[0].actions, ["remove"]);
+        assert_ne!(fleet.containers[&name].id, old);
+        assert_eq!(fleet.containers[&name].actions, ["start"]);
+    });
+    assert_eq!(got["gateway_ip"], "10.230.1.2");
+}
+
+#[tokio::test]
+async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it() {
+    assert_eq!(
+        SERVER_ENDPOINT,
+        (
+            "com.docker.network.endpoint.sysctls",
+            "net.ipv4.conf.IFNAME.forwarding=0"
+        )
+    );
+    for (server_network, podman, driver) in [
+        (Some("sealskin"), false, "macvlan"),
+        (Some("sealskin"), true, "bridge"),
+        (None, false, "bridge"),
+    ] {
+        let case = format!("{server_network:?} podman {podman}");
+        let dir = tempfile::tempdir().unwrap();
+        let (app, running) = on_docker(dir.path(), &[]).await;
+        server_on(&app, &running, server_network, podman);
+        let record = wireguard("mullvad", 0);
+        let (got, hold) = acquire(&app, &record, &endpoint(&record, 0), "first", &no_step)
+            .await
+            .unwrap();
+        let network_name = got["network"].as_str().unwrap().to_owned();
+        let network = fleet(&running, |fleet| fleet.networks[&network_name].clone());
+        // Docker hangs an internal macvlan network off a dummy link of its own only when it is given no parent.
+        assert_eq!(network.made["Driver"], driver, "{case}");
+        assert_eq!(network.made["Internal"], true, "{case}");
+        assert!(network.made.get("Options").is_none(), "{case}");
+        let held_now = held(&running);
+        if server_network.is_some() {
+            assert_eq!(
+                network.joined["sealskin"],
+                json!({ "DriverOpts": { SERVER_ENDPOINT.0: SERVER_ENDPOINT.1 } }),
+                "{case}"
+            );
+            assert!(
+                fleet(&running, |fleet| fleet.networks["sealskin"]
+                    .joined
+                    .contains_key(&network_name)),
+                "{case}"
+            );
+            assert_eq!(
+                held_now,
+                [
+                    json!({ "network_mode": "container:sealskin", "cap_add": ["NET_ADMIN"], "labels": { MANAGED_BY_LABEL: HELPER_VALUE } })
+                ],
+                "{case}"
+            );
+            assert!(
+                fleet(&running, |fleet| fleet
+                    .removed
+                    .iter()
+                    .any(|gone| gone.command == json!(["nft", SERVER_RULES]))),
+                "{case}"
+            );
+        } else {
+            assert!(held_now.is_empty(), "{case}");
+        }
+        drop(hold);
+        // The server's namespace is held once, however many gateways it joins.
+        let other = wireguard("proton", 0);
+        acquire(&app, &other, &endpoint(&other, 0), "second", &no_step)
+            .await
+            .unwrap();
+        assert_eq!(held(&running), held_now, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_gateway_falls_back_to_a_bridge_where_macvlan_is_refused() {
+    crate::logging::captured::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    server_on(&app, &running, Some("sealskin"), false);
+    fleet(&running, |fleet| fleet.macvlan_refused = true);
+    let record = wireguard("fallback", 0);
+    let (got, _hold) = acquire(&app, &record, &endpoint(&record, 0), "first", &no_step)
+        .await
+        .unwrap();
+    let name = got["network"].as_str().unwrap();
+    fleet(&running, |fleet| {
+        assert_eq!(fleet.networks[name].made["Driver"], "bridge");
+        assert_eq!(fleet.containers[name].status, "running");
+    });
+    assert!(
+        !crate::logging::captured::containing(&format!("{name} could not join a macvlan network"))
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_server_started_again_beside_its_gateways_is_held_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    server_on(&app, &running, Some("sealskin"), false);
+    gateway_of(
+        &running,
+        &wireguard("mullvad", 0),
+        "running",
+        "healthy",
+        "2026-10-14T00:00:00Z",
+    );
+    reconcile(&app).await;
+    reconcile(&app).await;
+    assert_eq!(held(&running).len(), 1);
+    // A node with no gateway has nothing the server is on to hold it for.
+    fleet(&running, |fleet| {
+        fleet
+            .containers
+            .retain(|name, _| !name.starts_with(NAME_PREFIX))
+    });
+    app.gateways.server_held.store(false, Ordering::SeqCst);
+    reconcile(&app).await;
+    assert_eq!(held(&running).len(), 1);
+}
+
+#[tokio::test]
+async fn a_server_on_the_host_network_never_holds_the_host_to_forwarding_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    server_on(&app, &running, Some("host"), false);
+    gateway_of(
+        &running,
+        &wireguard("mullvad", 0),
+        "running",
+        "healthy",
+        "2026-10-14T00:00:00Z",
+    );
+    reconcile(&app).await;
+    assert!(held(&running).is_empty());
+}
+
+#[tokio::test]
+async fn profile_cap_is_atomic_across_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("capped", 1);
+    other_node(&app);
+    answer_polls(HashMap::new());
+    let (first, second) = (endpoint(&record, 0), endpoint(&record, 1));
+    let results = [
+        acquire(&app, &record, &first, "contender", &no_step),
+        acquire(&app, &record, &second, "contender", &no_step),
+    ];
+    let results = futures_util::future::join_all(results).await;
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    let refused: Vec<StatusCode> = results
+        .iter()
+        .filter_map(|result| match result {
+            Err(LaunchError::Refused(code, _)) => Some(*code),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refused, [StatusCode::CONFLICT]);
+    assert_eq!(fleet(&running, |fleet| fleet.gateways().len()), 1);
+    assert_eq!(tunnels(&app, &record).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_capped_start_goes_on_without_the_store_or_a_peer_that_reports_gateways() {
+    crate::logging::captured::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("unleased", 1);
+    approve_self(&app);
+    let node_id = other_node(&app);
+    answer(
+        &app,
+        &node_id,
+        json!({ "id": node_id, "name": "bravo", "roles": ["runtime"], "sessions": [] }),
+    );
+    // The store refuses the lease: where it would be is a file.
+    let leases = Path::new(&app.settings.cluster_path).join("leases");
+    std::fs::create_dir_all(&leases).unwrap();
+    std::fs::write(leases.join("vpn"), "").unwrap();
+    acquire(&app, &record, &endpoint(&record, 0), "one", &no_step)
+        .await
+        .unwrap();
+    assert!(
+        !crate::logging::captured::containing(
+            "Counting the connections of 'unleased' without its lease"
+        )
+        .is_empty()
+    );
+    assert_eq!(polls(), [node_id]);
+}
+
+#[tokio::test]
+async fn only_a_capped_start_in_a_cluster_asks_the_others() {
+    for (cap, clustered) in [(0, true), (1, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _running) = on_docker(dir.path(), &[]).await;
+        let record = wireguard("asked", cap);
+        if clustered {
+            approve_self(&app);
+            let node_id = other_node(&app);
+            answer(&app, &node_id, json!({ "id": node_id, "sessions": [] }));
+        } else {
+            answer_polls(HashMap::new());
+        }
+        acquire(&app, &record, &endpoint(&record, 0), "one", &no_step)
+            .await
+            .unwrap();
+        assert!(polls().is_empty(), "cap {cap}");
+        assert!(app.running.leases.lock().unwrap().is_empty(), "cap {cap}");
+    }
 }
