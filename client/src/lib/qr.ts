@@ -253,8 +253,9 @@ class QrSymbol {
   /** Place the codewords in the zigzag the standard prescribes, skipping the function modules. */
   drawCodewords(codewords: number[]): void {
     let i = 0;
-    for (let right = this.size - 1; right >= 1; right -= 2) {
-      if (right === 6) right = 5;
+    for (let pair = this.size - 1; pair >= 1; pair -= 2) {
+      // Left of the vertical timing column, every pair sits one column further left.
+      const right = pair <= 6 ? pair - 1 : pair;
       for (let vert = 0; vert < this.size; vert++) {
         for (let j = 0; j < 2; j++) {
           const x = right - j;

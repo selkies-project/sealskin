@@ -762,7 +762,7 @@ function stepCard(step: Step, index: number): string {
 function renderSteps(): void {
   const { steps } = editing();
   $('bk-steps').innerHTML = steps.length
-    ? steps.map(stepCard).join('')
+    ? steps.map((step, index) => stepCard(step, index)).join('')
     : `<p class="bk-empty">${escapeHtml(tk('noSteps'))}</p>`;
 }
 
