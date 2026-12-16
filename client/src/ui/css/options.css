@@ -910,7 +910,7 @@ span.close-button:hover { transform: rotate(90deg); }
 .collapsible-section summary h4 { margin: 0; font-size: 1rem; flex-grow: 1; }
 .collapsible-section summary::after {
   content: '\f078';
-  font-family: 'Font Awesome 6 Free';
+  font-family: 'Font Awesome 6 Free', sans-serif;
   font-weight: 900;
   font-size: 0.8rem;
   transition: transform var(--dur) var(--ease-out);
@@ -1841,7 +1841,7 @@ body:has(.popup-container)::before { display: none; }
 .brand-picture button { margin: 0; }
 .brand-logo-preview { width: 48px; height: 48px; object-fit: contain; border-radius: var(--radius-sm); background-color: var(--bg-0); border: 1px solid var(--border-color); padding: 4px; }
 .brand-wallpaper-preview { width: 96px; height: 54px; border-radius: var(--radius-sm); background-color: var(--bg-0); border: 1px solid var(--border-color); background-size: cover; background-position: center; }
-.brand-wallpaper-preview:empty:not([style*="url"])::after { content: "\f03e"; font-family: "Font Awesome 6 Free"; font-weight: 900; color: var(--text-muted); display: grid; place-items: center; height: 100%; }
+.brand-wallpaper-preview:empty:not([style*="url"])::after { content: "\f03e"; font-family: "Font Awesome 6 Free", sans-serif; font-weight: 900; color: var(--text-muted); display: grid; place-items: center; height: 100%; }
 .brand-accent { display: flex; align-items: center; gap: 0.6rem; }
 .brand-accent input[type="color"] { width: 44px; height: 36px; padding: 2px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-0); cursor: pointer; }
 .brand-accent-text { width: 7.5em !important; font-family: var(--font-mono); }

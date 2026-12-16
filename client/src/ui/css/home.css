@@ -191,7 +191,7 @@ body.zooming .home-wrap { opacity: 0.35; transition: opacity var(--dur-slow) var
 .app-tile:hover .quick, .app-tile:focus-within .quick, .app-tile .quick:focus-visible { opacity: 1; }
 @media (hover: none) { .app-tile .quick { opacity: 1; } }
 .app-tile.busy .quick { display: none; }
-.app-tile.favorite::before { content: "\f005"; position: absolute; top: 0.55rem; left: 0.6rem; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 0.7rem; color: var(--color-warning-text); opacity: 0.85; }
+.app-tile.favorite::before { content: "\f005"; position: absolute; top: 0.55rem; left: 0.6rem; font-family: "Font Awesome 6 Free", sans-serif; font-weight: 900; font-size: 0.7rem; color: var(--color-warning-text); opacity: 0.85; }
 
 .app-tile.skeleton { cursor: default; pointer-events: none; }
 .skeleton .bone { border-radius: var(--radius-sm); background: linear-gradient(90deg, var(--bg-2) 25%, var(--bg-3) 50%, var(--bg-2) 75%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
