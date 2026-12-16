@@ -642,8 +642,15 @@ laboratory offers a baked application as a base only, never as a meta-app
 to customize.
 
 The recipes, with their versions and what each application was baked from,
-are `bakery/recipes.yml` and their uploaded files under
-[`SEALSKIN_BAKERY_PATH`](settings.md), shared by the nodes of a cluster; the
+are `bakery/library.yml` and their uploaded files under
+[`SEALSKIN_BAKERY_PATH`](settings.md), shared by the nodes of a cluster;
+`bakery/recipes.yml` beside it holds each baked application's recipe in the
+form a node of release 0.5 reads and writes, so a cluster can be upgraded one
+node at a time: what such a node changes there is taken into the library as
+a new version, a recipe it deletes leaves its application unbaked, and it
+never overwrites the versions. Upgrade such a node within a day: it removes
+uploaded files that only recipe versions no application runs name, as it
+does every file no recipe of its own names for that long. The
 images are each node's own, tagged `sealskin.local/bake/<application
 id>:<key>`. In a cluster every node builds a recipe when it sees the record,
 or at the first launch there when it has not pulled the application's image

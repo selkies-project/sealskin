@@ -6,8 +6,14 @@
 //!
 //! The recipes, each with its last `bakery_recipe_versions` versions, and what each baked
 //! application was baked from (a copy of one version) are the shared record
-//! `bakery_path/recipes.yml`, written with their defaults left out; the files they copy into the
+//! `bakery_path/library.yml`, written with their defaults left out; the files they copy into the
 //! image are the shared objects `bakery_path/files/<sha256>`, named by their content.
+//!
+//! `bakery_path/recipes.yml` holds what a node of a release before recipes had versions reads
+//! and writes: one recipe per baked application, the version it was baked from. Every save writes
+//! it before `library.yml`, and every read takes what an older node changed there into the library
+//! ([`take_older`]); an older node rewrites only that file, so it never overwrites the versions.
+//! Without `library.yml`, `recipes.yml` is the whole record.
 //! What a node built and why a build failed are its own, under `node_state_path/bakery`: the
 //! state of each recipe's image (`<app id>.yml`) and the output of its last build
 //! (`<app id>.log`).
@@ -22,8 +28,11 @@ use serde_json::{Map, Value, json};
 use crate::form::{self, Field, Kind};
 use crate::persistence;
 
-/// The record of the recipes, in `bakery_path`.
+/// The record of the baked applications in the form older nodes read and write, in
+/// `bakery_path`.
 pub const RECIPES_NAME: &str = "recipes.yml";
+/// The record of the recipes and their versions and of the baked applications, in `bakery_path`.
+pub const LIBRARY_NAME: &str = "library.yml";
 /// The folder of the recipes' files, in `bakery_path`.
 pub const FILES_DIR: &str = "files";
 /// The largest recipe file.
@@ -304,74 +313,191 @@ pub fn content_of(recipe: &Map<String, Value>) -> Map<String, Value> {
 /// How a record of the Bakery is taken.
 type Model = fn(&Map<String, Value>) -> Result<Map<String, Value>, String>;
 
-/// Read the shared record: a record written before recipes were kept apart from their
-/// applications holds one recipe per application under `recipes`, each read as a recipe of its
-/// own at version 1 under the application's id, named after the application and built on what
-/// the application is built on, and the application as baked from it.
+/// Read the shared record (the module docblock): `library.yml` and what an older node changed in
+/// `recipes.yml` since; without `library.yml`, a `recipes.yml` that holds `bakes` is the record,
+/// and one written before recipes were kept apart from their applications holds one recipe per
+/// application under `recipes`, each read as a recipe of its own at version 1 under the
+/// application's id, named after the application and built on what the application is built on,
+/// and the application as baked from it.
 fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> Kept {
-    let document = persistence::read_yaml(&directory.join(RECIPES_NAME)).unwrap_or_else(|error| {
-        log::warn!("Could not read the Bakery recipes: {error}");
-        Value::Null
-    });
-    let migrating = document.get("bakes").is_none();
-    let items = |name: &str| {
-        document
-            .get(name)
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
+    let read = |name: &str| {
+        persistence::read_yaml(&directory.join(name)).unwrap_or_else(|error| {
+            log::warn!("Could not read the Bakery recipes: {error}");
+            Value::Null
+        })
     };
-    let take = |item: &Value, model: Model| {
-        let Some(item) = item.as_object() else {
-            log::warn!("Skipping a Bakery recipe that does not validate: not a mapping");
-            return None;
-        };
-        model(item)
-            .inspect_err(|why| log::warn!("Skipping a Bakery recipe that does not validate: {why}"))
-            .ok()
+    let library = read(LIBRARY_NAME);
+    let document = read(RECIPES_NAME);
+    let record = if library.is_object() {
+        &library
+    } else {
+        &document
     };
     let mut kept = Kept::default();
-    for item in items(if migrating { "recipes" } else { "bakes" }) {
-        if let Some(bake) = take(&item, recipe) {
-            let id = bake["app_id"].as_str().unwrap_or_default().to_owned();
-            kept.bakes.insert(id, Value::Object(bake));
+    let versioned = record.get("bakes").is_some();
+    for bake in entries(record, if versioned { "bakes" } else { "recipes" }, recipe) {
+        let id = bake["app_id"].as_str().unwrap_or_default().to_owned();
+        kept.bakes.insert(id, Value::Object(bake));
+    }
+    if versioned {
+        for recipe in entries(record, "recipes", book) {
+            let id = recipe["id"].as_str().unwrap_or_default().to_owned();
+            kept.recipes.insert(id, Value::Object(recipe));
+        }
+    } else {
+        for (app_id, bake) in &mut kept.bakes {
+            let Some(bake) = bake.as_object_mut() else {
+                continue;
+            };
+            let mut version = content_of(bake);
+            version.insert("version".into(), json!(1));
+            version.insert("saved_at".into(), json!(0.0));
+            kept.recipes.insert(
+                app_id.clone(),
+                recipe_of(app_id, vec![Value::Object(version)], catalog),
+            );
+            bake.insert("recipe_id".into(), json!(app_id));
+            bake.insert("version".into(), json!(1));
         }
     }
-    if !migrating {
-        for item in items("recipes") {
-            if let Some(recipe) = take(&item, book) {
-                let id = recipe["id"].as_str().unwrap_or_default().to_owned();
-                kept.recipes.insert(id, Value::Object(recipe));
-            }
-        }
-        return kept;
-    }
-    for (app_id, bake) in &mut kept.bakes {
-        let installed = catalog.app(app_id);
-        let meta = installed.filter(|app| crate::users::truthy(app.get("is_meta_app")));
-        let base = meta
-            .and_then(|app| app.get("base_app_id"))
-            .and_then(Value::as_str)
-            .filter(|base| !base.is_empty())
-            .unwrap_or(app_id);
-        let name = installed
-            .and_then(|app| app.get("name"))
-            .cloned()
-            .unwrap_or_else(|| json!(app_id));
-        let Some(bake) = bake.as_object_mut() else {
-            continue;
-        };
-        let mut version = content_of(bake);
-        version.insert("version".into(), json!(1));
-        version.insert("saved_at".into(), json!(0.0));
-        kept.recipes.insert(
-            app_id.clone(),
-            json!({ "id": app_id, "name": name, "base_app_id": base, "versions": [version] }),
-        );
-        bake.insert("recipe_id".into(), json!(app_id));
-        bake.insert("version".into(), json!(1));
+    let older = if document.get("bakes").is_some() {
+        "bakes"
+    } else {
+        "recipes"
+    };
+    if library.is_object() && document.get(older).is_some_and(Value::is_array) {
+        let older = entries(&document, older, recipe)
+            .into_iter()
+            .map(|bake| {
+                (
+                    bake["app_id"].as_str().unwrap_or_default().to_owned(),
+                    Value::Object(bake),
+                )
+            })
+            .collect();
+        take_older(&mut kept, older, catalog);
     }
     kept
+}
+
+/// The entries of `document[name]` that `model` takes, each one it refuses logged.
+fn entries(document: &Value, name: &str, model: Model) -> Vec<Map<String, Value>> {
+    let items = document
+        .get(name)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|item| {
+            let Some(item) = item.as_object() else {
+                log::warn!("Skipping a Bakery recipe that does not validate: not a mapping");
+                return None;
+            };
+            model(item)
+                .inspect_err(|why| {
+                    log::warn!("Skipping a Bakery recipe that does not validate: {why}");
+                })
+                .ok()
+        })
+        .collect()
+}
+
+/// A recipe under an application's id, named after it and built on what it is built on.
+fn recipe_of(app_id: &str, versions: Vec<Value>, catalog: &crate::catalog::Catalog) -> Value {
+    let installed = catalog.app(app_id);
+    let meta = installed.filter(|app| crate::users::truthy(app.get("is_meta_app")));
+    let base = meta
+        .and_then(|app| app.get("base_app_id"))
+        .and_then(Value::as_str)
+        .filter(|base| !base.is_empty())
+        .unwrap_or(app_id);
+    let name = installed
+        .and_then(|app| app.get("name"))
+        .cloned()
+        .unwrap_or_else(|| json!(app_id));
+    json!({ "id": app_id, "name": name, "base_app_id": base, "versions": versions })
+}
+
+/// A baked application as a node of a release before recipes had versions keeps it.
+fn mirrored(bake: &Map<String, Value>) -> Value {
+    let mut fields = vec![Field::required("app_id", Kind::Text)];
+    fields.extend(content_fields());
+    fields.push(Field::with_default("enabled", Kind::Bool, json!(true)));
+    without_defaults(bake, &fields)
+}
+
+/// Take into the library what an older node changed in `recipes.yml`: a baked application whose
+/// entry is gone was deleted there and is no longer baked (its recipe stays); an entry that
+/// differs from what its application was baked from, or that names an application not baked, is
+/// saved as the newest version of that application's recipe, or of a new recipe under the
+/// application's id, with no time and none trimmed (so every node reads the same, whatever its
+/// settings), and the application is baked from it.
+fn take_older(kept: &mut Kept, older: Map<String, Value>, catalog: &crate::catalog::Catalog) {
+    kept.bakes.retain(|app_id, _| older.contains_key(app_id));
+    for (app_id, entry) in older {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let bake = kept.bakes.get(&app_id).and_then(Value::as_object);
+        if bake.is_some_and(|bake| mirrored(bake) == mirrored(entry)) {
+            continue;
+        }
+        let recipe_id = bake
+            .and_then(|bake| bake["recipe_id"].as_str())
+            .filter(|id| kept.recipes.contains_key(*id))
+            .unwrap_or(&app_id)
+            .to_owned();
+        let content = content_of(entry);
+        let version = match kept
+            .recipes
+            .get_mut(&recipe_id)
+            .and_then(Value::as_object_mut)
+        {
+            None => {
+                let mut version = content.clone();
+                version.insert("version".into(), json!(1));
+                version.insert("saved_at".into(), json!(0.0));
+                kept.recipes.insert(
+                    recipe_id.clone(),
+                    recipe_of(&app_id, vec![Value::Object(version)], catalog),
+                );
+                1
+            }
+            Some(recipe) => {
+                let Some(Value::Array(versions)) = recipe.get_mut("versions") else {
+                    continue;
+                };
+                let head = versions.last().and_then(Value::as_object).map(|head| {
+                    (
+                        content_of(head),
+                        head["version"].as_i64().unwrap_or_default(),
+                    )
+                });
+                match head {
+                    Some((head, number)) if head == content => number,
+                    head => {
+                        let number = head.map_or(1, |(_, number)| number + 1);
+                        let mut version = content.clone();
+                        version.insert("version".into(), json!(number));
+                        version.insert("saved_at".into(), json!(0.0));
+                        versions.push(Value::Object(version));
+                        number
+                    }
+                }
+            }
+        };
+        let mut bake = Map::new();
+        bake.insert("app_id".into(), json!(app_id));
+        bake.extend(content);
+        bake.insert(
+            "enabled".into(),
+            entry.get("enabled").cloned().unwrap_or(json!(true)),
+        );
+        bake.insert("recipe_id".into(), json!(recipe_id));
+        bake.insert("version".into(), json!(version));
+        kept.bakes.insert(app_id, Value::Object(bake));
+    }
 }
 
 impl Recipes {
@@ -426,7 +552,8 @@ impl Recipes {
         self.read().bakes.keys().cloned().collect()
     }
 
-    /// Write the recipes and baked applications to the shared record.
+    /// Write the recipes and baked applications to the shared record, `recipes.yml` first (the
+    /// module docblock).
     ///
     /// # Errors
     ///
@@ -444,8 +571,18 @@ impl Recipes {
             .filter_map(Value::as_object)
             .map(|bake| without_defaults(bake, &recipe_fields()))
             .collect();
+        let older: Vec<Value> = kept
+            .bakes
+            .values()
+            .filter_map(Value::as_object)
+            .map(mirrored)
+            .collect();
         persistence::write_yaml(
             &self.directory.join(RECIPES_NAME),
+            &json!({ "recipes": older }),
+        )?;
+        persistence::write_yaml(
+            &self.directory.join(LIBRARY_NAME),
             &json!({ "recipes": recipes, "bakes": bakes }),
         )
     }

@@ -425,8 +425,64 @@ def test_recipes_kept_with_their_applications_become_recipes_of_their_own_at_ver
     assert state.recipes["variant"].versions[0].files[0].hash == kept.hash
     before = {key: recipe.model_dump() for key, recipe in state.recipes.items()}, dict(state.bake_recipes)
     asyncio.run(bakery.save())
-    with open(path, encoding="utf-8") as handle:
+    with open(os.path.join(settings.bakery_path, bakery.LIBRARY_NAME), encoding="utf-8") as handle:
         assert set(yaml.safe_load(handle)) == {"recipes", "bakes"}
+    with open(path, encoding="utf-8") as handle:
+        assert [entry["app_id"] for entry in yaml.safe_load(handle)["recipes"]] == ["firefox", "variant", "ghost"]
+    bakery.load()
+    assert ({key: recipe.model_dump() for key, recipe in state.recipes.items()}, state.bake_recipes) == before
+
+
+def test_what_an_older_node_writes_is_taken_into_the_library_and_never_overwrites_it(provider):
+    _app()
+    _app("variant", is_meta_app=True, base_app_id="firefox", home_template_name="meta_variant")
+    first, second = RecipeContent(dockerfile="# 1"), RecipeContent(dockerfile="# 2")
+    state.recipes = {
+        "tools": Recipe(
+            id="tools", name="Tools", base_app_id="firefox",
+            versions=[RecipeVersion(version=1, saved_at=1.0, **bakery.content_of(first)), RecipeVersion(version=2, saved_at=2.0, **bakery.content_of(second))],
+        )
+    }
+    state.bake_recipes = {
+        "firefox": BakeRecipe(app_id="firefox", recipe_id="tools", version=1, **bakery.content_of(first)),
+        "variant": BakeRecipe(app_id="variant", recipe_id="tools", version=2, enabled=False, **bakery.content_of(second)),
+    }
+    asyncio.run(bakery.save())
+    legacy = os.path.join(settings.bakery_path, bakery.RECIPES_NAME)
+    library = os.path.join(settings.bakery_path, bakery.LIBRARY_NAME)
+    with open(legacy, encoding="utf-8") as handle:
+        mirrored = yaml.safe_load(handle)
+    # What a node of a release before recipes had versions reads: one recipe per baked application.
+    assert mirrored == {
+        "recipes": [
+            {"app_id": "firefox", "dockerfile": "# 1"},
+            {"app_id": "variant", "dockerfile": "# 2", "enabled": False},
+        ]
+    }
+    with open(library, encoding="utf-8") as handle:
+        written = handle.read()
+    # An older node edits firefox's recipe, deletes variant's, and bakes a new one on ghost: it writes
+    # recipes.yml alone, as its save does.
+    mirrored["recipes"] = [
+        {"app_id": "firefox", "dockerfile": "# 1, edited", "revision": 1},
+        {"app_id": "ghost", "dockerfile": "# ghost", "revision": 1},
+    ]
+    with open(legacy, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(mirrored, handle)
+    bakery.load()
+    with open(library, encoding="utf-8") as handle:
+        assert handle.read() == written
+    tools = state.recipes["tools"]
+    assert [(version.version, version.dockerfile, version.saved_at) for version in tools.versions] == [
+        (1, "# 1", 1.0), (2, "# 2", 2.0), (3, "# 1, edited", 0.0)
+    ]
+    assert {key: (bake.recipe_id, bake.version, bake.dockerfile, bake.enabled) for key, bake in state.bake_recipes.items()} == {
+        "firefox": ("tools", 3, "# 1, edited", True), "ghost": ("ghost", 1, "# ghost", True),
+    }
+    assert [(version.version, version.dockerfile) for version in state.recipes["ghost"].versions] == [(1, "# ghost")]
+    # Once a newer node saves, the two files agree and reading them again changes nothing.
+    asyncio.run(bakery.save())
+    before = {key: recipe.model_dump() for key, recipe in state.recipes.items()}, dict(state.bake_recipes)
     bakery.load()
     assert ({key: recipe.model_dump() for key, recipe in state.recipes.items()}, state.bake_recipes) == before
 

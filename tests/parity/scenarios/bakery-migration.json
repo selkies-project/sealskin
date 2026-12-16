@@ -302,9 +302,16 @@
     },
     {
       "name": "the record is written as recipes and the applications baked from them",
-      "file": "config/.config/sealskin/bakery/recipes.yml",
+      "file": "config/.config/sealskin/bakery/library.yml",
       "expect": {
         "text": "recipes:\n- id: firefox\n  name: firefox\n  base_app_id: firefox\n  versions:\n  - steps:\n    - id: tools\n      kind: packages\n      note: Command line tools\n      packages:\n      - curl\n      - jq\n    version: 1\n- id: chromium\n  name: chromium\n  base_app_id: chromium\n  versions:\n  - mode: dockerfile\n    dockerfile: 'ARG BASE_IMAGE\n\n      FROM ${BASE_IMAGE}\n\n      RUN true\n\n      '\n    version: 1\n- id: ghost\n  name: ghost\n  base_app_id: ghost\n  versions:\n  - steps:\n    - id: hello\n      kind: run\n      script: echo hello\n    version: 1\nbakes:\n- app_id: firefox\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  recipe_id: firefox\n  version: 1\n- app_id: chromium\n  mode: dockerfile\n  dockerfile: 'ARG BASE_IMAGE\n\n    FROM ${BASE_IMAGE}\n\n    RUN true\n\n    '\n  enabled: false\n  recipe_id: chromium\n  version: 1\n- app_id: ghost\n  steps:\n  - id: hello\n    kind: run\n    script: echo hello\n  recipe_id: ghost\n  version: 1\n"
+      }
+    },
+    {
+      "name": "beside it, the applications baked from them as a node of release 0.5 reads them",
+      "file": "config/.config/sealskin/bakery/recipes.yml",
+      "expect": {
+        "text": "recipes:\n- app_id: firefox\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n- app_id: chromium\n  mode: dockerfile\n  dockerfile: 'ARG BASE_IMAGE\n\n    FROM ${BASE_IMAGE}\n\n    RUN true\n\n    '\n  enabled: false\n- app_id: ghost\n  steps:\n  - id: hello\n    kind: run\n    script: echo hello\n"
       }
     },
     {

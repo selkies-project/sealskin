@@ -49,8 +49,13 @@ fn recipes_and_bakes_are_written_without_their_defaults_as_the_python_server_wri
     //   "bakes": [{"app_id": ...} | bake.model_dump(exclude_defaults=True)]}, sort_keys=False)
     let python = "recipes:\n- id: r1\n  name: Tools\n  base_app_id: firefox\n  versions:\n  - mode: dockerfile\n    dockerfile: 'FROM x\n\n      '\n    version: 1\n  - family: debian\n    steps:\n    - id: tools\n      kind: packages\n      note: Command line tools\n      packages:\n      - curl\n      - jq\n    - id: motd\n      kind: files\n      files:\n      - motd.txt\n      dest: /etc/motd\n    - id: e1\n      kind: env\n      enabled: false\n      env:\n      - name: EDITOR\n        value: vi\n      - name: X\n      options:\n        a: true\n        b: s\n        c:\n        - l\n    files:\n    - name: motd.txt\n      hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n      size: 39\n    - name: z\n      hash: '0000000000000000000000000000000000000000000000000000000000000000'\n    version: 2\n    saved_at: 1765900000.25\nbakes:\n- app_id: firefox\n  family: debian\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  - id: motd\n    kind: files\n    files:\n    - motd.txt\n    dest: /etc/motd\n  - id: e1\n    kind: env\n    enabled: false\n    env:\n    - name: EDITOR\n      value: vi\n    - name: X\n    options:\n      a: true\n      b: s\n      c:\n      - l\n  files:\n  - name: motd.txt\n    hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n    size: 39\n  - name: z\n    hash: '0000000000000000000000000000000000000000000000000000000000000000'\n  enabled: false\n  recipe_id: r1\n  version: 2\n";
     let written =
-        std::fs::read_to_string(directory.path().join("bakery/recipes.yml")).expect("written");
+        std::fs::read_to_string(directory.path().join("bakery/library.yml")).expect("written");
     assert_eq!(written, python);
+    // persistence.dump_yaml({"recipes": [bakery._mirrored(bake)]}): what an older node reads.
+    let older = "recipes:\n- app_id: firefox\n  family: debian\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  - id: motd\n    kind: files\n    files:\n    - motd.txt\n    dest: /etc/motd\n  - id: e1\n    kind: env\n    enabled: false\n    env:\n    - name: EDITOR\n      value: vi\n    - name: X\n    options:\n      a: true\n      b: s\n      c:\n      - l\n  files:\n  - name: motd.txt\n    hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n    size: 39\n  - name: z\n    hash: '0000000000000000000000000000000000000000000000000000000000000000'\n  enabled: false\n";
+    let written =
+        std::fs::read_to_string(directory.path().join("bakery/recipes.yml")).expect("written");
+    assert_eq!(written, older);
     drop(kept);
     let again = Recipes::load(
         &directory.path().join("bakery"),
@@ -146,14 +151,17 @@ fn recipes_kept_with_their_applications_become_recipes_of_their_own_at_version_o
     recipes.save(&read).expect("saved");
     drop(read);
     let before = (recipes.read().recipes.clone(), recipes.read().bakes.clone());
-    let written =
-        persistence::read_yaml(&directory.path().join("bakery/recipes.yml")).expect("read");
-    assert_eq!(
-        written
+    let keys = |name: &str| {
+        persistence::read_yaml(&directory.path().join("bakery").join(name))
+            .expect("read")
             .as_object()
-            .map(|document| document.keys().cloned().collect::<Vec<_>>()),
+            .map(|document| document.keys().cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(
+        keys(LIBRARY_NAME),
         Some(vec!["recipes".to_owned(), "bakes".to_owned()])
     );
+    assert_eq!(keys(RECIPES_NAME), Some(vec!["recipes".to_owned()]));
     recipes.reload(&crate::catalog::Catalog::default());
     assert_eq!(
         (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
@@ -357,4 +365,108 @@ fn deleting_a_baked_application_leaves_its_recipe() {
     );
     assert!(again.read().bakes.is_empty());
     assert_eq!(again.read().recipes.keys().collect::<Vec<_>>(), ["r"]);
+}
+
+#[test]
+fn what_an_older_node_writes_is_taken_into_the_library_and_never_overwrites_it() {
+    let (directory, recipes) = place();
+    let version = |number: i64, text: &str, at: f64| json!({ "version": number, "dockerfile": text, "saved_at": at });
+    let mut kept = recipes.write();
+    kept.recipes.insert(
+        "tools".into(),
+        Value::Object(
+            book(&body(
+                json!({ "id": "tools", "name": "Tools", "base_app_id": "firefox",
+                "versions": [version(1, "# 1", 1.0), version(2, "# 2", 2.0)] }),
+            ))
+            .expect("a recipe"),
+        ),
+    );
+    for (app_id, number, text, enabled) in
+        [("firefox", 1, "# 1", true), ("variant", 2, "# 2", false)]
+    {
+        let bake = recipe(&body(
+            json!({ "app_id": app_id, "dockerfile": text, "enabled": enabled,
+            "recipe_id": "tools", "version": number }),
+        ))
+        .expect("a bake");
+        kept.bakes.insert(app_id.into(), Value::Object(bake));
+    }
+    recipes.save(&kept).expect("saved");
+    drop(kept);
+    let bakery = directory.path().join("bakery");
+    assert_eq!(
+        std::fs::read_to_string(bakery.join(RECIPES_NAME)).expect("written"),
+        "recipes:\n- app_id: firefox\n  dockerfile: '# 1'\n- app_id: variant\n  dockerfile: '# 2'\n  enabled: false\n"
+    );
+    let library = std::fs::read_to_string(bakery.join(LIBRARY_NAME)).expect("written");
+    // An older node edits firefox's recipe, deletes variant's, and bakes ghost: it writes
+    // recipes.yml alone, as its save does.
+    persistence::write_yaml(
+        &bakery.join(RECIPES_NAME),
+        &json!({ "recipes": [
+            { "app_id": "firefox", "dockerfile": "# 1, edited", "revision": 1 },
+            { "app_id": "ghost", "dockerfile": "# ghost", "revision": 1 },
+        ] }),
+    )
+    .expect("written");
+    recipes.reload(&crate::catalog::Catalog::default());
+    assert_eq!(
+        std::fs::read_to_string(bakery.join(LIBRARY_NAME)).expect("kept"),
+        library
+    );
+    let read = recipes.read();
+    let versions: Vec<Value> = read.recipes["tools"]["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .map(|version| {
+            json!([
+                version["version"],
+                version["dockerfile"],
+                version["saved_at"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            json!([1, "# 1", 1.0]),
+            json!([2, "# 2", 2.0]),
+            json!([3, "# 1, edited", 0.0])
+        ]
+    );
+    let baked: Vec<Value> = read
+        .bakes
+        .iter()
+        .map(|(id, bake)| {
+            json!([
+                id,
+                bake["recipe_id"],
+                bake["version"],
+                bake["dockerfile"],
+                bake["enabled"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        baked,
+        [
+            json!(["firefox", "tools", 3, "# 1, edited", true]),
+            json!(["ghost", "ghost", 1, "# ghost", true])
+        ]
+    );
+    assert_eq!(
+        read.recipes["ghost"]["versions"][0]["dockerfile"],
+        "# ghost"
+    );
+    // Once a newer node saves, the two files agree and reading them again changes nothing.
+    recipes.save(&read).expect("saved");
+    let before = (read.recipes.clone(), read.bakes.clone());
+    drop(read);
+    recipes.reload(&crate::catalog::Catalog::default());
+    assert_eq!(
+        (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
+        before
+    );
 }

@@ -166,7 +166,7 @@ SETTING_DEFINITIONS: list[dict[str, Any]] = [
         "type": "str",
         "default": "/config/.config/sealskin/bakery",
         "help": (
-            "Directory of the Bakery's recipes (`recipes.yml`) and the files they copy into "
+            "Directory of the Bakery's recipes (`library.yml`, and `recipes.yml` for older nodes) and the files they copy into "
             "images, shared by the nodes of a cluster."
         ),
     },

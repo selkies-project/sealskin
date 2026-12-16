@@ -1,7 +1,7 @@
 """The Bakery: recipes that build a layer of an administrator's own on an application's image.
 
 A recipe builds on one installed application and is kept in the shared
-record `bakery/recipes.yml` with its last `bakery_recipe_versions` versions,
+record `bakery/library.yml` with its last `bakery_recipe_versions` versions,
 each numbered one past the version saved before it; the files it copies into
 the image are the shared objects `bakery/files/<sha256>`, named by their
 content. A `guided` recipe is
@@ -38,6 +38,17 @@ the recipe. A recipe is not deleted while an application is baked from it.
 A meta-app the App Laboratory makes from a baked application has no recipe
 of its own and runs the baked image. An application is not deleted while
 another is built on it this way (`held_by`).
+
+`bakery/recipes.yml` holds what a node of a release before recipes had
+versions reads and writes: one recipe per baked application, the version it
+was baked from. Every save writes it before `library.yml`, and every load
+takes what an older node changed there into the library (`_take_older`): an
+entry that no longer matches its baked application's version is saved as a
+new version of that application's recipe and baked; a new entry is a new
+recipe of version 1; a baked application without an entry was deleted there.
+An older node rewrites only that file, so it never overwrites the versions.
+Without `library.yml`, `recipes.yml` is the whole record: in the form older
+nodes write, each entry is read as a recipe of its own at version 1.
 
 In a cluster the recipes and files are read by every node, each of which
 builds its own image when the record changes; a baked application's empty
@@ -88,6 +99,7 @@ from .state import state
 logger = logging.getLogger(__name__)
 
 RECIPES_NAME = "recipes.yml"
+LIBRARY_NAME = "library.yml"
 FILES_DIR = "files"
 #: The repository every baked image is a tag of; no registry answers to the name.
 IMAGE_PREFIX = "sealskin.local/bake"
@@ -328,55 +340,93 @@ def _state_path(name: str) -> str:
 def load() -> None:
     """Read the shared recipes into `state.recipes` and the baked applications into `state.bake_recipes`.
 
-    A record written before recipes were kept apart from their applications
-    holds one recipe per application under `recipes`; each is read as a
-    recipe of its own at version 1, under the application's id, named after
+    `library.yml` holds both, and `recipes.yml` what an older node changed
+    since (`_take_older`). Without `library.yml`, a `recipes.yml` that holds
+    `bakes` is the record; one written before recipes were kept apart from their
+    applications holds one recipe per application under `recipes`, each read as
+    a recipe of its own at version 1, under the application's id, named after
     the application and built on what the application is built on, and the
     application as baked from it.
     """
+    library = persistence.read_yaml(os.path.join(_dir(), LIBRARY_NAME), None)
     document = persistence.read_yaml(os.path.join(_dir(), RECIPES_NAME), {}) or {}
     document = document if isinstance(document, dict) else {}
+    record = library if isinstance(library, dict) else document
     recipes: dict[str, Recipe] = {}
     bakes: dict[str, BakeRecipe] = {}
-
-    def items(name: str) -> list[Any]:
-        found = document.get(name)
-        return found if isinstance(found, list) else []
-
-    for item in items("bakes" if "bakes" in document else "recipes"):
-        try:
-            bake = BakeRecipe(**item)
-        except (ValidationError, TypeError) as exc:
-            logger.warning("Skipping a Bakery recipe that does not validate: %s", exc)
-            continue
+    for bake in _entries(record, "bakes" if "bakes" in record else "recipes", BakeRecipe):
         bakes[bake.app_id] = bake
-    if "bakes" in document:
-        for item in items("recipes"):
-            try:
-                recipe = Recipe(**item)
-            except (ValidationError, TypeError) as exc:
-                logger.warning("Skipping a Bakery recipe that does not validate: %s", exc)
-                continue
+    if "bakes" in record:
+        for recipe in _entries(record, "recipes", Recipe):
             recipes[recipe.id] = recipe
     else:
         for bake in bakes.values():
-            app = state.installed_apps.get(bake.app_id)
-            base = app.base_app_id if app is not None and app.is_meta_app and app.base_app_id else bake.app_id
-            recipes[bake.app_id] = Recipe(
-                id=bake.app_id,
-                name=app.name if app is not None else bake.app_id,
-                base_app_id=base,
-                versions=[RecipeVersion(version=1, **content_of(bake))],
-            )
+            recipes[bake.app_id] = _recipe_of(bake.app_id, [RecipeVersion(version=1, **content_of(bake))])
             bake.recipe_id, bake.version = bake.app_id, 1
+    if isinstance(library, dict) and isinstance(document.get("bakes" if "bakes" in document else "recipes"), list):
+        older = {bake.app_id: bake for bake in _entries(document, "bakes" if "bakes" in document else "recipes", BakeRecipe)}
+        _take_older(recipes, bakes, older)
     state.recipes = recipes
     state.bake_recipes = bakes
 
 
+def _entries(document: dict[str, Any], name: str, model: Any) -> list[Any]:
+    """Return the entries of `document[name]` that validate as `model`."""
+    found = document.get(name)
+    taken = []
+    for item in found if isinstance(found, list) else []:
+        try:
+            taken.append(model(**item))
+        except (ValidationError, TypeError) as exc:
+            logger.warning("Skipping a Bakery recipe that does not validate: %s", exc)
+    return taken
+
+
+def _recipe_of(app_id: str, versions: list[RecipeVersion]) -> Recipe:
+    """Return a recipe under an application's id, named after it and built on what it is built on."""
+    app = state.installed_apps.get(app_id)
+    base = app.base_app_id if app is not None and app.is_meta_app and app.base_app_id else app_id
+    return Recipe(id=app_id, name=app.name if app is not None else app_id, base_app_id=base, versions=versions)
+
+
+def _mirrored(bake: BakeRecipe) -> dict[str, Any]:
+    """Return a baked application as a node of a release before recipes had versions keeps it."""
+    return {"app_id": bake.app_id} | bake.model_dump(exclude_defaults=True, include=set(RecipeContent.model_fields) | {"enabled"})
+
+
+def _take_older(recipes: dict[str, Recipe], bakes: dict[str, BakeRecipe], older: dict[str, BakeRecipe]) -> None:
+    """Take into the library what an older node changed in `recipes.yml`.
+
+    A baked application whose entry is gone was deleted there and is no longer
+    baked; its recipe stays. An entry that differs from what its application
+    was baked from (or that names an application not baked) is saved as the
+    newest version of that application's recipe, or of a new recipe under the
+    application's id, with no time and none trimmed (so every node reads the
+    same, whatever its settings), and the application is baked from it.
+    """
+    for app_id in [app_id for app_id in bakes if app_id not in older]:
+        del bakes[app_id]
+    for app_id, entry in older.items():
+        bake = bakes.get(app_id)
+        if bake is not None and _mirrored(bake) == _mirrored(entry):
+            continue
+        recipe = recipes.get(bake.recipe_id if bake is not None else app_id) or recipes.get(app_id)
+        if recipe is None:
+            recipe = recipes[app_id] = _recipe_of(app_id, [RecipeVersion(version=1, **content_of(entry))])
+        elif content_of(recipe.versions[-1]) != content_of(entry):
+            recipe.versions.append(RecipeVersion(version=recipe.versions[-1].version + 1, **content_of(entry)))
+        bakes[app_id] = BakeRecipe(
+            app_id=app_id, enabled=entry.enabled, recipe_id=recipe.id, version=recipe.versions[-1].version, **content_of(entry)
+        )
+
+
 async def save() -> None:
-    """Write `state.recipes` and `state.bake_recipes` to the shared record."""
+    """Write `state.recipes` and `state.bake_recipes` to the shared record, `recipes.yml` first (see the module docstring)."""
     await persistence.write_yaml(
-        os.path.join(_dir(), RECIPES_NAME),
+        os.path.join(_dir(), RECIPES_NAME), {"recipes": [_mirrored(bake) for bake in state.bake_recipes.values()]}
+    )
+    await persistence.write_yaml(
+        os.path.join(_dir(), LIBRARY_NAME),
         {
             "recipes": [recipe.model_dump(exclude_defaults=True) for recipe in state.recipes.values()],
             "bakes": [{"app_id": bake.app_id} | bake.model_dump(exclude_defaults=True) for bake in state.bake_recipes.values()],
