@@ -580,6 +580,7 @@ async fn catch_up(app: &Shared) -> bool {
 /// this node's usage counted and written.
 pub async fn shut_down(app: &Shared) {
     crate::prootapps::sync::stop(app);
+    crate::bakery::builds::stop(app);
     sessions::shut_down(app).await;
 }
 

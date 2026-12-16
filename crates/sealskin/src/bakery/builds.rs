@@ -623,6 +623,31 @@ async fn exists(app: &App, tag: &str) -> bool {
             .is_some()
 }
 
+/// End the builds under way as the server stops: each failed with "The server stopped.", and a
+/// saved recipe's output kept where the next start finds it.
+pub fn stop(app: &App) {
+    let running: Vec<Arc<Build>> = app
+        .bakes
+        .builds
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .filter(|build| !build.finished())
+        .cloned()
+        .collect();
+    for build in running {
+        {
+            let mut progress = build.progress();
+            progress.state = "failed";
+            progress.error = "The server stopped.".into();
+            progress.finished = crate::running::now();
+        }
+        if build.published.load(Ordering::SeqCst) {
+            app.bakery.keep_log(&build.app_id, &build.lines());
+        }
+    }
+}
+
 /// Build a plan's image unless this node holds it, and record how it went.
 async fn run_build(app: Arc<App>, build: Arc<Build>, plan: Plan, fresh: bool) {
     let app_id = build.app_id.clone();
