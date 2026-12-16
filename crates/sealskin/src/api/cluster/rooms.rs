@@ -585,6 +585,9 @@ fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
     );
 }
 
+/// How long a socket whose close the server sent waits for the client's.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The writer of one socket: what [`Out`] sends, until the sender is gone or a close is sent.
 async fn write<S>(mut sink: S, mut outgoing: collaboration::Inbox)
 where
@@ -701,7 +704,28 @@ async fn serve<S>(
     });
     broadcast_state(&app, &session_id);
     let mut last_username_change = 0.0;
-    while let Some(Ok(message)) = stream.next().await {
+    // Once the writer ends, having sent a close (the token joined again elsewhere, or the socket
+    // fell behind), the client has `CLOSE_GRACE` to answer it before the connection is dropped.
+    let mut writer = writer;
+    let mut closing = false;
+    loop {
+        let message = if closing {
+            match tokio::time::timeout(CLOSE_GRACE, stream.next()).await {
+                Ok(Some(Ok(message))) => message,
+                _ => break,
+            }
+        } else {
+            tokio::select! {
+                next = stream.next() => match next {
+                    Some(Ok(message)) => message,
+                    _ => break,
+                },
+                _ = &mut writer => {
+                    closing = true;
+                    continue;
+                }
+            }
+        };
         if message.is_close() {
             break;
         }
@@ -806,6 +830,11 @@ async fn serve<S>(
             app.rooms.broadcast_binary(&session_id, &bytes, id);
         }
     }
+    // The socket is done with: its connection closes now, as uvicorn's does when the client
+    // goes, rather than once the room's bookkeeping (a write of the sessions, the tokens pushed to
+    // the session) has finished.
+    drop(stream);
+    writer.abort();
     leave(
         &app,
         &session_id,
@@ -816,8 +845,6 @@ async fn serve<S>(
         &alias,
     )
     .await;
-    drop(sender);
-    let _ = writer.await;
 }
 
 /// Change this socket's entry in its room, where it is still the live one.
@@ -1611,13 +1638,7 @@ async fn leave(
         );
     }
     broadcast_state(app, session_id);
-    let empty = app
-        .rooms
-        .held()
-        .get(session_id)
-        .is_some_and(|room| room.controller.is_none() && room.viewers.is_empty());
-    if empty {
-        app.rooms.drop_room(session_id);
+    if app.rooms.drop_room_if_empty(session_id) {
         log::info!("[{session_id}] Collab room is now empty and has been cleaned up.");
     }
 }

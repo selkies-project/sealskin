@@ -156,6 +156,23 @@ impl Rooms {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Drop a room no one is in any more, in one hold of the rooms, so that a participant who
+    /// joins meanwhile keeps it; whether it was dropped.
+    pub fn drop_room_if_empty(&self, session_id: &str) -> bool {
+        let mut rooms = self.held();
+        let empty = rooms
+            .get(session_id)
+            .is_some_and(|room| room.controller.is_none() && room.viewers.is_empty());
+        if empty {
+            rooms.remove(session_id);
+            self.alias_keys
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(session_id);
+        }
+        empty
+    }
+
     /// Forget a room and its aliases.
     pub fn drop_room(&self, session_id: &str) {
         self.held().remove(session_id);
