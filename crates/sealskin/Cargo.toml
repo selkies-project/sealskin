@@ -89,3 +89,7 @@ criterion = { package = "codspeed-criterion-compat", version = "6.1.0", default-
 [[bench]]
 name = "xmldsig"
 harness = false
+
+[[bench]]
+name = "hot_paths"
+harness = false
