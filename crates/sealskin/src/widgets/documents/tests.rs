@@ -208,3 +208,131 @@ fn a_time_without_an_offset_is_taken_in_the_zone_given() {
         Some(1_782_907_200)
     );
 }
+
+/// What `from_iso` reads `text` as: `N` and the wall's microseconds since the epoch for a naive
+/// time, `A` and the instant's for an aware one, `-` for a refusal.
+fn iso_reading(text: &str) -> String {
+    match from_iso(text) {
+        None => "-".into(),
+        Some((wall, offset)) => {
+            let micros = |instant: Timestamp| instant.as_microsecond().to_string();
+            let utc = TimeZone::UTC
+                .to_timestamp(wall)
+                .expect("a wall time in range");
+            match offset {
+                None => format!("N {}", micros(utc)),
+                Some(seconds) => format!(
+                    "A {}",
+                    micros(utc - SignedDuration::from_secs(i64::from(seconds)))
+                ),
+            }
+        }
+    }
+}
+
+const ISO_TIMES: &[(&str, &str)] = &[
+    ("2024-W01", "N 1704067200000000"),
+    ("2024W012", "N 1704153600000000"),
+    ("2024-W01-2T10", "N 1704189600000000"),
+    ("2024-032", "-"),
+    ("2024-01-02T24:00", "N 1704240000000000"),
+    ("2024-12-31T24:00:00Z", "A 1735689600000000"),
+    ("2024-01-02T24:00:01", "-"),
+    ("2024-01-02 10:30:00.5+0130", "A 1704186000500000"),
+    ("2024-01-02T10:30:00+01:30:15.5", "A 1704185984500000"),
+    ("2024-01-02T10:30:00,123456789", "N 1704191400123456"),
+    ("20240102T103000Z", "A 1704191400000000"),
+    ("2024-01-02é10:30", "N 1704191400000000"),
+    ("2024-01-02T10:30:00+24:00", "-"),
+    ("2024-01-02T10:30:00Z+01", "-"),
+    ("2024-01-02T10:30:00.", "-"),
+    ("2024-01", "-"),
+];
+
+#[test]
+fn iso_times_are_read_as_python_3_14_reads_them() {
+    for (text, reading) in ISO_TIMES {
+        assert_eq!(iso_reading(text), *reading, "{text}");
+    }
+}
+
+/// Mutations of ISO times read as the `python3` the tests run reads them, where it is 3.14 or
+/// later (the docker-sealskin image's Python).
+#[test]
+fn mutated_iso_times_are_read_as_python_reads_them() {
+    const SEEDS: [&str; 8] = [
+        "2024-01-02T10:30:00.123456+01:30",
+        "20240102T103000,5-0530",
+        "2024-W52-7 23:59:59Z",
+        "2020W537T24:00",
+        "2024-02-29T12:00:00+05:45:30.25",
+        "2024-12-31T24:00:00Z",
+        "1999-W01",
+        "0001-01-01T00:00:00+00:00",
+    ];
+    const ALPHABET: &[char] = &[
+        '0', '1', '2', '3', '5', '9', '-', ':', '+', '.', ',', 'T', 'W', 'Z', ' ', 'é',
+    ];
+    let mut state: u64 = 0x5EA1_5C1A;
+    let mut next = |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).expect("31 bits") % bound
+    };
+    let mut cases: Vec<String> = ISO_TIMES
+        .iter()
+        .map(|(text, _)| (*text).to_owned())
+        .collect();
+    for round in 0..12_000 {
+        let mut text: Vec<char> = SEEDS[round % SEEDS.len()].chars().collect();
+        for _ in 0..=next(3) {
+            let at = next(text.len() + 1);
+            match next(3) {
+                0 if at < text.len() => {
+                    text.remove(at);
+                }
+                1 if at < text.len() => text[at] = ALPHABET[next(ALPHABET.len())],
+                _ => text.insert(at, ALPHABET[next(ALPHABET.len())]),
+            }
+        }
+        cases.push(text.into_iter().collect());
+    }
+    let script = "import datetime, json, sys\n\
+        if sys.version_info < (3, 14): sys.exit()\n\
+        epoch = datetime.datetime(1970, 1, 1)\n\
+        us = datetime.timedelta(microseconds=1)\n\
+        for text in json.load(sys.stdin):\n\
+        \x20   try: when = datetime.datetime.fromisoformat(text)\n\
+        \x20   except ValueError: print('-'); continue\n\
+        \x20   if when.tzinfo is None: print('N', (when - epoch) // us)\n\
+        \x20   else: print('A', (when - epoch.replace(tzinfo=datetime.timezone.utc)) // us)\n";
+    let python = std::env::var("SEALSKIN_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
+    let Ok(mut child) = std::process::Command::new(python)
+        .args(["-c", script])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+    else {
+        return;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write as _;
+        // An older Python exits before it reads them.
+        let _ = stdin.write_all(json!(cases).to_string().as_bytes());
+    }
+    let output = child.wait_with_output().expect("python3 ran");
+    let expected = String::from_utf8_lossy(&output.stdout);
+    if expected.is_empty() {
+        eprintln!("This python3 is older than 3.14; nothing compared.");
+        return;
+    }
+    let differing: Vec<String> = cases
+        .iter()
+        .zip(expected.lines())
+        .filter(|(text, python)| iso_reading(text) != *python)
+        .map(|(text, python)| format!("{text:?}: python {python}, here {}", iso_reading(text)))
+        .collect();
+    assert_eq!(expected.lines().count(), cases.len());
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
+}

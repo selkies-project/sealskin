@@ -122,119 +122,243 @@ pub fn seconds_of(instant: &Timestamp) -> f64 {
     micros / 1e6
 }
 
+/// The wall time and offset in seconds CPython 3.14's `datetime.fromisoformat` reads (the
+/// docker-sealskin image's Python), following its C parser over the UTF-8 text and the NUL after
+/// it; no offset for a naive time. A week date names its day, `24:00` the next day's midnight, and
+/// an offset's fraction of a second moves the wall time instead.
+fn from_iso(text: &str) -> Option<(DateTime, Option<i32>)> {
+    if text.chars().count() < 7 {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let split = iso_separator(bytes)?;
+    let (mut year, mut month, mut day) = iso_date(bytes, split)?;
+    let mut clock = [0; 4];
+    let mut zone = None;
+    if bytes.len() > split {
+        let width = match byte_at(bytes, split) {
+            lead if lead & 0x80 == 0 => 1,
+            lead if lead & 0xf0 == 0xe0 => 3,
+            lead if lead & 0xf0 == 0xf0 => 4,
+            _ => 2,
+        };
+        (clock, zone) = iso_time(bytes, split + width)?;
+    }
+    if clock[0] == 24 && (1..=12).contains(&month) {
+        let last = jiff::civil::Date::new(i16::try_from(year).ok()?, i8::try_from(month).ok()?, 1)
+            .ok()?
+            .days_in_month();
+        if day <= i64::from(last) {
+            if clock[1..].iter().any(|part| *part != 0) {
+                return None;
+            }
+            clock[0] = 0;
+            day += 1;
+            if day > i64::from(last) {
+                day = 1;
+                month += 1;
+                if month > 12 {
+                    month = 1;
+                    year += 1;
+                }
+            }
+        }
+    }
+    if !(1..=9999).contains(&year) {
+        return None;
+    }
+    let wall = DateTime::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+        i8::try_from(clock[0]).ok()?,
+        i8::try_from(clock[1]).ok()?,
+        i8::try_from(clock[2]).ok()?,
+        i32::try_from(clock[3] * 1000).ok()?,
+    )
+    .ok()?;
+    let Some((sign, offset)) = zone else {
+        return Some((wall, None));
+    };
+    let seconds = offset[0] * 3600 + offset[1] * 60 + offset[2];
+    if seconds >= 86_400 {
+        return None;
+    }
+    let wall = wall
+        .checked_sub(SignedDuration::from_micros(sign * offset[3]))
+        .ok()?;
+    Some((wall, Some(i32::try_from(sign * seconds).ok()?)))
+}
+
+/// A number of exactly `count` ASCII digits.
 fn digits(text: &str, count: usize) -> Option<i64> {
     (text.len() == count && text.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| text.parse().ok())
         .flatten()
 }
 
-/// The wall time and offset in seconds `datetime.fromisoformat` reads; no offset for a naive
-/// time.
-fn from_iso(text: &str) -> Option<(DateTime, Option<i32>)> {
-    let bytes = text.as_bytes();
-    let (date, rest) = if bytes.len() >= 10 && bytes.get(4) == Some(&b'-') {
-        (text.get(..10)?, text.get(10..)?)
-    } else {
-        (
-            text.get(..8.min(text.len()))?,
-            text.get(8.min(text.len())..)?,
-        )
-    };
-    let (year, month, day) = if date.len() == 10 {
-        if &date[7..8] != "-" {
+/// The byte at `at`, the NUL that ends a C string past the end.
+fn byte_at(bytes: &[u8], at: usize) -> u8 {
+    bytes.get(at).copied().unwrap_or(0)
+}
+
+/// The number of `count` ASCII digits at `at`, and where it ends.
+fn digits_at(bytes: &[u8], at: usize, count: usize) -> Option<(usize, i64)> {
+    let mut value = 0;
+    for index in at..at + count {
+        let byte = byte_at(bytes, index);
+        if !byte.is_ascii_digit() {
             return None;
         }
-        (
-            digits(&date[..4], 4)?,
-            digits(&date[5..7], 2)?,
-            digits(&date[8..10], 2)?,
-        )
-    } else {
-        (
-            digits(date.get(..4)?, 4)?,
-            digits(date.get(4..6)?, 2)?,
-            digits(date.get(6..8)?, 2)?,
-        )
-    };
-    let mut time = (0, 0, 0, 0);
-    let mut offset = None;
-    if !rest.is_empty() {
-        let mut chars = rest.chars();
-        chars.next()?;
-        let rest = chars.as_str();
-        let split = rest.find(['+', '-', 'Z']).unwrap_or(rest.len());
-        let (clock, zone) = rest.split_at(split);
-        time = clock_of(clock)?;
-        if !zone.is_empty() {
-            offset = Some(offset_of(zone)?);
-        }
+        value = value * 10 + i64::from(byte - b'0');
     }
-    let wall = DateTime::new(
-        i16::try_from(year).ok()?,
-        i8::try_from(month).ok()?,
-        i8::try_from(day).ok()?,
-        i8::try_from(time.0).ok()?,
-        i8::try_from(time.1).ok()?,
-        i8::try_from(time.2).ok()?,
-        i32::try_from(time.3 * 1000).ok()?,
-    )
-    .ok()?;
-    Some((wall, offset))
+    Some((at + count, value))
 }
 
-/// Hours, minutes, seconds, and microseconds of `HH[:MM[:SS[.ffffff]]]` or its basic form.
-fn clock_of(text: &str) -> Option<(i64, i64, i64, i64)> {
-    let (whole, fraction) = match text.find(['.', ',']) {
-        Some(at) => (&text[..at], Some(&text[at + 1..])),
-        None => (text, None),
-    };
-    let parts: Vec<&str> = if whole.contains(':') {
-        whole.split(':').collect()
-    } else {
-        whole
-            .as_bytes()
-            .chunks(2)
-            .map(|chunk| std::str::from_utf8(chunk).unwrap_or_default())
-            .collect()
-    };
-    if parts.is_empty() || parts.len() > 3 {
-        return None;
+/// Where the date of an ISO time ends, as `_find_isoformat_datetime_separator` finds it.
+fn iso_separator(bytes: &[u8]) -> Option<usize> {
+    let length = bytes.len();
+    if length == 7 {
+        return Some(7);
     }
-    let hour = digits(parts[0], 2)?;
-    let minute = parts.get(1).map_or(Some(0), |part| digits(part, 2))?;
-    let second = parts.get(2).map_or(Some(0), |part| digits(part, 2))?;
-    let micros = match fraction {
-        None => 0,
-        Some(fraction) => {
-            if parts.len() != 3
-                || fraction.is_empty()
-                || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-            {
+    if bytes[4] == b'-' {
+        if bytes[5] != b'W' {
+            return Some(10);
+        }
+        if length > 8 && bytes[8] == b'-' {
+            if length == 9 {
                 return None;
             }
-            let six: String = fraction.chars().chain("000000".chars()).take(6).collect();
-            six.parse().ok()?
+            return Some(if length > 10 && bytes[10].is_ascii_digit() {
+                8
+            } else {
+                10
+            });
         }
-    };
-    Some((hour, minute, second, micros))
+        return Some(8);
+    }
+    if bytes[4] != b'W' {
+        return Some(8);
+    }
+    let digits = 7 + bytes[7..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    Some(if digits < 9 {
+        digits
+    } else if digits % 2 == 0 {
+        7
+    } else {
+        8
+    })
 }
 
-/// Seconds east of UTC of `Z`, `+HH`, `+HH:MM`, `+HHMM`, or `+HH:MM:SS`.
-fn offset_of(text: &str) -> Option<i32> {
-    if text == "Z" {
-        return Some(0);
+/// Year, month, and day of the date before `split`: `YYYY-MM-DD`, `YYYYMMDD`, `YYYY-Www[-D]`,
+/// or `YYYYWww[D]`.
+fn iso_date(bytes: &[u8], split: usize) -> Option<(i64, i64, i64)> {
+    let (mut at, year) = digits_at(bytes, 0, 4)?;
+    let dashed = byte_at(bytes, at) == b'-';
+    at += usize::from(dashed);
+    if byte_at(bytes, at) == b'W' {
+        let (mut at, week) = digits_at(bytes, at + 1, 2)?;
+        let mut weekday = 1;
+        if at < split {
+            if dashed {
+                if byte_at(bytes, at) != b'-' {
+                    return None;
+                }
+                at += 1;
+            }
+            weekday = digits_at(bytes, at, 1)?.1;
+        }
+        if !(1..=9999).contains(&year) {
+            return None;
+        }
+        let date = jiff::civil::ISOWeekDate::new(
+            i16::try_from(year).ok()?,
+            i8::try_from(week).ok()?,
+            jiff::civil::Weekday::from_monday_one_offset(i8::try_from(weekday).ok()?).ok()?,
+        )
+        .ok()?
+        .date();
+        return Some((date.year().into(), date.month().into(), date.day().into()));
     }
-    let sign = match text.as_bytes().first()? {
-        b'+' => 1,
-        b'-' => -1,
-        _ => return None,
-    };
-    let (hours, minutes, seconds, _) = clock_of(&text[1..])?;
-    let total = hours * 3600 + minutes * 60 + seconds;
-    if total >= 86_400 {
-        return None;
+    let (mut at, month) = digits_at(bytes, at, 2)?;
+    if dashed {
+        if byte_at(bytes, at) != b'-' {
+            return None;
+        }
+        at += 1;
     }
-    i32::try_from(sign * total).ok()
+    let (_, day) = digits_at(bytes, at, 2)?;
+    Some((year, month, day))
+}
+
+/// A clock, then the sign and parts of its offset.
+type IsoTime = ([i64; 4], Option<(i64, [i64; 4])>);
+
+/// The time from `start` to the end, as `parse_isoformat_time` reads it.
+fn iso_time(bytes: &[u8], start: usize) -> Option<IsoTime> {
+    let end = bytes.len();
+    let mut zone = start;
+    loop {
+        if matches!(byte_at(bytes, zone), b'Z' | b'+' | b'-') {
+            break;
+        }
+        zone += 1;
+        if zone >= end {
+            break;
+        }
+    }
+    let (clock, trailing) = clock_of(bytes, start, zone)?;
+    if zone == end {
+        return (!trailing).then_some((clock, None));
+    }
+    if byte_at(bytes, zone) == b'Z' {
+        return (byte_at(bytes, zone + 1) == 0).then_some((clock, Some((1, [0; 4]))));
+    }
+    let sign = if byte_at(bytes, zone) == b'-' { -1 } else { 1 };
+    let (offset, trailing) = clock_of(bytes, zone + 1, end)?;
+    (!trailing).then_some((clock, Some((sign, offset))))
+}
+
+/// Hours, minutes, seconds, and microseconds of `HH[:?MM[:?SS[{.,}f+]]]` from `start` to `end`,
+/// and whether anything but the NUL follows, as `parse_hh_mm_ss_ff` reads them.
+fn clock_of(bytes: &[u8], start: usize, end: usize) -> Option<([i64; 4], bool)> {
+    let mut parts = [0; 4];
+    let mut at = start;
+    let mut colons = true;
+    for (index, part) in parts.iter_mut().take(3).enumerate() {
+        (at, *part) = digits_at(bytes, at, 2)?;
+        let next = byte_at(bytes, at);
+        at += 1;
+        if index == 0 {
+            colons = next == b':';
+        }
+        if at >= end {
+            return Some((parts, next != 0));
+        } else if colons && next == b':' {
+            if index == 2 {
+                return None;
+            }
+        } else if matches!(next, b'.' | b',') {
+            if index < 2 {
+                return None;
+            }
+            break;
+        } else if !colons {
+            at -= 1;
+        } else {
+            return None;
+        }
+    }
+    let count = (end - at).min(6);
+    let (mut at, fraction) = digits_at(bytes, at, count)?;
+    parts[3] = fraction * 10_i64.pow(u32::try_from(6 - count).ok()?);
+    while byte_at(bytes, at).is_ascii_digit() {
+        at += 1;
+    }
+    Some((parts, byte_at(bytes, at) != 0))
 }
 
 /// The instant an ISO 8601 time names; one without an offset is taken as UTC.
