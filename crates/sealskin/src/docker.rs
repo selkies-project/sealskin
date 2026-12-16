@@ -371,6 +371,13 @@ const IDLE: usize = 8;
 
 static CLIENT: tokio::sync::OnceCell<Client> = tokio::sync::OnceCell::const_new();
 
+#[cfg(test)]
+thread_local! {
+    /// The address of a [`stand_in`] running on this thread, reached in place of the node's
+    /// engine by the case that started it and the tasks it spawns.
+    static STAND_IN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The shared client, made on first use as `get_docker_client` makes it: the engine's API version
 /// asked, then a ping.
 ///
@@ -378,6 +385,12 @@ static CLIENT: tokio::sync::OnceCell<Client> = tokio::sync::OnceCell::const_new(
 ///
 /// [`UNREACHABLE`] where the engine does not answer.
 pub async fn client() -> Result<Client, String> {
+    #[cfg(test)]
+    if let Some(address) = STAND_IN.with_borrow(Clone::clone) {
+        return Client::connect_to(Place::Tcp(address, None))
+            .await
+            .map_err(|error| error.to_string());
+    }
     CLIENT
         .get_or_try_init(|| async {
             Client::connect().await.map_err(|error| {
@@ -396,6 +409,10 @@ impl Client {
     async fn connect() -> Result<Self, Failure> {
         let place =
             Place::from_env(|name| std::env::var(name).ok()).map_err(Failure::unreachable)?;
+        Self::connect_to(place).await
+    }
+
+    async fn connect_to(place: Place) -> Result<Self, Failure> {
         let mut client = Self {
             place,
             version: String::new(),
@@ -731,6 +748,9 @@ const QUERY_KEPT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUME
     .remove(b'-')
     .remove(b'~');
 const PATH_KEPT: &percent_encoding::AsciiSet = &QUERY_KEPT.remove(b'/').remove(b':');
+
+#[cfg(test)]
+pub(crate) mod stand_in;
 
 #[cfg(test)]
 mod tests {

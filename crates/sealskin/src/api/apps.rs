@@ -420,7 +420,7 @@ fn pull_in_background(app: &Shared, image: &str) {
 
 /// Pull an image, its record refreshed after, its web client exported, and the recipes built on it
 /// baked (`docker_utils.pull_and_cache_image`); none while a pull of it runs.
-async fn pull_and_cache(app: &Shared, image: &str) {
+pub(crate) async fn pull_and_cache(app: &Shared, image: &str) {
     let newly = app
         .running
         .pulling
@@ -987,4 +987,51 @@ pub(super) async fn create_meta_app(
         )
     })?;
     Ok(answer(StatusCode::CREATED, &Value::Object(resolved)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `id` installed as `name`, a meta-app of `base` where given.
+    fn installed(id: &str, name: &str, base: Option<&str>) -> Map<String, Value> {
+        let mut record = json!({
+            "id": id, "source": "test", "source_app_id": "firefox", "users": ["all"], "groups": ["all"],
+            "app_template": "Default", "auto_update": false, "home_directories": false, "is_meta_app": false,
+            "overrides": { "name": name, "logo": "", "url": "", "provider": "docker", "provider_config": {
+                "image": "lscr.io/linuxserver/firefox:latest", "port": 3000, "type": "browser", "extensions": [],
+                "nvidia_support": false, "dri3_support": false, "url_support": false, "open_support": false,
+            } },
+        });
+        if let Some(base) = base {
+            record["is_meta_app"] = json!(true);
+            record["base_app_id"] = json!(base);
+            record["home_template_name"] = json!(format!("meta_{id}"));
+        }
+        record.as_object().cloned().unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn an_application_is_held_by_what_is_built_on_it() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let mut catalog = app.catalog.write().await;
+        for (id, name, base) in [
+            ("firefox", "Firefox", None),
+            ("variant", "Variant", Some("firefox")),
+            ("labbed", "Labbed", Some("variant")),
+            ("plain", "Plain", Some("firefox")),
+        ] {
+            assert!(
+                catalog.set_record(installed(id, name, base)).is_some(),
+                "{id}"
+            );
+        }
+        // A baked application holds its base, a meta-app of a baked one holds that; a laboratory's
+        // own holds nothing.
+        let recipes = ["variant".to_owned()];
+        assert_eq!(held_by(&catalog, &recipes, "firefox"), ["Variant"]);
+        assert_eq!(held_by(&catalog, &recipes, "variant"), ["Labbed"]);
+        assert!(held_by(&catalog, &recipes, "labbed").is_empty());
+    }
 }

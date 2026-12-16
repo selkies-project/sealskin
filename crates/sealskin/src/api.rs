@@ -754,7 +754,7 @@ fn forwarded_scheme(request: &Request) -> Option<String> {
 
 mod accounts;
 mod applications;
-mod apps;
+pub(crate) mod apps;
 mod auth;
 mod bakery;
 mod branding;

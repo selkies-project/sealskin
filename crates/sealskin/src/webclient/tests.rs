@@ -358,3 +358,268 @@ async fn prune_unused_drops_removed_images_and_spares_bundles_while_unsure() {
     prune_unused(&app).await;
     assert_eq!(names(&root), expected);
 }
+
+use crate::docker::stand_in::{self, Engine};
+
+/// The client the stand-in exports: two dashboards, as an image of Selkies holds them.
+fn dashboards() -> Vec<u8> {
+    archive(
+        &[
+            ("./selkies-dashboard/index.html", 0o644, "<html>"),
+            ("./selkies-dashboard-wish/index.html", 0o644, "<wish>"),
+        ],
+        true,
+    )
+}
+
+/// A server whose engine is a stand-in holding `images` (reference, id), exporting `client`.
+async fn engine_of(
+    dir: &Path,
+    images: &[(&str, &str)],
+    client: Vec<u8>,
+) -> (Arc<App>, stand_in::Running) {
+    let app = crate::api::tests::start_with(dir, &[("default_provider", "docker")]);
+    let engine = Engine {
+        images: images
+            .iter()
+            .map(|(name, id)| ((*name).to_owned(), (*id).to_owned()))
+            .collect(),
+        pulled: Some("sha256:pulled".into()),
+        archives: [(app.settings.web_client_path.clone(), client)].into(),
+        ..Engine::default()
+    };
+    (app, stand_in::start(engine).await)
+}
+
+/// Read an image's record anew, as the start and a refresh of it do.
+async fn refresh(app: &App, image: &str) {
+    let info = crate::backend::local_image_info(app, image)
+        .await
+        .expect("an answer");
+    app.running.record_image(image, info.as_ref());
+}
+
+fn record_of(app: &App, image: &str) -> Value {
+    Value::Object(app.running.images.lock().expect("not poisoned")[image].clone())
+}
+
+#[tokio::test]
+async fn the_client_is_exported_once_per_image_and_served_by_dashboard() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (app, engine) =
+        engine_of(dir.path(), &[("img:latest", "sha256:abc123")], dashboards()).await;
+    let bundle = ensure(&app, "img:latest").await.expect("a bundle");
+    assert_eq!(
+        bundle,
+        Path::new(&app.settings.node_state_path).join("web/abc123")
+    );
+    assert_eq!(
+        std::fs::read_to_string(bundle.join("selkies-dashboard/index.html")).expect("read"),
+        "<html>"
+    );
+    assert_eq!(ensure(&app, "img:latest").await.expect("a bundle"), bundle);
+    assert_eq!(engine.held().exports, 1);
+    let wish = json!({ "DASHBOARD": "selkies-dashboard-wish" });
+    let wish = wish.as_object().expect("an object");
+    let root = root_for_session(&app, "img:latest", wish, true).await;
+    assert_eq!(
+        root,
+        Ok(Some(
+            bundle
+                .join("selkies-dashboard-wish")
+                .to_string_lossy()
+                .into_owned()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn an_image_without_a_digest_is_pulled_first() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (app, engine) = engine_of(dir.path(), &[], dashboards()).await;
+    ensure(&app, "img:latest").await.expect("a bundle");
+    assert_eq!(engine.held().pulls, 1);
+    assert!(bundle_dir(&app.settings.node_state_path, "sha256:pulled").is_dir());
+}
+
+#[tokio::test]
+async fn a_session_that_needs_the_client_fails_without_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let readme = archive(&[("./readme.txt", 0o644, "no client here")], true);
+    let (app, _engine) = engine_of(dir.path(), &[("img:latest", "sha256:abc123")], readme).await;
+    let refused = root_for_session(&app, "img:latest", &Map::new(), true)
+        .await
+        .expect_err("refused");
+    assert!(refused.contains("no web client"), "{refused}");
+    // A key-file session, or one on its own origin, falls back to the container's page.
+    assert_eq!(
+        root_for_session(&app, "img:latest", &Map::new(), false).await,
+        Ok(None)
+    );
+}
+
+#[tokio::test]
+async fn an_update_keeps_the_client_of_an_installed_image() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (app, _engine) =
+        engine_of(dir.path(), &[("img:latest", "sha256:abc123")], dashboards()).await;
+    let bundle = ensure(&app, "img:latest").await.expect("a bundle");
+    refresh(&app, "img:latest").await;
+    prune(
+        &bundles_root(&app.settings.node_state_path),
+        &digests_in_use(&app),
+    );
+    assert!(bundle.is_dir());
+}
+
+#[tokio::test]
+async fn cached_image_metadata_keeps_the_exported_client_across_prunes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (app, engine) =
+        engine_of(dir.path(), &[("img:latest", "sha256:abc123")], dashboards()).await;
+    let root = bundles_root(&app.settings.node_state_path);
+    let pruned = || prune(&root, &digests_in_use(&app));
+    // A record of an older server's, with `sha` and no `id`, is read anew.
+    app.running.images.lock().expect("not poisoned").insert(
+        "img:latest".into(),
+        json!({ "sha": "stale", "digests": [] })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+    );
+    refresh(&app, "img:latest").await;
+    let record = record_of(&app, "img:latest");
+    assert_eq!(
+        (&record["id"], &record["sha"]),
+        (&json!("sha256:abc123"), &json!("abc123"))
+    );
+    let bundle = ensure(&app, "img:latest").await.expect("a bundle");
+    pruned();
+    assert!(bundle.is_dir());
+    ensure(&app, "img:latest").await.expect("a bundle");
+    assert_eq!(engine.held().exports, 1);
+    // Scheduled pulls keep the bundle and export nothing again while the digest stays.
+    for _ in 0..2 {
+        crate::api::apps::pull_and_cache(&app, "img:latest").await;
+        pruned();
+    }
+    assert!(bundle.is_dir());
+    assert_eq!(engine.held().exports, 1);
+    // A pull that brings a new digest exports its client; the old one stays while a session uses
+    // it.
+    app.sessions.write().expect("not poisoned").insert(
+        "live".into(),
+        json!({ "web_root": bundle.join("selkies-dashboard").to_string_lossy() }),
+    );
+    engine
+        .held()
+        .images
+        .insert("img:latest".into(), "sha256:def456".into());
+    crate::api::apps::pull_and_cache(&app, "img:latest").await;
+    let new_bundle = bundle_dir(&app.settings.node_state_path, "sha256:def456");
+    pruned();
+    assert!(bundle.is_dir() && new_bundle.is_dir());
+    assert_eq!(engine.held().exports, 2);
+    app.sessions.write().expect("not poisoned").clear();
+    pruned();
+    assert!(!bundle.exists() && new_bundle.is_dir());
+    refresh(&app, "missing:latest").await;
+    let record = record_of(&app, "missing:latest");
+    assert_eq!(
+        (&record["id"], &record["sha"]),
+        (&Value::Null, &Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn ensure_and_prune_track_installed_apps_and_drop_removed_ones() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = installed(
+        dir.path(),
+        json!({ "id": null, "sha": null, "digests": [] }),
+    )
+    .await;
+    let engine = Engine {
+        pulled: Some("sha256:pulled".into()),
+        archives: [(app.settings.web_client_path.clone(), dashboards())].into(),
+        ..Engine::default()
+    };
+    let engine = stand_in::start(engine).await;
+    let node = app.settings.node_state_path.clone();
+    std::fs::create_dir_all(bundle_dir(&node, "sha256:stale")).expect("a bundle");
+    // The first launch pulls a missing image and records its id, so a prune spares the bundle.
+    let bundle = ensure(&app, "img:latest").await.expect("a bundle");
+    assert_eq!(engine.held().pulls, 1);
+    assert_eq!(record_of(&app, "img:latest")["id"], "sha256:pulled");
+    // A tag no application runs, a baked one, is exported but not recorded.
+    let baked = "sealskin-bakery/app-1:key";
+    engine
+        .held()
+        .images
+        .insert(baked.into(), "sha256:pulled".into());
+    assert_eq!(ensure(&app, baked).await.expect("a bundle"), bundle);
+    assert!(
+        !app.running
+            .images
+            .lock()
+            .expect("not poisoned")
+            .contains_key(baked)
+    );
+    prune_unused(&app).await;
+    assert!(bundle.is_dir());
+    assert!(!bundle_dir(&node, "sha256:stale").exists());
+    assert!(
+        !app.running
+            .images
+            .lock()
+            .expect("not poisoned")
+            .contains_key("removed:latest")
+    );
+    let set = |record: Value| {
+        app.running.images.lock().expect("not poisoned").insert(
+            "img:latest".into(),
+            record.as_object().cloned().unwrap_or_default(),
+        );
+    };
+    // A record that lacks its id, as after a reload, is read again before the prune.
+    set(json!({ "id": null, "sha": null, "digests": [] }));
+    prune_unused(&app).await;
+    assert_eq!(record_of(&app, "img:latest")["id"], "sha256:pulled");
+    assert!(bundle.is_dir());
+    // On Kubernetes, a newly pinned digest takes precedence over a stale id.
+    set(json!({ "id": "sha256:old", "pinned": "sha256:pinned-new" }));
+    let used = digests_in_use(&app);
+    assert!(used.contains("sha256:pinned-new") && !used.contains("sha256:old"));
+    // An engine that does not answer skips the prune and keeps every bundle.
+    set(json!({ "id": null, "sha": null, "digests": [] }));
+    engine.held().away = true;
+    prune_unused(&app).await;
+    assert!(bundle.is_dir());
+    engine.held().away = false;
+    // A pull running before, or starting while the images are asked after, skips the prune.
+    let orphan = bundle_dir(&node, "sha256:orphan");
+    std::fs::create_dir_all(&orphan).expect("a bundle");
+    let pulling = || {
+        app.running
+            .pulling
+            .lock()
+            .expect("not poisoned")
+            .insert("img:latest".into())
+    };
+    pulling();
+    prune_unused(&app).await;
+    assert!(orphan.is_dir());
+    app.running.pulling.lock().expect("not poisoned").clear();
+    let starting = Arc::clone(&app);
+    engine.held().on_inspect = Some(Box::new(move || {
+        starting
+            .running
+            .pulling
+            .lock()
+            .expect("not poisoned")
+            .insert("img:latest".into());
+    }));
+    prune_unused(&app).await;
+    assert!(orphan.is_dir());
+    app.running.pulling.lock().expect("not poisoned").clear();
+}

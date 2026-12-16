@@ -1162,4 +1162,251 @@ mod tests {
         let file = archive.into_inner().expect("an archive");
         assert_eq!(read_member(&file), ("ID=ubuntu\n".into(), String::new()));
     }
+
+    use crate::docker::stand_in::{self, Engine};
+
+    const IMAGE: &str = "lscr.io/linuxserver/firefox:latest";
+
+    /// What an export of each path gives: `/etc/os-release` a link to `../usr/lib/os-release`,
+    /// which holds Ubuntu's.
+    fn releases() -> HashMap<String, Vec<u8>> {
+        let mut link = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        link.append_link(&mut header, "os-release", "../usr/lib/os-release")
+            .expect("a link");
+        let mut file = tar::Builder::new(Vec::new());
+        let release = b"ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME=Ubuntu\n";
+        let mut header = tar::Header::new_ustar();
+        header.set_size(release.len() as u64);
+        header.set_mode(0o644);
+        file.append_data(&mut header, "os-release", &release[..])
+            .expect("a file");
+        [
+            (
+                "/etc/os-release".to_owned(),
+                link.into_inner().expect("an archive"),
+            ),
+            (
+                "/usr/lib/os-release".to_owned(),
+                file.into_inner().expect("an archive"),
+            ),
+        ]
+        .into()
+    }
+
+    /// A server on the stand-in engine, which holds the image `firefox` runs; `firefox` as it is
+    /// installed.
+    async fn baking(dir: &std::path::Path) -> (Arc<App>, stand_in::Running, Map<String, Value>) {
+        let app = crate::api::tests::start_with(dir, &[("default_provider", "docker")]);
+        let Value::Object(record) = json!({
+            "id": "firefox", "source": "test", "source_app_id": "firefox", "app_template": "Default",
+            "users": ["all"], "groups": ["all"], "auto_update": false, "home_directories": false,
+            "is_meta_app": false,
+            "overrides": { "name": "Firefox", "logo": "", "url": "", "provider": "docker", "provider_config": {
+                "image": IMAGE, "port": 3000, "type": "browser", "extensions": [], "nvidia_support": false,
+                "dri3_support": false, "url_support": false, "open_support": false,
+            } },
+        }) else {
+            unreachable!("an object literal")
+        };
+        let installed = app
+            .catalog
+            .write()
+            .await
+            .set_record(record)
+            .expect("resolved");
+        let engine = Engine {
+            images: [(IMAGE.to_owned(), "sha256:base1".to_owned())].into(),
+            archives: releases(),
+            ..Engine::default()
+        };
+        (app, stand_in::start(engine).await, installed)
+    }
+
+    fn packages(app_id: &str, names: &[&str]) -> Map<String, Value> {
+        let body =
+            json!({ "app_id": app_id, "steps": [{ "kind": "packages", "packages": names }] });
+        crate::bakery::recipe(body.as_object().expect("an object")).expect("a recipe")
+    }
+
+    fn keep(app: &App, recipe: &Map<String, Value>) {
+        let app_id = recipe["app_id"].as_str().expect("an id").to_owned();
+        app.bakery
+            .write()
+            .bakes
+            .insert(app_id, Value::Object(recipe.clone()));
+    }
+
+    async fn image(
+        app: &Arc<App>,
+        installed: &Map<String, Value>,
+    ) -> Result<Option<String>, (StatusCode, String)> {
+        let recipe = app.bakery.recipe_for(installed, None);
+        image_for(app, installed, recipe, &|_, _| {}).await
+    }
+
+    /// Wait for what the background bakes make to come about.
+    async fn settled(done: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the background bakes did not settle");
+    }
+
+    #[tokio::test]
+    async fn the_distribution_is_read_from_the_image_through_its_link() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (app, _engine, installed) = baking(dir.path()).await;
+        let base = base_of(&app, &installed, false).await.expect("a base");
+        assert_eq!(
+            json!([
+                base["family"],
+                base["manager"],
+                base["distribution"],
+                base["image_id"]
+            ]),
+            json!(["debian", "apt", "Ubuntu", "sha256:base1"])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_launch_waits_for_the_first_bake_and_then_runs_the_last_good_one() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (app, engine, installed) = baking(dir.path()).await;
+        assert_eq!(image(&app, &installed).await, Ok(None));
+        keep(&app, &packages("firefox", &["vim"]));
+        let first = image(&app, &installed)
+            .await
+            .expect("an image")
+            .expect("baked");
+        assert!(
+            first.starts_with(&format!("{IMAGE_PREFIX}/firefox:")),
+            "{first}"
+        );
+        {
+            let engine = engine.held();
+            assert_eq!(engine.built[0].names, ["Dockerfile"]);
+            assert_eq!(engine.built[0].labels[BAKE_LABEL], "firefox");
+        }
+        assert_eq!(image(&app, &installed).await, Ok(Some(first.clone())));
+        assert_eq!(engine.held().built.len(), 1);
+        // A recipe that stops building leaves sessions on the image that built.
+        keep(&app, &packages("firefox", &["nope"]));
+        engine.held().failing = Some("E: Unable to locate package nope".into());
+        assert_eq!(image(&app, &installed).await, Ok(Some(first.clone())));
+        settled(|| app.bakery.status_of("firefox")["state"] == "error").await;
+        assert_eq!(image(&app, &installed).await, Ok(Some(first)));
+        let status = app.bakery.status_of("firefox");
+        assert!(
+            status["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("nope")),
+            "{status:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_launch_fails_where_no_image_was_ever_baked() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (app, engine, installed) = baking(dir.path()).await;
+        keep(&app, &packages("firefox", &["vim"]));
+        engine.held().failing = Some("E: Unable to locate package vim".into());
+        let refused = image(&app, &installed).await.map_err(|(status, _)| status);
+        assert_eq!(refused, Err(StatusCode::INTERNAL_SERVER_ERROR));
+    }
+
+    #[tokio::test]
+    async fn a_pulled_base_is_baked_again_under_a_new_tag() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (app, engine, installed) = baking(dir.path()).await;
+        keep(&app, &packages("firefox", &["vim"]));
+        let first = image(&app, &installed)
+            .await
+            .expect("an image")
+            .expect("baked");
+        engine
+            .held()
+            .images
+            .insert(IMAGE.into(), "sha256:base2".into());
+        base_pulled(&app, IMAGE).await;
+        settled(|| {
+            engine.held().built.len() == 2
+                && app.bakery.status_of("firefox")["image"] != first.as_str()
+        })
+        .await;
+        let second = image(&app, &installed)
+            .await
+            .expect("an image")
+            .expect("baked");
+        assert_ne!(first, second);
+        assert_eq!(engine.held().built.len(), 2);
+        assert_eq!(app.bakery.status_of("firefox")["image"], json!(second));
+    }
+
+    #[tokio::test]
+    async fn a_paused_recipe_and_a_backend_that_builds_nothing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(dir.path(), &[("default_provider", "docker")]);
+        let installed =
+            json!({ "id": "firefox", "name": "Firefox", "provider_config": { "image": IMAGE } });
+        let installed = installed.as_object().expect("an object");
+        let mut paused = packages("firefox", &["vim"]);
+        paused.insert("enabled".into(), json!(false));
+        assert_eq!(
+            image_for(&app, installed, Some(paused), &|_, _| {}).await,
+            Ok(None)
+        );
+        let other = tempfile::tempdir().expect("a directory");
+        let kube =
+            crate::api::tests::start_with(other.path(), &[("default_provider", "kubernetes")]);
+        let refused = image_for(
+            &kube,
+            installed,
+            Some(packages("firefox", &["vim"])),
+            &|_, _| {},
+        )
+        .await
+        .map_err(|(status, _)| status);
+        assert_eq!(refused, Err(StatusCode::CONFLICT));
+    }
+
+    #[tokio::test]
+    async fn the_recipe_and_its_files_are_shared_records() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (app, engine, installed) = baking(dir.path()).await;
+        let kept = app
+            .bakery
+            .save_file("corp.pem", b"certificate")
+            .expect("kept");
+        let body = json!({ "app_id": "firefox", "files": [kept], "steps": [{ "kind": "certificates", "files": ["corp.pem"] }] });
+        let recipe = crate::bakery::recipe(body.as_object().expect("an object")).expect("a recipe");
+        app.bakery.validate(&recipe, true).expect("valid");
+        {
+            let mut held = app.bakery.write();
+            held.bakes
+                .insert("firefox".into(), Value::Object(recipe.clone()));
+            app.bakery.save(&held).expect("saved");
+        }
+        let again = crate::bakery::Recipes::load(
+            std::path::Path::new(&app.settings.bakery_path),
+            std::path::Path::new(&app.settings.node_state_path),
+        );
+        assert_eq!(
+            again.get("firefox").expect("kept")["files"][0]["hash"],
+            kept["hash"]
+        );
+        image(&app, &installed).await.expect("an image");
+        assert_eq!(
+            engine.held().built[0].names,
+            ["Dockerfile", "files/corp.pem"]
+        );
+        let mut forged = recipe;
+        forged["files"][0]["hash"] = json!("0".repeat(64));
+        assert!(app.bakery.validate(&forged, true).is_err());
+    }
 }
