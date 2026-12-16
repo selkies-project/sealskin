@@ -20,6 +20,8 @@ repos:
         entry: rustfmt --edition 2024
         language: system
         types: [rust]
+        # Vendored crates keep their upstream formatting, so a patch to them stays a reviewable diff.
+        exclude: ^crates/sealskin/vendor/
       - id: clippy
         name: clippy
         entry: cargo clippy --workspace --all-targets -- -D warnings
