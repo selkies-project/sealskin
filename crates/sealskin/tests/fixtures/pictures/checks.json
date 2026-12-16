@@ -1,0 +1,122 @@
+[
+ {
+  "name": "plain",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAAASUVORK5CYII=",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "checksum of IHDR off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX5AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAAASUVORK5CYII=",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "checksum of IDAT off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXPwAAAAASUVORK5CYII=",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "checksum of IEND off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAAASUVORK5CYIM=",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "text before the image data",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAADXRFWHRDb21tZW50AGhlbGxv5v+uJAAAABRJREFUeJxjZGRiZmFAA0zoAjgFAQNUABBJ8lz9AAAAAElFTkSuQmCC",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "checksum of a text before the image data off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAADXRFWHRDb21tZW50AGhlbGxv5v+uJQAAABRJREFUeJxjZGRiZmFAA0zoAjgFAQNUABBJ8lz9AAAAAElFTkSuQmCC",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "checksum of a text after the image data off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAANdEVYdENvbW1lbnQAaGVsbG/m/64lAAAAAElFTkSuQmCC",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "image data in two chunks",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAABUlEQVR4nGNkZHNn0kAAAAAPSURBVGJmYUADTOgCOAUBA1QAEA92fh8AAAAASUVORK5CYII=",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "checksum of the second image data chunk off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAABUlEQVR4nGNkZHNn0kAAAAAPSURBVGJmYUADTOgCOAUBA1QAEA92fh4AAAAASUVORK5CYII=",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "private chunk's checksum off",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAABHBySXZkYXRhYPftTgAAABRJREFUeJxjZGRiZmFAA0zoAjgFAQNUABBJ8lz9AAAAAElFTkSuQmCC",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "no IEND",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0=",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "bytes after IEND",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAAASUVORK5CYIJqdW5r",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "cut in the image data",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUB",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "cut in IEND's checksum",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAAASUVORK5C",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "chunk type that is no name",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAABYS1iIXipOi2gAAAAAElFTkSuQmCC",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ },
+ {
+  "name": "chunk type with an underscore",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAABYWJfY3iEsT6PAAAAAElFTkSuQmCC",
+  "kept": [
+   "png",
+   "image/png",
+   5,
+   3
+  ]
+ },
+ {
+  "name": "length past the end",
+  "data": "iVBORw0KGgoAAAANSUhEUgAAAAUAAAADCAYAAABbNsX4AAAAFElEQVR4nGNkZGJmYUADTOgCOAUBA1QAEEnyXP0AAAPodEVYdGFiYw==",
+  "refused": "The file is not a PNG, JPEG, or WebP picture."
+ }
+]

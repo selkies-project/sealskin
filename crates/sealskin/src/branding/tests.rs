@@ -270,3 +270,28 @@ fn text_is_escaped_as_python_escapes_it() {
         r#"{"b":"\u00e9\ud83e\uddad\u007f","a":[1,true]}"#
     );
 }
+
+#[test]
+fn a_broken_png_is_refused_where_pillows_verify_refuses_it() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pictures/checks.json");
+    let cases: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("a fixture")).expect("JSON");
+    let mut refused = 0;
+    for case in cases.as_array().expect("cases") {
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(case["data"].as_str().expect("data"))
+            .expect("base64");
+        let ours = inspect(&data)
+            .map(|(extension, media_type, width, height)| {
+                json!([extension, media_type, width, height])
+            })
+            .map_err(|refusal| refusal.1);
+        let python = match case.get("kept") {
+            Some(kept) => Ok(kept.clone()),
+            None => Err(case["refused"].as_str().expect("a refusal").to_owned()),
+        };
+        refused += usize::from(python.is_err());
+        assert_eq!(ours, python, "{}", case["name"]);
+    }
+    assert!(refused >= 10, "{refused}");
+}

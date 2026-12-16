@@ -286,7 +286,8 @@ struct Picture {
     height: u32,
 }
 
-/// The extension, media type, width, and height of a PNG, JPEG, or WebP picture.
+/// The extension, media type, width, and height of a PNG, JPEG, or WebP picture, a PNG checked
+/// through as Pillow's `verify` checks it ([`crate::pillow::png_verifies`]).
 fn inspect(data: &[u8]) -> Result<(&'static str, &'static str, u32, u32), Refused> {
     let not_one = || refused(400, NOT_A_PICTURE);
     let format = image::guess_format(data).map_err(|_| not_one())?;
@@ -294,6 +295,9 @@ fn inspect(data: &[u8]) -> Result<(&'static str, &'static str, u32, u32), Refuse
         .iter()
         .find(|(known, _, _)| *known == format)
         .ok_or_else(not_one)?;
+    if format == image::ImageFormat::Png && !crate::pillow::png_verifies(data) {
+        return Err(not_one());
+    }
     let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(data), format)
         .into_dimensions()
         .map_err(|_| not_one())?;

@@ -326,19 +326,54 @@ pub fn deflate(data: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
+/// zlib's CRC-32 of `parts` one after another, PNG's chunk checksum.
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut crc: libz_sys::uLong = 0;
+    for piece in parts.iter().flat_map(|part| part.chunks(1 << 30)) {
+        let length = libz_sys::uInt::try_from(piece.len()).unwrap_or_default();
+        // SAFETY: zlib reads `length` bytes from the start of `piece`, which holds that many.
+        crc = unsafe { libz_sys::crc32(crc, piece.as_ptr(), length) };
     }
-    !crc
+    u32::try_from(crc).unwrap_or_default()
+}
+
+/// Whether a PNG holds together as Pillow's `open` and `verify` read it, which an uploaded
+/// picture has to (`Image.verify` reads nothing of the other formats): from the signature on,
+/// chunks whose type is four letters, digits, or underscores, each whole with a matching
+/// checksum, ancillary ones too, up to an `IEND` chunk, whose own checksum Pillow does not read,
+/// nor what follows it.
+#[must_use]
+pub fn png_verifies(data: &[u8]) -> bool {
+    let Some(mut rest) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    loop {
+        let Some((head, after)) = rest.split_first_chunk::<8>() else {
+            return false;
+        };
+        let kind = &head[4..];
+        if !kind
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            return false;
+        }
+        if kind == b"IEND" {
+            return true;
+        }
+        let length = usize::try_from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]))
+            .unwrap_or(usize::MAX);
+        let Some((body, after)) = after.split_at_checked(length) else {
+            return false;
+        };
+        let Some((checksum, after)) = after.split_first_chunk::<4>() else {
+            return false;
+        };
+        if crc32(&[kind, body]) != u32::from_be_bytes(*checksum) {
+            return false;
+        }
+        rest = after;
+    }
 }
 
 fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
@@ -346,7 +381,7 @@ fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
     let start = out.len();
     out.extend_from_slice(&kind);
     out.extend_from_slice(data);
-    let crc = crc32(&out[start..]);
+    let crc = crc32(&[&out[start..]]);
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
@@ -434,6 +469,6 @@ mod tests {
 
     #[test]
     fn the_checksum_is_png_s() {
-        assert_eq!(crc32(b"IEND"), 0xae42_6082);
+        assert_eq!(crc32(&[b"IEND"]), 0xae42_6082);
     }
 }
