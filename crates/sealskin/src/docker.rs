@@ -393,6 +393,10 @@ pub async fn client() -> Result<Client, String> {
             .await
             .map_err(|error| error.to_string());
     }
+    // A test reaches a stand-in, never the engine of the host it runs on.
+    if cfg!(test) {
+        return Err(UNREACHABLE.to_owned());
+    }
     CLIENT
         .get_or_try_init(|| async {
             Client::connect().await.map_err(|error| {

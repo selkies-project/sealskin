@@ -49,6 +49,8 @@ pub(crate) fn start_with(state: &Path, own: &[(&str, &str)]) -> Shared {
             "sessions_db_path" => config.join("sessions.yml"),
             "root_key_path" => state.join("config/root_key"),
             "node_name" => return Some("east".into()),
+            // `auto` inside a pod picks Kubernetes, whose API a test would reach for real.
+            "default_provider" => return Some("docker".into()),
             "node_gpus" => return Some("/dev/dri/none".into()),
             other if other.ends_with("_path") || other == "upload_dir" => {
                 state.join("storage").join(other)

@@ -247,6 +247,10 @@ impl Kube {
     ///
     /// No `KUBERNETES_SERVICE_HOST`, or no namespace or CA to read.
     pub fn in_cluster() -> Result<Self, String> {
+        // A test runs against a stand-in or a cluster it names, never the pod's own.
+        if cfg!(test) {
+            return Err("A test reaches no cluster of its own.".into());
+        }
         let host = std::env::var("KUBERNETES_SERVICE_HOST")
             .map_err(|_| "KUBERNETES_SERVICE_HOST is not set.".to_owned())?;
         let port = std::env::var("KUBERNETES_SERVICE_PORT").unwrap_or_else(|_| "443".into());
