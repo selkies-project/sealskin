@@ -338,12 +338,24 @@ pub(crate) fn crc32(parts: &[&[u8]]) -> u32 {
 }
 
 /// Whether a PNG holds together as Pillow's `open` and `verify` read it, which an uploaded
-/// picture has to (`Image.verify` reads nothing of the other formats): from the signature on,
-/// chunks whose type is four letters, digits, or underscores, each whole with a matching
+/// brand picture has to (`Image.verify` reads nothing of the other formats): from the signature
+/// on, chunks whose type is four letters, digits, or underscores, each whole with a matching
 /// checksum, ancillary ones too, up to an `IEND` chunk, whose own checksum Pillow does not read,
 /// nor what follows it.
 #[must_use]
 pub fn png_verifies(data: &[u8]) -> bool {
+    chunks_hold(data, &[b"IEND"])
+}
+
+/// Whether the chunks before a PNG's image data hold together as Pillow's `open` reads them,
+/// which an uploaded icon has to: as [`png_verifies`], up to the first `IDAT`, `fdAT`, or `IEND`.
+#[must_use]
+pub fn png_opens(data: &[u8]) -> bool {
+    chunks_hold(data, &[b"IDAT", b"fdAT", b"IEND"])
+}
+
+/// Whether a PNG's chunks hold together up to the first of `ends`, which is not read.
+fn chunks_hold(data: &[u8], ends: &[&[u8; 4]]) -> bool {
     let Some(mut rest) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
         return false;
     };
@@ -358,7 +370,7 @@ pub fn png_verifies(data: &[u8]) -> bool {
         {
             return false;
         }
-        if kind == b"IEND" {
+        if ends.iter().any(|end| end.as_slice() == kind) {
             return true;
         }
         let length = usize::try_from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]))

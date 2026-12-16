@@ -271,6 +271,16 @@ fn text_is_escaped_as_python_escapes_it() {
     );
 }
 
+/// Broken PNGs an icon upload answers otherwise than Pillow: the png crate checks the checksum of
+/// every image data chunk and wants an `IEND`, and Pillow refuses a chunk past the image data
+/// whose length runs past the end, which the png crate never reads.
+const ICON_GAPS: [&str; 4] = [
+    "checksum of IDAT off",
+    "checksum of the second image data chunk off",
+    "no IEND",
+    "length past the end",
+];
+
 #[test]
 fn a_broken_png_is_refused_where_pillows_verify_refuses_it() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pictures/checks.json");
@@ -292,6 +302,17 @@ fn a_broken_png_is_refused_where_pillows_verify_refuses_it() {
         };
         refused += usize::from(python.is_err());
         assert_eq!(ours, python, "{}", case["name"]);
+        let name = case["name"].as_str().expect("a name");
+        let icon = if crate::logos::to_png(&data, 192).is_ok() {
+            "kept"
+        } else {
+            "refused"
+        };
+        assert_eq!(
+            icon == case["icon"],
+            !ICON_GAPS.contains(&name),
+            "{name}: an icon {icon} here"
+        );
     }
     assert!(refused >= 10, "{refused}");
 }

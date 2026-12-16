@@ -251,7 +251,9 @@ pub async fn prefetch(directory: &Path, netrc: &str) {
 ///
 /// # Errors
 ///
-/// Anything but a PNG, JPEG, WebP, GIF, BMP, or ICO picture at most [`UPLOAD_EDGE`] pixels wide.
+/// Anything but a PNG, JPEG, WebP, GIF, BMP, or ICO picture at most [`UPLOAD_EDGE`] pixels wide;
+/// a PNG whose chunks before its image data do not hold together as Pillow's `open` reads them
+/// ([`crate::pillow::png_opens`]).
 pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
     const UNKNOWN: &str = "An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture.";
     use image::ImageFormat;
@@ -265,6 +267,9 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
             | ImageFormat::Bmp
             | ImageFormat::Ico
     ) {
+        return Err(UNKNOWN.into());
+    }
+    if format == ImageFormat::Png && !crate::pillow::png_opens(data) {
         return Err(UNKNOWN.into());
     }
     let reader = || image::ImageReader::with_format(std::io::Cursor::new(data), format);

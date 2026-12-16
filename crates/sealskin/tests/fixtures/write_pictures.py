@@ -5,7 +5,7 @@ Each picture under `pictures/` is drawn here in a format an upload may be;
 `logos.to_png(data, 192)` returns for it with this Python's Pillow and zlib;
 `checks.json` holds PNG files broken in the ways Pillow's `verify` notices or
 passes over (a chunk's checksum, its type, truncation, what follows `IEND`) and
-what `branding._inspect` answers for each.
+what `branding._inspect` and `logos.to_png` answer for each.
 Run from the repository root with the server's Python:
 `python crates/sealskin/tests/fixtures/write_pictures.py`.
 """
@@ -122,7 +122,12 @@ def checks() -> list[dict[str, object]]:
             answer = {"kept": [extension, media_type, width, height]}
         except ValueError as exc:
             answer = {"refused": str(exc)}
-        answers.append({"name": name, "data": base64.b64encode(picture).decode(), **answer})
+        try:
+            logos.to_png(picture, 192)
+            icon = "kept"
+        except ValueError:
+            icon = "refused"
+        answers.append({"name": name, "data": base64.b64encode(picture).decode(), **answer, "icon": icon})
     return answers
 
 
