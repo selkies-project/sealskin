@@ -1069,18 +1069,33 @@ function paintCode(): void {
 function paintGutter(): void {
   const marks = new Map(((preview && draft && draft.mode === 'dockerfile' && preview.problems) || []).filter((problem) => problem.line).map((problem) => [problem.line, problem.level]));
   const count = $('bk-text', 'textarea').value.split('\n').length;
-  $('bk-gutter').innerHTML = Array.from({ length: count }, (_, index) => `<span class="${marks.get(index + 1) || ''}">${index + 1}</span>`).join('\n');
+  $('bk-gutter').replaceChildren(...Array.from({ length: count }, (_, index) => {
+    const number = document.createElement('span');
+    number.className = marks.get(index + 1) || '';
+    number.textContent = String(index + 1);
+    return index ? [document.createTextNode('\n'), number] : [number];
+  }).flat());
   $('bk-gutter').scrollTop = $('bk-text').scrollTop;
 }
 
 function paintProblems(): void {
   const problems = [...((preview && preview.problems) || [])].sort((a, b) => a.line - b.line);
   paintGutter();
-  $('bk-problems').innerHTML = problems.filter((problem) => !problem.step).map((problem) => `
-    <li class="${problem.level}" ${problem.line ? `data-line="${problem.line}"` : ''}>
-      <i class="fas ${problem.level === 'error' ? 'fa-circle-xmark' : 'fa-triangle-exclamation'}"></i>
-      ${problem.line ? `<strong>${escapeHtml(tk('line', { line: problem.line }))}</strong> ` : ''}${escapeHtml(problem.message)}
-    </li>`).join('');
+  $('bk-problems').replaceChildren(...problems.filter((problem) => !problem.step).map((problem) => {
+    const item = document.createElement('li');
+    item.className = problem.level;
+    const icon = document.createElement('i');
+    icon.className = `fas ${problem.level === 'error' ? 'fa-circle-xmark' : 'fa-triangle-exclamation'}`;
+    item.append(icon, ' ');
+    if (problem.line) {
+      item.dataset.line = String(problem.line);
+      const line = document.createElement('strong');
+      line.textContent = tk('line', { line: problem.line });
+      item.append(line, ' ');
+    }
+    item.append(problem.message);
+    return item;
+  }));
   queryAll(document, '#bk-steps .bk-step').forEach((card) => {
     const step = draft ? draft.steps.find((item) => item.id === card.dataset.id) : undefined;
     const message = step ? stepProblem(step) : '';
