@@ -66,13 +66,6 @@ fn text<'a>(data: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     data.get(name).and_then(Value::as_str)
 }
 
-/// A random hexadecimal string of `bytes` bytes.
-fn token_hex(bytes: usize) -> String {
-    let mut random = vec![0; bytes];
-    let _ = aws_lc_rs::rand::fill(&mut random);
-    crate::cluster::hex(&random)
-}
-
 /// Push the current token table to every container of a session: its own control plane first,
 /// then the one on port 8083, the one that took the last push before both; failures are
 /// passed over.
@@ -363,8 +356,9 @@ async fn page(
             "readonly"
         };
         let new_token = crate::application_keys::token_urlsafe(16);
-        let mut number = [0_u8; 2];
-        let _ = aws_lc_rs::rand::fill(&mut number);
+        let number: [u8; 2] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+            .expect("the system's random source")
+            .expose();
         let username = format!("User-{}", 100 + u16::from_le_bytes(number) % 900);
         let admitted = rules
             .get("max_viewers")
@@ -675,7 +669,7 @@ async fn serve<S>(
         "Controller".to_owned()
     };
     let id = app.rooms.next_id();
-    let public_id = token_hex(4);
+    let public_id = crate::application_keys::random_hex(4);
     let connection = Connection {
         id,
         sender: sender.clone(),
@@ -967,7 +961,7 @@ impl Step<'_> {
                             "sender": alias,
                             "message": message,
                             "timestamp": at,
-                            "messageId": format!("{at}-{}", token_hex(4)),
+                            "messageId": format!("{at}-{}", crate::application_keys::random_hex(4)),
                             "replyTo": data.get("replyTo").cloned().unwrap_or(Value::Null),
                         }),
                     );

@@ -190,8 +190,9 @@ fn with_id(mut body: Map<String, Value>) -> Map<String, Value> {
 /// A random UUID, as `str(uuid.uuid4())` writes it.
 #[must_use]
 pub fn random_uuid() -> String {
-    let mut bytes = [0u8; 16];
-    let _ = aws_lc_rs::rand::fill(&mut bytes);
+    let mut bytes: [u8; 16] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("the system's random source")
+        .expose();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

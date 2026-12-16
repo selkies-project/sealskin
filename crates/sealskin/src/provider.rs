@@ -1047,8 +1047,9 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         .cloned()
         .unwrap_or_default();
     let bind_mounts = bind_volumes(overrides.shift_remove("volumes").as_ref());
-    let mut suffix = [0u8; 3];
-    let _ = aws_lc_rs::rand::fill(&mut suffix);
+    let suffix: [u8; 3] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("the system's random source")
+        .expose();
     let mut options = Map::new();
     options.insert("image".into(), json!(image));
     options.insert(

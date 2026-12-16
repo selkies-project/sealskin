@@ -64,8 +64,9 @@ fn sealing_key(store_key: &str) -> LessSafeKey {
 /// The record that keeps `data` sealed under the cluster key.
 #[must_use]
 pub fn wrap(store_key: &str, data: &[u8]) -> Map<String, Value> {
-    let mut nonce = [0u8; NONCE_LEN];
-    let _ = aws_lc_rs::rand::fill(&mut nonce);
+    let nonce: [u8; NONCE_LEN] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("the system's random source")
+        .expose();
     let mut sealed = data.to_vec();
     let _ = sealing_key(store_key).seal_in_place_append_tag(
         Nonce::assume_unique_for_key(nonce),
@@ -177,7 +178,7 @@ pub fn user_key(store_key: &str, cluster_path: &str, username: &str) -> Result<V
             return Ok(key);
         }
         let mut key = vec![0u8; 32];
-        let _ = aws_lc_rs::rand::fill(&mut key);
+        aws_lc_rs::rand::fill(&mut key).expect("the system's random source");
         match crate::persistence::write_yaml(&path, &Value::Object(wrap(store_key, &key))) {
             Ok(()) => {
                 keys.insert(username.to_owned(), key.clone());
@@ -208,8 +209,9 @@ pub fn seal(
         return Ok(data.to_vec());
     }
     let key = user_key(store_key, cluster_path, username)?;
-    let mut nonce = [0u8; NONCE_LEN];
-    let _ = aws_lc_rs::rand::fill(&mut nonce);
+    let nonce: [u8; NONCE_LEN] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("the system's random source")
+        .expose();
     let mut sealed = data.to_vec();
     #[expect(clippy::expect_used, reason = "a user's key is always 32 bytes")]
     LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).expect("a 32-byte key"))

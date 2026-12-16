@@ -47,8 +47,9 @@ fn self_signed(key: &KeyPair) -> Result<String, rcgen::Error> {
 
 /// A serial number as `x509.random_serial_number` makes one: 159 random bits, positive.
 fn random_serial() -> rcgen::SerialNumber {
-    let mut bytes = [0_u8; 20];
-    let _ = aws_lc_rs::rand::fill(&mut bytes);
+    let mut bytes: [u8; 20] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("the system's random source")
+        .expose();
     bytes[0] &= 0x7f;
     rcgen::SerialNumber::from_slice(&bytes)
 }

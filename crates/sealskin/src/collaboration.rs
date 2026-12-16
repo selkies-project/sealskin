@@ -173,8 +173,10 @@ impl Rooms {
             .unwrap_or_else(PoisonError::into_inner)
             .entry(session_id.to_owned())
             .or_insert_with(|| {
-                let mut key = [0; 16];
-                let _ = aws_lc_rs::rand::fill(&mut key);
+                let key: [u8; 16] =
+                    aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+                        .expect("the system's random source")
+                        .expose();
                 key
             });
         let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, &key);
