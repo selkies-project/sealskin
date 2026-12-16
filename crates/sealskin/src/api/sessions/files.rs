@@ -116,7 +116,7 @@ async fn download_chunk(
         .get("path")
         .cloned()
         .ok_or_else(|| super::query_refusal("missing", "path", "Field required", None));
-    let (path, index) = (path?, index?);
+    let (path, index) = super::super::apps::both(path, index)?;
     let validated = validated_path(&app, &user.username, &home, &path, true)?;
     let gone = || HttpError::new(StatusCode::NOT_FOUND, "File not found or is a directory.");
     if !validated.is_file() {
@@ -376,7 +376,7 @@ async fn list(
     let path = query.get("path").cloned().unwrap_or_else(|| "/".into());
     let page = query_int(&query, "page", Some(1), Some(1), None);
     let per_page = query_int(&query, "per_page", Some(50), Some(1), Some(200));
-    let (page, per_page) = (page?, per_page?);
+    let (page, per_page) = super::super::apps::both(page, per_page)?;
     let validated = validated_path(&app, &user.username, &home, &path, true)?;
     if !validated.is_dir() {
         return Err(HttpError::new(

@@ -299,7 +299,11 @@ pub fn fields() -> Vec<Field> {
     vec![
         Field::required("id", Kind::Text).matching(r"^[A-Za-z0-9_-]{1,64}$"),
         Field::required("name", Kind::Text).length(1, 80),
-        Field::with_default("apps", Kind::Models(app_fields), json!([])),
+        Field::with_default(
+            "apps",
+            Kind::Models("ProotCatalogApp", app_fields),
+            json!([]),
+        ),
         Field::with_default("auto_update", Kind::Bool, json!(true)),
         Field::with_default("revision", Kind::Int, json!(1)),
     ]

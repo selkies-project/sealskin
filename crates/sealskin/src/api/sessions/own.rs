@@ -198,21 +198,7 @@ async fn screenshot(
     Param(session_id): Param<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, HttpError> {
-    let fresh = match query.get("fresh") {
-        None => false,
-        Some(flag) => match flag.to_lowercase().as_str() {
-            "1" | "true" | "on" | "yes" | "t" | "y" => true,
-            "0" | "false" | "off" | "no" | "f" | "n" => false,
-            _ => {
-                return Err(super::query_refusal(
-                    "bool_parsing",
-                    "fresh",
-                    "Input should be a valid boolean, unable to interpret input",
-                    Some(flag),
-                ));
-            }
-        },
-    };
+    let fresh = super::super::apps::query_flag(&query, "fresh")?;
     let session = mine(&app, &session_id, &user)?;
     let held = {
         let sessions = app

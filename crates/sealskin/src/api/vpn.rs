@@ -13,7 +13,7 @@ use axum::routing::{post, put};
 use serde_json::{Map, Value, json};
 
 use super::{Admin, Document, HttpError, Shared, answer};
-use crate::form::{self, Field, Kind};
+use crate::form::{self, Fault, Field, Kind};
 use crate::server::App;
 use crate::vpn::{self, EditRefused, Refused};
 
@@ -83,14 +83,18 @@ fn texts_default_all(name: &'static str) -> Field {
     Field::with_default(name, Kind::Texts, json!(["all"]))
 }
 
-fn labels(value: Value) -> Result<Value, String> {
+fn labels(value: Value) -> Result<Value, Fault> {
     if value
         .as_object()
         .is_some_and(|labels| labels.values().all(Value::is_string))
     {
         Ok(value)
     } else {
-        Err("Input should be a valid string".into())
+        Err(Fault::new(
+            "string_type",
+            "Input should be a valid string",
+            None,
+        ))
     }
 }
 
@@ -258,7 +262,7 @@ pub(super) async fn import_mesh(
             Field::with_default("tags", Kind::Text, json!("")).length(0, 256),
             Field::with_default("direct", Kind::Bool, json!(true)),
             Field::with_default("egress", Kind::Text, json!("direct"))
-                .matching("^(direct|mesh|exit)$"),
+                .one_of(&["direct", "mesh", "exit"]),
             Field::with_default("exit_node", Kind::Text, json!("")).length(0, 120),
             texts_default_all("users"),
             texts_default_all("groups"),
@@ -360,11 +364,11 @@ pub(super) async fn update_profile(
             Field::optional("users", Kind::Texts),
             Field::optional("groups", Kind::Texts),
             Field::optional("labels", Kind::Dict).checked(labels),
-            Field::optional("endpoints", Kind::Models(endpoint_edit)),
+            Field::optional("endpoints", Kind::Models("VpnEndpointEdit", endpoint_edit)),
             Field::optional("username", Kind::Text),
             Field::optional("password", Kind::Text),
             Field::optional("join_key", Kind::Text).length(1, 2048),
-            Field::optional("egress", Kind::Text).matching("^(direct|mesh|exit)$"),
+            Field::optional("egress", Kind::Text).one_of(&["direct", "mesh", "exit"]),
             Field::optional("exit_node", Kind::Text).length(0, 120),
         ],
         &body,

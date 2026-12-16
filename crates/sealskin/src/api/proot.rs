@@ -114,18 +114,7 @@ pub(super) async fn list_remote(
         .get("remote")
         .cloned()
         .ok_or_else(|| query_refusal("missing", "remote", "Field required"))?;
-    let refresh = match query.get("refresh").map(|flag| flag.to_lowercase()) {
-        None => false,
-        Some(flag) if ["1", "on", "t", "true", "y", "yes"].contains(&flag.as_str()) => true,
-        Some(flag) if ["0", "off", "f", "false", "n", "no"].contains(&flag.as_str()) => false,
-        Some(_) => {
-            return Err(query_refusal(
-                "bool_parsing",
-                "refresh",
-                "Input should be a valid boolean, unable to interpret input",
-            ));
-        }
-    };
+    let refresh = super::apps::query_flag(&query, "refresh")?;
     match app.proot.fetch_remote(&remote, refresh).await {
         Ok((parsed, apps)) => Ok(answer(
             StatusCode::OK,

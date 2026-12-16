@@ -109,13 +109,18 @@ pub(super) async fn read_brands(State(app): State<Shared>, _admin: Admin) -> Res
     views(&app)
 }
 
+/// What the Python server answers with a 500 (its model raising inside the route), refused.
+fn unprocessable(why: &str) -> HttpError {
+    HttpError::new(StatusCode::UNPROCESSABLE_ENTITY, why)
+}
+
 /// `PUT /api/admin/branding`: the record replaced, variants included.
 pub(super) async fn write_branding(
     State(app): State<Shared>,
     _admin: Admin,
     Document(body): Document,
 ) -> Result<Response, HttpError> {
-    let record = crate::branding::validate(&body).map_err(|why| super::accounts::internal(&why))?;
+    let record = crate::branding::validate(&body).map_err(|why| unprocessable(&why))?;
     app.brand
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -151,7 +156,7 @@ pub(super) async fn upload_picture(
         &[Field::required("data", Kind::Text).length(0, 12_000_000)],
         &body,
     )
-    .map_err(|why| super::accounts::internal(&why))?;
+    .map_err(|why| unprocessable(&why))?;
     let data = upload
         .get("data")
         .and_then(Value::as_str)

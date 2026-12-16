@@ -1329,6 +1329,26 @@ struct Caller(Arc<Mutex<Option<String>>>);
 #[derive(Clone)]
 struct Forwarded(SignedIn);
 
+/// A query read into `T` as Starlette's `QueryParams` hands a model its values: each name's last.
+pub(crate) struct LastQuery<T>(pub T);
+
+impl<T: serde::de::DeserializeOwned, S: Send + Sync> FromRequestParts<S> for LastQuery<T> {
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Query(pairs) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
+            .await
+            .map_err(|rejection| HttpError::new(StatusCode::BAD_REQUEST, &rejection.body_text()))?;
+        let last: Map<String, Value> = pairs
+            .into_iter()
+            .map(|(name, value)| (name, Value::String(value)))
+            .collect();
+        serde_json::from_value(Value::Object(last))
+            .map(Self)
+            .map_err(|error| HttpError::new(StatusCode::BAD_REQUEST, &error.to_string()))
+    }
+}
+
 impl FromRequestParts<Shared> for SignedIn {
     type Rejection = HttpError;
 
@@ -1434,7 +1454,12 @@ async fn initiate(State(app): State<Shared>, request: Request) -> Result<Respons
     let opening = if body.trim_ascii().is_empty() {
         app.handshakes.begin(&app.key, None, &[])
     } else {
-        let opening: InitiateRequest = serde_json::from_slice(&body).map_err(|_| invalid_body())?;
+        let opening: Value = serde_json::from_slice(&body).map_err(|_| invalid_body())?;
+        if !opening.is_object() {
+            return Err(invalid_body());
+        }
+        let opening: InitiateRequest =
+            serde_json::from_value(opening).map_err(|_| invalid_body())?;
         let valid = opening
             .client_random
             .as_ref()
@@ -1471,7 +1496,11 @@ struct ExchangeRequest {
 
 async fn exchange(State(app): State<Shared>, request: Request) -> Result<Response, HttpError> {
     let body = bounded_body(request).await?;
-    let request: ExchangeRequest = serde_json::from_slice(&body).map_err(|_| invalid_body())?;
+    let request: Value = serde_json::from_slice(&body).map_err(|_| invalid_body())?;
+    if !request.is_object() {
+        return Err(invalid_body());
+    }
+    let request: ExchangeRequest = serde_json::from_value(request).map_err(|_| invalid_body())?;
     let length = |value: &Option<String>, most: usize| {
         value
             .as_ref()
@@ -1595,16 +1624,13 @@ struct StatusQuery {
 /// The caller's role, settings, and host statistics.
 async fn admin_status(
     State(app): State<Shared>,
-    Query(query): Query<StatusQuery>,
+    LastQuery(query): LastQuery<StatusQuery>,
     user: SignedIn,
 ) -> Result<Response, HttpError> {
     let settings = accounts::settings_view(&user.effective)?;
-    let storage = query.storage.as_deref().is_some_and(|flag| {
-        matches!(
-            flag.to_lowercase().as_str(),
-            "1" | "true" | "on" | "yes" | "t" | "y"
-        )
-    });
+    let storage = crate::form::query_bool("storage", query.storage.as_deref())
+        .map_err(apps::query_list)?
+        .unwrap_or_default();
     let storage_used = if storage && truthy(user.effective.get("persistent_storage")) {
         json!(app.storage_usage.used(&user.username).await)
     } else {

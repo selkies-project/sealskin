@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 use super::credentials::{cookie, same_origin};
 use super::{HttpError, Shared, answer, header_text, scheme_of};
-use crate::form::{self, Field, Kind};
+use crate::form::{self, Fault, Field, Kind};
 use crate::server::App;
 use crate::{mimetypes, sso, yaml};
 
@@ -392,7 +392,7 @@ pub(super) async fn opensearch(State(app): State<Shared>, request: Request) -> R
         .into_response()
 }
 
-fn stringified_default(value: Value) -> Result<Value, String> {
+fn stringified_default(value: Value) -> Result<Value, Fault> {
     Ok(Value::String(match value {
         Value::Null => String::new(),
         Value::Bool(flag) => if flag { "true" } else { "false" }.to_owned(),
@@ -429,7 +429,10 @@ fn setting_fields() -> Vec<Field> {
         Field::required("type", Kind::Text),
         Field::with_default("default", Kind::Any, json!("")).checked(stringified_default),
         Field::with_default("docker", Kind::Bool, json!(false)),
-        Field::optional("options", Kind::Models(option_fields)),
+        Field::optional(
+            "options",
+            Kind::Models("TemplateSchemaOption", option_fields),
+        ),
     ]
 }
 
@@ -460,8 +463,15 @@ fn template_schema(path: &str) -> Result<Value, String> {
         Some(settings) => body.insert("settings".into(), settings.clone()),
     };
     let fields = [
-        Field::with_default("sections", Kind::Models(section_fields), json!([])),
-        Field::required("settings", Kind::Models(setting_fields)),
+        Field::with_default(
+            "sections",
+            Kind::Models("TemplateSchemaSection", section_fields),
+            json!([]),
+        ),
+        Field::required(
+            "settings",
+            Kind::Models("TemplateSchemaSetting", setting_fields),
+        ),
     ];
     form::validate("TemplateSchemaResponse", &fields, &body).map(Value::Object)
 }

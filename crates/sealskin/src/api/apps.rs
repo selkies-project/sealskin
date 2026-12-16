@@ -249,11 +249,51 @@ pub(super) async fn delete_store(
 }
 
 /// A query FastAPI refuses: 422 with its list.
-pub(super) fn query_refusal(kind: &str, name: &str, message: &str) -> HttpError {
+pub(super) fn query_refusal(kind: &'static str, name: &str, message: &str) -> HttpError {
+    query_list(crate::form::query_detail(kind, name, message, None, None))
+}
+
+/// Two query parameters read together: FastAPI lists every one it refuses, in this order.
+pub(super) fn both<A, B>(
+    first: Result<A, HttpError>,
+    second: Result<B, HttpError>,
+) -> Result<(A, B), HttpError> {
+    match (first, second) {
+        (Ok(first), Ok(second)) => Ok((first, second)),
+        (Err(mut first), Err(second)) => {
+            if let (Value::Array(items), Value::Array(more)) = (&mut first.detail, second.detail) {
+                items.extend(more);
+            }
+            Err(first)
+        }
+        (Err(refused), Ok(_)) | (Ok(_), Err(refused)) => Err(refused),
+    }
+}
+
+/// 422 with the list FastAPI answers a query it refuses with.
+pub(super) const fn query_list(detail: Value) -> HttpError {
     HttpError {
         status: StatusCode::UNPROCESSABLE_ENTITY,
-        detail: json!([{ "type": kind, "loc": ["query", name], "msg": message, "input": null }]),
+        detail,
     }
+}
+
+/// A `bool` query parameter as FastAPI reads it, false where it is absent; 422 otherwise.
+pub(super) fn query_flag(query: &HashMap<String, String>, name: &str) -> Result<bool, HttpError> {
+    crate::form::query_bool(name, query.get(name).map(String::as_str))
+        .map(Option::unwrap_or_default)
+        .map_err(query_list)
+}
+
+/// An `int` query parameter as FastAPI reads it, `default` where it is absent; 422 otherwise.
+pub(super) fn query_number(
+    given: Option<&str>,
+    name: &str,
+    default: i64,
+) -> Result<i64, HttpError> {
+    crate::form::query_int(name, given)
+        .map(|number| number.unwrap_or(default))
+        .map_err(query_list)
 }
 
 /// `GET /api/admin/apps/available`: the apps a configured store publishes, from its cache unless
@@ -267,18 +307,7 @@ pub(super) async fn available_apps(
         .get("store_name")
         .cloned()
         .ok_or_else(|| query_refusal("missing", "store_name", "Field required"))?;
-    let refresh = match query.get("refresh").map(|flag| flag.to_lowercase()) {
-        None => false,
-        Some(flag) if ["1", "on", "t", "true", "y", "yes"].contains(&flag.as_str()) => true,
-        Some(flag) if ["0", "off", "f", "false", "n", "no"].contains(&flag.as_str()) => false,
-        Some(_) => {
-            return Err(query_refusal(
-                "bool_parsing",
-                "refresh",
-                "Input should be a valid boolean, unable to interpret input",
-            ));
-        }
-    };
+    let refresh = query_flag(&query, "refresh")?;
     safe_store_name(&name)?;
     let store = app
         .catalog

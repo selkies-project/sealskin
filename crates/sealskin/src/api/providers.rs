@@ -13,7 +13,7 @@
 //! later in the browser's own request, which carries the cookie.
 
 use axum::body::Bytes;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -145,7 +145,7 @@ pub(super) struct Callback {
 pub(super) async fn oidc_callback(
     State(app): State<Shared>,
     headers: HeaderMap,
-    Query(callback): Query<Callback>,
+    super::LastQuery(callback): super::LastQuery<Callback>,
 ) -> Response {
     if !callback.error.is_empty() {
         log::warn!(
@@ -302,7 +302,7 @@ pub(super) struct Done {
 pub(super) async fn saml_done(
     State(app): State<Shared>,
     headers: HeaderMap,
-    Query(done): Query<Done>,
+    super::LastQuery(done): super::LastQuery<Done>,
 ) -> Response {
     let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
     match app.sso_flows.take_ticket(&done.ticket, binding) {
@@ -379,7 +379,7 @@ pub(super) struct FrontChannel {
 /// `GET /api/auth/oidc/frontchannel-logout`: an empty page whatever it names.
 pub(super) async fn oidc_frontchannel_logout(
     State(app): State<Shared>,
-    Query(logout): Query<FrontChannel>,
+    super::LastQuery(logout): super::LastQuery<FrontChannel>,
 ) -> Response {
     match provider::frontchannel_logout(&app.settings, &app.sso_flows, &logout.iss, &logout.sid)
         .await

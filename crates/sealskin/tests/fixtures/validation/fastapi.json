@@ -1,0 +1,973 @@
+[
+ {
+  "path": "/k",
+  "body": "{",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}]}"
+ },
+ {
+  "path": "/k",
+  "body": "",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}]}"
+ },
+ {
+  "path": "/k",
+  "body": "",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}]}"
+ },
+ {
+  "path": "/k",
+  "body": "",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}]}"
+ },
+ {
+  "path": "/k",
+  "body": " ",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": " ",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": " ",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\" \"}]}"
+ },
+ {
+  "path": "/k",
+  "body": " ",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\" \"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1,",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",3],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1,",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",3],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1,",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"[1,\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1,",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"[1,\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",11],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",11],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\":\\\"a\\\",}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\":\\\"a\\\",}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "nul",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",0],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "nul",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",0],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "nul",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"nul\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "nul",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"nul\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\"} x",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",12],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Extra data\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\"} x",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",12],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Extra data\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\"} x",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\":\\\"a\\\"} x\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\"} x",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\":\\\"a\\\"} x\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\x\"}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",10],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Invalid \\\\escape\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\x\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",10],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Invalid \\\\escape\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\x\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\\x\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\x\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\\x\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\u12\"}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",11],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Invalid \\\\uXXXX escape\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\u12\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",11],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Invalid \\\\uXXXX escape\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\u12\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\\u12\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\\u12\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\\u12\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\n\"}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",10],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Invalid control character at\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\n\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",10],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Invalid control character at\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\n\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\n\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\n\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\n\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\" \"a\"}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",7],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting ':' delimiter\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\" \"a\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",7],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting ':' delimiter\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\" \"a\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\" \\\"a\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\" \"a\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\" \\\"a\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",11],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting ',' delimiter\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",11],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting ',' delimiter\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\"\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\"\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abc",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",8],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Unterminated string starting at\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abc",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",8],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Unterminated string starting at\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abc",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"abc\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abc",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"abc\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[]",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":[]}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[]",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":[]}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[]",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"[]\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[]",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"[]\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "\"s\"",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"s\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "\"s\"",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"s\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "\"s\"",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"\\\"s\\\"\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "\"s\"",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"\\\"s\\\"\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":1}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":1}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"1\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"1\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "null",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":null}]}"
+ },
+ {
+  "path": "/k",
+  "body": "null",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":null}]}"
+ },
+ {
+  "path": "/k",
+  "body": "null",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"null\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "null",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"null\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": 1}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"string_type\",\"loc\":[\"body\",\"key\"],\"msg\":\"Input should be a valid string\",\"input\":1}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": 1}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"string_type\",\"loc\":[\"body\",\"key\"],\"msg\":\"Input should be a valid string\",\"input\":1}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": 1}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": 1}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": 1}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": 1}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abcdefgh\"}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"string_too_long\",\"loc\":[\"body\",\"key\"],\"msg\":\"String should have at most 5 characters\",\"input\":\"abcdefgh\",\"ctx\":{\"max_length\":5}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abcdefgh\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"string_too_long\",\"loc\":[\"body\",\"key\"],\"msg\":\"String should have at most 5 characters\",\"input\":\"abcdefgh\",\"ctx\":{\"max_length\":5}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abcdefgh\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"abcdefgh\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"abcdefgh\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"abcdefgh\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"key\"],\"msg\":\"Field required\",\"input\":{}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"key\"],\"msg\":\"Field required\",\"input\":{}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"}",
+  "content_type": "application/json",
+  "status": 200,
+  "answer": "{\"key\":\"a\"}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 200,
+  "answer": "{\"key\":\"a\"}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\": \"a\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\": \\\"a\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": " {\"key\": \"a\"} ",
+  "content_type": "application/json",
+  "status": 200,
+  "answer": "{\"key\":\"a\"}"
+ },
+ {
+  "path": "/k",
+  "body": " {\"key\": \"a\"} ",
+  "content_type": "application/vnd.x+json",
+  "status": 200,
+  "answer": "{\"key\":\"a\"}"
+ },
+ {
+  "path": "/k",
+  "body": " {\"key\": \"a\"} ",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\" {\\\"key\\\": \\\"a\\\"} \"}]}"
+ },
+ {
+  "path": "/k",
+  "body": " {\"key\": \"a\"} ",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\" {\\\"key\\\": \\\"a\\\"} \"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",\"key\":\"b\"}",
+  "content_type": "application/json",
+  "status": 200,
+  "answer": "{\"key\":\"b\"}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",\"key\":\"b\"}",
+  "content_type": "application/vnd.x+json",
+  "status": 200,
+  "answer": "{\"key\":\"b\"}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",\"key\":\"b\"}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\":\\\"a\\\",\\\"key\\\":\\\"b\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"key\":\"a\",\"key\":\"b\"}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"key\\\":\\\"a\\\",\\\"key\\\":\\\"b\\\"}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1 2]",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",3],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting ',' delimiter\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1 2]",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",3],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting ',' delimiter\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1 2]",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"[1 2]\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "[1 2]",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"[1 2]\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"a\" : 1, }",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",10],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"a\" : 1, }",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",10],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"a\" : 1, }",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"a\\\" : 1, }\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{\"a\" : 1, }",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{\\\"a\\\" : 1, }\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "tru",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",0],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "tru",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",0],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "tru",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"tru\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "tru",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"tru\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "01",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Extra data\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "01",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Extra data\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "01",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"01\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "01",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"01\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "-",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",0],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "-",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",0],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting value\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "-",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"-\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "-",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"-\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1.",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Extra data\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1.",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Extra data\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1.",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"1.\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "1.",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"1.\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "\"\\ud800\"",
+  "content_type": "application/json",
+  "status": 500,
+  "answer": "Internal Server Error"
+ },
+ {
+  "path": "/k",
+  "body": "\"\\ud800\"",
+  "content_type": "application/vnd.x+json",
+  "status": 500,
+  "answer": "Internal Server Error"
+ },
+ {
+  "path": "/k",
+  "body": "\"\\ud800\"",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"\\\"\\\\ud800\\\"\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "\"\\ud800\"",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"\\\"\\\\ud800\\\"\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{'key': 'a'}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{'key': 'a'}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"json_invalid\",\"loc\":[\"body\",1],\"msg\":\"JSON decode error\",\"input\":{},\"ctx\":{\"error\":\"Expecting property name enclosed in double quotes\"}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{'key': 'a'}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{'key': 'a'}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "{'key': 'a'}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"{'key': 'a'}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "﻿{}",
+  "content_type": "application/json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"key\"],\"msg\":\"Field required\",\"input\":{}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "﻿{}",
+  "content_type": "application/vnd.x+json",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"key\"],\"msg\":\"Field required\",\"input\":{}}]}"
+ },
+ {
+  "path": "/k",
+  "body": "﻿{}",
+  "content_type": "text/plain",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"﻿{}\"}]}"
+ },
+ {
+  "path": "/k",
+  "body": "﻿{}",
+  "content_type": null,
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"﻿{}\"}]}"
+ },
+ {
+  "path": "/q?storage=%ZZ",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"storage\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"%ZZ\"}]}"
+ },
+ {
+  "path": "/q?storage=yes&storage=no",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":0,\"name\":\"\"}"
+ },
+ {
+  "path": "/q?storage=",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"storage\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"\"}]}"
+ },
+ {
+  "path": "/q?storage",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"storage\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"\"}]}"
+ },
+ {
+  "path": "/q?n=1&n=x",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"x\"}]}"
+ },
+ {
+  "path": "/q?n=+3",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":3,\"name\":\"\"}"
+ },
+ {
+  "path": "/q?n=%203",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":3,\"name\":\"\"}"
+ },
+ {
+  "path": "/q?storage=On",
+  "status": 200,
+  "answer": "{\"storage\":true,\"n\":0,\"name\":\"\"}"
+ },
+ {
+  "path": "/q?n=3.0",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":3,\"name\":\"\"}"
+ },
+ {
+  "path": "/q?n=1e3",
+  "status": 422,
+  "answer": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"n\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"1e3\"}]}"
+ },
+ {
+  "path": "/q?name=a%00b",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":0,\"name\":\"a\\u0000b\"}"
+ },
+ {
+  "path": "/q?name=%C3%A9",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":0,\"name\":\"é\"}"
+ },
+ {
+  "path": "/q?name=%E9",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":0,\"name\":\"�\"}"
+ },
+ {
+  "path": "/q?name=a+b",
+  "status": 200,
+  "answer": "{\"storage\":false,\"n\":0,\"name\":\"a b\"}"
+ },
+ {
+  "path": "/q?storage=1&n=2&name=x&extra=1",
+  "status": 200,
+  "answer": "{\"storage\":true,\"n\":2,\"name\":\"x\"}"
+ }
+]

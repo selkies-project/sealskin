@@ -57,7 +57,7 @@ pub fn fields() -> Vec<Field> {
     );
     fields.push(
         Field::with_default("resolution", Kind::Text, json!("follow"))
-            .matching("^(follow|controller)$"),
+            .one_of(&["follow", "controller"]),
     );
     fields.push(Field::with_default("max_viewers", Kind::Int, json!(-1)).above(-2.0, 1000.0));
     fields
@@ -71,9 +71,7 @@ pub fn fields() -> Vec<Field> {
 pub fn validate(body: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     let profile = form::validate(MODEL, &fields(), body)?;
     if profile["participant_invites"] != json!(true) && profile["readonly_invites"] != json!(true) {
-        return Err(format!(
-            "1 validation error for {MODEL}\n  Value error, {ONE_INVITE}"
-        ));
+        return Err(form::model_error(MODEL, ONE_INVITE, body).to_string());
     }
     Ok(profile)
 }

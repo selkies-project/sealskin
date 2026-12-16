@@ -44,38 +44,26 @@ fn refusal(status: StatusCode) -> impl Fn(Refused) -> HttpError {
     }
 }
 
-/// A body as a model takes it, its nested model at `nested` where it has one; 422 otherwise.
+/// A nested model: the field's name, the model's class name, and its fields.
+type Nested = (&'static str, &'static str, fn() -> Vec<Field>);
+
+/// A body as a model takes it, its nested model last at `nested` where it has one; 422 otherwise.
 fn take(
     model: &str,
     fields: &[Field],
-    nested: Option<(&str, &str, Vec<Field>)>,
+    nested: Option<Nested>,
     body: &Map<String, Value>,
 ) -> Result<Map<String, Value>, HttpError> {
-    let mut errors = Vec::new();
-    let mut taken = form::validate(model, fields, body).map_err(|why| errors.push(why));
-    if let Some((name, inner, fields)) = nested {
-        let value = match body.get(name) {
-            Some(Value::Object(object)) => form::validate(inner, &fields, object)
-                .map(Value::Object)
-                .map_err(|why| format!("{name}: {why}")),
-            Some(_) => Err(format!("{name}\n  Input should be a valid dictionary")),
-            None => Err(format!("{name}\n  Field required")),
-        };
-        match (value, &mut taken) {
-            (Ok(value), Ok(taken)) => {
-                taken.insert(name.to_owned(), value);
-            }
-            (Err(why), _) => errors.push(why),
-            (Ok(_), Err(())) => {}
-        }
+    let mut fields = fields.to_vec();
+    if let Some((name, inner, inner_fields)) = nested {
+        fields.push(Field::required(name, Kind::Model(inner, inner_fields)));
     }
-    match taken {
-        Ok(taken) if errors.is_empty() => Ok(taken),
-        _ => Err(HttpError::new(
+    form::validate(model, &fields, body).map_err(|why| {
+        HttpError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            &format!("Invalid request body: {}", errors.join("\n")),
-        )),
-    }
+            &format!("Invalid request body: {why}"),
+        )
+    })
 }
 
 /// A user's settings in the form every answer gives them, the Python server's `UserSettings`.
@@ -267,7 +255,7 @@ pub(super) async fn create_user(
             Field::required("username", Kind::Text),
             Field::optional("public_key", Kind::Text),
         ],
-        Some(("settings", "UserSettings", users::user_settings_fields())),
+        Some(("settings", "UserSettings", users::user_settings_fields)),
         &body,
     )?;
     let settings = request["settings"].as_object().cloned().unwrap_or_default();
@@ -298,7 +286,7 @@ pub(super) async fn update_user(
     let request = take(
         "UpdateUserRequest",
         &[],
-        Some(("settings", "UserSettings", users::user_settings_fields())),
+        Some(("settings", "UserSettings", users::user_settings_fields)),
         &body,
     )?;
     let settings = request["settings"].as_object().cloned().unwrap_or_default();
@@ -473,7 +461,7 @@ fn group_request(
     take(
         model,
         fields,
-        Some(("settings", "GroupSettings", users::group_settings_fields())),
+        Some(("settings", "GroupSettings", users::group_settings_fields)),
         body,
     )
 }

@@ -350,16 +350,7 @@ pub(super) async fn upload_file(
 }
 
 fn query_bool(query: &HashMap<String, String>, name: &str) -> Result<bool, HttpError> {
-    match query.get(name).map(|flag| flag.to_lowercase()) {
-        None => Ok(false),
-        Some(flag) if ["1", "on", "t", "true", "y", "yes"].contains(&flag.as_str()) => Ok(true),
-        Some(flag) if ["0", "off", "f", "false", "n", "no"].contains(&flag.as_str()) => Ok(false),
-        Some(_) => Err(super::apps::query_refusal(
-            "bool_parsing",
-            name,
-            "Input should be a valid boolean, unable to interpret input",
-        )),
-    }
+    super::apps::query_flag(query, name)
 }
 
 /// `GET /api/admin/bakery/packages/{app_id}`: the packages an application's image can install.
@@ -774,16 +765,7 @@ pub(super) async fn follow_build(
     Admin(_): Admin,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, HttpError> {
-    let after = match query.get("after") {
-        None => 0,
-        Some(after) => after.trim().parse::<i64>().map_err(|_| {
-            super::apps::query_refusal(
-                "int_parsing",
-                "after",
-                "Input should be a valid integer, unable to parse string as an integer",
-            )
-        })?,
-    };
+    let after = super::apps::query_number(query.get("after").map(String::as_str), "after", 0)?;
     let build = app.bakes.get(&build_id).ok_or_else(no_build)?;
     Ok(answer(StatusCode::OK, &build.view(after)))
 }

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use crate::form::{self, Field, Kind};
+use crate::form::{self, Fault, Field, Kind};
 use crate::{logos, persistence};
 
 /// Where the logo leads by default.
@@ -66,7 +66,7 @@ fn refused(status: u16, why: &str) -> Refused {
     Refused(status, why.to_owned())
 }
 
-fn icon_shape(value: Value) -> Result<Value, String> {
+fn icon_shape(value: Value) -> Result<Value, Fault> {
     let text = value
         .as_str()
         .unwrap_or_default()
@@ -76,7 +76,9 @@ fn icon_shape(value: Value) -> Result<Value, String> {
     let classes =
         regex::Regex::new(r"^(fa[sbrl]? )?fa-[a-z0-9-]+$").is_ok_and(|re| re.is_match(&text));
     if !text.is_empty() && !classes && !text.starts_with("https://") {
-        return Err("Value error, An icon is a Font Awesome class or an https address.".into());
+        return Err(Fault::value(
+            "An icon is a Font Awesome class or an https address.",
+        ));
     }
     Ok(Value::String(text))
 }
@@ -101,39 +103,43 @@ fn tidy(value: &Value, lower: bool) -> Vec<String> {
     seen
 }
 
-fn host_names(value: Value) -> Result<Value, String> {
+fn host_names(value: Value) -> Result<Value, Fault> {
     let hosts = tidy(&value, true);
     let shape = regex::Regex::new(r"^(\*\.)?[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$");
     if !hosts
         .iter()
         .all(|host| shape.as_ref().is_ok_and(|re| re.is_match(host)))
     {
-        return Err("Value error, A host name is written as portal.example.org or *.example.org, without a port.".into());
+        return Err(Fault::value(
+            "A host name is written as portal.example.org or *.example.org, without a port.",
+        ));
     }
     Ok(json!(hosts))
 }
 
-fn group_names(value: Value) -> Result<Value, String> {
+fn group_names(value: Value) -> Result<Value, Fault> {
     Ok(json!(tidy(&value, false)))
 }
 
-fn stripped(value: Value) -> Result<Value, String> {
+fn stripped(value: Value) -> Result<Value, Fault> {
     Ok(Value::String(
         value.as_str().unwrap_or_default().trim().to_owned(),
     ))
 }
 
-fn logo_link(value: Value) -> Result<Value, String> {
+fn logo_link(value: Value) -> Result<Value, Fault> {
     let value = stripped(value)?;
     let text = value.as_str().unwrap_or_default();
     if !text.is_empty() && !regex::Regex::new(r"^https?://\S+$").is_ok_and(|re| re.is_match(text)) {
-        return Err("Value error, The logo's link is an http or https address, or empty.".into());
+        return Err(Fault::value(
+            "The logo's link is an http or https address, or empty.",
+        ));
     }
     Ok(value)
 }
 
 /// One entry per client, in the stores' order, the official address standing in for an empty one.
-fn every_app_once(value: Value) -> Result<Value, String> {
+fn every_app_once(value: Value) -> Result<Value, Fault> {
     let mut given: Map<String, Value> = Map::new();
     for app in value.as_array().into_iter().flatten() {
         if let Some(client) = app.get("client").and_then(Value::as_str) {
@@ -158,7 +164,7 @@ fn every_app_once(value: Value) -> Result<Value, String> {
     ))
 }
 
-fn every_variant_once(value: Value) -> Result<Value, String> {
+fn every_variant_once(value: Value) -> Result<Value, Fault> {
     let ids: Vec<&str> = value
         .as_array()
         .into_iter()
@@ -169,7 +175,7 @@ fn every_variant_once(value: Value) -> Result<Value, String> {
     distinct.sort_unstable();
     distinct.dedup();
     if distinct.len() != ids.len() {
-        return Err("Value error, Every brand has its own id.".into());
+        return Err(Fault::value("Every brand has its own id."));
     }
     Ok(value)
 }
@@ -210,7 +216,7 @@ fn look_fields() -> [Field; 5] {
 }
 
 fn links_field() -> Field {
-    Field::with_default("links", Kind::Models(link_fields), json!([])).length(0, 40)
+    Field::with_default("links", Kind::Models("BrandLink", link_fields), json!([])).length(0, 40)
 }
 
 fn variant_fields() -> Vec<Field> {
@@ -248,7 +254,7 @@ fn branding_fields() -> Vec<Field> {
             .length(0, 2000)
             .checked(logo_link),
         accent,
-        Field::with_default("apps", Kind::Models(app_fields), default_apps())
+        Field::with_default("apps", Kind::Models("BrandApp", app_fields), default_apps())
             .length(0, 4)
             .checked(every_app_once),
         fit,
@@ -256,9 +262,13 @@ fn branding_fields() -> Vec<Field> {
         dim,
         forced,
         links_field(),
-        Field::with_default("variants", Kind::Models(variant_fields), json!([]))
-            .length(0, 20)
-            .checked(every_variant_once),
+        Field::with_default(
+            "variants",
+            Kind::Models("BrandVariant", variant_fields),
+            json!([]),
+        )
+        .length(0, 20)
+        .checked(every_variant_once),
     ]
 }
 

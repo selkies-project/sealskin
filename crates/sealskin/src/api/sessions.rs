@@ -417,11 +417,8 @@ fn text<'a>(taken: &'a Map<String, Value>, name: &str) -> &'a str {
 }
 
 /// A query parameter FastAPI refuses: 422 with its list.
-fn query_refusal(kind: &str, name: &str, message: &str, input: Option<&str>) -> HttpError {
-    HttpError {
-        status: StatusCode::UNPROCESSABLE_ENTITY,
-        detail: json!([{ "type": kind, "loc": ["query", name], "msg": message, "input": input }]),
-    }
+fn query_refusal(kind: &'static str, name: &str, message: &str, input: Option<&str>) -> HttpError {
+    super::apps::query_list(crate::form::query_detail(kind, name, message, input, None))
 }
 
 /// An `int` query parameter as FastAPI takes it, with its default and bounds.
@@ -435,29 +432,24 @@ fn query_int(
     let Some(given) = query.get(name) else {
         return default.ok_or_else(|| query_refusal("missing", name, "Field required", None));
     };
-    let number: i64 = given.trim().parse().map_err(|_| {
-        query_refusal(
-            "int_parsing",
-            name,
-            "Input should be a valid integer, unable to parse string as an integer",
-            Some(given),
-        )
-    })?;
+    let number = super::apps::query_number(Some(given), name, 0)?;
     if let Some(least) = least.filter(|least| number < *least) {
-        return Err(query_refusal(
+        return Err(super::apps::query_list(crate::form::query_detail(
             "greater_than_equal",
             name,
             &format!("Input should be greater than or equal to {least}"),
             Some(given),
-        ));
+            Some(json!({ "ge": least })),
+        )));
     }
     if let Some(most) = most.filter(|most| number > *most) {
-        return Err(query_refusal(
+        return Err(super::apps::query_list(crate::form::query_detail(
             "less_than_equal",
             name,
             &format!("Input should be less than or equal to {most}"),
             Some(given),
-        ));
+            Some(json!({ "le": most })),
+        )));
     }
     Ok(number)
 }

@@ -63,10 +63,9 @@ const AUTOSTART_FETCHES: usize = 8;
 
 /// A model field that also takes `None`, with a default other than `None`.
 fn nullable(name: &'static str, kind: Kind, default: Value) -> Field {
-    Field {
-        optional: true,
-        ..Field::with_default(name, kind, default)
-    }
+    let mut field = Field::with_default(name, kind, default);
+    field.optional = true;
+    field
 }
 
 fn env_fields() -> Vec<Field> {
@@ -97,7 +96,11 @@ fn available_config_fields() -> Vec<Field> {
 /// `InstalledAppProviderConfig`.
 fn installed_config_fields() -> Vec<Field> {
     let mut fields = available_config_fields();
-    fields.push(nullable("env", Kind::Models(env_fields), json!([])));
+    fields.push(nullable(
+        "env",
+        Kind::Models("EnvVar", env_fields),
+        json!([]),
+    ));
     fields
 }
 
@@ -109,7 +112,10 @@ pub fn available_fields() -> Vec<Field> {
         Field::required("logo", Kind::Text),
         Field::required("url", Kind::Text),
         Field::required("provider", Kind::Text),
-        Field::required("provider_config", Kind::Model(available_config_fields)),
+        Field::required(
+            "provider_config",
+            Kind::Model("AvailableAppProviderConfig", available_config_fields),
+        ),
     ]
 }
 
@@ -126,7 +132,10 @@ fn installed_fields() -> Vec<Field> {
         Field::required("home_directories", Kind::Bool),
         Field::required("users", Kind::Texts),
         Field::required("groups", Kind::Texts),
-        Field::required("provider_config", Kind::Model(installed_config_fields)),
+        Field::required(
+            "provider_config",
+            Kind::Model("InstalledAppProviderConfig", installed_config_fields),
+        ),
         Field::with_default("auto_update", Kind::Bool, json!(true)),
         Field::required("app_template", Kind::Text),
         Field::optional("browser_policy", Kind::Text),
@@ -212,11 +221,28 @@ pub fn random_uuid() -> String {
 ///
 /// What the model refuses.
 pub fn installed(body: Map<String, Value>) -> Result<Map<String, Value>, String> {
-    form::validate("InstalledApp", &installed_fields(), &with_id(body))
+    with_generated_id("InstalledApp", &installed_fields(), body)
 }
 
 fn record(body: Map<String, Value>) -> Result<Map<String, Value>, String> {
-    form::validate("InstalledAppRecord", &record_fields(), &with_id(body))
+    with_generated_id("InstalledAppRecord", &record_fields(), body)
+}
+
+/// A body as a model with a generated `id` takes it; a refusal names the body as it was given.
+fn with_generated_id(
+    model: &str,
+    fields: &[Field],
+    body: Map<String, Value>,
+) -> Result<Map<String, Value>, String> {
+    let given = Value::Object(body.clone());
+    form::check(model, fields, &with_id(body)).map_err(|mut invalid| {
+        for error in &mut invalid.errors {
+            if error.kind == "missing" && error.loc.len() == 1 {
+                error.input = given.clone();
+            }
+        }
+        invalid.to_string()
+    })
 }
 
 /// Python's `==` of two documents: numbers and switches by value, `1 == 1.0 == True`.

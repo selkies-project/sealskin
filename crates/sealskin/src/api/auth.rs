@@ -29,7 +29,8 @@ use crate::{application_keys, users};
 const WEB_SIGN_INS: [&str; 4] = ["root", "oidc", "saml", "proxy"];
 
 /// A body's JSON as FastAPI reads it before anything else runs: none for an empty body, text for
-/// a body of another type, and 422 for JSON that does not parse.
+/// a body of another type or of none, 400 for bytes that are no text, and 422 with where and why
+/// Python's `json` stopped for JSON that does not parse.
 pub(super) fn json_first(headers: &HeaderMap, body: &Bytes) -> Result<Option<Value>, HttpError> {
     if body.is_empty() {
         return Ok(None);
@@ -41,25 +42,34 @@ pub(super) fn json_first(headers: &HeaderMap, body: &Bytes) -> Result<Option<Val
         .unwrap_or_default()
         .trim()
         .to_lowercase();
-    let json = media.is_empty()
-        || media
-            .strip_prefix("application/")
-            .is_some_and(|subtype| subtype == "json" || subtype.ends_with("+json"));
+    let json = media
+        .strip_prefix("application/")
+        .is_some_and(|subtype| subtype == "json" || subtype.ends_with("+json"));
     if !json {
         return Ok(Some(Value::String(
             String::from_utf8_lossy(body).into_owned(),
         )));
     }
-    serde_json::from_slice(body)
-        .map(Some)
-        .map_err(|error| refusal("json_invalid", format!("JSON decode error: {error}")))
-}
-
-fn refusal(kind: &str, message: String) -> HttpError {
-    HttpError {
-        status: StatusCode::UNPROCESSABLE_ENTITY,
-        detail: json!([{ "type": kind, "loc": ["body"], "msg": message }]),
-    }
+    let Ok(text) = std::str::from_utf8(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body)) else {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "There was an error parsing the body",
+        ));
+    };
+    serde_json::from_str(text).map(Some).map_err(|_| {
+        // What Python reads but JSON does not hold (`NaN`, a lone surrogate) is refused at its start.
+        let (at, why) = form::json_error(text).unwrap_or((0, "Expecting value"));
+        HttpError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            detail: json!([{
+                "type": "json_invalid",
+                "loc": ["body", at],
+                "msg": "JSON decode error",
+                "input": {},
+                "ctx": { "error": why },
+            }]),
+        }
+    })
 }
 
 /// A body FastAPI read as a model takes it: 422 with the list of what was wrong.
@@ -68,14 +78,22 @@ pub(super) fn model_of(
     model: &str,
     fields: &[Field],
 ) -> Result<Map<String, Value>, HttpError> {
+    let refused = |kind: &str, msg: &str, input: Value| HttpError {
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        detail: json!([{ "type": kind, "loc": ["body"], "msg": msg, "input": input }]),
+    };
     match document {
-        None => Err(refusal("missing", "Field required".into())),
+        None => Err(refused("missing", "Field required", Value::Null)),
         Some(Value::Object(document)) => {
-            form::validate(model, fields, &document).map_err(|why| refusal("value_error", why))
+            form::check(model, fields, &document).map_err(|invalid| HttpError {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                detail: invalid.detail("body"),
+            })
         }
-        Some(_) => Err(refusal(
+        Some(other) => Err(refused(
             "model_attributes_type",
-            "Input should be a valid dictionary or object to extract fields from".into(),
+            "Input should be a valid dictionary or object to extract fields from",
+            other,
         )),
     }
 }
@@ -343,9 +361,12 @@ pub(super) async fn make_key(
     request: Request,
 ) -> Result<Response, HttpError> {
     let (mut parts, body) = request.into_parts();
-    let body = to_bytes(body, usize::MAX)
-        .await
-        .map_err(|_| refusal("json_invalid", "The body could not be read.".into()))?;
+    let body = to_bytes(body, usize::MAX).await.map_err(|_| {
+        HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "There was an error parsing the body",
+        )
+    })?;
     let document = json_first(&parts.headers, &body)?;
     let WebUser(user) = WebUser::from_request_parts(&mut parts, &app).await?;
     let request = model_of(
@@ -519,6 +540,34 @@ pub(super) async fn revoke_user_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_is_read_and_refused_as_fastapi_reads_and_refuses_it() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/fixtures/validation/fastapi.json"))
+                .unwrap();
+        let fields = [Field::required("key", Kind::Text).length(0, 5)];
+        let mut differ = Vec::new();
+        for case in cases.iter().filter(|case| case["path"] == "/k") {
+            let mut headers = HeaderMap::new();
+            if let Some(media) = case["content_type"].as_str() {
+                headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(media).unwrap());
+            }
+            let body = Bytes::from(case["body"].as_str().unwrap().as_bytes().to_vec());
+            let (status, answer) = match model_body(&headers, &body, "K", &fields) {
+                Ok(taken) => (200, Value::Object(taken)),
+                Err(error) => (error.status.as_u16(), json!({ "detail": error.detail })),
+            };
+            let python: Value =
+                serde_json::from_str(case["answer"].as_str().unwrap()).unwrap_or(Value::Null);
+            // Python answers a lone surrogate with a 500 its own answer cannot encode; JSON here refuses it.
+            let known = case["status"] == 500 && status == 422;
+            if !known && (case["status"] != status || python != answer) {
+                differ.push(format!("{case}\n  rust: {status} {answer}"));
+            }
+        }
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
 
     #[test]
     fn a_date_is_written_as_an_http_header_writes_it() {

@@ -28,7 +28,7 @@ use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::form::{self, Field, Kind};
+use crate::form::{self, Fault, Field, Kind};
 use crate::persistence;
 
 /// The record of the baked applications in the form older nodes read and write, in
@@ -51,7 +51,24 @@ pub const FAMILIES: [(&str, &str); 4] = [
     ("fedora", "dnf"),
 ];
 
-const STEP_KINDS: &str = "^(packages|app|ppa|download|desktop|files|fonts|certificates|env|proxy|docker|devkit|launch|startup|run|raw)$";
+const STEP_KINDS: &[&str] = &[
+    "packages",
+    "app",
+    "ppa",
+    "download",
+    "desktop",
+    "files",
+    "fonts",
+    "certificates",
+    "env",
+    "proxy",
+    "docker",
+    "devkit",
+    "launch",
+    "startup",
+    "run",
+    "raw",
+];
 
 fn file_name_pattern() -> &'static Regex {
     static NAME: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
@@ -74,12 +91,21 @@ pub struct RecipeError(pub String);
 
 /// What a step's `options` take: a switch, text, or a list of text, as pydantic's union of them
 /// takes a value in lax mode.
-fn options(value: Value) -> Result<Value, String> {
+fn options(value: Value) -> Result<Value, Fault> {
     let Value::Object(options) = value else {
-        return Err("Input should be a valid dictionary".into());
+        return Err(Fault::new(
+            "dict_type",
+            "Input should be a valid dictionary",
+            None,
+        ));
     };
     if options.len() > 32 {
-        return Err("Dictionary should have at most 32 items after validation".into());
+        let count = options.len();
+        return Err(Fault::new(
+            "too_long",
+            &format!("Dictionary should have at most 32 items after validation, not {count}"),
+            Some(json!({ "field_type": "Dictionary", "max_length": 32, "actual_length": count })),
+        ));
     }
     let mut taken = Map::new();
     for (name, value) in options {
@@ -89,8 +115,10 @@ fn options(value: Value) -> Result<Value, String> {
             Value::Number(number) if number.as_f64() == Some(0.0) => json!(false),
             Value::Array(items) if items.iter().all(Value::is_string) => Value::Array(items),
             _ => {
-                return Err(format!(
-                    "{name}\n  Input should be a valid boolean, string, or list"
+                return Err(Fault::new(
+                    "bool_type",
+                    &format!("{name}: Input should be a valid boolean, string, or list"),
+                    None,
                 ));
             }
         };
@@ -119,7 +147,7 @@ fn file_fields() -> Vec<Field> {
 fn step_fields() -> Vec<Field> {
     vec![
         Field::with_default("id", Kind::Text, Value::Null),
-        Field::required("kind", Kind::Text).matching(STEP_KINDS),
+        Field::required("kind", Kind::Text).one_of(STEP_KINDS),
         Field::with_default("note", Kind::Text, json!("")).length(0, 120),
         Field::with_default("enabled", Kind::Bool, json!(true)),
         Field::with_default("packages", Kind::Texts, json!([])),
@@ -130,8 +158,8 @@ fn step_fields() -> Vec<Field> {
         Field::with_default("url", Kind::Text, json!("")),
         Field::with_default("sha256", Kind::Text, json!("")),
         Field::with_default("action", Kind::Text, json!("save"))
-            .matching("^(save|extract|install|appimage)$"),
-        Field::with_default("env", Kind::Models(env_fields), json!([])),
+            .one_of(&["save", "extract", "install", "appimage"]),
+        Field::with_default("env", Kind::Models("BakeEnv", env_fields), json!([])),
         Field::with_default("script", Kind::Text, json!("")),
         Field::with_default("text", Kind::Text, json!("")),
         Field::with_default("options", Kind::Dict, json!({})).checked(options),
@@ -143,11 +171,12 @@ pub const CONTENT: [&str; 5] = ["mode", "family", "steps", "dockerfile", "files"
 
 fn content_fields() -> Vec<Field> {
     vec![
-        Field::with_default("mode", Kind::Text, json!("guided")).matching("^(guided|dockerfile)$"),
+        Field::with_default("mode", Kind::Text, json!("guided")).one_of(&["guided", "dockerfile"]),
         Field::with_default("family", Kind::Text, json!("")),
-        Field::with_default("steps", Kind::Models(step_fields), json!([])).length(0, 200),
+        Field::with_default("steps", Kind::Models("BakeStep", step_fields), json!([]))
+            .length(0, 200),
         Field::with_default("dockerfile", Kind::Text, json!("")),
-        Field::with_default("files", Kind::Models(file_fields), json!([])),
+        Field::with_default("files", Kind::Models("BakeFile", file_fields), json!([])),
     ]
 }
 
@@ -180,7 +209,8 @@ fn book_fields() -> Vec<Field> {
         Field::required("id", Kind::Text),
         Field::required("name", Kind::Text),
         Field::required("base_app_id", Kind::Text),
-        Field::required("versions", Kind::Models(version_fields)).length(1, usize::MAX),
+        Field::required("versions", Kind::Models("RecipeVersion", version_fields))
+            .length(1, usize::MAX),
     ]
 }
 

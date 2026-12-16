@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{FromRequestParts, Path as Param, Query, State};
+use axum::extract::{FromRequestParts, Path as Param, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Admin, Document, HttpError, Shared, SignedIn, answer, header_text};
 use crate::cluster::{self, DEFAULT_POOL, peer};
-use crate::form::{self, Field, Kind};
+use crate::form::{self, Fault, Field, Kind};
 use crate::settings::{CLUSTER_SETTINGS, SECRET_SETTINGS};
 use crate::{audit, persistence, quota, users};
 
@@ -366,9 +366,13 @@ async fn remove_node(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-fn not_below_zero(value: Value) -> Result<Value, String> {
+fn not_below_zero(value: Value) -> Result<Value, Fault> {
     if value.as_f64().is_some_and(|number| number < 0.0) {
-        return Err("Input should be greater than or equal to 0".into());
+        return Err(Fault::new(
+            "greater_than_equal",
+            "Input should be greater than or equal to 0",
+            Some(json!({ "ge": 0.0 })),
+        ));
     }
     Ok(value)
 }
@@ -387,7 +391,8 @@ fn pool_fields() -> Vec<Field> {
 }
 
 fn plain_name(name: &str, what: &str) -> Result<(), HttpError> {
-    if users::is_plain_name(name) {
+    // The record is `<name>.yml`: a name past 251 bytes is no file name the system takes.
+    if users::is_plain_name(name) && name.len() <= 251 {
         Ok(())
     } else {
         Err(HttpError::new(
@@ -419,7 +424,12 @@ async fn delete_pool(
     Admin(_): Admin,
     Param(name): Param<String>,
 ) -> Result<Response, HttpError> {
-    plain_name(&name, "pool")?;
+    if !users::is_plain_name(&name) {
+        return Err(HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "Invalid pool name.",
+        ));
+    }
     let ids: Vec<String> = app.cluster.registry().nodes.keys().cloned().collect();
     if ids.iter().any(|id| app.cluster.pool_of(id) == name) {
         return Err(HttpError::new(
@@ -427,7 +437,10 @@ async fn delete_pool(
             "Move the pool's nodes to another pool first.",
         ));
     }
-    persistence::remove(&app.cluster.pool_file(&name)).map_err(|error| failed(&error))?;
+    // A name no file can have keeps no record to remove.
+    if plain_name(&name, "pool").is_ok() {
+        persistence::remove(&app.cluster.pool_file(&name)).map_err(|error| failed(&error))?;
+    }
     changed(&app);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -496,7 +509,7 @@ struct Period {
 async fn usage(
     State(app): State<Shared>,
     Admin(_): Admin,
-    Query(query): Query<Period>,
+    super::LastQuery(query): super::LastQuery<Period>,
 ) -> Result<Response, HttpError> {
     let period = query.period.unwrap_or_else(|| "month".into());
     if !matches!(period.as_str(), "day" | "week" | "month") {
@@ -537,17 +550,9 @@ async fn audit_log(
             .map(|(_, value)| value.clone())
     };
     let number = |name: &str, default: i64| -> Result<i64, HttpError> {
-        last(name).map_or(Ok(default), |text| {
-            crate::settings::parse_int(&text).ok_or_else(|| {
-                super::apps::query_refusal(
-                    "int_parsing",
-                    name,
-                    "Input should be a valid integer, unable to parse string as an integer",
-                )
-            })
-        })
+        super::apps::query_number(last(name).as_deref(), name, default)
     };
-    let (offset, limit) = (number("offset", 0)?, number("limit", 50)?);
+    let (offset, limit) = super::apps::both(number("offset", 0), number("limit", 50))?;
     let (day, since, words) = (
         last("day").unwrap_or_default(),
         last("since").unwrap_or_default(),
