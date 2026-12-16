@@ -41,8 +41,11 @@ another is built on it this way (`held_by`).
 
 `bakery/recipes.yml` holds what a node of a release before recipes had
 versions reads and writes: one recipe per baked application, the version it
-was baked from. Every save writes it before `library.yml`, and every load
-takes what an older node changed there into the library (`_take_older`): an
+was baked from. Every save writes it after `library.yml`, which names the
+SHA-256 of the copy it goes with (`mirror`) and of the one it replaces
+(`replaces`); a load that finds either there reads no change (the second is
+a save between its two writes), and one that finds other content takes what
+an older node changed there into the library (`_take_older`): an
 entry that no longer matches its baked application's version is saved as a
 new version of that application's recipe and baked; a new entry is a new
 recipe of version 1; a baked application without an entry was deleted there.
@@ -100,6 +103,8 @@ logger = logging.getLogger(__name__)
 
 RECIPES_NAME = "recipes.yml"
 LIBRARY_NAME = "library.yml"
+#: The SHA-256 of `recipes.yml` as this node last read it.
+_mirror_read = ""
 FILES_DIR = "files"
 #: The repository every baked image is a tag of; no registry answers to the name.
 IMAGE_PREFIX = "sealskin.local/bake"
@@ -348,8 +353,11 @@ def load() -> None:
     the application and built on what the application is built on, and the
     application as baked from it.
     """
+    global _mirror_read
     library = persistence.read_yaml(os.path.join(_dir(), LIBRARY_NAME), None)
-    document = persistence.read_yaml(os.path.join(_dir(), RECIPES_NAME), {}) or {}
+    raw = persistence.read_bytes(os.path.join(_dir(), RECIPES_NAME))
+    _mirror_read = persistence.content_hash(raw) if raw is not None else ""
+    document = (yaml.safe_load(raw.decode("utf-8")) if raw is not None else None) or {}
     document = document if isinstance(document, dict) else {}
     record = library if isinstance(library, dict) else document
     recipes: dict[str, Recipe] = {}
@@ -363,7 +371,8 @@ def load() -> None:
         for bake in bakes.values():
             recipes[bake.app_id] = _recipe_of(bake.app_id, [RecipeVersion(version=1, **content_of(bake))])
             bake.recipe_id, bake.version = bake.app_id, 1
-    if isinstance(library, dict) and isinstance(document.get("bakes" if "bakes" in document else "recipes"), list):
+    written = isinstance(library, dict) and _mirror_read in (library.get("mirror"), library.get("replaces"))
+    if isinstance(library, dict) and not written and isinstance(document.get("bakes" if "bakes" in document else "recipes"), list):
         older = {bake.app_id: bake for bake in _entries(document, "bakes" if "bakes" in document else "recipes", BakeRecipe)}
         _take_older(recipes, bakes, older)
     state.recipes = recipes
@@ -421,17 +430,24 @@ def _take_older(recipes: dict[str, Recipe], bakes: dict[str, BakeRecipe], older:
 
 
 async def save() -> None:
-    """Write `state.recipes` and `state.bake_recipes` to the shared record, `recipes.yml` first (see the module docstring)."""
-    await persistence.write_yaml(
-        os.path.join(_dir(), RECIPES_NAME), {"recipes": [_mirrored(bake) for bake in state.bake_recipes.values()]}
-    )
+    """Write `state.recipes` and `state.bake_recipes` to the shared record, `library.yml` first (see the module docstring)."""
+    global _mirror_read
+    mirror = persistence.dump_yaml({"recipes": [_mirrored(bake) for bake in state.bake_recipes.values()]}).encode("utf-8")
+    digest = persistence.content_hash(mirror)
     await persistence.write_yaml(
         os.path.join(_dir(), LIBRARY_NAME),
         {
             "recipes": [recipe.model_dump(exclude_defaults=True) for recipe in state.recipes.values()],
             "bakes": [{"app_id": bake.app_id} | bake.model_dump(exclude_defaults=True) for bake in state.bake_recipes.values()],
+            "mirror": digest,
+            "replaces": _mirror_read,
         },
     )
+    if digest != _mirror_read:
+        path = os.path.join(_dir(), RECIPES_NAME)
+        async with persistence.lock_for(path):
+            await asyncio.to_thread(persistence.write_bytes, path, mirror)
+        _mirror_read = digest
 
 
 def content_of(recipe: RecipeContent) -> dict[str, Any]:

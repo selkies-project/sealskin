@@ -426,7 +426,7 @@ def test_recipes_kept_with_their_applications_become_recipes_of_their_own_at_ver
     before = {key: recipe.model_dump() for key, recipe in state.recipes.items()}, dict(state.bake_recipes)
     asyncio.run(bakery.save())
     with open(os.path.join(settings.bakery_path, bakery.LIBRARY_NAME), encoding="utf-8") as handle:
-        assert set(yaml.safe_load(handle)) == {"recipes", "bakes"}
+        assert list(yaml.safe_load(handle)) == ["recipes", "bakes", "mirror", "replaces"]
     with open(path, encoding="utf-8") as handle:
         assert [entry["app_id"] for entry in yaml.safe_load(handle)["recipes"]] == ["firefox", "variant", "ghost"]
     bakery.load()
@@ -485,6 +485,34 @@ def test_what_an_older_node_writes_is_taken_into_the_library_and_never_overwrite
     before = {key: recipe.model_dump() for key, recipe in state.recipes.items()}, dict(state.bake_recipes)
     bakery.load()
     assert ({key: recipe.model_dump() for key, recipe in state.recipes.items()}, state.bake_recipes) == before
+
+
+def test_a_read_between_the_two_writes_of_a_save_takes_no_change_from_the_copy_it_replaces(provider):
+    _app()
+    state.recipes = {"tools": Recipe(id="tools", name="Tools", base_app_id="firefox", versions=[RecipeVersion(version=1, dockerfile="# 1")])}
+    state.bake_recipes = {"firefox": BakeRecipe(app_id="firefox", recipe_id="tools", version=1, dockerfile="# 1")}
+    asyncio.run(bakery.save())
+    legacy = os.path.join(settings.bakery_path, bakery.RECIPES_NAME)
+    with open(legacy, "rb") as handle:
+        before = handle.read()
+    assert bakery.add_version(state.recipes["tools"], RecipeContent(dockerfile="# 2"))
+    state.bake_recipes["firefox"] = state.bake_recipes["firefox"].model_copy(update={"version": 2, "dockerfile": "# 2"})
+    asyncio.run(bakery.save())
+    expected = {key: recipe.model_dump() for key, recipe in state.recipes.items()}, dict(state.bake_recipes)
+    # Another node reads after library.yml was written and before recipes.yml was.
+    with open(legacy, "wb") as handle:
+        handle.write(before)
+    bakery.load()
+    assert ({key: recipe.model_dump() for key, recipe in state.recipes.items()}, state.bake_recipes) == expected
+    # The next save writes the copy again; one that changes no baked application leaves it alone.
+    asyncio.run(bakery.save())
+    with open(legacy, "rb") as handle:
+        after = handle.read()
+    assert after != before
+    os.utime(legacy, (1, 1))
+    assert bakery.add_version(state.recipes["tools"], RecipeContent(dockerfile="# 3"))
+    asyncio.run(bakery.save())
+    assert os.stat(legacy).st_mtime == 1
 
 
 def test_each_save_that_changes_a_recipe_is_a_version_and_the_last_ones_are_kept(monkeypatch):

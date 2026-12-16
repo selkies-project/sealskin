@@ -46,8 +46,9 @@ fn recipes_and_bakes_are_written_without_their_defaults_as_the_python_server_wri
     kept.recipes.insert("r1".into(), Value::Object(kept_recipe));
     recipes.save(&kept).expect("saved");
     // yaml.safe_dump({"recipes": [recipe.model_dump(exclude_defaults=True)],
-    //   "bakes": [{"app_id": ...} | bake.model_dump(exclude_defaults=True)]}, sort_keys=False)
-    let python = "recipes:\n- id: r1\n  name: Tools\n  base_app_id: firefox\n  versions:\n  - mode: dockerfile\n    dockerfile: 'FROM x\n\n      '\n    version: 1\n  - family: debian\n    steps:\n    - id: tools\n      kind: packages\n      note: Command line tools\n      packages:\n      - curl\n      - jq\n    - id: motd\n      kind: files\n      files:\n      - motd.txt\n      dest: /etc/motd\n    - id: e1\n      kind: env\n      enabled: false\n      env:\n      - name: EDITOR\n        value: vi\n      - name: X\n      options:\n        a: true\n        b: s\n        c:\n        - l\n    files:\n    - name: motd.txt\n      hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n      size: 39\n    - name: z\n      hash: '0000000000000000000000000000000000000000000000000000000000000000'\n    version: 2\n    saved_at: 1765900000.25\nbakes:\n- app_id: firefox\n  family: debian\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  - id: motd\n    kind: files\n    files:\n    - motd.txt\n    dest: /etc/motd\n  - id: e1\n    kind: env\n    enabled: false\n    env:\n    - name: EDITOR\n      value: vi\n    - name: X\n    options:\n      a: true\n      b: s\n      c:\n      - l\n  files:\n  - name: motd.txt\n    hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n    size: 39\n  - name: z\n    hash: '0000000000000000000000000000000000000000000000000000000000000000'\n  enabled: false\n  recipe_id: r1\n  version: 2\n";
+    //   "bakes": [{"app_id": ...} | bake.model_dump(exclude_defaults=True)],
+    //   "mirror": sha256(recipes.yml), "replaces": ""}, sort_keys=False)
+    let python = "recipes:\n- id: r1\n  name: Tools\n  base_app_id: firefox\n  versions:\n  - mode: dockerfile\n    dockerfile: 'FROM x\n\n      '\n    version: 1\n  - family: debian\n    steps:\n    - id: tools\n      kind: packages\n      note: Command line tools\n      packages:\n      - curl\n      - jq\n    - id: motd\n      kind: files\n      files:\n      - motd.txt\n      dest: /etc/motd\n    - id: e1\n      kind: env\n      enabled: false\n      env:\n      - name: EDITOR\n        value: vi\n      - name: X\n      options:\n        a: true\n        b: s\n        c:\n        - l\n    files:\n    - name: motd.txt\n      hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n      size: 39\n    - name: z\n      hash: '0000000000000000000000000000000000000000000000000000000000000000'\n    version: 2\n    saved_at: 1765900000.25\nbakes:\n- app_id: firefox\n  family: debian\n  steps:\n  - id: tools\n    kind: packages\n    note: Command line tools\n    packages:\n    - curl\n    - jq\n  - id: motd\n    kind: files\n    files:\n    - motd.txt\n    dest: /etc/motd\n  - id: e1\n    kind: env\n    enabled: false\n    env:\n    - name: EDITOR\n      value: vi\n    - name: X\n    options:\n      a: true\n      b: s\n      c:\n      - l\n  files:\n  - name: motd.txt\n    hash: 5f6860c8504e5ed65e3e4dc3f8d91d657372777f1e8363bd23fbeffe3b4004a2\n    size: 39\n  - name: z\n    hash: '0000000000000000000000000000000000000000000000000000000000000000'\n  enabled: false\n  recipe_id: r1\n  version: 2\nmirror: 23dec63084032d236abda184869a098b231a11498f16140f09df0ce20b5d1f53\nreplaces: ''\n";
     let written =
         std::fs::read_to_string(directory.path().join("bakery/library.yml")).expect("written");
     assert_eq!(written, python);
@@ -159,7 +160,11 @@ fn recipes_kept_with_their_applications_become_recipes_of_their_own_at_version_o
     };
     assert_eq!(
         keys(LIBRARY_NAME),
-        Some(vec!["recipes".to_owned(), "bakes".to_owned()])
+        Some(
+            ["recipes", "bakes", "mirror", "replaces"]
+                .map(str::to_owned)
+                .to_vec()
+        )
     );
     assert_eq!(keys(RECIPES_NAME), Some(vec!["recipes".to_owned()]));
     recipes.reload(&crate::catalog::Catalog::default());
@@ -468,5 +473,65 @@ fn what_an_older_node_writes_is_taken_into_the_library_and_never_overwrites_it()
     assert_eq!(
         (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
         before
+    );
+}
+
+#[test]
+fn a_read_between_the_two_writes_of_a_save_takes_no_change_from_the_copy_it_replaces() {
+    let (directory, recipes) = place();
+    let mut kept = recipes.write();
+    kept.recipes.insert(
+        "tools".into(),
+        Value::Object(
+            book(&body(
+                json!({ "id": "tools", "name": "Tools", "base_app_id": "firefox",
+                "versions": [{ "version": 1, "dockerfile": "# 1" }] }),
+            ))
+            .expect("a recipe"),
+        ),
+    );
+    let bake = |number: i64, text: &str| {
+        Value::Object(
+            recipe(&body(json!({ "app_id": "firefox", "dockerfile": text, "recipe_id": "tools", "version": number })))
+                .expect("a bake"),
+        )
+    };
+    kept.bakes.insert("firefox".into(), bake(1, "# 1"));
+    recipes.save(&kept).expect("saved");
+    let legacy = directory.path().join("bakery").join(RECIPES_NAME);
+    let before = std::fs::read(&legacy).expect("written");
+    let draft = |text: &str| content(&body(json!({ "dockerfile": text }))).expect("content");
+    let tools = kept.recipes["tools"].as_object_mut().expect("a recipe");
+    assert!(add_version(tools, &draft("# 2"), 10));
+    kept.bakes.insert("firefox".into(), bake(2, "# 2"));
+    recipes.save(&kept).expect("saved");
+    let expected = (kept.recipes.clone(), kept.bakes.clone());
+    drop(kept);
+    // Another node reads after library.yml was written and before recipes.yml was.
+    std::fs::write(&legacy, &before).expect("written");
+    recipes.reload(&crate::catalog::Catalog::default());
+    assert_eq!(
+        (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
+        expected
+    );
+    // The next save writes the copy again; one that changes no baked application leaves it alone.
+    let mut kept = recipes.write();
+    recipes.save(&kept).expect("saved");
+    assert_ne!(std::fs::read(&legacy).expect("written"), before);
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&legacy)
+        .expect("opened");
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .expect("set");
+    let tools = kept.recipes["tools"].as_object_mut().expect("a recipe");
+    assert!(add_version(tools, &draft("# 3"), 10));
+    recipes.save(&kept).expect("saved");
+    assert_eq!(
+        std::fs::metadata(&legacy)
+            .expect("there")
+            .modified()
+            .expect("a time"),
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1)
     );
 }

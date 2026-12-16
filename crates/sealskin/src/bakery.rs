@@ -11,8 +11,11 @@
 //!
 //! `bakery_path/recipes.yml` holds what a node of a release before recipes had versions reads
 //! and writes: one recipe per baked application, the version it was baked from. Every save writes
-//! it before `library.yml`, and every read takes what an older node changed there into the library
-//! ([`take_older`]); an older node rewrites only that file, so it never overwrites the versions.
+//! it after `library.yml`, which names the SHA-256 of the copy it goes with (`mirror`) and of the
+//! one it replaces (`replaces`); a read that finds either there reads no change (the second is a
+//! save between its two writes), and one that finds other content takes what an older node changed
+//! there into the library ([`take_older`]). An older node rewrites only that file, so it never
+//! overwrites the versions.
 //! Without `library.yml`, `recipes.yml` is the whole record.
 //! What a node built and why a build failed are its own, under `node_state_path/bakery`: the
 //! state of each recipe's image (`<app id>.yml`) and the output of its last build
@@ -299,6 +302,8 @@ pub struct Recipes {
     directory: PathBuf,
     node_state: PathBuf,
     kept: RwLock<Kept>,
+    /// The SHA-256 of `recipes.yml` as this node last read or wrote it.
+    mirror_read: std::sync::Mutex<String>,
 }
 
 /// What a recipe builds, as its fields hold it.
@@ -319,15 +324,33 @@ type Model = fn(&Map<String, Value>) -> Result<Map<String, Value>, String>;
 /// application under `recipes`, each read as a recipe of its own at version 1 under the
 /// application's id, named after the application and built on what the application is built on,
 /// and the application as baked from it.
-fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> Kept {
-    let read = |name: &str| {
-        persistence::read_yaml(&directory.join(name)).unwrap_or_else(|error| {
-            log::warn!("Could not read the Bakery recipes: {error}");
-            Value::Null
-        })
+///
+/// Returns the record and the SHA-256 of `recipes.yml` as read, empty for none.
+fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> (Kept, String) {
+    let unread = |error: io::Error| {
+        log::warn!("Could not read the Bakery recipes: {error}");
     };
-    let library = read(LIBRARY_NAME);
-    let document = read(RECIPES_NAME);
+    let library = persistence::read_yaml(&directory.join(LIBRARY_NAME)).unwrap_or_else(|error| {
+        unread(error);
+        Value::Null
+    });
+    let raw = persistence::read_bytes(&directory.join(RECIPES_NAME)).unwrap_or_else(|error| {
+        unread(error);
+        None
+    });
+    let mirror_read = raw.as_deref().map(sha256_hex).unwrap_or_default();
+    let document = raw.map_or(Value::Null, |raw| {
+        String::from_utf8(raw)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+            .and_then(|text| {
+                crate::yaml::parse(&text)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+            })
+            .unwrap_or_else(|error| {
+                unread(error);
+                Value::Null
+            })
+    });
     let record = if library.is_object() {
         &library
     } else {
@@ -365,7 +388,10 @@ fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> Kept {
     } else {
         "recipes"
     };
-    if library.is_object() && document.get(older).is_some_and(Value::is_array) {
+    let written = [&library["mirror"], &library["replaces"]]
+        .iter()
+        .any(|digest| digest.as_str() == Some(mirror_read.as_str()));
+    if library.is_object() && !written && document.get(older).is_some_and(Value::is_array) {
         let older = entries(&document, older, recipe)
             .into_iter()
             .map(|bake| {
@@ -377,7 +403,11 @@ fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> Kept {
             .collect();
         take_older(&mut kept, older, catalog);
     }
-    kept
+    (kept, mirror_read)
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    crate::cluster::hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data).as_ref())
 }
 
 /// The entries of `document[name]` that `model` takes, each one it refuses logged.
@@ -505,11 +535,19 @@ impl Recipes {
     /// any application is installed: [`Recipes::reload`] reads them again once they are.
     #[must_use]
     pub fn load(directory: &Path, node_state: &Path) -> Self {
+        let (kept, mirror_read) = read_kept(directory, &crate::catalog::Catalog::default());
         Self {
             directory: directory.to_path_buf(),
             node_state: node_state.to_path_buf(),
-            kept: RwLock::new(read_kept(directory, &crate::catalog::Catalog::default())),
+            kept: RwLock::new(kept),
+            mirror_read: std::sync::Mutex::new(mirror_read),
         }
+    }
+
+    fn mirror_read(&self) -> std::sync::MutexGuard<'_, String> {
+        self.mirror_read
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The recipes and baked applications.
@@ -552,7 +590,7 @@ impl Recipes {
         self.read().bakes.keys().cloned().collect()
     }
 
-    /// Write the recipes and baked applications to the shared record, `recipes.yml` first (the
+    /// Write the recipes and baked applications to the shared record, `library.yml` first (the
     /// module docblock).
     ///
     /// # Errors
@@ -577,14 +615,18 @@ impl Recipes {
             .filter_map(Value::as_object)
             .map(mirrored)
             .collect();
-        persistence::write_yaml(
-            &self.directory.join(RECIPES_NAME),
-            &json!({ "recipes": older }),
-        )?;
+        let mirror = crate::yaml::dump(&json!({ "recipes": older }), true);
+        let digest = sha256_hex(mirror.as_bytes());
+        let mut mirror_read = self.mirror_read();
         persistence::write_yaml(
             &self.directory.join(LIBRARY_NAME),
-            &json!({ "recipes": recipes, "bakes": bakes }),
-        )
+            &json!({ "recipes": recipes, "bakes": bakes, "mirror": digest, "replaces": *mirror_read }),
+        )?;
+        if digest != *mirror_read {
+            persistence::write_bytes(&self.directory.join(RECIPES_NAME), mirror.as_bytes())?;
+            *mirror_read = digest;
+        }
+        Ok(())
     }
 
     /// Drop what an application that is being removed was baked from, if it was; its recipe
@@ -976,7 +1018,10 @@ impl Recipes {
     /// Read the recipes again, as another node or an administrator left them; `catalog` names the
     /// applications a record from before recipes were kept apart was kept with.
     pub fn reload(&self, catalog: &crate::catalog::Catalog) {
-        *self.write() = read_kept(&self.directory, catalog);
+        let mut kept = self.write();
+        let (read, mirror_read) = read_kept(&self.directory, catalog);
+        *kept = read;
+        *self.mirror_read() = mirror_read;
     }
 }
 
