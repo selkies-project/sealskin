@@ -580,9 +580,20 @@ mod tests {
 
     #[test]
     fn a_password_the_python_server_hashed_is_taken() {
-        let stored = "scrypt$VcG4WjuYyuU20UBtSa55uQ==$FVispsd52VMdJtSrqckRgZtB3i+hZmletdqZwn6noOU=";
-        assert!(verify_password("correct horse", stored));
-        assert!(!verify_password("correct horse ", stored));
+        let fixture: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/shares/password.json"),
+            )
+            .expect("the fixture"),
+        )
+        .expect("JSON");
+        let (password, stored) = (
+            fixture["password"].as_str().expect("a password"),
+            fixture["stored"].as_str().expect("a hash"),
+        );
+        assert!(verify_password(password, stored));
+        assert!(!verify_password(&format!("{password} "), stored));
     }
 
     use super::*;
