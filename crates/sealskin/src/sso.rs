@@ -28,6 +28,8 @@ use crate::{application_keys, audit, persistence};
 
 pub mod oidc;
 pub mod provider;
+pub mod saml;
+pub mod xmldsig;
 
 /// The cookie of a web sign-in.
 pub const SESSION_COOKIE: &str = "__Host-sealskin";

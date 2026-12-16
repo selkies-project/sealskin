@@ -18,6 +18,10 @@ repository = "https://github.com/selkies-project/sealskin"
 # Needless clones and collects, buffers behind two pointers, calling conventions that copy, and
 # widening `as` casts, refused in every crate of the workspace (`[lints] workspace = true`), as
 # Selkies refuses them.
+# `cargo fuzz` builds with `--cfg fuzzing`, which opens the hooks its targets reach modules by.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [workspace.lints.clippy]
 assigning_clones = "deny"
 cast_lossless = "deny"

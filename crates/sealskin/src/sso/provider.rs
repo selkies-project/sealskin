@@ -253,7 +253,7 @@ impl Flows {
             .insert(key.to_owned(), (now(), value.clone()));
     }
 
-    fn replayed(&self, key: String, until: f64) -> bool {
+    pub(super) fn replayed(&self, key: String, until: f64) -> bool {
         let mut tables = self.held();
         Self::prune(&mut tables);
         if tables.replays.contains_key(&key) {
@@ -1099,7 +1099,7 @@ fn redirect_signature_valid(raw_query: &str, certs: &[Vec<u8>]) -> bool {
     })
 }
 
-fn parse_time(value: Option<&str>) -> Result<Option<f64>, Failure> {
+pub(super) fn parse_time(value: Option<&str>) -> Result<Option<f64>, Failure> {
     match value.filter(|value| !value.is_empty()) {
         None => Ok(None),
         Some(value) => crate::widgets::documents::instant(&value.replace('Z', "+00:00"))

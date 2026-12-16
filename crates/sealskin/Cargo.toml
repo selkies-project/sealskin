@@ -27,7 +27,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 nix = { version = "0.31", features = ["dir", "fs", "signal", "process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "process", "sync", "time", "io-util"] }
 x509-parser = "0.18"
-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23"
 indexmap = "2"
 rustls-pki-types = { version = "1", features = ["std"] }
@@ -79,3 +79,9 @@ lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "x
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
 tower = { version = "0.5", features = ["util"] }
+# The XML signature benchmark (benches/xmldsig.rs)
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "xmldsig"
+harness = false

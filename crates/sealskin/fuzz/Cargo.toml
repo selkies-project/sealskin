@@ -1,0 +1,47 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Fuzz targets for what an identity provider's side of a sign-in posts, built with `cargo fuzz`
+# (nightly). Each target compiles the module it fuzzes from `src` on its own, with the crates
+# that module uses, so the server's other dependencies are not built.
+[package]
+name = "sealskin-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23"
+roxmltree = "0.21"
+x509-parser = "0.18"
+
+[[bin]]
+name = "xmldsig"
+path = "fuzz_targets/xmldsig.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
+
+# The workspace's lint tables, which a crate outside the workspace does not inherit.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+[lints.clippy]
+assigning_clones = "deny"
+cast_lossless = "deny"
+cloned_instead_of_copied = "deny"
+implicit_clone = "deny"
+large_types_passed_by_value = "deny"
+needless_collect = "deny"
+rc_buffer = "deny"
+redundant_clone = "deny"
+trivially_copy_pass_by_ref = "deny"

@@ -138,6 +138,22 @@ Rust server of `crates/sealskin` and holds it to the scenarios it declares in
 skipped; a declared step that differs fails the run, so a step is declared in
 the commit that makes it pass.
 
+The Rust server checks a SAML Response and a logout by form with its own XML
+signature verifier (`crates/sealskin/src/sso/xmldsig.rs`), held case by case
+to what signxml and lxml decide in the Python server.
+`crates/sealskin/tests/fixtures/write_saml.py`, run with the server's Python,
+writes that record: canonical forms of hand-written and random documents under
+the six canonicalization methods, base64 texts, and signed Responses and
+logout requests (Keycloak, Okta and Azure AD shapes, every signature and digest
+method, key info, schema breaks, and the signature wrapping corpus), each with
+Python's verdict, the bytes it signs, and `xmlsec1`'s verdict where `xmlsec1`
+is on the `PATH` (conda-forge's `xmlsec`, for this only). `cargo test` reads
+them without Python. `cargo +nightly fuzz run xmldsig` in
+`crates/sealskin/fuzz` fuzzes the parser, the canonicalizer, and the verifier
+from the seeds under `fuzz/seeds`, and `cargo bench -p sealskin --bench
+xmldsig` times a check beside `tests/fixtures/time_saml.py`'s timing of the
+Python server's.
+
 A scenario is a JSON file under `tests/parity/scenarios`: ordered steps, each
 a request and the answer recorded for it, with `${name}` for a value an
 earlier step captured and `<<kind>>` for one no run repeats. Recording runs a
