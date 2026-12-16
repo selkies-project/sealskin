@@ -55,8 +55,9 @@ pub(super) fn public_routes() -> Router<Shared> {
 
 /// A password hashed as the Python server's `hash_share_password` hashes it.
 pub(super) fn hash_password(password: &str) -> String {
-    let mut salt = [0u8; 16];
-    let _ = aws_lc_rs::rand::fill(&mut salt);
+    let salt: [u8; 16] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("the system's random source")
+        .expose();
     let digest = scrypt_of(password, &salt).unwrap_or_default();
     format!(
         "scrypt${}${}",
@@ -588,12 +589,18 @@ mod tests {
 
     #[test]
     fn a_password_is_held_as_salted_scrypt() {
-        let stored = hash_password("s3cret");
+        let password = crate::catalog::random_uuid();
+        let stored = hash_password(&password);
         assert!(stored.starts_with("scrypt$"));
-        assert!(verify_password("s3cret", &stored));
-        assert!(!verify_password("wrong", &stored));
-        assert!(!verify_password("s3cret", "plain"));
-        assert!(!verify_password("s3cret", "scrypt$nope"));
+        assert_ne!(
+            stored,
+            hash_password(&password),
+            "each hash has its own salt"
+        );
+        assert!(verify_password(&password, &stored));
+        assert!(!verify_password(&crate::catalog::random_uuid(), &stored));
+        assert!(!verify_password(&password, "plain"));
+        assert!(!verify_password(&password, "scrypt$nope"));
     }
 
     #[test]
