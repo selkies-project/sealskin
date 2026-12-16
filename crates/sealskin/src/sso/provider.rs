@@ -10,9 +10,8 @@
 //! A flow lasts [`FLOW_SECONDS`], each table keeping its newest [`MAX_PENDING`] entries. A logout
 //! token is checked against the provider's keys by aws-lc (RSA PKCS#1 and PSS, ECDSA, Ed25519),
 //! its claims as PyJWT checks them; a SAML logout by redirect is checked over the query as the
-//! provider encoded it. Not ported: XML signatures (a SAML assertion, a logout by form): no
-//! XML-DSig implementation meets the port's rule yet, so those answer 501 once what Python refuses
-//! before them is refused.
+//! provider encoded it, one by form by its XML signature ([`super::xmldsig`]), whose signed
+//! element is the request read.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
@@ -71,8 +70,6 @@ pub enum Failure {
     Refused(&'static str, String),
     /// What no handler of the Python server takes: its plain 500.
     Unhandled(String),
-    /// What this server does not do yet: 501.
-    Unported(&'static str),
 }
 
 impl Failure {
@@ -106,7 +103,6 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotConfigured => formatter.write_str("notConfigured"),
-            Self::Unported(what) => formatter.write_str(what),
             Self::Timeout(why)
             | Self::Connect(why)
             | Self::Status(why)
@@ -139,6 +135,8 @@ struct Tables {
     flows: IndexMap<String, Map<String, Value>>,
     /// Grants by token: when issued, the identity, and the binding of the browser it is for.
     grants: IndexMap<String, (f64, Map<String, Value>, String)>,
+    /// SAML tickets by token, as grants: a checked assertion waiting for its browser's request.
+    tickets: IndexMap<String, (f64, Map<String, Value>, String)>,
     replays: HashMap<String, f64>,
     cache: HashMap<String, (f64, Value)>,
 }
@@ -160,6 +158,11 @@ impl Flows {
             .retain(|_, (created, _, _)| now - *created <= GRANT_SECONDS);
         let over = tables.grants.len().saturating_sub(MAX_PENDING);
         tables.grants.drain(..over);
+        tables
+            .tickets
+            .retain(|_, (created, _, _)| now - *created <= FLOW_SECONDS);
+        let over = tables.tickets.len().saturating_sub(MAX_PENDING);
+        tables.tickets.drain(..over);
         tables.replays.retain(|_, until| *until >= now);
     }
 
@@ -212,6 +215,37 @@ impl Flows {
         };
         let Some((_, identity, expected)) = entry else {
             return Err(refused("expired", "the grant was spent or never issued"));
+        };
+        check_binding(&expected, binding)?;
+        Ok(identity)
+    }
+
+    /// A ticket for an assertion checked at the consumer, which the browser holding `binding`
+    /// redeems in its own request, the one that carries the flow's cookie.
+    pub fn issue_ticket(&self, identity: Map<String, Value>, binding: &str) -> String {
+        let ticket = crate::application_keys::token_urlsafe(32);
+        let mut tables = self.held();
+        tables
+            .tickets
+            .insert(ticket.clone(), (now(), identity, binding.to_owned()));
+        Self::prune(&mut tables);
+        ticket
+    }
+
+    /// Redeem a ticket in the browser that started the flow; one another browser shows is spent
+    /// all the same.
+    ///
+    /// # Errors
+    ///
+    /// `expired` for one spent or never issued, `browser`.
+    pub fn take_ticket(&self, ticket: &str, binding: &str) -> Result<Map<String, Value>, Failure> {
+        let entry = {
+            let mut tables = self.held();
+            Self::prune(&mut tables);
+            tables.tickets.shift_remove(ticket)
+        };
+        let Some((_, identity, expected)) = entry else {
+            return Err(refused("expired", "the ticket was spent or never issued"));
         };
         check_binding(&expected, binding)?;
         Ok(identity)
@@ -1113,8 +1147,7 @@ pub(super) fn parse_time(value: Option<&str>) -> Result<Option<f64>, Failure> {
 ///
 /// # Errors
 ///
-/// An unsigned, forged, misaddressed, or expired request; a request by form with a signature,
-/// which this server does not check yet ([`Failure::Unported`]).
+/// An unsigned, forged, misaddressed, or expired request.
 pub async fn saml_logout(
     settings: &Settings,
     flows: &Flows,
@@ -1132,20 +1165,24 @@ pub async fn saml_logout(
         let document = STANDARD
             .decode(request)
             .map_err(|error| malformed(error.to_string()))?;
-        let text = String::from_utf8(document).map_err(|error| malformed(error.to_string()))?;
-        let signed = roxmltree::Document::parse(&text)
-            .map_err(|error| malformed(error.to_string()))?
-            .descendants()
-            .any(|node| {
-                node.tag_name().namespace() == Some(DS) && node.tag_name().name() == "Signature"
-            });
-        if !signed {
-            return Err(refused(
-                "failed",
-                "the signature does not verify: no signature",
-            ));
-        }
-        return Err(Failure::Unported("check an XML signature"));
+        let certs = found.certs.clone();
+        // Parsing and canonicalizing a posted document is CPU work of its size: off the runtime.
+        let signed = tokio::task::spawn_blocking(move || {
+            let text =
+                super::xmldsig::text_of(&document).map_err(|refusal| malformed(refusal.0))?;
+            let tree = super::xmldsig::parse(&text).map_err(|refusal| malformed(refusal.0))?;
+            super::xmldsig::verify(&tree, super::xmldsig::Location::Root, &certs, now()).map_err(
+                |refusal| {
+                    refused(
+                        "failed",
+                        format!("the signature does not verify: {refusal}"),
+                    )
+                },
+            )
+        })
+        .await
+        .map_err(|error| Failure::Unhandled(error.to_string()))??;
+        (signed.into_bytes(), form.get("RelayState").cloned())
     } else {
         let mut query: HashMap<&str, &str> = HashMap::new();
         for pair in raw_query.split('&') {

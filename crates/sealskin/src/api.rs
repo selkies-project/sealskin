@@ -284,7 +284,7 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/api/auth/saml/login", get(providers::saml_login))
         .route("/api/auth/saml/acs", post(providers::saml_acs))
-        .route("/api/auth/saml/done", get(providers::saml_expired))
+        .route("/api/auth/saml/done", get(providers::saml_done))
         .route("/api/auth/saml/metadata", get(providers::saml_metadata))
         .route(
             "/api/auth/saml/slo",

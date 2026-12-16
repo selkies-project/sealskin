@@ -8,9 +8,9 @@
 //!
 //! A flow is started here and finished here: an OpenID Connect callback exchanges its code and
 //! hands the web app a grant, which the browser that went through the provider registers for a
-//! sign-in. A SAML assertion and a logout by form that carries an XML signature answer 501 once
-//! what Python refuses before them is refused: no XML-DSig implementation meets the port's rule
-//! yet, so no SAML ticket is issued here.
+//! sign-in. A SAML assertion arrives cross-site, where the flow's SameSite=Lax cookie is
+//! withheld, so it is checked at the consumer ([`crate::sso::saml`]) and redeemed one redirect
+//! later in the browser's own request, which carries the cookie.
 
 use axum::body::Bytes;
 use axum::extract::{Query, Request, State};
@@ -23,7 +23,7 @@ use super::credentials::same_origin;
 use super::{HttpError, Shared, header_text};
 use crate::form::{Field, Kind};
 use crate::server::App;
-use crate::sso::oidc;
+use crate::sso::{oidc, saml};
 
 const FLOW_COOKIE: &str = COOKIE;
 const SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
@@ -61,23 +61,15 @@ fn failed(code: &str) -> Response {
 }
 
 /// What a failed exchange answers on a route the browser follows: the code it is sent back
-/// with, or the 500 or 501 that is no refusal.
+/// with, or the 500 that is no refusal.
 fn refused_flow(failure: &Failure) -> Response {
     match failure {
         Failure::Unhandled(why) => super::apps::unhandled(why),
-        Failure::Unported(what) => unported(what).into_response(),
         refused => {
             log::warn!("Refused an identity provider sign-in: {refused}");
             failed(refused.code())
         }
     }
-}
-
-fn unported(what: &str) -> HttpError {
-    HttpError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        &format!("This server does not {what} yet."),
-    )
 }
 
 /// The base address the browser reached this server on; `public_url` where it is set.
@@ -236,8 +228,8 @@ fn form(
         .map_err(|why| HttpError::new(StatusCode::BAD_REQUEST, &why).into_response())
 }
 
-/// `POST /api/auth/saml/acs`: a response of no flow this server started, or not base64, is
-/// refused; checking its assertion's signature is not ported.
+/// `POST /api/auth/saml/acs`: check the provider's Response for a flow this server started and
+/// send the browser on to redeem its ticket.
 pub(super) async fn saml_acs(
     State(app): State<Shared>,
     headers: HeaderMap,
@@ -249,24 +241,77 @@ pub(super) async fn saml_acs(
     };
     let text = |name: &str| fields.get(name).map_or("", String::as_str);
     let checked = async {
-        app.sso_flows.take(text("RelayState"), "saml")?;
-        base64::Engine::decode(
+        let flow = app.sso_flows.take(text("RelayState"), "saml")?;
+        let document = base64::Engine::decode(
             &base64::engine::general_purpose::STANDARD,
             text("SAMLResponse"),
         )
         .map_err(|_| Failure::Refused("failed", "the response is not base64".into()))?;
-        provider::idp(&app.settings, &app.sso_flows, false).await?;
-        Err::<(), Failure>(Failure::Unported("check a SAML assertion's signature"))
+        let idp = provider::idp(&app.settings, &app.sso_flows, false).await?;
+        let reading = app.clone();
+        // Parsing and canonicalizing a posted document is CPU work of its size: off the runtime.
+        let asserted = tokio::task::spawn_blocking(move || {
+            let expected = saml::Expected::of(&flow);
+            saml::read_assertion(
+                &document,
+                &expected,
+                &idp,
+                &reading.settings,
+                &reading.sso_flows,
+                crate::running::now(),
+            )
+            .map(|asserted| (asserted, flow))
+        })
+        .await
+        .map_err(|error| Failure::Unhandled(error.to_string()))?;
+        let (asserted, flow) = asserted?;
+        let identity = {
+            let directory = app
+                .users
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            oidc::identity(&directory, &app.settings, asserted)?
+        };
+        let binding = flow
+            .get("binding")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        Ok::<String, Failure>(app.sso_flows.issue_ticket(identity, binding))
     };
     match checked.await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(ticket) => {
+            match HeaderValue::from_str(&format!("/api/auth/saml/done?ticket={ticket}")) {
+                Ok(location) => {
+                    (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
+                }
+                Err(_) => super::apps::unhandled("the ticket is no header value"),
+            }
+        }
         Err(failure) => refused_flow(&failure),
     }
 }
 
-/// `GET /api/auth/saml/done`: a ticket this server never issued.
-pub(super) async fn saml_expired() -> Response {
-    failed("expired")
+#[derive(Deserialize)]
+pub(super) struct Done {
+    #[serde(default)]
+    ticket: String,
+}
+
+/// `GET /api/auth/saml/done`: redeem the consumer's ticket in the browser that started the flow
+/// and hand the web app its grant.
+pub(super) async fn saml_done(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Query(done): Query<Done>,
+) -> Response {
+    let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
+    match app.sso_flows.take_ticket(&done.ticket, binding) {
+        Ok(identity) => to_app(&format!(
+            "sso={}",
+            app.sso_flows.issue_grant(identity, binding)
+        )),
+        Err(failure) => refused_flow(&failure),
+    }
 }
 
 fn no_store(status: StatusCode) -> Response {
@@ -380,7 +425,6 @@ pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> 
             }
         }
         Err(Failure::Unhandled(why)) => super::apps::unhandled(&why),
-        Err(Failure::Unported(what)) => unported(what).into_response(),
         Err(failure) => {
             log::warn!("Refused a logout request: {failure}");
             HttpError::new(StatusCode::BAD_REQUEST, failure.code()).into_response()

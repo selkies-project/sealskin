@@ -44,6 +44,8 @@ struct Provider {
     token_calls: Vec<HashMap<String, String>>,
     /// What UserInfo answers; none is published while this is `None`.
     userinfo: Option<Value>,
+    /// The SAML metadata served at `/saml/metadata.xml`.
+    saml_metadata: String,
 }
 
 fn key() -> EcdsaKeyPair {
@@ -121,6 +123,7 @@ impl Provider {
                     }] }),
                 ))
             }
+            ("GET", "/saml/metadata.xml") => Some((200, Value::String(self.saml_metadata.clone()))),
             ("GET", "/userinfo") if authorization == Some("Bearer at-1") => {
                 Some((200, self.userinfo.clone().unwrap_or_default()))
             }
@@ -174,6 +177,7 @@ async fn provider() -> Shared {
         refresh: Refresh::Answer(200, json!({ "refresh_token": "r2", "expires_in": 300 })),
         token_calls: Vec::new(),
         userinfo: None,
+        saml_metadata: String::new(),
     }));
     let served = shared.clone();
     tokio::spawn(async move {
@@ -221,9 +225,12 @@ async fn provider() -> Shared {
             let Some((status, answer)) = reply else {
                 continue;
             };
-            let text = answer.to_string();
+            let (kind, text) = match answer {
+                Value::String(text) => ("application/samlmetadata+xml", text),
+                other => ("application/json", other.to_string()),
+            };
             let head = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 text.len()
             );
             let _ = stream.write_all(head.as_bytes()).await;
@@ -243,6 +250,7 @@ fn server(state: &std::path::Path, idp: &Shared, own: &[(&str, &str)]) -> crate:
         ("sso_groups_claim", "groups"),
         ("sso_username_claim", ""),
     ];
+    settings.retain(|(name, _)| !own.iter().any(|(overridden, _)| overridden == name));
     settings.extend_from_slice(own);
     let admins = state.join("config/.config/sealskin/keys/admins");
     std::fs::create_dir_all(&admins).expect("a directory");
@@ -865,4 +873,434 @@ async fn a_token_request_is_not_replayed_to_another_origin() {
         seen[5].1, None,
         "the client is in the form where the provider takes no Basic"
     );
+}
+
+const SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
+const SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
+const DS_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
+const EXC: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
+const ACS: &str = "https://sealskin.test/api/auth/saml/acs";
+
+/// A SAML identity provider's signing key and its entity ID.
+struct SamlIdp {
+    key: EcdsaKeyPair,
+    entity: String,
+}
+
+impl SamlIdp {
+    /// Make a key and a certificate of it, and publish them in `idp`'s metadata.
+    fn publish(idp: &Shared) -> Self {
+        let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
+        let cert = rcgen::CertificateParams::new(vec!["idp.test".to_owned()])
+            .expect("parameters")
+            .self_signed(&pair)
+            .expect("a certificate");
+        let key = EcdsaKeyPair::from_pkcs8(
+            &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            &pair.serialize_der(),
+        )
+        .expect("a key");
+        let mut provider = idp.lock().expect("the provider");
+        let entity = format!("{}/saml", provider.issuer);
+        provider.saml_metadata = format!(
+            "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\" entityID=\"{entity}\">\
+             <md:IDPSSODescriptor protocolSupportEnumeration=\"{SAMLP}\"><md:KeyDescriptor use=\"signing\">\
+             <ds:KeyInfo xmlns:ds=\"{DS_NS}\"><ds:X509Data><ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>\
+             </md:KeyDescriptor><md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\" Location=\"{entity}/slo\"/>\
+             <md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\" Location=\"{entity}/sso\"/>\
+             </md:IDPSSODescriptor></md:EntityDescriptor>",
+            STANDARD.encode(cert.der())
+        );
+        Self { key, entity }
+    }
+
+    /// `template` signed at its root.
+    fn sign(&self, template: &str) -> String {
+        crate::sso::xmldsig::sign_template(template, crate::sso::xmldsig::Location::Root, |data| {
+            self.key
+                .sign(&SystemRandom::new(), data)
+                .expect("signed")
+                .as_ref()
+                .to_vec()
+        })
+    }
+
+    /// A signature over the element of ID `id`, its values left for [`Self::sign`].
+    fn signature(id: &str) -> String {
+        format!(
+            "<ds:Signature xmlns:ds=\"{DS_NS}\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"{EXC}\"/>\
+             <ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256\"/>\
+             <ds:Reference URI=\"#{id}\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/>\
+             <ds:Transform Algorithm=\"{EXC}\"/></ds:Transforms><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>\
+             <ds:DigestValue>DIGEST</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>SIGNATURE</ds:SignatureValue></ds:Signature>"
+        )
+    }
+
+    /// A Response to `request` asserting `name`, signed as a whole.
+    fn response(&self, request: &str, name: &str, serial: u32) -> String {
+        self.response_edited(request, name, serial, |template| template)
+    }
+
+    /// [`Self::response`] with `edit` applied to it before it is signed.
+    fn response_edited(
+        &self,
+        request: &str,
+        name: &str,
+        serial: u32,
+        edit: impl Fn(String) -> String,
+    ) -> String {
+        let entity = &self.entity;
+        self.sign(&edit(format!(
+            "<samlp:Response xmlns:samlp=\"{SAMLP}\" xmlns:saml=\"{SAML}\" ID=\"r-{serial}\" Version=\"2.0\" \
+             IssueInstant=\"2026-12-16T00:00:00Z\" Destination=\"{ACS}\" InResponseTo=\"{request}\">\
+             <saml:Issuer>{entity}</saml:Issuer>{}<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>\
+             <saml:Assertion ID=\"a-{serial}\" Version=\"2.0\" IssueInstant=\"2026-12-16T00:00:00Z\"><saml:Issuer>{entity}</saml:Issuer>\
+             <saml:Subject><saml:NameID>{name}</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\">\
+             <saml:SubjectConfirmationData InResponseTo=\"{request}\" NotOnOrAfter=\"2099-01-01T00:00:00Z\" Recipient=\"{ACS}\"/>\
+             </saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2000-01-01T00:00:00Z\" NotOnOrAfter=\"2099-01-01T00:00:00Z\">\
+             <saml:AudienceRestriction><saml:Audience>https://sealskin.test/api/auth/saml/metadata</saml:Audience></saml:AudienceRestriction></saml:Conditions>\
+             <saml:AuthnStatement AuthnInstant=\"2026-12-16T00:00:00Z\" SessionIndex=\"s-{serial}\"/>\
+             <saml:AttributeStatement><saml:Attribute Name=\"groups\"><saml:AttributeValue>admins</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>\
+             </saml:Assertion></samlp:Response>",
+            Self::signature(&format!("r-{serial}"))
+        )))
+    }
+
+    /// A LogoutRequest for `name`'s session `session`, signed at its root.
+    fn logout(&self, name: &str, session: &str) -> String {
+        self.sign(&format!(
+            "<samlp:LogoutRequest xmlns:samlp=\"{SAMLP}\" xmlns:saml=\"{SAML}\" ID=\"l-1\" Version=\"2.0\" \
+             IssueInstant=\"2026-12-16T00:00:00Z\"><saml:Issuer>{}</saml:Issuer>{}<saml:NameID>{name}</saml:NameID>\
+             <samlp:SessionIndex>{session}</samlp:SessionIndex></samlp:LogoutRequest>",
+            self.entity,
+            Self::signature("l-1")
+        ))
+    }
+}
+
+/// A browser starting a SAML flow: its flow cookie, the RelayState, and the AuthnRequest's ID.
+async fn saml_begin(app: &crate::api::Shared) -> (String, String, String) {
+    let (status, headers, _) = call_full(app, "GET", "/api/auth/saml/login", &web(app), "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = url::Url::parse(header_text(&headers, "location").expect("a location"))
+        .expect("an address");
+    let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
+    let deflated = STANDARD.decode(&query["SAMLRequest"]).expect("base64");
+    let mut request = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::DeflateDecoder::new(deflated.as_slice()),
+        &mut request,
+    )
+    .expect("deflated");
+    let id = request
+        .split("ID=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("an ID")
+        .to_owned();
+    let flow = cookies(&headers)[0]
+        .split(';')
+        .next()
+        .expect("a pair")
+        .to_owned();
+    (flow, query["RelayState"].clone(), id)
+}
+
+fn form_body(pairs: &[(&str, &str)]) -> String {
+    let mut body = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in pairs {
+        body.append_pair(name, value);
+    }
+    body.finish()
+}
+
+const FORM: [(&str, &str); 1] = [("content-type", "application/x-www-form-urlencoded")];
+
+fn form_headers() -> Vec<(&'static str, String)> {
+    FORM.iter()
+        .map(|(name, value)| (*name, (*value).to_owned()))
+        .collect()
+}
+
+/// Post `document` to the consumer for `relay`: where the browser is sent.
+async fn post_acs(app: &crate::api::Shared, document: &str, relay: &str) -> String {
+    let body = form_body(&[
+        ("SAMLResponse", &STANDARD.encode(document)),
+        ("RelayState", relay),
+    ]);
+    let (status, headers, _) =
+        call_full(app, "POST", "/api/auth/saml/acs", &form_headers(), &body).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    header_text(&headers, "location")
+        .expect("a location")
+        .to_owned()
+}
+
+/// Redeem a consumer's ticket in the browser holding `flow` and register its grant: the user
+/// name, and the sign-in's cookie.
+async fn redeem(app: &crate::api::Shared, location: &str, flow: &str) -> (Value, String) {
+    let (_, headers, _) = call_full(app, "GET", location, &[("cookie", flow.to_owned())], "").await;
+    let grant = header_text(&headers, "location")
+        .and_then(|location| location.strip_prefix("/#sso="))
+        .expect("a grant")
+        .to_owned();
+    let (status, set, answer) = register(app, flow, &grant).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    (
+        answer["username"].clone(),
+        set[1].split(';').next().expect("a pair").to_owned(),
+    )
+}
+
+fn saml_server(state: &std::path::Path, idp: &Shared, own: &[(&str, &str)]) -> crate::api::Shared {
+    let metadata = format!(
+        "{}/saml/metadata.xml",
+        idp.lock().expect("the provider").issuer
+    );
+    let mut settings = vec![
+        ("saml_metadata_url", metadata.as_str()),
+        ("public_url", "https://sealskin.test"),
+    ];
+    settings.extend_from_slice(own);
+    server(state, idp, &settings)
+}
+
+#[tokio::test]
+async fn a_saml_assertion_is_checked_at_the_consumer_and_redeemed_in_its_own_browser() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    // A ticket another browser shows is spent all the same.
+    let (_, relay, request) = saml_begin(&app).await;
+    let location = post_acs(&app, &saml.response(&request, "alice", 1), &relay).await;
+    for refused in ["/#sso-error=browser", "/#sso-error=expired"] {
+        let (status, headers, _) = call_full(&app, "GET", &location, &[], "").await;
+        assert_eq!(
+            (status, header_text(&headers, "location")),
+            (StatusCode::SEE_OTHER, Some(refused))
+        );
+    }
+    // The browser that started the flow gets a grant and signs in.
+    let (flow, relay, request) = saml_begin(&app).await;
+    let location = post_acs(&app, &saml.response(&request, "alice", 2), &relay).await;
+    assert!(
+        location.starts_with("/api/auth/saml/done?ticket="),
+        "{location}"
+    );
+    let (username, cookie) = redeem(&app, &location, &flow).await;
+    assert_eq!(username, json!("alice"));
+    let kid = crate::sso::session_id(cookie.split_once('=').expect("a pair").1);
+    let record = app
+        .sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .keys_mut()
+        .get(&kid)
+        .cloned()
+        .expect("a sign-in");
+    assert_eq!(
+        [
+            &record["via"],
+            &record["name_id"],
+            &record["session_index"],
+            &record["admin"],
+            &record["subject"]
+        ],
+        [
+            &json!("saml"),
+            &json!("alice"),
+            &json!("s-2"),
+            &json!(true),
+            &json!(format!("saml {} alice", saml.entity))
+        ]
+    );
+    let client = SignedIn { cookie, kid };
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    // A logout by form the provider signed ends the sign-in and answers the provider.
+    let body = form_body(&[
+        ("SAMLRequest", &STANDARD.encode(saml.logout("alice", "s-2"))),
+        ("RelayState", "r"),
+    ]);
+    let (status, headers, _) =
+        call_full(&app, "POST", "/api/auth/saml/slo", &form_headers(), &body).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = url::Url::parse(header_text(&headers, "location").expect("a location"))
+        .expect("an address");
+    let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
+    assert_eq!(
+        (location.path(), query.get("RelayState").map(String::as_str)),
+        ("/saml/slo", Some("r"))
+    );
+    assert!(query.contains_key("SAMLResponse"));
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_saml_response_is_read_only_from_what_the_provider_signed() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    // A comment inside the name is not signed, and does not cut the name the provider signed.
+    let (flow, relay, request) = saml_begin(&app).await;
+    let signed = saml.response(&request, "alice-evil", 1);
+    let injected = signed.replace(">alice-evil<", ">alice<!---->-evil<");
+    let location = post_acs(&app, &injected, &relay).await;
+    assert!(location.starts_with("/api/auth/saml/done?"), "{location}");
+    assert_eq!(redeem(&app, &location, &flow).await.0, json!("alice-evil"));
+    // A name changed after signing, an assertion added beside the signed one, a signature by
+    // another key, and a response with no signature are refused.
+    let other = SamlIdp {
+        key: key(),
+        entity: saml.entity.clone(),
+    };
+    let (_, _, request) = saml_begin(&app).await;
+    let signed = saml.response(&request, "alice", 2);
+    let start = signed.find("<ds:Signature").expect("a signature");
+    let end = signed.find("</ds:Signature>").expect("its end") + "</ds:Signature>".len();
+    let unsigned = format!("{}{}", &signed[..start], &signed[end..]);
+    let wrapped = signed.replace(
+        "</samlp:Response>",
+        &format!(
+            "<saml:Assertion ID=\"evil\"><saml:Issuer>{}</saml:Issuer></saml:Assertion></samlp:Response>",
+            saml.entity
+        ),
+    );
+    for document in [
+        signed.replace(">alice<", ">mallory<"),
+        wrapped,
+        other.response(&request, "alice", 2),
+        unsigned,
+    ] {
+        let (_, relay, _) = saml_begin(&app).await;
+        assert_eq!(
+            post_acs(&app, &document, &relay).await,
+            "/#sso-error=failed"
+        );
+    }
+    // A logout by form signed by another key is refused.
+    let body = form_body(&[(
+        "SAMLRequest",
+        &STANDARD.encode(other.logout("alice", "s-1")),
+    )]);
+    let (status, _, answer) =
+        call_full(&app, "POST", "/api/auth/saml/slo", &form_headers(), &body).await;
+    assert_eq!(
+        (status, answer),
+        (StatusCode::BAD_REQUEST, json!({ "detail": "failed" }))
+    );
+}
+
+#[tokio::test]
+async fn a_saml_assertion_for_elsewhere_past_its_time_or_another_request_is_refused() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    let edits: [(&str, &str); 4] = [
+        (
+            "<saml:Audience>https://sealskin.test/api/auth/saml/metadata",
+            "<saml:Audience>https://other.test/metadata",
+        ),
+        (
+            "Recipient=\"https://sealskin.test/api/auth/saml/acs\"",
+            "Recipient=\"https://other.test/acs\"",
+        ),
+        (
+            "NotOnOrAfter=\"2099-01-01T00:00:00Z\"><saml:AudienceRestriction>",
+            "NotOnOrAfter=\"2001-01-01T00:00:00Z\"><saml:AudienceRestriction>",
+        ),
+        (
+            "<samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/>",
+            "",
+        ),
+    ];
+    for (serial, (old, new)) in (1..).zip(edits) {
+        let (_, relay, request) = saml_begin(&app).await;
+        let document = saml.response_edited(&request, "alice", serial, |template| {
+            template.replacen(old, new, 1)
+        });
+        let expected = if new.is_empty() {
+            "/#sso-error=refused"
+        } else {
+            "/#sso-error=failed"
+        };
+        assert_eq!(post_acs(&app, &document, &relay).await, expected, "{old}");
+    }
+    // A Response for another request, and one posted again once its flow is spent.
+    let (_, relay, _) = saml_begin(&app).await;
+    let elsewhere = saml.response("_other", "alice", 9);
+    assert_eq!(
+        post_acs(&app, &elsewhere, &relay).await,
+        "/#sso-error=failed"
+    );
+    let (_, relay, request_again) = saml_begin(&app).await;
+    let document = saml.response(&request_again, "alice", 10);
+    assert!(
+        post_acs(&app, &document, &relay)
+            .await
+            .starts_with("/api/auth/saml/done?")
+    );
+    assert_eq!(
+        post_acs(&app, &document, &relay).await,
+        "/#sso-error=expired"
+    );
+    assert_eq!(
+        post_acs(&app, &document, "unknown").await,
+        "/#sso-error=expired"
+    );
+}
+
+#[tokio::test]
+async fn a_saml_attribute_answers_to_its_friendly_name_and_saml_names_its_own() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let statement = |user: &str, groups: &str| {
+        format!(
+            "<saml:AttributeStatement><saml:Attribute {user}><saml:AttributeValue>carol</saml:AttributeValue></saml:Attribute>\
+             <saml:Attribute {groups}><saml:AttributeValue>admins</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>"
+        )
+    };
+    let replace_statement = |template: String, with: &str| {
+        let start = template
+            .find("<saml:AttributeStatement>")
+            .expect("a statement");
+        let end = template
+            .find("</saml:AttributeStatement>")
+            .expect("its end")
+            + "</saml:AttributeStatement>".len();
+        format!("{}{with}{}", &template[..start], &template[end..])
+    };
+    let friendly = statement(
+        "Name=\"urn:oid:0.9.2342.19200300.100.1.1\" FriendlyName=\"username\"",
+        "Name=\"urn:oid:1.2.840.113556.1.2.102\" FriendlyName=\"memberOf\"",
+    );
+    let own = statement("Name=\"urn:example:user\"", "Name=\"urn:example:groups\"");
+    for (settings, attributes) in [
+        (vec![("sso_groups_claim", "memberOf")], friendly),
+        (
+            vec![
+                ("sso_username_claim", "preferred_username"),
+                ("saml_username_attribute", "urn:example:user"),
+                ("saml_groups_attribute", "urn:example:groups"),
+            ],
+            own,
+        ),
+    ] {
+        let state = state.path().join(settings.len().to_string());
+        let app = saml_server(&state, &idp, &settings);
+        let (flow, relay, request) = saml_begin(&app).await;
+        let document = saml.response_edited(&request, "c-1", 1, |template| {
+            replace_statement(template, &attributes)
+        });
+        let location = post_acs(&app, &document, &relay).await;
+        assert!(location.starts_with("/api/auth/saml/done?"), "{location}");
+        let (username, cookie) = redeem(&app, &location, &flow).await;
+        assert_eq!(username, json!("carol"));
+        let kid = crate::sso::session_id(cookie.split_once('=').expect("a pair").1);
+        let (status, data) = SignedIn { cookie, kid }.status(&app).await;
+        assert_eq!(
+            (status, &data["is_admin"]),
+            (StatusCode::OK, &json!(true)),
+            "{data}"
+        );
+    }
 }

@@ -63,7 +63,11 @@
   checked for an administrator's link that asks for it and told to the users its dashboard names alone, never
   for a user's own link), and the widget secrets a node reads from `widget_secrets_path` and
   `SEALSKIN_WIDGET_SECRET_*` (filled in on the server, never sent to a client or written to the store).
-- Rules the entry points are held to: a user's name is never one of the server's own directories under
+- Rules the entry points are held to: a SAML Response or logout request by form is read only from the
+  canonical bytes the one reference of its signature covers, that reference resolved by ID with an ambiguous ID
+  refused, the signature held to the XML Signature schema and checked against a certificate of the provider's
+  metadata valid at the time (a key value beside it naming the same key), SHA-1 and HMAC refused, and no
+  document type or entity read; a user's name is never one of the server's own directories under
   `storage_path` (`sealskin_*` is refused, whoever names the user); whatever the server writes into a home
   directory or a user's shared files goes through a descriptor checked inside it, since a session leaves links
   there; a store's YAML sets no variable of the session's identity nor one the image's init or loader runs
@@ -150,6 +154,9 @@
   providers with fake clients, VPN gateways, public routes, every route's guard against the list of public
   ones and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and
   Kubernetes are never touched.
+- `cargo test -p sealskin` holds the Rust server's XML signature checks to what the Python server decides on
+  the signed corpus `crates/sealskin/tests/fixtures/write_saml.py` writes (signature wrapping included), and
+  `cargo +nightly fuzz run xmldsig` in `crates/sealskin/fuzz` fuzzes them.
 - `cd client && npm run build` builds the three client targets, and `npm test` runs the handshake against a
   server written in its test (the ML-KEM-768 cases on Node 26 or later) and the shell host's panels for a refused
   one.

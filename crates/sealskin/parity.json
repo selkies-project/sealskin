@@ -13,7 +13,7 @@
     "application-keys.json": true,
     "applications.json": true,
     "auth-providers.json": true,
-    "auth-sso.json": 16,
+    "auth-sso.json": true,
     "auth.json": true,
     "bakery-migration.json": true,
     "bakery-recipes.json": true,
