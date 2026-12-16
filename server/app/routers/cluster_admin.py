@@ -349,6 +349,8 @@ async def test_sign_in(request: Request, body: dict[str, Any] = Depends(get_decr
     and answers with its `state` and `detail`.
     """
     kind = body.get("kind")
+    if kind not in ("oidc", "saml", "proxy"):
+        raise HTTPException(status_code=400, detail="The kind is oidc, saml, or proxy.")
     try:
         if kind == "oidc":
             if not (settings.oidc_issuer and settings.oidc_client_id):
@@ -380,15 +382,13 @@ async def test_sign_in(request: Request, body: dict[str, Any] = Depends(get_decr
                 "single_logout": bool(idp.get("slo")),
                 "certificates": len(idp.get("certs") or []),
             }
-        if kind == "proxy":
-            if not proxy_auth.enabled():
-                return {"ok": False, "error": "No user header is set."}
-            found = await proxy_auth.check(fresh=True, cookies=request.headers.get("cookie", ""))
-            return found | {"ok": found["state"] == "guarded", "error": found["detail"]}
+        if not proxy_auth.enabled():
+            return {"ok": False, "error": "No user header is set."}
+        found = await proxy_auth.check(fresh=True, cookies=request.headers.get("cookie", ""))
+        return found | {"ok": found["state"] == "guarded", "error": found["detail"]}
     except Exception as exc:  # noqa: BLE001 - whatever went wrong is the answer
         logger.warning("Sign-in test (%s) failed: %s", kind, exc)
         return {"ok": False, "error": _test_failure(exc)}
-    raise HTTPException(status_code=400, detail="The kind is oidc, saml, or proxy.")
 
 
 def _test_failure(exc: Exception) -> str:
