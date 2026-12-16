@@ -69,7 +69,7 @@ def read(day: str = "", query: str = "", last: str = "") -> list[dict[str, Any]]
     today = datetime.datetime.now(datetime.UTC).date()
     try:
         first = datetime.date.fromisoformat(day) if day else today
-        until = first if day or not last else first
+        until = first
         since = first if day or not last else datetime.date.fromisoformat(last)
     except ValueError:
         return []

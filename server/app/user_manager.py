@@ -616,7 +616,7 @@ def approve(username: str, groups: Any = ()) -> dict[str, Any]:
 def web_sign_in_of(username: str) -> dict[str, Any] | None:
     """Return when a user last signed in on the web (`at`) and until when that sign-in lasts (`until`), if ever."""
     user = USER_DATA.get(username)
-    stamp = (user or {}).get("settings", {}).get("web_sign_in") if user else None
+    stamp = user.get("settings", {}).get("web_sign_in") if user else None
     return dict(stamp) if isinstance(stamp, dict) else None
 
 

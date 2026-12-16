@@ -239,7 +239,7 @@ async def inspect_self_container() -> None:
         if not name.startswith(NAME_PREFIX)
     }
     if networks:
-        state.discovered_network = list(networks.keys())[0]
+        state.discovered_network = next(iter(networks))
         state.host_address = networks[state.discovered_network].get("Gateway") or state.host_address
         logger.info("Discovered self-container network: %s", state.discovered_network)
     else:
