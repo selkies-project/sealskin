@@ -117,8 +117,9 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         Err(error) => Err(error),
     };
     if let Err(error) = prepared {
+        let failed = startup_failed(error.0);
         stop_caddy(caddy).await;
-        return Err(Box::new(startup_failed(error.0)));
+        return Err(Box::new(failed));
     }
     sealskin::api::start_jobs(&app);
     // Every address, IPv6's and IPv4's, as uvicorn's `host=""` takes them; IPv4's alone where IPv6 is off.
@@ -144,7 +145,6 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     .await;
     sealskin::api::shut_down(&app).await;
     stop_caddy(caddy).await;
-    log::info!("All services shut down.");
     Ok(served?)
 }
 
@@ -175,6 +175,7 @@ fn main() -> ExitCode {
             "Key file not found: {}. Exiting.",
             settings.server_private_key_path
         );
+        log::info!("All services shut down.");
         return ExitCode::FAILURE;
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -187,7 +188,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(serve(settings)) {
+    let code = match runtime.block_on(serve(settings)) {
         Ok(()) => ExitCode::SUCCESS,
         // uvicorn's status for a lifespan that failed to start.
         Err(error) if error.is::<StartupFailed>() => ExitCode::from(3),
@@ -195,5 +196,8 @@ fn main() -> ExitCode {
             log::error!("{error}");
             ExitCode::FAILURE
         }
-    }
+    };
+    // Every end, as the Python server's `main` ends in its `finally`.
+    log::info!("All services shut down.");
+    code
 }
