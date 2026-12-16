@@ -632,8 +632,13 @@ fn leaving_by_a_peer_needs_a_peer_to_name_and_an_edit_changes_the_way_out() {
 
 #[test]
 fn script_directives_of_an_openvpn_config_are_dropped() {
+    crate::logging::captured::start();
     let text = "client\nremote a.b 1194\nup /tmp/x.sh\nplugin foo.so\nscript-security 2\nroute-up 'sh -c id'\ncipher AES-256-GCM\n<ca>\nx\n</ca>\n";
     let groups = parse_bundle("hooks.ovpn", text.as_bytes()).expect("parsed");
+    assert!(
+        !crate::logging::captured::containing("dropped up, plugin, script-security, route-up")
+            .is_empty()
+    );
     assert_eq!(
         groups[0].template,
         "client\ncipher AES-256-GCM\n<ca>\nx\n</ca>\n"
@@ -881,4 +886,111 @@ fn a_bzip2_archive_is_read_as_zipfile_reads_it() {
             ),
         }
     }
+}
+
+fn rendered_env(record: &Map<String, Value>, addresses: &[&str]) -> String {
+    let endpoint = record["endpoints"][0]
+        .as_object()
+        .cloned()
+        .expect("an endpoint");
+    let addresses: Vec<String> = addresses
+        .iter()
+        .map(|address| (*address).to_owned())
+        .collect();
+    render::render(record, &endpoint, "10.230.8.2", &addresses, "node-a", "")
+        .expect("rendered")["env"]
+        .clone()
+}
+
+#[test]
+fn direct_egress_is_told_the_nodes_own_addresses_to_hold_the_sessions_off() {
+    let mut kept = Map::new();
+    let record = import_mesh(
+        &mut kept,
+        &mesh("Tailnet", "https://plane.example.com", "k", "direct", ""),
+        "",
+    )
+    .expect("made");
+    assert!(
+        rendered_env(&record, &["198.51.100.7", "10.52.3.146"])
+            .contains("NODE_ADDRESSES=198.51.100.7,10.52.3.146\n")
+    );
+    // Nothing that is no IPv4 address is passed on: the rules that hold them read `ip daddr`.
+    assert!(
+        rendered_env(
+            &record,
+            &[
+                "198.51.100.7",
+                "",
+                "node.example.com",
+                "fd00::1",
+                "198.51.100.7"
+            ]
+        )
+        .contains("NODE_ADDRESSES=198.51.100.7\n")
+    );
+    assert!(rendered_env(&record, &[]).contains("NODE_ADDRESSES=''\n"));
+}
+
+#[test]
+fn a_mesh_profile_leaves_by_this_node_unless_it_was_told_otherwise() {
+    let mut kept = Map::new();
+    let mut made = |name: &str, egress: &str, exit_node: &str| {
+        import_mesh(
+            &mut kept,
+            &mesh(name, "https://plane.example.com", "k", egress, exit_node),
+            "",
+        )
+        .expect("made")
+    };
+    let plain = made("Tailnet", "direct", "");
+    let held = made("Mesh only", "mesh", "");
+    let out = made("By the exit", "exit", "egress-fra");
+    assert!(rendered_env(&plain, &[]).contains("MESH_EGRESS=direct\n"));
+    assert!(rendered_env(&held, &[]).contains("MESH_EGRESS=mesh\n"));
+    let env = rendered_env(&out, &[]);
+    assert!(env.contains("MESH_EGRESS=exit\n") && env.contains("MESH_EXIT_NODE=egress-fra\n"));
+    let shown = |record: &Map<String, Value>| view(record, Vec::new(), "");
+    assert_eq!(
+        (
+            shown(&plain)["mesh_egress"].clone(),
+            shown(&held)["mesh_egress"].clone()
+        ),
+        (json!("direct"), json!("mesh"))
+    );
+    assert_eq!(
+        (
+            shown(&out)["mesh_egress"].clone(),
+            shown(&out)["mesh_exit_node"].clone()
+        ),
+        (json!("exit"), json!("egress-fra"))
+    );
+}
+
+#[test]
+fn how_a_mesh_profiles_sessions_leave_is_changed_by_an_edit() {
+    let mut kept = Map::new();
+    let mut record = import_mesh(
+        &mut kept,
+        &mesh("Tailnet", "https://plane.example.com", "k", "direct", ""),
+        "",
+    )
+    .expect("made");
+    update_profile(
+        &mut record,
+        &changes(json!({ "egress": "exit", "exit_node": "  egress-ams  " })),
+        "",
+    )
+    .expect("changed");
+    assert_eq!(
+        (
+            record["mesh_egress"].clone(),
+            record["mesh_exit_node"].clone()
+        ),
+        (json!("exit"), json!("egress-ams"))
+    );
+    // The peer stays named for a later edit, and the sessions stop leaving by it all the same.
+    update_profile(&mut record, &changes(json!({ "egress": "mesh" })), "").expect("changed");
+    let env = rendered_env(&record, &[]);
+    assert!(env.contains("MESH_EGRESS=mesh\n") && env.contains("MESH_EXIT_NODE=egress-ams\n"));
 }

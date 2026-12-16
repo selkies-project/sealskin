@@ -581,6 +581,7 @@ async fn a_hub_that_does_not_come_up_is_taken_down_with_its_last_words() {
 
 #[tokio::test]
 async fn a_crash_looping_hub_is_given_up_at_once_with_the_log_of_its_failed_run() {
+    crate::logging::captured::start();
     let (hubs, dir) = (Hubs::default(), tempfile::tempdir().expect("a directory"));
     hubs.with(|state| {
         state.ready = false;
@@ -634,6 +635,7 @@ async fn a_crash_looping_hub_is_given_up_at_once_with_the_log_of_its_failed_run(
         );
         assert!(state.pods.len() == 1 && state.secrets.is_empty());
     });
+    assert!(!crate::logging::captured::containing("fopen: Permission denied").is_empty());
 }
 
 #[tokio::test]
@@ -1100,5 +1102,341 @@ async fn a_spoke_an_earlier_server_started_keeps_no_key_beside_new_spokes_with_t
                 .as_str()
                 .unwrap_or_default()
         )
+    );
+}
+
+/// The kind cluster `vpn/tests/kind.sh` makes, from its `SEALSKIN_KIND_*` settings: the API
+/// server, its CA and the service account's token (files), the namespace, the image under test
+/// and the previous release's, the OpenVPN server's config and its password (files), the
+/// cluster's networks for `vpn_local_cidrs`, and the address the server answers on in its tunnel.
+/// None without them, failing instead where `SEALSKIN_KIND_TESTS=required`.
+fn kind_cluster() -> Option<BTreeMap<&'static str, String>> {
+    let names = [
+        "API",
+        "CA",
+        "TOKEN",
+        "NAMESPACE",
+        "IMAGE",
+        "PREVIOUS_IMAGE",
+        "PROFILE",
+        "PASSWORD",
+        "LOCAL_CIDRS",
+        "SERVER_TUN_IP",
+    ];
+    let found: BTreeMap<&str, String> = names
+        .iter()
+        .filter_map(|name| {
+            std::env::var(format!("SEALSKIN_KIND_{name}"))
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(|value| (*name, value))
+        })
+        .collect();
+    if found.len() == names.len() {
+        return Some(found);
+    }
+    assert!(
+        std::env::var("SEALSKIN_KIND_TESTS").as_deref() != Ok("required"),
+        "no kind cluster"
+    );
+    eprintln!("skipped: no kind cluster; vpn/tests/kind.sh makes one and runs these");
+    None
+}
+
+/// A server on the kind cluster, signed in with the service account's token, as instance `kind`.
+fn kind_server(kind: &BTreeMap<&str, String>, dir: &Path, image: &str) -> Arc<App> {
+    use rustls_pki_types::pem::PemObject as _;
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls_pki_types::CertificateDer::pem_file_iter(&kind["CA"]).expect("the CA") {
+        roots.add(cert.expect("a certificate")).expect("added");
+    }
+    let kube = crate::kubernetes::Kube::new(
+        &kind["API"],
+        &kind["NAMESPACE"],
+        roots,
+        Path::new(&kind["TOKEN"]),
+    );
+    let app = server_with(
+        dir,
+        kube,
+        &[
+            ("vpn_image", image),
+            ("vpn_local_cidrs", &kind["LOCAL_CIDRS"]),
+        ],
+    );
+    app.running
+        .host
+        .write()
+        .expect("not poisoned")
+        .instance_name = "kind".into();
+    app
+}
+
+/// The OpenVPN server's config imported as an administrator does, a profile of its own per call.
+fn kind_profile(kind: &BTreeMap<&str, String>, app: &App, name: &str) -> Map<String, Value> {
+    let data = std::fs::read(&kind["PROFILE"]).expect("the profile");
+    let password = std::fs::read_to_string(&kind["PASSWORD"]).expect("the password");
+    let asked = crate::vpn::Import {
+        name: name.into(),
+        username: "sealskin".into(),
+        password: password.trim().into(),
+        ..crate::vpn::Import::default()
+    };
+    let mut kept = Map::new();
+    let record = crate::vpn::import_profiles(&mut kept, &asked, "provider.ovpn", &data, "")
+        .expect("imported")
+        .remove(0);
+    keep(app, &record);
+    record
+}
+
+async fn until<F: std::future::Future<Output = bool>>(
+    seconds: u64,
+    what: &str,
+    check: impl Fn() -> F,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while !check().await {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "not {what} in {seconds} s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+async fn pod_ready(kube: &crate::kubernetes::Kube, name: &str) -> bool {
+    kube.get("pods", name)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|pod| {
+            pod["status"]["conditions"]
+                .as_array()
+                .is_some_and(|conditions| {
+                    conditions.iter().any(|condition| {
+                        condition["type"] == "Ready" && condition["status"] == "True"
+                    })
+                })
+        })
+}
+
+/// A session's pod with the spoke sidecar and its Secret, as a launch makes them, its own
+/// container idling.
+async fn kind_session(
+    app: &App,
+    kube: &crate::kubernetes::Kube,
+    session_id: &str,
+    got: &Value,
+) -> String {
+    let image = app.settings.vpn_image.clone();
+    let config = json!({"image": image, "port": 8080});
+    let seen = kube.seen();
+    let mut pod = crate::kubernetes::pods::pod_manifest(&crate::kubernetes::pods::Plan {
+        session_id,
+        config: &config,
+        image: &image,
+        env: &Map::new(),
+        volumes: &Map::new(),
+        gpu: None,
+        template: None,
+        vpn: Some(got),
+        seen: &seen,
+        instance_name: "kind",
+        vpn_image: &image,
+    })
+    .expect("a pod");
+    pod["spec"]["containers"][0]["args"] = json!(["sleep", "3600"]);
+    let secret = pod["spec"]["initContainers"][0]["env"]
+        .as_array()
+        .and_then(|env| {
+            env.iter()
+                .find_map(|entry| entry["valueFrom"]["secretKeyRef"]["name"].as_str())
+        })
+        .expect("the spoke's Secret")
+        .to_owned();
+    let data: Map<String, Value> = ["SPOKE_PRIVATE_KEY", "SPOKE_PRESHARED_KEY"]
+        .iter()
+        .filter_map(|name| {
+            got["spoke"][*name].as_str().map(|value| {
+                (
+                    (*name).to_owned(),
+                    json!(base64::engine::general_purpose::STANDARD.encode(value)),
+                )
+            })
+        })
+        .collect();
+    let body =
+        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": secret}, "data": data});
+    kube.request(
+        axum::http::Method::POST,
+        &kube.path("secrets", "", ""),
+        &[],
+        Some((&body, "application/json")),
+    )
+    .await
+    .expect("the spoke's Secret");
+    let made = kube
+        .request(
+            axum::http::Method::POST,
+            &kube.path("pods", "", ""),
+            &[],
+            Some((&pod, "application/json")),
+        )
+        .await
+        .expect("the session's pod");
+    let name = made["metadata"]["name"]
+        .as_str()
+        .expect("a name")
+        .to_owned();
+    until(180, &format!("the session pod {name} ready"), || {
+        pod_ready(kube, &name)
+    })
+    .await;
+    name
+}
+
+/// Whether an interface holds a preshared key for a peer, and whether it had a handshake with it.
+async fn wg_peer(
+    kube: &crate::kubernetes::Kube,
+    pod: &str,
+    container: &str,
+    interface: &str,
+    peer: &str,
+) -> (bool, bool) {
+    let shown = kube
+        .exec(pod, container, &["wg", "show", interface], None)
+        .await
+        .expect("wg show");
+    let (mut current, mut key, mut handshake) = ("", false, false);
+    for line in shown.lines().map(str::trim) {
+        if let Some(named) = line.strip_prefix("peer: ") {
+            current = named;
+        } else if current == peer && line == "preshared key: (hidden)" {
+            key = true;
+        } else if current == peer && line.starts_with("latest handshake: ") {
+            handshake = true;
+        }
+    }
+    (key, handshake)
+}
+
+async fn reaches_the_server(
+    kind: &BTreeMap<&str, String>,
+    kube: &crate::kubernetes::Kube,
+    pod: &str,
+) -> bool {
+    kube.exec(
+        pod,
+        "app",
+        &["ping", "-c", "2", "-W", "3", &kind["SERVER_TUN_IP"]],
+        None,
+    )
+    .await
+    .is_ok()
+}
+
+#[tokio::test]
+async fn a_spoke_and_its_hub_hold_its_key_and_a_hub_reconcile_starts_again_takes_it_back() {
+    let Some(kind) = kind_cluster() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = kind_server(&kind, dir.path(), &kind["IMAGE"]);
+    let kube = crate::kubernetes::kube(&app).expect("a client");
+    let record = kind_profile(&kind, &app, "current");
+    let got = acquire(&app, &record, &endpoint(&record, 0), "kind-current")
+        .await
+        .expect("a hub");
+    let hub = crate::vpn::kube::hub_name("kind", got["key"].as_str().expect("a key"));
+    assert!(
+        got["spoke"]["SPOKE_PRESHARED_KEY"]
+            .as_str()
+            .is_some_and(|key| !key.is_empty()),
+        "the hub of the image under test takes a preshared key"
+    );
+    let pod = kind_session(&app, kube, "kind-current", &got).await;
+    let spoke_public = got["spoke_public_key"].as_str().expect("a key");
+    let hub_public = got["spoke"]["HUB_PUBLIC_KEY"].as_str().expect("a key");
+    assert!(reaches_the_server(&kind, kube, &pod).await);
+    assert_eq!(
+        wg_peer(kube, &hub, "gateway", "hub0", spoke_public).await,
+        (true, true)
+    );
+    assert_eq!(
+        wg_peer(kube, &pod, "vpn", "wg0", hub_public).await,
+        (true, true)
+    );
+    // The hub's pod goes; the session that leaves through it has reconcile start it again over its Secret.
+    register(&app, "kind-current", &record, &got);
+    let uid =
+        |pod: Option<Value>| pod.and_then(|pod| pod["metadata"]["uid"].as_str().map(str::to_owned));
+    let before = uid(kube.get("pods", &hub).await.expect("the hub"));
+    kube.request(
+        axum::http::Method::DELETE,
+        &kube.path("pods", &hub, ""),
+        &[("gracePeriodSeconds", "0")],
+        None,
+    )
+    .await
+    .expect("deleted");
+    gateways::reconcile(&app).await;
+    until(300, "the hub started again and ready", || async {
+        let now = uid(kube.get("pods", &hub).await.ok().flatten());
+        now.is_some() && now != before && pod_ready(kube, &hub).await
+    })
+    .await;
+    until(
+        120,
+        "the session reaching the server through the hub again",
+        || reaches_the_server(&kind, kube, &pod),
+    )
+    .await;
+    assert_eq!(
+        wg_peer(kube, &hub, "gateway", "hub0", spoke_public).await,
+        (true, true)
+    );
+    assert_eq!(
+        wg_peer(kube, &pod, "vpn", "wg0", hub_public).await,
+        (true, true)
+    );
+}
+
+#[tokio::test]
+async fn a_hub_of_the_previous_image_gives_its_spoke_no_key_and_carries_it_all_the_same() {
+    let Some(kind) = kind_cluster() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = kind_server(&kind, dir.path(), &kind["PREVIOUS_IMAGE"]);
+    let kube = crate::kubernetes::kube(&app).expect("a client");
+    let record = kind_profile(&kind, &app, "previous");
+    let got = acquire(&app, &record, &endpoint(&record, 0), "kind-previous")
+        .await
+        .expect("a hub");
+    let hub = crate::vpn::kube::hub_name("kind", got["key"].as_str().expect("a key"));
+    let found = kube
+        .get("pods", &hub)
+        .await
+        .expect("read")
+        .expect("the hub");
+    assert_eq!(
+        found["spec"]["containers"][0]["image"],
+        json!(kind["PREVIOUS_IMAGE"])
+    );
+    assert!(got["spoke"].get("SPOKE_PRESHARED_KEY").is_none());
+    // The server has moved on to the image under test, which the session's spoke is of.
+    set(&app, &[("vpn_image", &kind["IMAGE"])]);
+    let pod = kind_session(&app, kube, "kind-previous", &got).await;
+    assert!(reaches_the_server(&kind, kube, &pod).await);
+    let spoke_public = got["spoke_public_key"].as_str().expect("a key");
+    let hub_public = got["spoke"]["HUB_PUBLIC_KEY"].as_str().expect("a key");
+    assert_eq!(
+        wg_peer(kube, &hub, "gateway", "hub0", spoke_public).await,
+        (false, true)
+    );
+    assert_eq!(
+        wg_peer(kube, &pod, "vpn", "wg0", hub_public).await,
+        (false, true)
     );
 }
