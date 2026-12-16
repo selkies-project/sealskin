@@ -288,7 +288,7 @@ async fn perform_deletion(
             set("error", refused.detail.as_str());
         }
         Err(refused) => {
-            log::error!("Deletion task {task_id} failed: {:?}", refused.detail);
+            log::error!("Deletion task {task_id} failed: {}", refused.detail);
             set("error", Some("An error occurred during deletion."));
         }
     }

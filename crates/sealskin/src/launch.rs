@@ -395,15 +395,17 @@ fn autostart_content(
             .collect();
         match crate::api::STRICT
             .decode(kept)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
         {
-            Some(content) => {
+            Ok(content) => {
                 log::info!("[{session_id}] Using custom {flavour}autostart script for '{name}'.");
                 return Some(content);
             }
-            None => {
-                log::error!("[{session_id}] Failed to decode custom {flavour}autostart script.")
+            Err(error) => {
+                log::error!(
+                    "[{session_id}] Failed to decode custom {flavour}autostart script: {error}"
+                );
             }
         }
     }
@@ -473,7 +475,7 @@ pub fn write_autostart(
     })();
     match written {
         Ok(()) => log::info!("[{session_id}] Wrote autostart script to session storage."),
-        Err(error) => log::error!("[{session_id}] Failed to write autostart script: {error:?}"),
+        Err(error) => log::error!("[{session_id}] Failed to write autostart script: {error}"),
     }
 }
 
@@ -692,7 +694,7 @@ pub fn build_launch_spec(request: SpecRequest<'_>) -> LaunchSpec {
         app_config,
         launch_context,
         limits: template
-            .map(crate::config_store::template_limits)
+            .map(|template| crate::config_store::template_limits(template, ""))
             .unwrap_or_default(),
     }
 }

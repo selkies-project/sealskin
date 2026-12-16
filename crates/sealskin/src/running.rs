@@ -115,7 +115,13 @@ impl Host {
                 return host.clone();
             }
             if let Some(rest) = internal.strip_prefix(&format!("{prefix}/")) {
-                return format!("{}/{rest}", host.trim_end_matches('/'));
+                let translated = format!("{}/{rest}", host.trim_end_matches('/'));
+                crate::log_as!(
+                    "app.docker_utils",
+                    debug,
+                    "Translated path '{internal}' -> '{translated}'"
+                );
+                return translated;
             }
         }
         internal.to_owned()

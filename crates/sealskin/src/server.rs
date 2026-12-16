@@ -560,11 +560,34 @@ fn pci_name(ids: &str, vendor: &str, device: &str) -> Option<String> {
 }
 
 fn cpu_model() -> Option<String> {
-    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-    info.lines()
+    let info = std::fs::read_to_string("/proc/cpuinfo")
+        .inspect_err(|error| {
+            crate::log_as!(
+                "app.docker_utils",
+                warn,
+                "Could not read CPU model from /proc/cpuinfo: {error}"
+            );
+        })
+        .ok()?;
+    let model = info
+        .lines()
         .find(|line| line.contains("model name"))
         .and_then(|line| line.split_once(':'))
-        .map(|(_, model)| model.trim().to_owned())
+        .map(|(_, model)| model.trim().to_owned())?;
+    crate::log_as!("app.docker_utils", info, "Detected CPU Model: {model}");
+    Some(model)
+}
+
+/// Whether an executable file of `name` is on the `PATH`, as `shutil.which` finds one.
+fn on_path(name: &str) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
+    path.as_bytes().split(|byte| *byte == b':').any(|folder| {
+        let folder = if folder.is_empty() { b"." } else { folder };
+        let candidate = Path::new(std::ffi::OsStr::from_bytes(folder)).join(name);
+        candidate.is_file()
+            && nix::unistd::access(&candidate, nix::unistd::AccessFlags::X_OK).is_ok()
+    })
 }
 
 /// Make a directory and its parents, the last with `mode`.
@@ -765,6 +788,7 @@ impl App {
             crate::cluster::roles(&settings).join(", "),
             crate::store::describe()["kind"].as_str().unwrap_or("file")
         );
+        crate::api::warn_if_cert_expiring(&settings.proxy_cert_path);
         let keys_base = Path::new(&settings.keys_base_path);
         for directory in [
             keys_base.join("admins"),
@@ -791,24 +815,38 @@ impl App {
             ),
             other => other.map_err(failed("the root key"))?,
         }
-        let sessions = match persistence::read_yaml(Path::new(&settings.sessions_db_path)) {
-            Ok(Value::Object(sessions)) => sessions,
-            Ok(_) => Map::new(),
-            Err(error) => {
-                crate::log_as!(
-                    "app.config_store",
-                    error,
-                    "Failed to load sessions from disk: {error}"
-                );
-                Map::new()
+        let sessions_path = Path::new(&settings.sessions_db_path);
+        let sessions = if sessions_path.exists() {
+            match persistence::read_yaml(sessions_path) {
+                Ok(loaded) => {
+                    crate::log_as!(
+                        "app.config_store",
+                        info,
+                        "Loaded {} session(s) from disk.",
+                        loaded.as_object().map_or(0, Map::len)
+                    );
+                    match loaded {
+                        Value::Object(sessions) => sessions,
+                        _ => Map::new(),
+                    }
+                }
+                Err(error) => {
+                    crate::log_as!(
+                        "app.config_store",
+                        error,
+                        "Failed to load sessions from disk: {error}"
+                    );
+                    Map::new()
+                }
             }
+        } else {
+            crate::log_as!(
+                "app.config_store",
+                info,
+                "Session persistence file not found. Starting with an empty session database."
+            );
+            Map::new()
         };
-        crate::log_as!(
-            "app.config_store",
-            info,
-            "Loaded {} session(s) from disk.",
-            sessions.len()
-        );
         let running = crate::running::Running::default();
         *running
             .host
@@ -891,6 +929,14 @@ impl App {
     /// there is no `caddy` on the `PATH` or the Caddyfile cannot be written.
     #[must_use]
     pub fn run_caddy(&self) -> Option<tokio::process::Child> {
+        if !on_path("caddy") {
+            crate::log_as!(
+                "app.main",
+                error,
+                "'caddy' executable not found in PATH. Please install Caddy and ensure it's in your system's PATH. See https://caddyserver.com/docs/install"
+            );
+            return None;
+        }
         let path = Path::new(&self.settings.caddyfile_path);
         let text = caddyfile(
             &self.settings,
@@ -906,6 +952,12 @@ impl App {
             return None;
         }
         crate::log_as!("app.main", info, "Caddyfile written to {}", path.display());
+        crate::log_as!(
+            "app.main",
+            info,
+            "Starting Caddy with command: caddy run --config {} --adapter caddyfile",
+            self.settings.caddyfile_path
+        );
         let mut command = tokio::process::Command::new("caddy");
         command
             .args([
@@ -953,6 +1005,15 @@ impl App {
             crate::kubernetes::gpus::detect(self, kube.map_err(StartError)?)
                 .await
                 .map_err(|error| StartError(error.to_string()))?;
+        } else {
+            let gpus = crate::api::available_gpus(self);
+            crate::log_as!(
+                "app.providers.docker_provider",
+                info,
+                "Detected {} GPU(s): {}",
+                gpus.len(),
+                crate::config_store::python_str(&Value::Array(gpus))
+            );
         }
         self.check_gpu_settings();
         log::info!("Populating app store cache...");

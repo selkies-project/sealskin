@@ -195,7 +195,10 @@ pub(crate) async fn refresh_with(
             .collect::<Vec<_>>()
             != before
         {
-            log::info!("Offering {count} GPU option(s): {devices:?}");
+            log::info!(
+                "Offering {count} GPU option(s): {}",
+                crate::config_store::python_str(&serde_json::json!(devices))
+            );
         }
         offer(app, gpus);
         return Ok(());
@@ -204,7 +207,11 @@ pub(crate) async fn refresh_with(
     if scanned.is_none() {
         let found = scan(app, kube, local).await?;
         let devices: Vec<String> = found.iter().map(|gpu| python_str(&gpu["device"])).collect();
-        log::info!("Detected {} GPU type(s): {devices:?}", found.len());
+        log::info!(
+            "Detected {} GPU type(s): {}",
+            found.len(),
+            crate::config_store::python_str(&serde_json::json!(devices))
+        );
         *scanned = Some(found);
     }
     offer(app, offered(app, scanned.clone().unwrap_or_default()));

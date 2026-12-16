@@ -26,19 +26,31 @@ async fn shutdown() {
     }
 }
 
-/// End the proxy's process group.
-fn stop_caddy(caddy: Option<&tokio::process::Child>) {
-    let Some(pid) = caddy
-        .and_then(tokio::process::Child::id)
-        .and_then(|pid| i32::try_from(pid).ok())
-    else {
+/// End the proxy's process group, killing it if it is still there after 5 s.
+async fn stop_caddy(caddy: Option<tokio::process::Child>) {
+    use nix::sys::signal::{Signal, killpg};
+    let Some(mut caddy) = caddy.filter(|caddy| caddy.id().is_some()) else {
         return;
     };
+    if !matches!(caddy.try_wait(), Ok(None)) {
+        return;
+    }
+    let Some(pid) = caddy.id().and_then(|pid| i32::try_from(pid).ok()) else {
+        return;
+    };
+    let group = nix::unistd::Pid::from_raw(pid);
     log::info!("Stopping Caddy process group (PID: {pid})...");
-    let _ = nix::sys::signal::killpg(
-        nix::unistd::Pid::from_raw(pid),
-        nix::sys::signal::Signal::SIGTERM,
-    );
+    if killpg(group, Signal::SIGTERM).is_err() {
+        log::warn!("Caddy process already stopped.");
+        return;
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(5), caddy.wait()).await {
+        Ok(_) => log::info!("Caddy process stopped."),
+        Err(_) => {
+            log::warn!("Caddy did not terminate gracefully, killing.");
+            let _ = killpg(group, Signal::SIGKILL);
+        }
+    }
 }
 
 /// The start past the server's state failed, as a lifespan that raises fails uvicorn's.
@@ -53,11 +65,49 @@ impl std::fmt::Display for StartupFailed {
 
 impl std::error::Error for StartupFailed {}
 
+/// Log a failed start as uvicorn logs a lifespan that raised: what went wrong, then that it exits.
+fn startup_failed(why: String) -> StartupFailed {
+    sealskin::log_as!("uvicorn.error", error, "{why}");
+    sealskin::log_as!(
+        "uvicorn.error",
+        error,
+        "Application startup failed. Exiting."
+    );
+    StartupFailed(why)
+}
+
 async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     let port = u16::try_from(settings.api_port)?;
+    log::info!("Starting API server on port {port}...");
+    if std::path::Path::new(&settings.ui_path).is_dir() {
+        sealskin::log_as!(
+            "app.routers.ui",
+            info,
+            "Serving web UI from {}",
+            settings.ui_path
+        );
+    } else {
+        sealskin::log_as!(
+            "app.routers.ui",
+            error,
+            "Web UI directory '{}' does not exist. Build the client (cd client && npm run build) or set SEALSKIN_UI_PATH. /ui will return 404.",
+            settings.ui_path
+        );
+    }
+    sealskin::log_as!(
+        "app.api",
+        info,
+        "SealSkin API server {} starting up...",
+        sealskin::server::VERSION.trim()
+    );
     sealskin::server::set_container_name(sealskin::provider::own_container_name(&settings).await);
-    App::open_store(&settings).map_err(|error| StartupFailed(error.0))?;
-    let app = App::start(settings)?;
+    if let Err(error) = App::open_store(&settings) {
+        return Err(Box::new(startup_failed(error.0)));
+    }
+    let app = match App::start(settings) {
+        Ok(app) => app,
+        Err(error) => return Err(Box::new(startup_failed(error.0))),
+    };
     let caddy = app.run_caddy();
     let prepared = match app.inspect_self().await {
         Ok(()) => {
@@ -67,15 +117,10 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         Err(error) => Err(error),
     };
     if let Err(error) = prepared {
-        stop_caddy(caddy.as_ref());
-        log::error!("Application startup failed. Exiting.");
-        return Err(Box::new(StartupFailed(error.0)));
+        stop_caddy(caddy).await;
+        return Err(Box::new(startup_failed(error.0)));
     }
     sealskin::api::start_jobs(&app);
-    log::info!(
-        "SealSkin API server {} starting up on port {port}...",
-        app.version
-    );
     // Every address, IPv6's and IPv4's, as uvicorn's `host=""` takes them; IPv4's alone where IPv6 is off.
     let listener = match tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port))
         .await
@@ -98,7 +143,7 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     .with_graceful_shutdown(shutdown())
     .await;
     sealskin::api::shut_down(&app).await;
-    stop_caddy(caddy.as_ref());
+    stop_caddy(caddy).await;
     log::info!("All services shut down.");
     Ok(served?)
 }
@@ -112,6 +157,15 @@ fn main() -> ExitCode {
         "Logging configured with level: {}",
         settings.log_level.to_uppercase()
     );
+    if !std::path::Path::new(&settings.server_private_key_path).exists() {
+        sealskin::log_as!(
+            "app.security",
+            error,
+            "Key file not found: {}. Exiting.",
+            settings.server_private_key_path
+        );
+        return ExitCode::FAILURE;
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -125,10 +179,7 @@ fn main() -> ExitCode {
     match runtime.block_on(serve(settings)) {
         Ok(()) => ExitCode::SUCCESS,
         // uvicorn's status for a lifespan that failed to start.
-        Err(error) if error.is::<StartupFailed>() => {
-            log::error!("{error}");
-            ExitCode::from(3)
-        }
+        Err(error) if error.is::<StartupFailed>() => ExitCode::from(3),
         Err(error) => {
             log::error!("{error}");
             ExitCode::FAILURE

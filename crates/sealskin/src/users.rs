@@ -372,11 +372,18 @@ impl Directory {
     ///
     /// A file that exists and cannot be read.
     pub fn reload(&mut self) -> io::Result<()> {
+        log::info!("Reloading users, admins, and groups...");
         let (keys, groups) = (self.keys.as_path(), self.groups_path.as_path());
         let mut users = IndexMap::new();
         let admins = keys.join("admins");
         for username in persistence::list_names(&admins) {
-            let key = persistence::read_bytes(&admins.join(&username))?.unwrap_or_default();
+            let key = match persistence::read_bytes(&admins.join(&username)) {
+                Ok(key) => key.unwrap_or_default(),
+                Err(error) => {
+                    log::error!("Failed to load admin '{username}': {error}");
+                    continue;
+                }
+            };
             let key = String::from_utf8_lossy(&key).trim().to_owned();
             if !key.is_empty() {
                 users.insert(
@@ -395,8 +402,16 @@ impl Directory {
             if users.contains_key(&username) || username == ADMIN {
                 continue;
             }
-            let Some(data) = persistence::read_bytes(&files.join(&username))? else {
-                continue;
+            let data = match persistence::read_bytes(&files.join(&username)) {
+                Ok(Some(data)) => data,
+                Ok(None) => continue,
+                Err(error) => {
+                    log::error!(
+                        "Failed to parse user file {}: {error}",
+                        files.join(&username).display()
+                    );
+                    continue;
+                }
             };
             match parse_user_file(&String::from_utf8_lossy(&data)) {
                 Ok((settings, key)) => {
@@ -791,9 +806,15 @@ pub fn delete_storage(storage: &Path, username: &str) -> io::Result<()> {
 /// A user's home directories on this node: the directories in their storage, sorted.
 #[must_use]
 pub fn home_dirs(storage: &Path, username: &str) -> Vec<String> {
-    let Some(path) = storage_of(storage, username).filter(|_| !reserved_name(username)) else {
+    let Some(path) =
+        storage_of(storage, username).filter(|path| !reserved_name(username) && path.is_dir())
+    else {
         return Vec::new();
     };
+    if let Err(error) = std::fs::read_dir(&path) {
+        log::error!("Error listing home directories for {username}: {error}");
+        return Vec::new();
+    }
     let mut names = dir_names(&path);
     names.sort();
     names

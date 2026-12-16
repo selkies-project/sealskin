@@ -879,7 +879,7 @@ fn ensure_template(app: &Shared, installed: &Map<String, Value>, template: &Path
 }
 
 /// The GPUs this node offers, typed as the Docker provider types them.
-fn available_gpus(app: &Shared) -> Vec<Value> {
+pub(crate) fn available_gpus(app: &crate::server::App) -> Vec<Value> {
     let mut nvidia = 0;
     app.gpus
         .read()
@@ -1083,7 +1083,9 @@ async fn autostart_cache(
         crate::log_as!(
             "app.config_store",
             error,
-            "Refusing autostart cache path for unsafe name {store_name:?}/{source_app_id:?}"
+            "Refusing autostart cache path for unsafe name {}/{}",
+            crate::users::python_repr(&store_name),
+            crate::users::python_repr(source_app_id)
         );
     }
     cache
@@ -1725,7 +1727,7 @@ pub(in crate::api) async fn launch_application(
             Ok(actual)
         })()
         .map_err(|error| {
-            log::error!("[{session_id}] Could not place the launch's file: {error:?}");
+            log::error!("[{session_id}] Could not place the launch's file: {error}");
             super::super::accounts::internal(&format!("{error:?}"))
         })?;
         app.storage_usage.stored(shared, bytes.len() as u64);

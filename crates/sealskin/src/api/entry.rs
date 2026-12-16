@@ -211,6 +211,7 @@ pub(super) fn icon_response(
     let picture = logo
         .starts_with(app_icons::ROUTE)
         .then(|| app_icons::read(std::path::Path::new(&app.settings.app_icons_path), app_id))
+        .and_then(Result::ok)
         .flatten()
         .filter(|picture| !picture.is_empty());
     if let Some(picture) = picture {

@@ -150,6 +150,10 @@ pub async fn fetch(directory: &Path, netrc: &str, name: &str) -> Option<(Vec<u8>
         .await
         {
             Ok(answer) => answer,
+            Err(error) if crate::fetch::too_long(&error) => {
+                log::warn!("Logo {address} is larger than {MAX_BYTES} bytes");
+                return None;
+            }
             Err(error) => {
                 log::warn!("Logo {address} not fetched: {error}");
                 return None;
@@ -158,6 +162,10 @@ pub async fn fetch(directory: &Path, netrc: &str, name: &str) -> Option<(Vec<u8>
     } else {
         match crate::fetch::public(&address, MAX_BYTES, std::time::Duration::from_secs(15)).await {
             Ok(answer) => answer,
+            Err(refused) if crate::fetch::too_long(&refused.0) => {
+                log::warn!("Logo {address} is larger than {MAX_BYTES} bytes");
+                return None;
+            }
             Err(refused) => {
                 log::warn!("Logo {address} not fetched: {}", refused.0);
                 return None;

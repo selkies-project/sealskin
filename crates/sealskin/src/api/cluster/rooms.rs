@@ -704,6 +704,8 @@ async fn serve<S>(
     });
     broadcast_state(&app, &session_id);
     let mut last_username_change = 0.0;
+    let short: String = token.chars().take(6).collect();
+    let mut unhandled = None;
     // Once the writer ends, having sent a close (the token joined again elsewhere, or the socket
     // fell behind), the client has `CLOSE_GRACE` to answer it before the connection is dropped.
     let mut writer = writer;
@@ -730,11 +732,16 @@ async fn serve<S>(
             break;
         }
         if let Some(text) = message.as_text() {
-            let Ok(Value::Object(data)) = serde_json::from_str::<Value>(text) else {
-                log::error!(
-                    "[{session_id}] Unhandled message in the websocket handler for {alias}: not a JSON object."
-                );
-                break;
+            let data = match serde_json::from_str::<Value>(text) {
+                Ok(Value::Object(data)) => data,
+                Ok(_) => {
+                    unhandled = Some("the message is not a JSON object".to_owned());
+                    break;
+                }
+                Err(error) => {
+                    unhandled = Some(error.to_string());
+                    break;
+                }
             };
             let Some(action) = data
                 .get("action")
@@ -747,6 +754,7 @@ async fn serve<S>(
                     .get("action")
                     .is_some_and(|action| action.is_array() || action.is_object())
             {
+                unhandled = Some("the action is not text".to_owned());
                 break;
             }
             let action = action.as_deref();
@@ -782,7 +790,10 @@ async fn serve<S>(
                 .await
             {
                 Ok(()) => {}
-                Err(()) => break,
+                Err(why) => {
+                    unhandled = Some(why);
+                    break;
+                }
             }
         } else if message.is_binary() {
             let readonly = is_viewer
@@ -799,13 +810,13 @@ async fn serve<S>(
             let bytes = Bytes::from(payload);
             if readonly {
                 log::warn!(
-                    "[{session_id}] Received binary packet from read-only user, discarding."
+                    "[{session_id}] Received binary packet from read-only user {short}, discarding."
                 );
                 continue;
             }
             if bytes.len() > 1024 * 1024 {
                 log::warn!(
-                    "[{session_id}] Received oversized binary packet ({} bytes), discarding.",
+                    "[{session_id}] Received oversized binary packet ({} bytes) from {short}, discarding.",
                     bytes.len()
                 );
                 continue;
@@ -835,6 +846,12 @@ async fn serve<S>(
     // the session) has finished.
     drop(stream);
     writer.abort();
+    match unhandled {
+        None => log::info!("[{session_id}] WebSocket disconnected for {alias} ({short})."),
+        Some(why) => log::error!(
+            "[{session_id}] Unhandled exception in websocket handler for {alias} ({short}): {why}"
+        ),
+    }
     leave(
         &app,
         &session_id,
@@ -892,7 +909,7 @@ impl Step<'_> {
         data: &Map<String, Value>,
         alias: &mut String,
         last_username_change: &mut f64,
-    ) -> Result<(), ()> {
+    ) -> Result<(), String> {
         let (app, session_id, token) = (self.app, self.session_id, self.token);
         let controller = self.is_controller;
         match action {
@@ -929,7 +946,7 @@ impl Step<'_> {
                 let new_username = match data.get("username") {
                     None => String::new(),
                     Some(Value::String(name)) => name.trim().to_owned(),
-                    Some(_) => return Err(()),
+                    Some(_) => return Err("the name is not text".to_owned()),
                 };
                 let count = new_username.chars().count();
                 if new_username.is_empty() || count > 25 {
@@ -962,6 +979,11 @@ impl Step<'_> {
                     connection.username.clone_from(&new_username);
                 });
                 super::super::sessions::save_sessions(app).await;
+                log::info!(
+                    "[{session_id}] Viewer {} changed name from '{}' to '{new_username}'.",
+                    token.chars().take(6).collect::<String>(),
+                    crate::yaml::python_str(&old)
+                );
                 app.rooms.broadcast(
                     session_id,
                     &json!({
@@ -977,7 +999,7 @@ impl Step<'_> {
                 let message = match data.get("message") {
                     None => String::new(),
                     Some(Value::String(message)) => message.trim().to_owned(),
-                    Some(_) => return Err(()),
+                    Some(_) => return Err("the message is not text".to_owned()),
                 };
                 if !message.is_empty() && message.chars().count() <= 500 {
                     let at = now_ms();
@@ -1030,10 +1052,7 @@ impl Step<'_> {
                     if let Some(target) = target.as_str()
                         && let Err(error) = stop_container_in_session(app, session_id, target).await
                     {
-                        log::error!(
-                            "[{session_id}] Could not stop the container of '{target}': {error}"
-                        );
-                        return Err(());
+                        return Err(error);
                     }
                     self.reply(&app_list(app, session_id).await);
                 }
@@ -1152,9 +1171,11 @@ async fn app_list(app: &Shared, session_id: &str) -> Value {
             {
                 use base64::Engine as _;
                 let icons = std::path::Path::new(&app.settings.app_icons_path);
-                if let Some(picture) =
-                    crate::app_icons::read(icons, id).filter(|picture| !picture.is_empty())
-                {
+                let picture = crate::app_icons::read(icons, id).unwrap_or_else(|error| {
+                    log::warn!("Failed to load icon for app {id}: {error}");
+                    None
+                });
+                if let Some(picture) = picture.filter(|picture| !picture.is_empty()) {
                     logo = json!(format!(
                         "data:image/png;base64,{}",
                         base64::engine::general_purpose::STANDARD.encode(picture)
@@ -1350,7 +1371,10 @@ async fn assign_slot(app: &Shared, session_id: &str, target: Option<&str>, slot:
         return;
     }
     if !slot.is_null() && !valid_slot(slot) {
-        log::warn!("[{session_id}] Ignored assignment of invalid gamepad slot {slot}.");
+        log::warn!(
+            "[{session_id}] Ignored assignment of invalid gamepad slot {}.",
+            crate::config_store::python_repr(slot)
+        );
         return;
     }
     let Some(target) = target.filter(|target| !target.is_empty()) else {
@@ -1553,7 +1577,10 @@ async fn leave(
     if is_controller {
         log::info!("[{session_id}] Controller disconnected from collab room.");
     } else {
-        log::info!("[{session_id}] Viewer disconnected from collab room.");
+        log::info!(
+            "[{session_id}] Viewer {} disconnected from collab room.",
+            token.chars().take(6).collect::<String>()
+        );
         if was_live && let Some(data) = session(app, session_id) {
             let mut state_changed = false;
             let mut input_released = false;

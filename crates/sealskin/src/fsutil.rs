@@ -139,6 +139,17 @@ pub enum Refusal {
     Io(io::Error),
 }
 
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Outside => {
+                formatter.write_str("The path is outside the directory it must lie in.")
+            }
+            Self::Io(error) => error.fmt(formatter),
+        }
+    }
+}
+
 impl From<io::Error> for Refusal {
     fn from(error: io::Error) -> Self {
         Self::Io(error)

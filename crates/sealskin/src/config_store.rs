@@ -113,7 +113,7 @@ pub fn python_str(value: &Value) -> String {
 }
 
 /// A value as Python's `repr()` writes it.
-fn python_repr(value: &Value) -> String {
+pub fn python_repr(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
@@ -219,9 +219,10 @@ pub fn migrate_legacy_template_settings(settings: &Map<String, Value>) -> Map<St
     migrated
 }
 
-/// The session limits a template sets, each as a number; one that is not is left out.
+/// The session limits a template sets, each as a number; one that is not is left out and logged
+/// with `source`, the template's file, or else its name.
 #[must_use]
-pub fn template_limits(template: &Map<String, Value>) -> Map<String, Value> {
+pub fn template_limits(template: &Map<String, Value>, source: &str) -> Map<String, Value> {
     let mut limits = Map::new();
     for name in TEMPLATE_LIMITS {
         let Some(value) = template.get(name).filter(|value| !value.is_null()) else {
@@ -233,8 +234,13 @@ pub fn template_limits(template: &Map<String, Value>) -> Map<String, Value> {
                 limits.insert(name.into(), taken[name].clone());
             }
             Err(_) => log::error!(
-                "Ignoring {name} of template {}: {value} is not a number.",
-                template.get("name").map(python_str).unwrap_or_default()
+                "Ignoring {name} of template {}: {} is not a number.",
+                if source.is_empty() {
+                    template.get("name").map(python_str).unwrap_or_default()
+                } else {
+                    source.to_owned()
+                },
+                python_repr(value)
             ),
         }
     }
@@ -340,7 +346,7 @@ impl Templates {
                 "settings".into(),
                 Value::Object(migrate_legacy_template_settings(&settings)),
             );
-            template.extend(template_limits(&data));
+            template.extend(template_limits(&data, &path.to_string_lossy()));
             self.templates.insert(template_name.clone(), template);
             self.files.insert(template_name, path);
         }
@@ -536,7 +542,7 @@ pub fn administrators_only(template: &Map<String, Value>) -> bool {
     !run_option_settings(settings).is_empty()
         || !identity_settings(settings).is_empty()
         || !init_settings(settings).is_empty()
-        || !template_limits(template).is_empty()
+        || !template_limits(template, "").is_empty()
 }
 
 /// The settings a template editor who is not an administrator may save: the stored run options,
@@ -650,7 +656,7 @@ pub fn checked_template(
             Value::Object(editor_settings(stored_settings, &submitted)?),
         );
     }
-    let kept = template_limits(&stored);
+    let kept = template_limits(&stored, "");
     for limit in TEMPLATE_LIMITS {
         let held = kept.get(limit).cloned().unwrap_or(Value::Null);
         if !given.iter().any(|field| field == limit) {

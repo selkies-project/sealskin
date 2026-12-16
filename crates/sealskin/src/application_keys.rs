@@ -701,23 +701,32 @@ impl Keys {
         let id = random_hex(8);
         let secret = token_urlsafe(32);
         let made = record("first start", hash(&secret));
-        self.mutate(|keys| {
+        let added = self.mutate(|keys| {
             let has_root = keys
                 .values()
                 .any(|record| record.get("user").and_then(Value::as_str) == Some(users::ADMIN));
             if !has_root {
                 keys.insert(id.clone(), made);
             }
-        })?;
+        });
+        if let Err(error) = added {
+            log::info!("The root key was set elsewhere: {error}");
+            return Ok(());
+        }
         if !self.keys.contains_key(&id) {
             return Ok(());
         }
-        write_private(root_key_path, format!("{PREFIX}{id}_{secret}\n").as_bytes())?;
-        log::warn!(
-            "Generated the root key; sign in to the web app as '{}' with the content of {}, then delete that file.",
-            users::ADMIN,
-            root_key_path.display()
-        );
+        match write_private(root_key_path, format!("{PREFIX}{id}_{secret}\n").as_bytes()) {
+            Ok(()) => log::warn!(
+                "Generated the root key; sign in to the web app as '{}' with the content of {}, then delete that file.",
+                users::ADMIN,
+                root_key_path.display()
+            ),
+            Err(error) => log::error!(
+                "Could not write the root key to {}: {error}",
+                root_key_path.display()
+            ),
+        }
         Ok(())
     }
 }

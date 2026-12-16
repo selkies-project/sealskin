@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use crate::config_store::{is_safe_name, store_env_allowed};
 use crate::form::{self, Field, Kind};
 use crate::settings::Settings;
-use crate::users::truthy;
+use crate::users::{python_repr, truthy};
 use crate::{fsutil, logos, persistence, yaml};
 
 /// The fields of an installed application that belong to its record rather than to the store.
@@ -355,13 +355,38 @@ fn store_docker_overrides(overrides: &Value, app_id: &Value) -> Value {
             kept.insert(key.clone(), value);
         }
     }
-    let dropped: Vec<&String> = overrides
-        .keys()
-        .filter(|key| !kept.contains_key(*key))
+    let mut dropped: Map<String, Value> = overrides
+        .iter()
+        .filter(|(key, _)| !kept.contains_key(*key))
+        .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
+    if let Some(Value::Object(environment)) = overrides.get("environment") {
+        let mut denied: Vec<&String> = environment
+            .keys()
+            .filter(|name| !store_env_allowed(name))
+            .collect();
+        denied.sort();
+        if !denied.is_empty() {
+            dropped.insert("environment".into(), json!(denied));
+        }
+    }
+    if let (Some(Value::Array(taken)), Some(given)) =
+        (kept.get("security_opt"), overrides.get("security_opt"))
+        && Some(given) != kept.get("security_opt")
+    {
+        let refused: Vec<&Value> = given
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|option| !taken.contains(option))
+            .collect();
+        dropped.insert("security_opt".into(), json!(refused));
+    }
     if !dropped.is_empty() {
         log::warn!(
-            "Store app {app_id}: ignoring docker_overrides only an admin may set: {dropped:?}"
+            "Store app {}: ignoring docker_overrides only an admin may set: {}",
+            crate::config_store::python_repr(app_id),
+            crate::config_store::python_str(&Value::Object(dropped))
         );
     }
     Value::Object(kept)
@@ -401,7 +426,7 @@ fn extract_apps(data: &Value) -> Result<Vec<Value>, String> {
             if !safe {
                 log::warn!(
                     "Skipping store app with unsafe id {}",
-                    id.map(ToString::to_string).unwrap_or_default()
+                    crate::config_store::python_repr(id.unwrap_or(&Value::Null))
                 );
             }
             safe
@@ -494,13 +519,16 @@ impl Catalog {
                             Ok(taken) if is_safe_name(text(&taken, "name")) => Some(taken),
                             Ok(taken) => {
                                 log::error!(
-                                    "Skipping app store with unsafe name {:?}.",
-                                    text(&taken, "name")
+                                    "Skipping app store with unsafe name {}.",
+                                    python_repr(text(&taken, "name"))
                                 );
                                 None
                             }
                             Err(why) => {
-                                log::error!("Skipping invalid app store entry {entry}: {why}");
+                                log::error!(
+                                    "Skipping invalid app store entry {}: {why}",
+                                    crate::config_store::python_repr(entry)
+                                );
                                 None
                             }
                         }
@@ -628,15 +656,21 @@ impl Catalog {
             &[&base(store_name), &base(&format!("{app_id}{suffix}"))],
         ) else {
             log::error!(
-                "Refusing autostart cache lookup for unsafe name {store_name:?}/{app_id:?}"
+                "Refusing autostart cache lookup for unsafe name {}/{}",
+                python_repr(store_name),
+                python_repr(app_id)
             );
             return Value::Null;
         };
+        if !std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 0) {
+            return Value::Null;
+        }
         match std::fs::read(&path) {
-            Ok(data) if !data.is_empty() => {
-                json!(base64::engine::general_purpose::STANDARD.encode(data))
+            Ok(data) => json!(base64::engine::general_purpose::STANDARD.encode(data)),
+            Err(error) => {
+                log::error!("Failed to read autostart cache for {app_id}{suffix}: {error}");
+                Value::Null
             }
-            _ => Value::Null,
         }
     }
 
@@ -931,7 +965,10 @@ impl Catalog {
         let mut legacy = Vec::new();
         for entry in raw {
             let Value::Object(entry) = entry else {
-                log::error!("Skipping malformed installed app entry: {entry}");
+                log::error!(
+                    "Skipping malformed installed app entry: {}",
+                    crate::config_store::python_repr(&entry)
+                );
                 continue;
             };
             if !entry.contains_key("overrides") && entry.contains_key("provider_config") {
@@ -944,7 +981,7 @@ impl Catalog {
                 }
                 Err(why) => log::error!(
                     "Skipping invalid installed app entry {}: {why}",
-                    entry.get("id").map(ToString::to_string).unwrap_or_default()
+                    crate::config_store::python_repr(entry.get("id").unwrap_or(&Value::Null))
                 ),
             }
         }
@@ -958,7 +995,7 @@ impl Catalog {
                 }
                 Err(why) => log::error!(
                     "Skipping invalid legacy installed app entry {}: {why}",
-                    entry.get("id").map(ToString::to_string).unwrap_or_default()
+                    crate::config_store::python_repr(entry.get("id").unwrap_or(&Value::Null))
                 ),
             }
         }
@@ -1241,10 +1278,13 @@ fn store(name: &str, url: &str) -> Map<String, Value> {
 }
 
 /// The `ETag` kept beside a cached file.
-fn kept_etag(meta: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(meta).ok()?;
-    let meta: Value = serde_json::from_str(&text).ok()?;
-    meta.get("etag").map(crate::config_store::python_str)
+fn kept_etag(meta: &Path) -> Result<Option<String>, ()> {
+    if !meta.exists() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(meta).map_err(drop)?;
+    let meta: Value = serde_json::from_str(&text).map_err(drop)?;
+    Ok(meta.get("etag").map(crate::config_store::python_str))
 }
 
 fn write_with_etag(
@@ -1294,6 +1334,8 @@ pub async fn refresh_store_caches(catalog: &tokio::sync::RwLock<Catalog>) {
             };
             let meta = PathBuf::from(format!("{}.meta", path.display()));
             let headers: Vec<(&str, String)> = kept_etag(&meta)
+                .ok()
+                .flatten()
                 .map(|etag| vec![("If-None-Match", etag)])
                 .unwrap_or_default();
             let answer = match crate::fetch::get(
@@ -1354,12 +1396,20 @@ pub(crate) async fn fetch_script(
             .unwrap_or_default()
     };
     let Some(cache_dir) = fsutil::safe_join(&directory, &[&name(&store)]) else {
-        log::error!("Refusing autostart cache for unsafe name {store:?}/{app_id:?}");
+        log::error!(
+            "Refusing autostart cache for unsafe name {}/{}",
+            python_repr(&store),
+            python_repr(&app_id)
+        );
         return;
     };
     let Some(cache_path) = fsutil::safe_join(&cache_dir, &[&name(&format!("{app_id}{suffix}"))])
     else {
-        log::error!("Refusing autostart cache for unsafe name {store:?}/{app_id:?}");
+        log::error!(
+            "Refusing autostart cache for unsafe name {}/{}",
+            python_repr(&store),
+            python_repr(&app_id)
+        );
         return;
     };
     let meta = PathBuf::from(format!("{}.meta", cache_path.display()));
@@ -1369,8 +1419,11 @@ pub(crate) async fn fetch_script(
         kept_etag(&read)
     })
     .await
-    .ok()
-    .flatten();
+    .unwrap_or(Ok(None))
+    .unwrap_or_else(|()| {
+        log::warn!("Could not read meta file for {app_id}{suffix}");
+        None
+    });
     let headers: Vec<(&str, String)> = etag
         .map(|etag| vec![("If-None-Match", etag)])
         .unwrap_or_default();

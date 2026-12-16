@@ -260,13 +260,13 @@ pub(super) async fn key_sign_in(
         .map_err(|error| super::accounts::internal(&error.to_string()))?;
     let identity = signed.map_err(|refused| {
         log::warn!(
-            "Refused a key at the web sign-in from {}: {:?}",
+            "Refused a key at the web sign-in from {}: {}",
             if address.is_empty() {
                 "an unknown address"
             } else {
                 &address
             },
-            refused.detail
+            crate::users::python_repr(&refused.detail)
         );
         let status = if refused.code == "locked" {
             StatusCode::TOO_MANY_REQUESTS

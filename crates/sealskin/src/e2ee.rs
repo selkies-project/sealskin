@@ -471,7 +471,15 @@ impl Sessions {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = held.len();
         held.retain(|_, session| session.last_used.elapsed() <= ttl);
-        before - held.len()
+        let pruned = before - held.len();
+        if pruned > 0 {
+            crate::log_as!(
+                "app.security",
+                debug,
+                "Pruned {pruned} idle crypto session(s)."
+            );
+        }
+        pruned
     }
 }
 

@@ -223,6 +223,15 @@ pub(crate) fn connector_within<R>(
         .wrap_connector(http)
 }
 
+/// How the error of an answer longer than it may be begins.
+const TOO_LONG: &str = "The answer is longer than";
+
+/// Whether `error` refused an answer for being longer than it may be.
+#[must_use]
+pub fn too_long(error: &str) -> bool {
+    error.starts_with(TOO_LONG)
+}
+
 async fn read(
     response: hyper::Response<hyper::body::Incoming>,
     url: &url::Url,
@@ -237,10 +246,7 @@ async fn read(
         if let Some(chunk) = frame.data_ref() {
             data.extend_from_slice(chunk);
             if most.is_some_and(|most| data.len() > most) {
-                return Err(format!(
-                    "The answer is longer than {} bytes.",
-                    most.unwrap_or(0)
-                ));
+                return Err(format!("{TOO_LONG} {} bytes.", most.unwrap_or(0)));
             }
         }
     }
@@ -264,7 +270,25 @@ fn redirect(status: u16, headers: &HeaderMap, from: &url::Url) -> Option<url::Ur
 /// the host's `machine` entry, else `default`, when it has a password.
 #[must_use]
 pub fn netrc_authorization(path: &str, host: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            // The kind alone, as Python names it: the message may quote the file.
+            let kind = match error.kind() {
+                std::io::ErrorKind::PermissionDenied => "PermissionError",
+                std::io::ErrorKind::IsADirectory => "IsADirectoryError",
+                std::io::ErrorKind::InvalidData => "UnicodeDecodeError",
+                _ => "OSError",
+            };
+            crate::log_as!(
+                "app.registries",
+                warn,
+                "HTTP credentials not read from {path}: {kind}"
+            );
+            return None;
+        }
+    };
     let mut tokens = text.split_whitespace();
     let mut entries: Vec<(Option<String>, String, String)> = Vec::new();
     let mut current: Option<(Option<String>, String, String)> = None;

@@ -269,7 +269,10 @@ impl SignIns {
             .unwrap_or_default()
             .to_owned();
         if let Some(why) = outcome.ended {
-            log::info!("The identity provider ended the sign-in of '{username}': {why:?}");
+            log::info!(
+                "The identity provider ended the sign-in of '{username}': {}",
+                crate::users::python_repr(&why)
+            );
             self.revoke(kid);
             return false;
         }
@@ -291,7 +294,8 @@ impl SignIns {
         }
         if let Some(why) = outcome.failed {
             log::warn!(
-                "Could not check the sign-in of '{username}' with the identity provider: {why:?}"
+                "Could not check the sign-in of '{username}' with the identity provider: {}",
+                crate::users::python_repr(&why)
             );
         }
         self.save_or_log();

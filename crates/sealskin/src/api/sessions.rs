@@ -115,10 +115,15 @@ pub(in crate::api) async fn save_sessions(app: &Shared) {
             .clone(),
     );
     let path = PathBuf::from(&app.settings.sessions_db_path);
+    let count = snapshot.as_object().map_or(0, Map::len);
     let written =
         tokio::task::spawn_blocking(move || crate::persistence::write_yaml(&path, &snapshot)).await;
     match written {
-        Ok(Ok(())) => log::debug!("Saved the sessions to disk."),
+        Ok(Ok(())) => crate::log_as!(
+            "app.config_store",
+            debug,
+            "Saved {count} session(s) to disk."
+        ),
         Ok(Err(error)) => crate::log_as!(
             "app.config_store",
             error,

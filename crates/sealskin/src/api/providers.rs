@@ -54,9 +54,13 @@ fn to_app(fragment: &str) -> Response {
         .into_response()
 }
 
-/// Send the browser to the web app with the code of what went wrong, ending the flow's cookie.
-fn failed(code: &str) -> Response {
-    log::warn!("Refused an identity provider sign-in: {code:?}");
+/// Log a refused sign-in and send the browser to the web app with its code, ending the flow's
+/// cookie.
+fn failed(why: &str, code: &str) -> Response {
+    log::warn!(
+        "Refused an identity provider sign-in: {}",
+        crate::users::python_repr(why)
+    );
     with_cookie(to_app(&format!("sso-error={code}")), &flow_cookie_deleted())
 }
 
@@ -65,10 +69,7 @@ fn failed(code: &str) -> Response {
 fn refused_flow(failure: &Failure) -> Response {
     match failure {
         Failure::Unhandled(why) => super::apps::unhandled(why),
-        refused => {
-            log::warn!("Refused an identity provider sign-in: {refused}");
-            failed(refused.code())
-        }
+        refused => failed(&refused.to_string(), refused.code()),
     }
 }
 
@@ -148,11 +149,13 @@ pub(super) async fn oidc_callback(
     super::LastQuery(callback): super::LastQuery<Callback>,
 ) -> Response {
     if !callback.error.is_empty() {
-        log::warn!(
-            "Refused an identity provider sign-in: \"the provider answered {:?}\"",
-            callback.error
+        return failed(
+            &format!(
+                "the provider answered {}",
+                crate::users::python_repr(&callback.error)
+            ),
+            "refused",
         );
-        return failed("refused");
     }
     let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();
     let finished = async {
@@ -323,7 +326,12 @@ fn no_store(status: StatusCode) -> Response {
 }
 
 /// End the sign-ins a provider's logout names, and their users' web sign-in stamps.
-fn end_sign_ins(app: &Shared, ends: impl Fn(&serde_json::Value) -> bool) {
+/// End the sign-ins `ends` picks; `name_id` is the SAML subject a logout request named.
+fn end_sign_ins(
+    app: &Shared,
+    ends: impl Fn(&serde_json::Value) -> bool,
+    name_id: Option<Option<&str>>,
+) {
     let ended = app
         .sign_ins
         .lock()
@@ -332,12 +340,21 @@ fn end_sign_ins(app: &Shared, ends: impl Fn(&serde_json::Value) -> bool) {
     if ended.is_empty() {
         return;
     }
-    crate::log_as!(
-        "app.sso",
-        info,
-        "The identity provider ended {} sign-in(s).",
-        ended.len()
-    );
+    match name_id {
+        Some(name_id) => crate::log_as!(
+            "app.sso",
+            info,
+            "The identity provider ended {} sign-in(s) of {}.",
+            ended.len(),
+            name_id.map_or_else(|| "None".to_owned(), crate::users::python_repr)
+        ),
+        None => crate::log_as!(
+            "app.sso",
+            info,
+            "The identity provider ended {} sign-in(s).",
+            ended.len()
+        ),
+    }
     let mut directory = app
         .users
         .write()
@@ -362,12 +379,15 @@ pub(super) async fn oidc_backchannel_logout(
     let token = fields.get("logout_token").map_or("", String::as_str);
     match provider::backchannel_logout(&app.settings, &app.sso_flows, token).await {
         Ok(ends) => {
-            end_sign_ins(&app, ends);
+            end_sign_ins(&app, ends, None);
             no_store(StatusCode::OK)
         }
         Err(Failure::Unhandled(why)) => super::apps::unhandled(&why),
         Err(failure) => {
-            log::warn!("Refused a logout token: {failure}");
+            log::warn!(
+                "Refused a logout token: {}",
+                crate::users::python_repr(&failure.to_string())
+            );
             no_store(StatusCode::BAD_REQUEST)
         }
     }
@@ -389,10 +409,13 @@ pub(super) async fn oidc_frontchannel_logout(
     match provider::frontchannel_logout(&app.settings, &app.sso_flows, &logout.iss, &logout.sid)
         .await
     {
-        Ok(Some(ends)) => end_sign_ins(&app, ends),
+        Ok(Some(ends)) => end_sign_ins(&app, ends, None),
         Ok(None) => {}
         Err(Failure::Unhandled(why)) => return super::apps::unhandled(&why),
-        Err(failure) => log::warn!("Could not act on a front-channel logout: {failure}"),
+        Err(failure) => log::warn!(
+            "Could not act on a front-channel logout: {}",
+            crate::users::python_repr(&failure.to_string())
+        ),
     }
     let mut response = no_store(StatusCode::OK);
     response.headers_mut().insert(
@@ -420,8 +443,8 @@ pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> 
         std::collections::HashMap::new()
     };
     match provider::saml_logout(&app.settings, &app.sso_flows, &base, &query, &fields).await {
-        Ok((ends, url)) => {
-            end_sign_ins(&app, ends);
+        Ok((ends, url, name_id)) => {
+            end_sign_ins(&app, ends, Some(name_id.as_deref()));
             match HeaderValue::from_str(&url) {
                 Ok(location) => {
                     (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
@@ -431,7 +454,10 @@ pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> 
         }
         Err(Failure::Unhandled(why)) => super::apps::unhandled(&why),
         Err(failure) => {
-            log::warn!("Refused a logout request: {failure}");
+            log::warn!(
+                "Refused a logout request: {}",
+                crate::users::python_repr(&failure.to_string())
+            );
             HttpError::new(StatusCode::BAD_REQUEST, failure.code()).into_response()
         }
     }
@@ -505,7 +531,10 @@ pub(super) async fn register(
         ));
     }
     let refused = |failure: Failure| {
-        log::warn!("Refused a sign-in: {:?}", failure.to_string());
+        log::warn!(
+            "Refused a sign-in: {}",
+            crate::users::python_repr(&failure.to_string())
+        );
         HttpError::new(StatusCode::BAD_REQUEST, failure.code())
     };
     let binding = super::credentials::cookie(&headers, COOKIE).unwrap_or_default();

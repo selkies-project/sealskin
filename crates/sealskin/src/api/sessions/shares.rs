@@ -225,7 +225,10 @@ fn share_file(app: &Shared, share_id: &str) -> Option<PathBuf> {
 /// Remove the public copy of a shared file, logging a failure.
 pub(in crate::api) fn remove_share_file(app: &Shared, share_id: &str) {
     let Some(path) = share_file(app, share_id) else {
-        log::error!("Refusing to delete share file for invalid id {share_id:?}");
+        log::error!(
+            "Refusing to delete share file for invalid id {}",
+            crate::users::python_repr(share_id)
+        );
         return;
     };
     if path.exists()

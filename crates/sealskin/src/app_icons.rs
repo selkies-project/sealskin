@@ -39,12 +39,16 @@ fn path(directory: &Path, app_id: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("'{app_id}' is not an application id."))
 }
 
-/// An application's uploaded icon; none where it has none.
-#[must_use]
-pub fn read(directory: &Path, app_id: &str) -> Option<Vec<u8>> {
-    persistence::read_bytes(&path(directory, app_id).ok()?)
-        .ok()
-        .flatten()
+/// An application's uploaded icon; none where it has none or `app_id` names no file.
+///
+/// # Errors
+///
+/// The icon's file or object cannot be read.
+pub fn read(directory: &Path, app_id: &str) -> std::io::Result<Option<Vec<u8>>> {
+    match path(directory, app_id) {
+        Ok(path) => persistence::read_bytes(&path),
+        Err(_) => Ok(None),
+    }
 }
 
 fn write(directory: &Path, app_id: &str, picture: &[u8]) -> Result<String, String> {
@@ -72,7 +76,7 @@ pub fn save(directory: &Path, app_id: &str, logo: &str) -> Result<String, String
     }
     if let Some(other) = logo.strip_prefix(ROUTE) {
         return match read(directory, other) {
-            Some(copied) if !copied.is_empty() => write(directory, app_id, &copied),
+            Ok(Some(copied)) if !copied.is_empty() => write(directory, app_id, &copied),
             _ => Ok(String::new()),
         };
     }
@@ -129,7 +133,7 @@ mod tests {
             save(directory, "one", &jpeg),
             Ok("/api/app_icon/one".into())
         );
-        let kept = read(directory, "one").expect("kept");
+        let kept = read(directory, "one").expect("readable").expect("kept");
         assert_eq!(
             image::guess_format(&kept).expect("a format"),
             image::ImageFormat::Png
@@ -140,7 +144,10 @@ mod tests {
             save(directory, "two", "/api/app_icon/one"),
             Ok("/api/app_icon/two".into())
         );
-        assert_eq!(read(directory, "two"), read(directory, "one"));
+        assert_eq!(
+            read(directory, "two").expect("readable"),
+            read(directory, "one").expect("readable")
+        );
         assert_eq!(
             save(directory, "three", "/api/app_icon/missing"),
             Ok(String::new())
@@ -150,11 +157,11 @@ mod tests {
             Ok("https://example.com/x.png".into())
         );
         forget(directory, "one", Some("/api/app_icon/one"));
-        assert!(read(directory, "one").is_some());
+        assert!(read(directory, "one").expect("readable").is_some());
         forget(directory, "one", Some("https://example.com/x.png"));
-        assert!(read(directory, "one").is_none());
+        assert!(read(directory, "one").expect("readable").is_none());
         forget(directory, "two", None);
-        assert!(read(directory, "two").is_none());
+        assert!(read(directory, "two").expect("readable").is_none());
         assert!(save(directory, "one", "bm90IGEgcGljdHVyZQ==").is_err());
     }
 
@@ -189,7 +196,8 @@ mod tests {
             Ok("/api/app_icon/small".into())
         );
         let kept =
-            image::load_from_memory(&read(directory, "small").expect("kept")).expect("a picture");
+            image::load_from_memory(&read(directory, "small").expect("readable").expect("kept"))
+                .expect("a picture");
         assert_eq!(
             (kept.width(), kept.height()),
             (16, 8),

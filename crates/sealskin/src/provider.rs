@@ -1971,13 +1971,14 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         Ok(id) => id,
         Err(failure) if failure.status.is_none() => return Err(failure.into()),
         Err(failure) => {
-            log::error!("[{session_id}] Docker API error on launch: {failure}");
             if failure.not_found() && failure.message.contains("image") {
+                log::error!("[{session_id}] Image '{image}' not found after pull attempt.");
                 return Err(LaunchError::Refused(
                     hyper::StatusCode::INTERNAL_SERVER_ERROR,
                     format!("Application image '{image}' not found on host."),
                 ));
             }
+            log::error!("[{session_id}] Docker API error on launch: {failure}");
             remove_unstarted(&client, &name, session_id).await;
             let lowered = failure.message.to_lowercase();
             let detail = if lowered.contains("unresolvable cdi devices") {
@@ -2770,6 +2771,10 @@ pub async fn remote_image_digest(
             log::warn!("Image '{image}' not found in remote registry.");
             Ok(None)
         }
+        Err(failure) if failure.status.is_none() => {
+            log::error!("Docker error inspecting remote image '{image}': {failure}");
+            Ok(None)
+        }
         Err(failure) => {
             log::error!("Docker API error inspecting remote image '{image}': {failure}");
             Ok(None)
@@ -2893,7 +2898,11 @@ fn published_ports(
             .filter(|port| !port.is_empty())?
             .parse::<i64>()
             .ok()?;
-        log::info!("Discovered external {what} port mapping: {internal} -> {host_port}");
+        crate::log_as!(
+            "app.docker_utils",
+            info,
+            "Discovered external {what} port mapping: {internal} -> {host_port}"
+        );
         Some(host_port)
     };
     (
@@ -2954,14 +2963,16 @@ async fn inspect_self_as(
     let container = match found {
         Ok(Some(container)) => container,
         Ok(None) => {
-            log::warn!(
+            crate::log_as!(
+                "app.docker_utils",
+                warn,
                 "Could not find this server's own container by host name '{}' or the name 'sealskin'. Path remapping will be disabled.",
                 host.instance_name
             );
             return Ok((host, (None, None)));
         }
         Err(Ok(taken)) => {
-            log::error!("{taken}");
+            crate::log_as!("app.docker_utils", error, "{taken}");
             return Err(taken);
         }
         Err(Err(error)) => {
@@ -2986,10 +2997,16 @@ async fn inspect_self_as(
             && !source.is_empty()
             && !destination.is_empty()
         {
-            host.path_prefix_map
-                .retain(|(prefix, _)| prefix != destination);
-            host.path_prefix_map
-                .push((destination.to_owned(), source.to_owned()));
+            match host
+                .path_prefix_map
+                .iter_mut()
+                .find(|(prefix, _)| prefix == destination)
+            {
+                Some(kept) => source.clone_into(&mut kept.1),
+                None => host
+                    .path_prefix_map
+                    .push((destination.to_owned(), source.to_owned())),
+            }
         }
     }
     if host.path_prefix_map.is_empty() {
@@ -2997,6 +3014,24 @@ async fn inspect_self_as(
             "app.docker_utils",
             warn,
             "Could not find any usable mount points on the current container."
+        );
+    } else {
+        let prefixes: Vec<String> = host
+            .path_prefix_map
+            .iter()
+            .map(|(prefix, host)| {
+                format!(
+                    "{}: {}",
+                    crate::users::python_repr(prefix),
+                    crate::users::python_repr(host)
+                )
+            })
+            .collect();
+        crate::log_as!(
+            "app.docker_utils",
+            info,
+            "Detected container mount prefixes: {{{}}}",
+            prefixes.join(", ")
         );
     }
     let networks = container["NetworkSettings"]["Networks"].as_object();
@@ -3019,7 +3054,9 @@ async fn inspect_self_as(
                 "Discovered self-container network: {name}"
             );
         }
-        None => log::error!(
+        None => crate::log_as!(
+            "app.docker_utils",
+            error,
             "This server's container is on no network (network mode '{}'), so it cannot reach the sessions it starts. Run it on a network of its own, such as one made with `podman network create sealskin` and joined with `--network sealskin`.",
             container["HostConfig"]["NetworkMode"]
                 .as_str()

@@ -587,9 +587,11 @@ async fn catch_up(app: &Shared) -> bool {
 /// What the shutdown leaves done once the server stopped listening: the catalogs' syncs stopped,
 /// this node's usage counted and written.
 pub async fn shut_down(app: &Shared) {
+    log::info!("API server shutting down...");
     crate::prootapps::sync::stop(app);
     crate::bakery::builds::stop(app);
     sessions::shut_down(app).await;
+    log::info!("Background tasks stopped.");
 }
 
 /// The sessions reconciled with the backend, as the start does it before it listens.
@@ -780,6 +782,8 @@ pub mod proxy_auth;
 pub(crate) use providers::quoteattr;
 mod sessions;
 mod ui;
+
+pub(crate) use sessions::launch::available_gpus;
 mod vpn;
 
 /// What a decoded path escapes again: what a URI's path cannot hold, and `%`.
@@ -1020,11 +1024,28 @@ async fn sealed(State(app): State<Shared>, request: Request, next: Next) -> Resp
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let limit = Duration::from_secs(IDEMPOTENCY_SECONDS);
             cells.retain(|_, (stamp, cell)| stamp.elapsed() < limit || !cell.initialized());
-            cells
-                .entry(cache_key.clone())
-                .or_insert_with(|| (Instant::now(), Arc::new(OnceCell::new())))
-                .1
-                .clone()
+            let cell = cells.get(&cache_key).map(|(_, cell)| cell.clone());
+            if let Some(cell) = &cell {
+                let key: String = idempotency_key.chars().take(8).collect();
+                if cell.initialized() {
+                    crate::log_as!(
+                        "app.security",
+                        info,
+                        "Idempotent replay for {path} (key {key})"
+                    );
+                } else {
+                    crate::log_as!(
+                        "app.security",
+                        info,
+                        "Idempotent wait for in-flight {path} (key {key})"
+                    );
+                }
+            }
+            cell.unwrap_or_else(|| {
+                let cell = Arc::new(OnceCell::new());
+                cells.insert(cache_key.clone(), (Instant::now(), cell.clone()));
+                cell
+            })
         };
         let captured = cell.get_or_init(|| capture(next, request)).await.clone();
         // A refusal or a failure is not kept: the retry runs again.
@@ -1050,7 +1071,11 @@ async fn sealed(State(app): State<Shared>, request: Request, next: Next) -> Resp
         return match e2ee::seal(&key, &captured.body) {
             Some(envelope) => answer(captured.status, &envelope),
             None => {
-                log::error!("Encryption Error for {path}");
+                crate::log_as!(
+                    "app.security",
+                    error,
+                    "Encryption Error for {path}: the session's key does not seal"
+                );
                 answer(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     &json!({ "detail": "Encryption failed server-side." }),
@@ -1116,19 +1141,24 @@ impl FromRequest<Shared> for Document {
         let key = key.ok_or_else(|| {
             HttpError::new(StatusCode::BAD_REQUEST, "Invalid or missing session ID")
         })?;
-        let refused = || {
-            log::warn!(
-                "Failed to decrypt request for session {}...",
+        let refused = |why: &str| {
+            crate::log_as!(
+                "app.security",
+                warn,
+                "Failed to decrypt request for session {}...: {why}",
                 crypto_session.get(..8).unwrap_or(crypto_session)
             );
             HttpError::new(StatusCode::BAD_REQUEST, "Failed to decrypt request")
         };
-        let envelope: Envelope = serde_json::from_slice(&body).map_err(|_| refused())?;
-        let plaintext = e2ee::open(&key, &envelope).ok_or_else(refused)?;
+        let envelope: Envelope =
+            serde_json::from_slice(&body).map_err(|error| refused(&error.to_string()))?;
+        let plaintext = e2ee::open(&key, &envelope)
+            .ok_or_else(|| refused("the envelope does not open with the session's key"))?;
         // Python's `json.loads` of the plaintext may be any document; the routes take objects.
         match serde_json::from_slice(&plaintext) {
             Ok(Value::Object(document)) => Ok(Self(document)),
-            _ => Err(refused()),
+            Ok(_) => Err(refused("the request is not a JSON object")),
+            Err(error) => Err(refused(&error.to_string())),
         }
     }
 }
@@ -1636,17 +1666,42 @@ fn system_stats(app: &App) -> (Value, Value) {
 }
 
 /// When the proxy's TLS certificate ends, seconds since the epoch; none for no readable one.
-fn proxy_cert_not_after(path: &str) -> Option<f64> {
-    let data = std::fs::read(path).ok()?;
-    let (_, pem) = x509_parser::pem::parse_x509_pem(&data).ok()?;
-    let certificate = pem.parse_x509().ok()?;
-    certificate
-        .validity()
-        .not_after
-        .timestamp()
-        .to_string()
-        .parse()
-        .ok()
+pub(crate) fn proxy_cert_not_after(path: &str) -> Option<f64> {
+    let read = std::fs::read(path)
+        .map_err(|error| crate::fsutil::python_os_error(&error, std::path::Path::new(path)))
+        .and_then(|data| {
+            let (_, pem) =
+                x509_parser::pem::parse_x509_pem(&data).map_err(|error| error.to_string())?;
+            let certificate = pem.parse_x509().map_err(|error| error.to_string())?;
+            Ok(certificate.validity().not_after.timestamp())
+        });
+    match read {
+        Ok(seconds) => seconds.to_string().parse().ok(),
+        Err(error) => {
+            crate::log_as!(
+                "app.security",
+                warn,
+                "Could not read proxy certificate {path}: {error}"
+            );
+            None
+        }
+    }
+}
+
+/// Log the proxy's TLS certificate as expired, or as ending within 14 days.
+pub fn warn_if_cert_expiring(path: &str) {
+    let Some(ends) = proxy_cert_not_after(path) else {
+        return;
+    };
+    let remaining = (ends - crate::cluster::now()) / 86400.0;
+    if remaining < 0.0 {
+        log::error!(
+            "The proxy TLS certificate at {path} EXPIRED {:.0} day(s) ago. HTTPS clients will fail with 'Failed to fetch' until it is renewed.",
+            -remaining
+        );
+    } else if remaining < 14.0 {
+        log::warn!("The proxy TLS certificate at {path} expires in {remaining:.0} day(s).");
+    }
 }
 
 #[derive(Deserialize)]

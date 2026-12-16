@@ -1185,7 +1185,7 @@ pub async fn saml_logout(
     base_url: &str,
     raw_query: &str,
     form: &HashMap<String, String>,
-) -> Result<(impl Fn(&Value) -> bool + use<>, String), Failure> {
+) -> Result<(impl Fn(&Value) -> bool + use<>, String, Option<String>), Failure> {
     let found = idp(settings, flows, false).await?;
     let malformed =
         |why: String| refused("failed", format!("the logout request is malformed: {why}"));
@@ -1311,6 +1311,7 @@ pub async fn saml_logout(
     }
     let url = joined(target, &urlencode(&pairs));
     let prefix = format!("saml {} ", found.entity_id.unwrap_or_default());
+    let named = name_id.clone();
     let ends = move |record: &Value| {
         let text = |name: &str| record.get(name).and_then(Value::as_str);
         text("via") == Some("saml")
@@ -1320,7 +1321,7 @@ pub async fn saml_logout(
                 || text("session_index")
                     .is_some_and(|index| sessions.iter().any(|session| session == index)))
     };
-    Ok((ends, url))
+    Ok((ends, url, named))
 }
 
 #[cfg(test)]

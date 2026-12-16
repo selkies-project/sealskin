@@ -157,10 +157,15 @@ async fn capture(session_id: &str, session: &Map<String, Value>) -> Option<Value
     {
         Ok(answer) => answer,
         Err(error) => {
+            let why = if crate::fetch::too_long(&error) {
+                "the answer is too long."
+            } else {
+                &error
+            };
             crate::log_as!(
                 "app.screenshots",
                 debug,
-                "[{session_id}] No screenshot: {error}"
+                "[{session_id}] No screenshot: {why}"
             );
             return None;
         }
@@ -412,7 +417,7 @@ pub(in crate::api) async fn send_file(
     )
     .await?
     .map_err(|error| {
-        log::error!("[{session_id}] Failed to move reassembled file to session storage: {error:?}");
+        log::error!("[{session_id}] Failed to move reassembled file to session storage: {error}");
         HttpError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Could not place file in session storage.",

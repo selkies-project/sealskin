@@ -93,6 +93,8 @@ pub(super) async fn app_icon(
     }
     let picture =
         crate::app_icons::read(std::path::Path::new(&app.settings.app_icons_path), &app_id)
+            .ok()
+            .flatten()
             .filter(|picture| !picture.is_empty())
             .ok_or_else(not_found)?;
     Ok(answer(

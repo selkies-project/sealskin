@@ -221,10 +221,10 @@ fn own_record(
         crate::log_as!(
             "app.routers.peer",
             warn,
-            "Node '{}' asked for the roles {:?} and keeps {:?}: a node joins again to change its roles.",
+            "Node '{}' asked for the roles {} and keeps {}: a node joins again to change its roles.",
             node.get("id").and_then(Value::as_str).unwrap_or_default(),
-            written.get("roles"),
-            kept.get("roles")
+            crate::config_store::python_repr(written.get("roles").unwrap_or(&Value::Null)),
+            crate::config_store::python_repr(kept.get("roles").unwrap_or(&Value::Null))
         );
     }
     for field in STANDING {

@@ -484,7 +484,7 @@ async fn to_storage(
     )
     .await?;
     let actual = placed.map_err(|error| {
-        log::error!("Failed to move reassembled file to storage for user '{username}': {error:?}");
+        log::error!("Failed to move reassembled file to storage for user '{username}': {error}");
         HttpError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Could not place file in session storage.",
