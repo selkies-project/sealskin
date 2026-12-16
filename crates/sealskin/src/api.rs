@@ -310,6 +310,133 @@ pub fn router(app: Shared) -> Router {
     Router::new()
         .fallback_service(routes)
         .layer(middleware::from_fn_with_state(app, as_starlette))
+        .layer(middleware::from_fn(access_log))
+}
+
+/// uvicorn's access line, which the Python server lets through at `DEBUG` alone (it mutes
+/// uvicorn's loggers otherwise): `client - "METHOD path?query HTTP/1.1" status`.
+async fn access_log(request: Request, next: Next) -> Response {
+    if log::max_level() < log::LevelFilter::Debug {
+        return next.run(request).await;
+    }
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
+    let client = uvicorn_client(peer, request.headers())
+        .map(|(host, port)| format!("{host}:{port}"))
+        .unwrap_or_default();
+    let target = request
+        .uri()
+        .path_and_query()
+        .map_or("/", |target| target.as_str())
+        .replace('"', "%22");
+    let version = match request.version() {
+        axum::http::Version::HTTP_10 => "1.0",
+        _ => "1.1",
+    };
+    let socket = request
+        .headers()
+        .get(header::UPGRADE)
+        .is_some_and(|upgrade| upgrade.as_bytes().eq_ignore_ascii_case(b"websocket"));
+    let line = format!(
+        "{client} - \"{} {target} HTTP/{version}\"",
+        request.method()
+    );
+    let response = next.run(request).await;
+    let status = response.status().as_u16();
+    // uvicorn's websockets protocol logs a socket on its error logger, not as an access.
+    match (socket, status) {
+        (true, 101) => {
+            crate::log_as!(
+                "uvicorn.error",
+                info,
+                "{client} - \"WebSocket {target}\" [accepted]"
+            );
+            crate::log_as!("uvicorn.error", info, "connection open");
+        }
+        (true, status) => {
+            crate::log_as!(
+                "uvicorn.error",
+                info,
+                "{client} - \"WebSocket {target}\" {status}"
+            );
+        }
+        (false, status) => crate::log_as!("uvicorn.access", info, "{line} {status}"),
+    }
+    response
+}
+
+/// The client uvicorn's `proxy_headers` gives a request: its peer, or for a peer at 127.0.0.1 or
+/// ::1, the last address `X-Forwarded-For` names that is neither (the first where all are), with
+/// the port it names or 0.
+fn uvicorn_client(
+    peer: Option<std::net::SocketAddr>,
+    headers: &HeaderMap,
+) -> Option<(String, u16)> {
+    let peer = peer?;
+    let host = match peer.ip() {
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map_or(std::net::IpAddr::V6(v6), std::net::IpAddr::V4),
+        v4 => v4,
+    };
+    let trusted = |host: &str| {
+        host.parse::<std::net::IpAddr>().is_ok_and(|address| {
+            address == std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                || address == std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        })
+    };
+    let own = (host.to_string(), peer.port());
+    if !trusted(&own.0) {
+        return Some(own);
+    }
+    let forwarded: Vec<String> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .map(|value| {
+            value
+                .as_bytes()
+                .iter()
+                .map(|byte| char::from(*byte))
+                .collect()
+        })
+        .collect();
+    if forwarded.is_empty() {
+        return Some(own);
+    }
+    let joined = forwarded.join(", ");
+    let hosts: Vec<&str> = joined.split(',').map(str::trim).collect();
+    let parse = |value: &str| -> (String, u16) {
+        if let Some(rest) = value.strip_prefix('[') {
+            return match rest.find(']') {
+                None => (value.to_owned(), 0),
+                Some(end) => match &rest[end + 1..] {
+                    "" => (rest[..end].to_owned(), 0),
+                    after => match after.strip_prefix(':') {
+                        Some(port) => (rest[..end].to_owned(), port.parse().unwrap_or(0)),
+                        None => (value.to_owned(), 0),
+                    },
+                },
+            };
+        }
+        if value.matches(':').count() == 1
+            && let Some((host, port)) = value.rsplit_once(':')
+        {
+            return match port.parse() {
+                Ok(port) => (host.to_owned(), port),
+                Err(_) => (value.to_owned(), 0),
+            };
+        }
+        (value.to_owned(), 0)
+    };
+    let found = hosts
+        .iter()
+        .rev()
+        .map(|value| parse(value))
+        .find(|(host, _)| !trusted(host))
+        .unwrap_or_else(|| parse(hosts[0]));
+    Some(if found.0.is_empty() { own } else { found })
 }
 
 /// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.

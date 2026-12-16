@@ -212,6 +212,40 @@ where
 async fn send_routed<C, B>(
     direct: C,
     route: Route,
+    request: hyper::Request<B>,
+    pinned: Option<IpAddr>,
+) -> Result<hyper::Response<hyper::body::Incoming>, hyper_util::client::legacy::Error>
+where
+    C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
+    B: hyper::body::Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let asked = format!("{} {}", request.method(), request.uri());
+    let answered = send_through(direct, route, request, pinned).await;
+    if let Ok(response) = &answered {
+        httpx_line(&asked, response);
+    }
+    answered
+}
+
+/// httpx's line of an exchange, which the Python server lets through at `DEBUG` alone.
+fn httpx_line(asked: &str, response: &hyper::Response<hyper::body::Incoming>) {
+    if log::max_level() >= log::LevelFilter::Debug {
+        let status = response.status();
+        crate::log_as!(
+            "httpx",
+            info,
+            "HTTP Request: {asked} \"HTTP/1.1 {} {}\"",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or_default()
+        );
+    }
+}
+
+async fn send_through<C, B>(
+    direct: C,
+    route: Route,
     mut request: hyper::Request<B>,
     pinned: Option<IpAddr>,
 ) -> Result<hyper::Response<hyper::body::Incoming>, hyper_util::client::legacy::Error>
@@ -568,7 +602,14 @@ where
 {
     let address = url::Url::parse(&request.uri().to_string()).map_err(|error| error.to_string())?;
     let answered = match route(&address)? {
-        Route::Direct => pooled.request(request).await,
+        Route::Direct => {
+            let asked = format!("{} {}", request.method(), request.uri());
+            let answered = pooled.request(request).await;
+            if let Ok(response) = &answered {
+                httpx_line(&asked, response);
+            }
+            answered
+        }
         route => {
             let direct = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
             send_routed(direct, route, request, None).await

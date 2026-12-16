@@ -24,6 +24,14 @@ async fn shutdown() {
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
     }
+    uvicorn("Shutting down");
+}
+
+/// A line of uvicorn's own, which the Python server lets through at `DEBUG` alone.
+fn uvicorn(line: &str) {
+    if log::max_level() >= log::LevelFilter::Debug {
+        sealskin::log_as!("uvicorn.error", info, "{line}");
+    }
 }
 
 /// End the proxy's process group, killing it if it is still there after 5 s.
@@ -94,6 +102,8 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
             settings.ui_path
         );
     }
+    uvicorn(&format!("Started server process [{}]", std::process::id()));
+    uvicorn("Waiting for application startup.");
     sealskin::log_as!(
         "app.api",
         info,
@@ -136,6 +146,10 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
             log::warn!("Could not set TCP_NODELAY on a connection: {error}");
         }
     });
+    uvicorn("Application startup complete.");
+    uvicorn(&format!(
+        "Uvicorn running on http://:{port} (Press CTRL+C to quit)"
+    ));
     let served = axum::serve(
         listener,
         sealskin::api::router(app.clone())
@@ -143,7 +157,10 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown())
     .await;
+    uvicorn("Waiting for application shutdown.");
     sealskin::api::shut_down(&app).await;
+    uvicorn("Application shutdown complete.");
+    uvicorn(&format!("Finished server process [{}]", std::process::id()));
     stop_caddy(caddy).await;
     Ok(served?)
 }

@@ -535,6 +535,11 @@ pub(super) async fn room_socket(
         };
         let socket = ServerBuilder::new().serve(TokioIo::new(upgraded));
         serve(app, session_id, token, is_controller, socket).await;
+        // The websockets server's line, on uvicorn's logger, which the Python server lets
+        // through at `DEBUG` alone.
+        if log::max_level() >= log::LevelFilter::Debug {
+            crate::log_as!("uvicorn.error", info, "connection closed");
+        }
     });
     let mut response = StatusCode::SWITCHING_PROTOCOLS.into_response();
     let answer = response.headers_mut();

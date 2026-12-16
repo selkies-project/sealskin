@@ -2334,3 +2334,30 @@ async fn a_record_that_cannot_be_read_leaves_the_catch_up_to_the_next_round() {
     std::fs::write(&path, "[]\n").expect("written");
     assert!(super::catch_up(&app).await);
 }
+
+/// The client of an access line, as uvicorn's `ProxyHeadersMiddleware` (trusting 127.0.0.1 and
+/// ::1, as the Python server runs it) gave each peer and `X-Forwarded-For`.
+#[test]
+fn an_access_line_names_the_client_uvicorn_names() {
+    type Case<'a> = (&'a str, &'a [&'a str], &'a str);
+    let cases: &[Case] = &[
+        ("10.0.0.5:4000", &["1.2.3.4"], "10.0.0.5:4000"),
+        ("127.0.0.1:5000", &[], "127.0.0.1:5000"),
+        ("127.0.0.1:5000", &["1.2.3.4"], "1.2.3.4:0"),
+        ("127.0.0.1:5000", &["1.2.3.4:81, 127.0.0.1"], "1.2.3.4:81"),
+        ("[::1]:5000", &["[2001:db8::1]:443"], "2001:db8::1:443"),
+        ("127.0.0.1:5000", &["127.0.0.1, ::1"], "127.0.0.1:0"),
+        ("127.0.0.1:5000", &["a:b:c"], "a:b:c:0"),
+        ("127.0.0.1:5000", &["5.6.7.8", "9.9.9.9"], "9.9.9.9:0"),
+        ("127.0.0.1:5000", &[""], "127.0.0.1:5000"),
+    ];
+    for (peer, forwarded, expected) in cases {
+        let mut headers = HeaderMap::new();
+        for value in *forwarded {
+            headers.append("x-forwarded-for", value.parse().expect("a header value"));
+        }
+        let (host, port) = super::uvicorn_client(Some(peer.parse().expect("an address")), &headers)
+            .expect("a client");
+        assert_eq!(&format!("{host}:{port}"), expected, "{peer} {forwarded:?}");
+    }
+}
