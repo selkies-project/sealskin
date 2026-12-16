@@ -248,20 +248,26 @@ fn store_failed(failed: Failed) -> HttpError {
     }
 }
 
-/// Log a record that could not be read again, as the Python server's watchers log a reload that
-/// raised; what was read before is kept.
-fn reload_failed(target: &str, error: &dyn std::fmt::Display) {
-    crate::log_as!(
-        "app.persistence",
-        error,
-        "Reload callback for '{target}' failed: {error}"
-    );
+/// After shared records changed, by another node or an administrator, read each again where this
+/// server keeps it read, as the Python server's watcher callbacks do, logging a record that could
+/// not be read as they log a callback that raised; what was read before is kept.
+pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String>) {
+    for (target, error) in read_again(app, keys).await {
+        crate::log_as!(
+            "app.persistence",
+            error,
+            "Reload callback for '{target}' failed: {error}"
+        );
+    }
 }
 
-/// After shared records changed, by another node or an administrator, read each again where this
-/// server keeps it read, as the Python server's watcher callbacks do: `keys` are the objects'
-/// keys, and each record is read once whatever number of its objects changed.
-pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String>) {
+/// Read again each record of `keys`, the objects' keys, once whatever number of its objects
+/// changed: the records that could not be read, by path, with why.
+pub(crate) async fn read_again(
+    app: &Shared,
+    keys: &std::collections::HashSet<String>,
+) -> Vec<(String, String)> {
+    let mut failed = Vec::new();
     let hit = |target: &str| {
         keys.iter().any(|key| {
             key == target || key.starts_with(&format!("{}/", target.trim_end_matches('/')))
@@ -293,25 +299,28 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
         log::info!("PRoot Apps catalogs changed; reloading.");
         match app.proot.reload(settings) {
             Ok(()) => crate::prootapps::sync::reconcile(app),
-            Err(error) => reload_failed(&settings.proot_catalogs_path, &error),
+            Err(error) => failed.push((settings.proot_catalogs_path.clone(), error.to_string())),
         }
     }
     if hit("browser_policies.yml") {
         log::info!("Browser policies changed; reloading.");
         if let Err(error) = app.browser_policies.reload() {
-            reload_failed(&settings.browser_policies_path, &error);
+            failed.push((settings.browser_policies_path.clone(), error.to_string()));
         }
     }
     if hit("collaboration_profiles.yml") {
         log::info!("Collaboration profiles changed; reloading.");
         if let Err(error) = app.collaboration_profiles.reload() {
-            reload_failed(&settings.collaboration_profiles_path, &error);
+            failed.push((
+                settings.collaboration_profiles_path.clone(),
+                error.to_string(),
+            ));
         }
     }
     if hit("vpn_profiles.yml") {
         log::info!("VPN profiles changed; reloading.");
         if let Err(error) = app.vpn.reload() {
-            reload_failed(&settings.vpn_profiles_path, &error);
+            failed.push((settings.vpn_profiles_path.clone(), error.to_string()));
         }
     }
     if hit("bakery/") {
@@ -319,7 +328,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
         let reloaded = app.bakery.reload(&*app.catalog.read().await);
         match reloaded {
             Ok(()) => crate::bakery::builds::reconcile(app).await,
-            Err(error) => reload_failed(&settings.bakery_path, &error),
+            Err(error) => failed.push((settings.bakery_path.clone(), error.to_string())),
         }
     }
     if hit("keys/users") || hit("keys/admins") || hit("groups/") {
@@ -330,7 +339,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .reload();
         if let Err(error) = reloaded {
-            reload_failed(&settings.keys_base_path, &error);
+            failed.push((settings.keys_base_path.clone(), error.to_string()));
         }
     }
     if hit("cluster/") {
@@ -345,7 +354,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .load();
         if let Err(error) = reloaded {
-            reload_failed(&settings.cluster_path, &error);
+            failed.push((settings.cluster_path.clone(), error.to_string()));
         }
     }
     if hit("branding/") {
@@ -359,6 +368,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
         log::info!("The dashboards changed; reloading.");
         app.dashboards.load();
     }
+    failed
 }
 
 /// After another node wrote a shared object here, read its record again.

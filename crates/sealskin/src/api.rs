@@ -579,7 +579,13 @@ async fn catch_up(app: &Shared) -> bool {
         "branding/",
         "dashboards/",
     ];
-    cluster::reload(app, &every.iter().map(|key| (*key).to_owned()).collect()).await;
+    // As `_catch_up` raises at a record it cannot read: the next round tries again.
+    let failed =
+        cluster::read_again(app, &every.iter().map(|key| (*key).to_owned()).collect()).await;
+    if let Some((_, error)) = failed.first() {
+        log::warn!("Could not catch up with the shared records: {error}");
+        return false;
+    }
     log::info!("The shared records answer again; this node caught up with them.");
     true
 }

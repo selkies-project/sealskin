@@ -2323,3 +2323,14 @@ async fn the_address_of_a_request_is_what_this_nodes_proxy_resolved() {
         "198.51.100.7"
     );
 }
+
+#[tokio::test]
+async fn a_record_that_cannot_be_read_leaves_the_catch_up_to_the_next_round() {
+    let state = tempfile::tempdir().expect("a state");
+    let app = start(state.path());
+    let path = app.settings.collaboration_profiles_path.clone();
+    std::fs::write(&path, "- id: [\n").expect("written");
+    assert!(!super::catch_up(&app).await, "tried again next round");
+    std::fs::write(&path, "[]\n").expect("written");
+    assert!(super::catch_up(&app).await);
+}
