@@ -326,8 +326,8 @@ pub fn deflate(data: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// zlib's CRC-32 of `parts` one after another, PNG's chunk checksum.
-fn crc32(parts: &[&[u8]]) -> u32 {
+/// zlib's CRC-32 of `parts` one after another, PNG's chunk checksum and a zip member's.
+pub(crate) fn crc32(parts: &[&[u8]]) -> u32 {
     let mut crc: libz_sys::uLong = 0;
     for piece in parts.iter().flat_map(|part| part.chunks(1 << 30)) {
         let length = libz_sys::uInt::try_from(piece.len()).unwrap_or_default();

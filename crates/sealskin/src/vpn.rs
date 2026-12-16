@@ -1011,7 +1011,9 @@ fn is_zipfile(data: &[u8]) -> bool {
         .is_some_and(|at| from + at + 22 <= data.len())
 }
 
-/// The files of an upload: an archive's members, or the one file.
+/// The files of an upload: an archive's members, or the one file. A bzip2 member, which the zip
+/// reader is built without, goes through the bzip2 decoder web client exports use, its CRC checked
+/// as `zipfile` checks it.
 ///
 /// # Errors
 ///
@@ -1045,14 +1047,33 @@ fn bundle_files(filename: &str, data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, E
         {
             continue;
         }
-        let member = archive.by_index(index).map_err(broken)?;
         let mut content = Vec::new();
-        // One byte past the declared size, so the reader reaches its end and checks the CRC.
-        io::Read::read_to_end(
-            &mut io::Read::take(member, size.saturating_add(1)),
-            &mut content,
-        )
-        .map_err(|error| EditRefused::Broken(error.to_string()))?;
+        let raw = archive.by_index_raw(index).map_err(broken)?;
+        // One byte past the declared size, so the reader reaches its end (and the zip reader
+        // checks the CRC).
+        let read = if raw.compression() == zip::CompressionMethod::BZIP2 {
+            let crc = raw.crc32();
+            let decoder = bzip2_rs::DecoderReader::new(raw);
+            io::Read::read_to_end(
+                &mut io::Read::take(decoder, size.saturating_add(1)),
+                &mut content,
+            )
+            .and_then(|_| {
+                if crate::pillow::crc32(&[&content]) == crc {
+                    Ok(0)
+                } else {
+                    Err(io::Error::other(format!("Bad CRC-32 for file '{name}'")))
+                }
+            })
+        } else {
+            drop(raw);
+            let member = archive.by_index(index).map_err(broken)?;
+            io::Read::read_to_end(
+                &mut io::Read::take(member, size.saturating_add(1)),
+                &mut content,
+            )
+        };
+        read.map_err(|error| EditRefused::Broken(error.to_string()))?;
         if content.len() as u64 > size {
             return Err(EditRefused::Broken(format!(
                 "'{name}' holds more than it declares"

@@ -1,0 +1,60 @@
+[
+ {
+  "name": "bzip2",
+  "archive": "UEsDBC4AAAAMAMyxkF213WU3lgAAAIgAAAAfAAAAb3Zwbl91ZHAvYS5leGFtcGxlLmNvbS51ZHAub3ZwbkJaaDkxQVkmU1kPkp3oAAA8X4AgEEADpCU/oxQALmffQCAAZCVT1TT2ijaRoBtQxhJtQqaaYjamIaaZNGjINFocX20Sd2s2z7Q0215BZiYH6jZQ8YwRww+GfpBphI9sUU5pmKRi9i2RJF8ysXd6bqJWdftdquVbr5aZPrOXxIdEWcYKQFEkHmJQGQL8XckU4UJAPkp3oFBLAwQuAAAADADMsZBd0XgwLJgAAACIAAAAHwAAAG92cG5fdWRwL2IuZXhhbXBsZS5jb20udWRwLm92cG5CWmg5MUFZJlNZrfCmLgAAPF+AIBBAA6QlP6MUAD5n30AgAGQ1T1T1N6SNqaeoDZQ0zZJN6oVNMjTNTIZGQZGgZDgOMHVJb9Vevaem2uAFkhEfqvSfiUyuCD4M5EHjog92mDESzBilIWnZQIFDUfHvV1SZWybZrjOGCaZQpNV6kOyXGGCkBNJBsEoK0C/F3JFOFCQrfCmLgFBLAwQuAAAADADMsZBdJsAM+uMAAADlAAAACQAAAHdnL2MuY29uZkJaaDkxQVkmU1lFqD8zAAA/34AAEEAH/1Imq08KP+/f4DAAuTDVJ6n6hlMTE9TTCDRo9TR6gaPaUIo9RoANAAAAAAA1PUp7JDU0ND1DIAGgA0aF/G9gm1hyukLPeg6rIBAoJrhQV32TiJQkNLQ91dyQUGOKLJQeQeGiohCQpppRJpXmoIgg9HDzAY7rIG3AUUdkLK8kYZmMxYQTbzb7eDNYywEW9IkaX6tAZY/4iGdUWoSh2Qz0hUcpw1PcSAa4yFQNNd6nuntkpxFi4DhGIEhBEpRIwoRAwPxdyRThQkEWoPzMUEsBAi4DLgAAAAwAzLGQXbXdZTeWAAAAiAAAAB8AAAAAAAAAAAAAAIABAAAAAG92cG5fdWRwL2EuZXhhbXBsZS5jb20udWRwLm92cG5QSwECLgMuAAAADADMsZBd0XgwLJgAAACIAAAAHwAAAAAAAAAAAAAAgAHTAAAAb3Zwbl91ZHAvYi5leGFtcGxlLmNvbS51ZHAub3ZwblBLAQIuAy4AAAAMAMyxkF0mwAz64wAAAOUAAAAJAAAAAAAAAAAAAACAAagBAAB3Zy9jLmNvbmZQSwUGAAAAAAMAAwDRAAAAsgIAAAAA",
+  "parsed": [
+   {
+    "kind": "openvpn",
+    "template": "client\ndev tun\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n",
+    "endpoints": [
+     {
+      "host": "a.example.com",
+      "port": 1194,
+      "proto": "udp",
+      "public_key": "",
+      "preshared_key": "",
+      "allowed_ips": "",
+      "label": "a.example.com"
+     },
+     {
+      "host": "b.example.com",
+      "port": 1194,
+      "proto": "udp",
+      "public_key": "",
+      "preshared_key": "",
+      "allowed_ips": "",
+      "label": "b.example.com"
+     }
+    ],
+    "files": [
+     "ovpn_udp/a.example.com.udp.ovpn",
+     "ovpn_udp/b.example.com.udp.ovpn"
+    ]
+   },
+   {
+    "kind": "wireguard",
+    "template": "PrivateKey = placeholder-not-a-key\nAddress = 10.64.1.2/32, fd00::2/128\nDNS = 10.64.0.1, fd00::1, resolver.example, 1.1.1.1\nMTU = 1380\n",
+    "endpoints": [
+     {
+      "host": "c.example.com",
+      "port": 51820,
+      "proto": "udp",
+      "public_key": "cGVlcg==",
+      "preshared_key": "",
+      "allowed_ips": "0.0.0.0/0",
+      "label": "c.example.com"
+     }
+    ],
+    "files": [
+     "wg/c.conf"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "bzip2 with a bad CRC",
+  "archive": "UEsDBC4AAAAMAMyxkF203WU3lgAAAIgAAAAfAAAAb3Zwbl91ZHAvYS5leGFtcGxlLmNvbS51ZHAub3ZwbkJaaDkxQVkmU1kPkp3oAAA8X4AgEEADpCU/oxQALmffQCAAZCVT1TT2ijaRoBtQxhJtQqaaYjamIaaZNGjINFocX20Sd2s2z7Q0215BZiYH6jZQ8YwRww+GfpBphI9sUU5pmKRi9i2RJF8ysXd6bqJWdftdquVbr5aZPrOXxIdEWcYKQFEkHmJQGQL8XckU4UJAPkp3oFBLAwQuAAAADADMsZBd0XgwLJgAAACIAAAAHwAAAG92cG5fdWRwL2IuZXhhbXBsZS5jb20udWRwLm92cG5CWmg5MUFZJlNZrfCmLgAAPF+AIBBAA6QlP6MUAD5n30AgAGQ1T1T1N6SNqaeoDZQ0zZJN6oVNMjTNTIZGQZGgZDgOMHVJb9Vevaem2uAFkhEfqvSfiUyuCD4M5EHjog92mDESzBilIWnZQIFDUfHvV1SZWybZrjOGCaZQpNV6kOyXGGCkBNJBsEoK0C/F3JFOFCQrfCmLgFBLAwQuAAAADADMsZBdJsAM+uMAAADlAAAACQAAAHdnL2MuY29uZkJaaDkxQVkmU1lFqD8zAAA/34AAEEAH/1Imq08KP+/f4DAAuTDVJ6n6hlMTE9TTCDRo9TR6gaPaUIo9RoANAAAAAAA1PUp7JDU0ND1DIAGgA0aF/G9gm1hyukLPeg6rIBAoJrhQV32TiJQkNLQ91dyQUGOKLJQeQeGiohCQpppRJpXmoIgg9HDzAY7rIG3AUUdkLK8kYZmMxYQTbzb7eDNYywEW9IkaX6tAZY/4iGdUWoSh2Qz0hUcpw1PcSAa4yFQNNd6nuntkpxFi4DhGIEhBEpRIwoRAwPxdyRThQkEWoPzMUEsBAi4DLgAAAAwAzLGQXbTdZTeWAAAAiAAAAB8AAAAAAAAAAAAAAIABAAAAAG92cG5fdWRwL2EuZXhhbXBsZS5jb20udWRwLm92cG5QSwECLgMuAAAADADMsZBd0XgwLJgAAACIAAAAHwAAAAAAAAAAAAAAgAHTAAAAb3Zwbl91ZHAvYi5leGFtcGxlLmNvbS51ZHAub3ZwblBLAQIuAy4AAAAMAMyxkF0mwAz64wAAAOUAAAAJAAAAAAAAAAAAAACAAagBAAB3Zy9jLmNvbmZQSwUGAAAAAAMAAwDRAAAAsgIAAAAA",
+  "error": "BadZipFile",
+  "message": "Bad CRC-32 for file 'ovpn_udp/a.example.com.udp.ovpn'"
+ }
+]

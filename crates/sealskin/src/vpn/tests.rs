@@ -837,3 +837,48 @@ fn archives_python_cannot_read_or_that_hold_nothing_are_answered_as_python_answe
         )))
     );
 }
+
+#[test]
+fn a_bzip2_archive_is_read_as_zipfile_reads_it() {
+    use base64::Engine as _;
+    let cases: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/vpn/bundles.json")).expect("JSON");
+    for case in cases.as_array().expect("cases") {
+        let archive = base64::engine::general_purpose::STANDARD
+            .decode(case["archive"].as_str().expect("an archive"))
+            .expect("base64");
+        let ours = parse_bundle("a.zip", &archive).map(|parsed| {
+            parsed
+                .iter()
+                .map(|group| {
+                    json!({
+                        "kind": group.kind,
+                        "template": group.template,
+                        "endpoints": group.endpoints.iter().map(|endpoint| json!({
+                            "host": endpoint.host, "port": endpoint.port, "proto": endpoint.proto,
+                            "public_key": endpoint.public_key, "preshared_key": endpoint.preshared_key,
+                            "allowed_ips": endpoint.allowed_ips, "label": endpoint.label,
+                        })).collect::<Vec<_>>(),
+                        "files": group.files,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        match (ours, case.get("parsed")) {
+            (Ok(ours), Some(python)) => assert_eq!(&json!(ours), python, "{}", case["name"]),
+            (Err(EditRefused::Broken(why)), None) => {
+                assert_eq!(
+                    Some(why.as_str()),
+                    case["message"].as_str(),
+                    "{}",
+                    case["name"]
+                );
+            }
+            (ours, python) => panic!(
+                "{}: here {:?}, python {python:?}",
+                case["name"],
+                ours.map(|_| ())
+            ),
+        }
+    }
+}

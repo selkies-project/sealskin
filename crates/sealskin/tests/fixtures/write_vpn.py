@@ -4,14 +4,19 @@
 node's addresses with what `vpn.render` answers for them; `vpn/keys.json` the
 gateway keys and mesh host names of a few profiles and endpoints; and
 `vpn/subnets.json` the `/24` `_free_subnet` picks from a range beside the
-subnets the engine's networks hold. The secrets are placeholders, no keys. Run
+subnets the engine's networks hold; `vpn/bundles.json` provider archives whose
+members are bzip2-compressed, as `zipfile` writes them, and what
+`vpn.parse_bundle` reads from each. The secrets are placeholders, no keys. Run
 from the repository root with the server's Python:
 `python crates/sealskin/tests/fixtures/write_vpn.py`.
 """
 
+import base64
+import io
 import json
 import os
 import sys
+import zipfile
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vpn")
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "..", "..", "..", "..", "server"))
@@ -105,7 +110,35 @@ for pool, used in (
     except RuntimeError as exc:
         picked = {"error": str(exc)}
     subnets.append({"pool": pool, "used": used, "picked": picked})
-for name, value in (("render.json", rendered), ("keys.json", keys), ("subnets.json", subnets)):
+
+
+def bzipped(members, crc_off=False):
+    """A zip of `members` (name, text) compressed with bzip2; `crc_off` spoils its first member's CRC in both headers."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_BZIP2) as archive:
+        for name, text in members:
+            archive.writestr(name, text)
+    data = bytearray(buffer.getvalue())
+    if crc_off:
+        data[14] ^= 1
+        data[data.index(b"PK\x01\x02") + 16] ^= 1
+    return bytes(data)
+
+
+OVPN = "client\ndev tun\nproto udp\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+members = [
+    ("ovpn_udp/a.example.com.udp.ovpn", "remote a.example.com 1194\n" + OVPN),
+    ("ovpn_udp/b.example.com.udp.ovpn", "remote b.example.com 1194\n" + OVPN),
+    ("wg/c.conf", WIREGUARD["secret"]["template"] + "\n[Peer]\nPublicKey = cGVlcg==\nEndpoint = c.example.com:51820\nAllowedIPs = 0.0.0.0/0\n"),
+]
+bundles = []
+for label, data in (("bzip2", bzipped(members)), ("bzip2 with a bad CRC", bzipped(members, crc_off=True))):
+    try:
+        read = {"parsed": [{"kind": p.kind, "template": p.template, "endpoints": p.endpoints, "files": p.files} for p in vpn.parse_bundle("a.zip", data)]}
+    except Exception as exc:  # noqa: BLE001
+        read = {"error": type(exc).__name__, "message": str(exc)}
+    bundles.append({"name": label, "archive": base64.b64encode(data).decode(), **read})
+for name, value in (("render.json", rendered), ("keys.json", keys), ("subnets.json", subnets), ("bundles.json", bundles)):
     with open(os.path.join(HERE, name), "w", encoding="utf-8") as handle:
         json.dump(value, handle, indent=1, ensure_ascii=False)
         handle.write("\n")
