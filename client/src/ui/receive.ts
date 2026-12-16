@@ -31,7 +31,7 @@ const fallback = new URL(decodeURIComponent(location.hash.slice(1)) || './', loc
 // The DOM typings leave the opener untyped.
 const opened: unknown = opener;
 if (!opened) {
-  if (fallback.origin === location.origin) location.replace(fallback.href);
+  if (fallback.origin === location.origin) location.replace(location.origin + fallback.pathname + fallback.search + fallback.hash);
   else location.replace('./');
 } else if (takesMessages(opened)) opened.postMessage('sealskin-receive', '*');
 void loadTranslator(navigator.language).then((t) => { document.body.textContent = t('web.receiving'); });

@@ -97,7 +97,7 @@ async function enter(progress: Fields): Promise<void> {
     return;
   }
   view.finish();
-  location.replace(target.href);
+  location.replace(home.origin + target.pathname + target.search + target.hash);
 }
 
 async function poll(): Promise<void> {

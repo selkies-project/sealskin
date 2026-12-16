@@ -104,7 +104,7 @@ function go(url: unknown): void {
     return;
   }
   view.finish();
-  location.replace(target.href);
+  location.replace(location.origin + target.pathname + target.search + target.hash);
 }
 
 /** The storage directory the address names, as the launcher names it: `auto` is the application's own. */
