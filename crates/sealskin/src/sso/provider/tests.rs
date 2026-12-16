@@ -282,3 +282,21 @@ fn a_logout_by_redirect_is_checked_with_the_digest_it_names_on_the_key_the_certi
         );
     }
 }
+
+#[test]
+fn pending_flows_are_capped() {
+    let flows = Flows::default();
+    let flow = json!({ "via": "oidc", "binding": "b", "created": crate::running::now() })
+        .as_object()
+        .cloned()
+        .expect("an object");
+    for index in 0..5 {
+        flows.keep_within(format!("s{index}"), flow.clone(), 3);
+    }
+    assert_eq!(flows.held().flows.len(), 3);
+    assert!(matches!(
+        flows.take("s1", "oidc"),
+        Err(Failure::Refused("expired", _))
+    ));
+    assert!(flows.take("s4", "oidc").is_ok());
+}

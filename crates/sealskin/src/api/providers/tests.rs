@@ -885,6 +885,8 @@ const ACS: &str = "https://sealskin.test/api/auth/saml/acs";
 struct SamlIdp {
     key: EcdsaKeyPair,
     entity: String,
+    /// The key as PKCS#8, which signs a message by redirect in ASN.1.
+    pkcs8: Vec<u8>,
 }
 
 impl SamlIdp {
@@ -911,12 +913,21 @@ impl SamlIdp {
              </md:IDPSSODescriptor></md:EntityDescriptor>",
             STANDARD.encode(cert.der())
         );
-        Self { key, entity }
+        Self {
+            key,
+            entity,
+            pkcs8: pair.serialize_der(),
+        }
     }
 
     /// `template` signed at its root.
     fn sign(&self, template: &str) -> String {
-        crate::sso::xmldsig::sign_template(template, crate::sso::xmldsig::Location::Root, |data| {
+        self.sign_at(template, crate::sso::xmldsig::Location::Root)
+    }
+
+    /// `template` signed where `location` names.
+    fn sign_at(&self, template: &str, location: crate::sso::xmldsig::Location) -> String {
+        crate::sso::xmldsig::sign_template(template, location, |data| {
             self.key
                 .sign(&SystemRandom::new(), data)
                 .expect("signed")
@@ -949,8 +960,13 @@ impl SamlIdp {
         serial: u32,
         edit: impl Fn(String) -> String,
     ) -> String {
+        self.sign(&edit(self.template(request, name, serial)))
+    }
+
+    /// The Response [`Self::response`] signs.
+    fn template(&self, request: &str, name: &str, serial: u32) -> String {
         let entity = &self.entity;
-        self.sign(&edit(format!(
+        format!(
             "<samlp:Response xmlns:samlp=\"{SAMLP}\" xmlns:saml=\"{SAML}\" ID=\"r-{serial}\" Version=\"2.0\" \
              IssueInstant=\"2026-12-16T00:00:00Z\" Destination=\"{ACS}\" InResponseTo=\"{request}\">\
              <saml:Issuer>{entity}</saml:Issuer>{}<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>\
@@ -963,7 +979,29 @@ impl SamlIdp {
              <saml:AttributeStatement><saml:Attribute Name=\"groups\"><saml:AttributeValue>admins</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>\
              </saml:Assertion></samlp:Response>",
             Self::signature(&format!("r-{serial}"))
-        )))
+        )
+    }
+
+    /// A Response to `request` asserting `name`, its Assertion alone signed.
+    fn assertion_signed(&self, request: &str, name: &str, serial: u32) -> String {
+        let template = self.template(request, name, serial).replacen(
+            &Self::signature(&format!("r-{serial}")),
+            "",
+            1,
+        );
+        let issuer = format!("<saml:Issuer>{}</saml:Issuer>", self.entity);
+        let at = template
+            .match_indices(&issuer)
+            .nth(1)
+            .map(|(at, _)| at + issuer.len())
+            .expect("the assertion's issuer");
+        let template = format!(
+            "{}{}{}",
+            &template[..at],
+            Self::signature(&format!("a-{serial}")),
+            &template[at..]
+        );
+        self.sign_at(&template, crate::sso::xmldsig::Location::Assertion)
     }
 
     /// A LogoutRequest for `name`'s session `session`, signed at its root.
@@ -980,6 +1018,12 @@ impl SamlIdp {
 
 /// A browser starting a SAML flow: its flow cookie, the RelayState, and the AuthnRequest's ID.
 async fn saml_begin(app: &crate::api::Shared) -> (String, String, String) {
+    let (flow, relay, id, _) = saml_request(app).await;
+    (flow, relay, id)
+}
+
+/// [`saml_begin`], with the AuthnRequest itself.
+async fn saml_request(app: &crate::api::Shared) -> (String, String, String, String) {
     let (status, headers, _) = call_full(app, "GET", "/api/auth/saml/login", &web(app), "").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let location = url::Url::parse(header_text(&headers, "location").expect("a location"))
@@ -1003,7 +1047,7 @@ async fn saml_begin(app: &crate::api::Shared) -> (String, String, String) {
         .next()
         .expect("a pair")
         .to_owned();
-    (flow, query["RelayState"].clone(), id)
+    (flow, query["RelayState"].clone(), id, request)
 }
 
 fn form_body(pairs: &[(&str, &str)]) -> String {
@@ -1152,6 +1196,7 @@ async fn a_saml_response_is_read_only_from_what_the_provider_signed() {
     let other = SamlIdp {
         key: key(),
         entity: saml.entity.clone(),
+        pkcs8: Vec::new(),
     };
     let (_, _, request) = saml_begin(&app).await;
     let signed = saml.response(&request, "alice", 2);
@@ -1302,5 +1347,553 @@ async fn a_saml_attribute_answers_to_its_friendly_name_and_saml_names_its_own() 
             (StatusCode::OK, &json!(true)),
             "{data}"
         );
+        if settings.len() > 1 {
+            // The OpenID Connect sign-in beside it still reads its own claims.
+            let client = sign_in(
+                &app,
+                &idp,
+                json!({ "sub": "e-1", "preferred_username": "erin", "groups": ["users"] }),
+                json!({}),
+            )
+            .await;
+            assert_eq!(client.status(&app).await.1["username"], json!("erin"));
+        }
     }
+}
+
+#[tokio::test]
+async fn config_names_the_configured_sign_ins() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    SamlIdp::publish(&idp);
+    let config = |app: crate::api::Shared| async move {
+        call_full(&app, "GET", "/api/auth/config", &[], "").await.2
+    };
+    let offered = json!({ "proxy": false, "root": true, "key": true, "auto": "" });
+    let with = |oidc: bool, saml: bool| {
+        let mut expected = offered.clone();
+        expected["oidc"] = json!(oidc);
+        expected["saml"] = json!(saml);
+        expected
+    };
+    assert_eq!(
+        config(saml_server(state.path(), &idp, &[])).await,
+        with(true, true)
+    );
+    assert_eq!(
+        config(server(state.path(), &idp, &[])).await,
+        with(true, false)
+    );
+    // The browser is sent to a provider at once only while that provider is configured.
+    let auto = |name: &'static str| server(state.path(), &idp, &[("auto_sign_in", name)]);
+    assert_eq!(config(auto("saml")).await["auto"], "");
+    assert_eq!(config(auto("oidc")).await["auto"], "oidc");
+}
+
+#[tokio::test]
+async fn a_held_user_is_told_so_and_may_do_nothing_else() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "h-1", "preferred_username": "held", "groups": ["nobody"] }),
+        json!({}),
+    )
+    .await;
+    let (status, data) = client.status(&app).await;
+    assert_eq!((status, &data["held"]), (StatusCode::OK, &json!(true)));
+    assert_eq!(
+        (
+            &data["settings"]["session_limit"],
+            &data["settings"]["persistent_storage"]
+        ),
+        (&json!(0), &json!(false))
+    );
+    let (status, refused) = client.call(&app, "GET", "/api/sessions").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refused["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("administrator")),
+        "{refused}"
+    );
+    let staff = json!({ "sso_groups": ["nobody"] });
+    app.users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .write_group("staff", staff.as_object().expect("an object"))
+        .expect("written");
+    let (status, data) = client.status(&app).await;
+    assert_eq!(
+        (status, &data["held"], &data["settings"]["groups"]),
+        (StatusCode::OK, &json!(false), &json!(["staff"]))
+    );
+}
+
+#[tokio::test]
+async fn approving_a_held_user_lets_them_in() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "h-2", "preferred_username": "waiting" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(client.status(&app).await.1["held"], json!(true));
+    app.users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .approve("waiting", &[])
+        .expect("approved");
+    let (status, data) = client.status(&app).await;
+    assert_eq!(
+        (status, &data["held"], &data["settings"]["approved"]),
+        (StatusCode::OK, &json!(false), &json!(true))
+    );
+    assert_eq!(
+        client.call(&app, "GET", "/api/sessions").await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_key_file_token_never_reaches_a_user_with_no_key() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).expect("a key");
+    let key_file = json!({ "private_key": pair.serialize_pem() });
+    let (sid, _) = crate::api::tests::handshake(&app).await;
+    let headers = [
+        (
+            "authorization",
+            format!(
+                "Bearer {}",
+                crate::api::tests::token_for(&key_file, "alice", Some(&sid))
+            ),
+        ),
+        ("x-session-id", sid),
+    ];
+    let (status, _, _) = call_full(&app, "POST", "/api/admin/status", &headers, "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn each_protocol_binds_the_user_to_its_own_subject() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let (flow, relay, request) = saml_begin(&app).await;
+    let location = post_acs(&app, &saml.response(&request, "alice", 1), &relay).await;
+    assert_eq!(redeem(&app, &location, &flow).await.0, json!("alice"));
+    let (_, fragment) = sign_in_callback(
+        &app,
+        &idp,
+        json!({ "sub": "a-2", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(fragment, ("sso-error".into(), "otherIdentity".into()));
+}
+
+/// A back-channel logout token of the provider's, with `claims` over a logout event and an ID.
+fn logout_token(idp: &Shared, claims: &Value, key: Option<&EcdsaKeyPair>) -> String {
+    let mut body = json!({
+        "jti": crate::application_keys::token_urlsafe(16),
+        "events": { "http://schemas.openid.net/event/backchannel-logout": {} },
+    });
+    for (name, value) in claims.as_object().into_iter().flatten() {
+        body[name] = value.clone();
+    }
+    idp.lock().expect("the provider").id_token(&body, key)
+}
+
+async fn backchannel(app: &crate::api::Shared, token: &str) -> StatusCode {
+    let body = format!("logout_token={token}");
+    call_full(
+        app,
+        "POST",
+        "/api/auth/oidc/backchannel-logout",
+        &form_headers(),
+        &body,
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn a_backchannel_logout_ends_the_session_or_the_subject_it_names() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let first = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "sid": "s-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let second = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "sid": "s-2", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let forged = key();
+    for (claims, key) in [
+        (json!({ "sid": "s-1", "nonce": "n" }), None),
+        (json!({ "sid": "s-1", "aud": "someone-else" }), None),
+        (json!({ "sid": "s-1", "events": {} }), None),
+        (json!({}), None),
+        (json!({ "sid": "s-1" }), Some(&forged)),
+    ] {
+        let token = logout_token(&idp, &claims, key);
+        assert_eq!(
+            backchannel(&app, &token).await,
+            StatusCode::BAD_REQUEST,
+            "{claims}"
+        );
+    }
+    let token = logout_token(&idp, &json!({ "sid": "s-1", "sub": "a-1" }), None);
+    assert_eq!(backchannel(&app, &token).await, StatusCode::OK);
+    assert_eq!(first.status(&app).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(second.status(&app).await.0, StatusCode::OK);
+    assert_eq!(backchannel(&app, &token).await, StatusCode::BAD_REQUEST);
+    let token = logout_token(&idp, &json!({ "sub": "a-1" }), None);
+    assert_eq!(backchannel(&app, &token).await, StatusCode::OK);
+    assert_eq!(second.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_backchannel_logout_reaches_a_sign_in_whose_id_token_named_no_session() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let only_sid = logout_token(&idp, &json!({ "sid": "s-9" }), None);
+    assert_eq!(backchannel(&app, &only_sid).await, StatusCode::OK);
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    let token = logout_token(&idp, &json!({ "sid": "s-9", "sub": "a-1" }), None);
+    assert_eq!(backchannel(&app, &token).await, StatusCode::OK);
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_frontchannel_logout_ends_the_session_it_names_for_this_provider() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let client = sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "a-1", "sid": "s-1", "preferred_username": "alice" }),
+        json!({}),
+    )
+    .await;
+    let issuer = idp.lock().expect("the provider").issuer.clone();
+    let logout = |issuer: String| {
+        let app = app.clone();
+        async move {
+            let query = form_body(&[("iss", &issuer), ("sid", "s-1")]);
+            let path = format!("/api/auth/oidc/frontchannel-logout?{query}");
+            let (status, headers, _) = call_full(&app, "GET", &path, &[], "").await;
+            (
+                status,
+                header_text(&headers, "cache-control").map(str::to_owned),
+            )
+        }
+    };
+    logout("https://evil.example".into()).await;
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    assert_eq!(
+        logout(issuer).await,
+        (StatusCode::OK, Some("no-store".to_owned()))
+    );
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn saml_sign_in_asks_for_a_fresh_authentication_and_starts_a_web_sign_in() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[("sso_force_login", "true")]);
+    for (serial, signed) in [(1, "assertion"), (2, "response")] {
+        let (flow, relay, request, text) = saml_request(&app).await;
+        assert!(text.contains("ForceAuthn=\"true\""), "{text}");
+        assert!(
+            text.contains(&format!("AssertionConsumerServiceURL=\"{ACS}\"")),
+            "{text}"
+        );
+        assert!(
+            text.contains(">https://sealskin.test/api/auth/saml/metadata</saml:Issuer>"),
+            "{text}"
+        );
+        let document = if signed == "assertion" {
+            saml.assertion_signed(&request, "alice", serial)
+        } else {
+            saml.response(&request, "alice", serial)
+        };
+        let location = post_acs(&app, &document, &relay).await;
+        assert!(
+            location.starts_with("/api/auth/saml/done?"),
+            "{signed}: {location}"
+        );
+        let (username, cookie) = redeem(&app, &location, &flow).await;
+        assert_eq!(username, json!("alice"));
+        let kid = crate::sso::session_id(cookie.split_once('=').expect("a pair").1);
+        let (status, data) = SignedIn { cookie, kid }.status(&app).await;
+        assert_eq!(
+            (status, &data["is_admin"]),
+            (StatusCode::OK, &json!(true)),
+            "{signed}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_wrapped_forged_assertion_is_refused() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    let assertion_of = |document: &str| {
+        let start = document.find("<saml:Assertion ").expect("an assertion");
+        let end = document.find("</saml:Assertion>").expect("its end") + "</saml:Assertion>".len();
+        (start, end)
+    };
+    let unsigned = |assertion: &str| {
+        let start = assertion.find("<ds:Signature").expect("a signature");
+        let end = assertion.find("</ds:Signature>").expect("its end") + "</ds:Signature>".len();
+        format!("{}{}", &assertion[..start], &assertion[end..]).replace(">alice<", ">mallory<")
+    };
+    // An unsigned copy naming another user before the signed one, under its ID.
+    let (_, relay, request) = saml_begin(&app).await;
+    let document = saml.assertion_signed(&request, "alice", 1);
+    let (start, end) = assertion_of(&document);
+    let wrapped = format!(
+        "{}{}{}",
+        &document[..start],
+        unsigned(&document[start..end]),
+        &document[start..]
+    );
+    assert_eq!(post_acs(&app, &wrapped, &relay).await, "/#sso-error=failed");
+    // The signed assertion hidden in Extensions, an unsigned one of another user in its place.
+    let (_, relay, request) = saml_begin(&app).await;
+    let document = saml.assertion_signed(&request, "alice", 2);
+    let (start, end) = assertion_of(&document);
+    let forged = unsigned(&document[start..end]).replace("ID=\"a-2\"", "ID=\"a-forged\"");
+    let hidden = format!(
+        "{}<samlp:Extensions>{}</samlp:Extensions>{forged}{}",
+        &document[..start],
+        &document[start..end],
+        &document[end..]
+    );
+    assert_eq!(post_acs(&app, &hidden, &relay).await, "/#sso-error=failed");
+}
+
+/// A browser signed in through the SAML provider as alice, with the session index `s-<serial>`.
+async fn saml_signed_in(app: &crate::api::Shared, saml: &SamlIdp, serial: u32) -> SignedIn {
+    let (flow, relay, request) = saml_begin(app).await;
+    let location = post_acs(app, &saml.response(&request, "alice", serial), &relay).await;
+    let (_, cookie) = redeem(app, &location, &flow).await;
+    let kid = crate::sso::session_id(cookie.split_once('=').expect("a pair").1);
+    SignedIn { cookie, kid }
+}
+
+/// A LogoutRequest by redirect for `name`'s session `session`, unsigned, as the query is signed.
+fn logout_redirect(entity: &str, name: &str, session: &str, sig_alg: &str) -> String {
+    let request = format!(
+        "<samlp:LogoutRequest xmlns:samlp=\"{SAMLP}\" xmlns:saml=\"{SAML}\" ID=\"l-2\" Version=\"2.0\" \
+         IssueInstant=\"2026-12-16T00:00:00Z\" Destination=\"https://sealskin.test/api/auth/saml/slo\">\
+         <saml:Issuer>{entity}</saml:Issuer><saml:NameID>{name}</saml:NameID>\
+         <samlp:SessionIndex>{session}</samlp:SessionIndex></samlp:LogoutRequest>"
+    );
+    let mut deflater =
+        flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut deflater, request.as_bytes()).expect("deflated");
+    let encoded = STANDARD.encode(deflater.finish().expect("deflated"));
+    form_body(&[
+        ("SAMLRequest", &encoded),
+        ("RelayState", "r"),
+        ("SigAlg", sig_alg),
+    ])
+}
+
+fn with_signature(query: &str, signature: &[u8]) -> String {
+    format!(
+        "{query}&{}",
+        form_body(&[("Signature", &STANDARD.encode(signature))])
+    )
+}
+
+async fn slo(app: &crate::api::Shared, query: &str) -> (StatusCode, Option<String>) {
+    let (status, headers, _) =
+        call_full(app, "GET", &format!("/api/auth/saml/slo?{query}"), &[], "").await;
+    (status, header_text(&headers, "location").map(str::to_owned))
+}
+
+#[tokio::test]
+async fn a_signed_logout_request_ends_the_saml_sign_in() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    let client = saml_signed_in(&app, &saml, 1).await;
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    let query = logout_redirect(
+        &saml.entity,
+        "alice",
+        "s-1",
+        "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+    );
+    assert_eq!(slo(&app, &query).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    let asn1 = EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_ASN1_SIGNING, &saml.pkcs8)
+        .expect("a key");
+    let signed = asn1
+        .sign(&SystemRandom::new(), query.as_bytes())
+        .expect("signed");
+    let (status, location) = slo(&app, &with_signature(&query, signed.as_ref())).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = location.expect("a location");
+    assert!(
+        location.starts_with(&format!("{}/slo?SAMLResponse=", saml.entity)),
+        "{location}"
+    );
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_logout_request_by_redirect_signed_with_ml_dsa_is_checked_against_a_key_of_its_level() {
+    use aws_lc_rs::signature::{ML_DSA_65_SIGNING, PqdsaKeyPair};
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ML_DSA_65).expect("a key");
+    let cert = rcgen::CertificateParams::new(vec!["idp.test".to_owned()])
+        .expect("parameters")
+        .self_signed(&pair)
+        .expect("a certificate");
+    let ml_dsa =
+        PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, &pair.serialize_der()).expect("a key");
+    {
+        let mut provider = idp.lock().expect("the provider");
+        provider.saml_metadata = provider.saml_metadata.replacen(
+            "</md:KeyDescriptor>",
+            &format!(
+                "</md:KeyDescriptor><md:KeyDescriptor use=\"signing\"><ds:KeyInfo xmlns:ds=\"{DS_NS}\"><ds:X509Data>\
+                 <ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>",
+                STANDARD.encode(cert.der())
+            ),
+            1,
+        );
+    }
+    let app = saml_server(state.path(), &idp, &[]);
+    let client = saml_signed_in(&app, &saml, 1).await;
+    let more26 = crate::sso::xmldsig::MORE26;
+    let signed = |level: &str| {
+        let query = logout_redirect(
+            &saml.entity,
+            "alice",
+            "s-1",
+            &format!("{more26}ml-dsa-{level}"),
+        );
+        let mut signature = vec![0; ML_DSA_65_SIGNING.signature_len()];
+        let length = ml_dsa
+            .sign(query.as_bytes(), &mut signature)
+            .expect("signed");
+        signature.truncate(length);
+        with_signature(&query, &signature)
+    };
+    for refused in [signed("44"), format!("{}&RelayState=other", signed("65"))] {
+        assert_eq!(slo(&app, &refused).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    assert_eq!(slo(&app, &signed("65")).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_malformed_logout_request_is_refused() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    for query in [
+        "SAMLRequest=%%%&Signature=!!&SigAlg=x",
+        "SAMLRequest=bm90IGRlZmxhdGVk",
+    ] {
+        assert_eq!(slo(&app, query).await.0, StatusCode::BAD_REQUEST, "{query}");
+    }
+    let body = form_body(&[("SAMLRequest", "not base64!")]);
+    let (status, _, _) =
+        call_full(&app, "POST", "/api/auth/saml/slo", &form_headers(), &body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_sign_in_short_for_want_of_a_refresh_token_is_logged_with_the_remedy() {
+    crate::logging::captured::start();
+    crate::sso::oidc::forget_short_sign_in();
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let short = "since the provider gave no refresh token";
+    let logged = || crate::logging::captured::containing(short);
+    let no_refresh = json!({ "refresh_token": null });
+    sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "short-1", "preferred_username": "shorty" }),
+        no_refresh.clone(),
+    )
+    .await;
+    let lines = logged();
+    assert!(
+        lines.len() == 1 && lines[0].contains("offline_access"),
+        "{lines:?}"
+    );
+    // Said once an hour, and never for a sign-in that refreshes.
+    sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "short-2", "preferred_username": "shorty2" }),
+        no_refresh,
+    )
+    .await;
+    crate::sso::oidc::forget_short_sign_in();
+    sign_in(
+        &app,
+        &idp,
+        json!({ "sub": "long-1", "preferred_username": "longy" }),
+        json!({}),
+    )
+    .await;
+    assert_eq!(logged().len(), 1);
+}
+
+#[tokio::test]
+async fn the_oidc_test_says_whether_refresh_tokens_are_asked_for() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc").await;
+    assert_eq!(
+        (&answer["ok"], &answer["offline_access"]),
+        (&json!(true), &json!("absent"))
+    );
 }

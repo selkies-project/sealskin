@@ -146,12 +146,13 @@ impl Flows {
         self.tables.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn prune(tables: &mut Tables) {
+    /// Drop what is stale, and the oldest flows past `most`.
+    fn prune(tables: &mut Tables, most: usize) {
         let now = now();
         tables
             .flows
             .retain(|_, flow| now - flow["created"].as_f64().unwrap_or(0.0) <= FLOW_SECONDS);
-        let over = tables.flows.len().saturating_sub(MAX_PENDING);
+        let over = tables.flows.len().saturating_sub(most);
         tables.flows.drain(..over);
         tables
             .grants
@@ -167,9 +168,13 @@ impl Flows {
     }
 
     fn keep(&self, state_token: String, flow: Map<String, Value>) {
+        self.keep_within(state_token, flow, MAX_PENDING);
+    }
+
+    fn keep_within(&self, state_token: String, flow: Map<String, Value>, most: usize) {
         let mut tables = self.held();
         tables.flows.insert(state_token, flow);
-        Self::prune(&mut tables);
+        Self::prune(&mut tables, most);
     }
 
     /// Take the flow `state_token` names, refusing an unknown or stale one, or one of another
@@ -180,7 +185,7 @@ impl Flows {
     /// `expired`.
     pub fn take(&self, state_token: &str, via: &str) -> Result<Map<String, Value>, Failure> {
         let mut tables = self.held();
-        Self::prune(&mut tables);
+        Self::prune(&mut tables, MAX_PENDING);
         match tables.flows.shift_remove(state_token) {
             Some(flow) if flow["via"] == via => Ok(flow),
             _ => Err(refused(
@@ -197,7 +202,7 @@ impl Flows {
         tables
             .grants
             .insert(grant.clone(), (now(), identity, binding.to_owned()));
-        Self::prune(&mut tables);
+        Self::prune(&mut tables, MAX_PENDING);
         grant
     }
 
@@ -210,7 +215,7 @@ impl Flows {
     pub fn take_grant(&self, grant: &str, binding: &str) -> Result<Map<String, Value>, Failure> {
         let entry = {
             let mut tables = self.held();
-            Self::prune(&mut tables);
+            Self::prune(&mut tables, MAX_PENDING);
             tables.grants.shift_remove(grant)
         };
         let Some((_, identity, expected)) = entry else {
@@ -228,7 +233,7 @@ impl Flows {
         tables
             .tickets
             .insert(ticket.clone(), (now(), identity, binding.to_owned()));
-        Self::prune(&mut tables);
+        Self::prune(&mut tables, MAX_PENDING);
         ticket
     }
 
@@ -241,7 +246,7 @@ impl Flows {
     pub fn take_ticket(&self, ticket: &str, binding: &str) -> Result<Map<String, Value>, Failure> {
         let entry = {
             let mut tables = self.held();
-            Self::prune(&mut tables);
+            Self::prune(&mut tables, MAX_PENDING);
             tables.tickets.shift_remove(ticket)
         };
         let Some((_, identity, expected)) = entry else {
@@ -289,7 +294,7 @@ impl Flows {
 
     pub(super) fn replayed(&self, key: String, until: f64) -> bool {
         let mut tables = self.held();
-        Self::prune(&mut tables);
+        Self::prune(&mut tables, MAX_PENDING);
         if tables.replays.contains_key(&key) {
             return true;
         }

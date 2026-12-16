@@ -87,7 +87,7 @@ async fn call(
 }
 
 /// A first-version handshake, as the client before version 2 makes one: the session's id and key.
-async fn handshake(app: &Shared) -> (String, Vec<u8>) {
+pub(super) async fn handshake(app: &Shared) -> (String, Vec<u8>) {
     let key = vec![7; 32];
     let public = OaepPublicEncryptingKey::new(
         PublicEncryptingKey::from_der(app.key.public_der()).expect("SPKI"),
@@ -116,6 +116,11 @@ async fn handshake(app: &Shared) -> (String, Vec<u8>) {
 
 /// A token of the key file's, as the extension signs it, naming `sid` where given.
 fn token(key_file: &Value, sid: Option<&str>) -> String {
+    token_for(key_file, "admin", sid)
+}
+
+/// A token of the key file's for `username`, naming `sid` where given.
+pub(super) fn token_for(key_file: &Value, username: &str, sid: Option<&str>) -> String {
     let pem = key_file["private_key"].as_str().expect("a key");
     let PrivateKeyDer::Pkcs8(der) = PrivateKeyDer::from_pem_slice(pem.as_bytes()).expect("PEM")
     else {
@@ -123,7 +128,7 @@ fn token(key_file: &Value, sid: Option<&str>) -> String {
     };
     let pair = RsaKeyPair::from_pkcs8(der.secret_pkcs8_der()).expect("an RSA key");
     let now = now() as i64;
-    let mut claims = json!({ "sub": "admin", "iat": now, "exp": now + 300 });
+    let mut claims = json!({ "sub": username, "iat": now, "exp": now + 300 });
     if let Some(sid) = sid {
         claims["sid"] = json!(sid);
     }
@@ -371,6 +376,42 @@ async fn a_root_sign_in_lasts_until_its_key_goes_or_the_node_turns_root_sign_in_
         (code, refused["detail"].as_str()),
         (StatusCode::FORBIDDEN, Some("disabled"))
     );
+    let (_, config) = call(&off, "GET", "/api/auth/config", &[], "").await;
+    assert_eq!(config["root"], json!(false));
+}
+
+#[tokio::test]
+async fn initiate_bodies_are_bounded_and_checked() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let typed = [("content-type", "application/json".to_owned())];
+    let initiate = |body: String| {
+        let app = app.clone();
+        let typed = typed.clone();
+        async move { call(&app, "POST", "/api/handshake/initiate", &typed, &body).await }
+    };
+    assert_eq!(
+        initiate(" ".repeat(20_000)).await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let random = STANDARD.encode([5; 31]);
+    assert_eq!(random.chars().count(), 44);
+    for body in [
+        json!({ "client_random": "A".repeat(44), "kem": vec!["ML-KEM-768"; 9] }),
+        json!({ "client_random": "!".repeat(44) }),
+        json!({ "client_random": random }),
+    ] {
+        assert_eq!(
+            initiate(body.to_string()).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}"
+        );
+    }
+    let (status, opening) = initiate("{}".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut keys: Vec<&String> = opening.as_object().expect("an object").keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["nonce", "signature"]);
 }
 
 #[tokio::test]

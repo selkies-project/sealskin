@@ -262,6 +262,14 @@ fn float(value: &Value) -> Option<f64> {
     }
 }
 
+/// Forget when the short sign-in was last logged.
+#[cfg(test)]
+pub(crate) fn forget_short_sign_in() {
+    *SHORT_SIGN_IN_LOGGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 /// Log, at most once an hour, that a sign-in ends with a short-lived ID token, since no refresh
 /// token came.
 fn note_short_sign_in(seconds: f64) {

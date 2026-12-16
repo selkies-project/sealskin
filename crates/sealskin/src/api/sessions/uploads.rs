@@ -511,6 +511,30 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn upload_id_validation_and_user_scoping() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let good = "123e4567-e89b-12d3-a456-426614174000";
+        let path = upload_path(&app, "alice", good).expect("a path");
+        assert!(path.starts_with(Path::new(&app.settings.upload_dir).join("alice")));
+        assert!(upload_path(&app, "../bob", good).is_err());
+    }
+
+    #[tokio::test]
+    async fn names_ending_in_a_newline_are_refused() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let good = "123e4567-e89b-12d3-a456-426614174000";
+        assert!(validate_upload_id(&format!("{good}\n")).is_err());
+        assert!(upload_path(&app, "alice\n", good).is_err());
+        assert!(super::super::files::validated_path(&app, "alice", "home\n", "", false).is_err());
+        let storage = state.path().join("homes");
+        assert!(crate::users::create_home_dir(&storage, "alice", "home\n").is_err());
+        assert!(!crate::config_store::is_safe_name("Default\n"));
+        assert!(!crate::launch::is_valid_timezone("Etc/UTC\n"));
+    }
+
     #[test]
     fn base64_is_read_as_python_reads_it_without_validate() {
         assert_eq!(lenient_b64("aGVs\nbG8=").as_deref(), Ok(&b"hello"[..]));

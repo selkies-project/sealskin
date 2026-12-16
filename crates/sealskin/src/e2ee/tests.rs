@@ -325,14 +325,72 @@ fn what_this_server_sealed_for_python_still_opens_here() {
 
 #[test]
 fn every_nonce_the_server_signs_is_marked_a_version_1_clients_too() {
-    let opening = Handshakes::default()
-        .begin(&server_key(), None, &[])
-        .expect("an opening");
+    let key = server_key();
+    let handshakes = Handshakes::default();
+    let opening = handshakes.begin(&key, None, &[]).expect("an opening");
+    assert!(opening.handshake_id.is_none() && opening.kem_public_key.is_none());
+    let signed = STANDARD.decode(&opening.nonce).expect("base64");
+    UnparsedPublicKey::new(&RSA_PSS_2048_8192_SHA256, key.public_der())
+        .verify(
+            &signed,
+            &STANDARD.decode(&opening.signature).expect("base64"),
+        )
+        .expect("signed");
+    assert_eq!(signed.len(), 130);
+    assert!(signed.starts_with(MARK));
+    assert_eq!(&signed[16..48], &[0; 32]);
+    assert_eq!(&signed[96..98], &[0, 0]);
+    assert_eq!(&signed[98..], &[0; 32]);
     assert!(
-        STANDARD
-            .decode(&opening.nonce)
-            .expect("base64")
-            .starts_with(MARK)
+        handshakes
+            .pending
+            .lock()
+            .expect("the handshakes")
+            .is_empty()
+    );
+}
+
+#[test]
+fn mechanisms_the_server_does_not_know_are_passed_over() {
+    let opening = Handshakes::default()
+        .begin(&server_key(), Some(&[8; 32]), &["X-KEM-9000".to_owned()])
+        .expect("an opening");
+    let signed = STANDARD.decode(&opening.nonce).expect("base64");
+    assert_eq!(&signed[96..98], &[0, 0]);
+    assert!(opening.kem_public_key.is_none());
+}
+
+#[test]
+fn an_unknown_or_late_handshake_is_refused() {
+    let key = server_key();
+    let handshakes = Handshakes::default();
+    let opening = handshakes
+        .begin(&key, Some(&[9; 32]), &["ML-KEM-768".to_owned()])
+        .expect("an opening");
+    let (wrapped, kem_ciphertext, _, _) = client(&key, &opening);
+    let unknown = STANDARD.encode(random::<16>());
+    assert_eq!(
+        handshakes.complete(&key, &unknown, &wrapped, kem_ciphertext.as_deref()),
+        Err(Refused("unknown, used, or expired handshake"))
+    );
+    let opening = handshakes
+        .begin(&key, Some(&[9; 32]), &["ML-KEM-768".to_owned()])
+        .expect("an opening");
+    let (wrapped, kem_ciphertext, _, _) = client(&key, &opening);
+    let id = opening.handshake_id.expect("an id");
+    if let Some(pending) = handshakes
+        .pending
+        .lock()
+        .expect("the handshakes")
+        .get_mut(&id)
+    {
+        pending.created = Instant::now()
+            .checked_sub(Duration::from_secs(PENDING_SECONDS + 1))
+            .expect("an instant");
+    }
+    assert_eq!(
+        handshakes.complete(&key, &id, &wrapped, kem_ciphertext.as_deref()),
+        Err(Refused("unknown, used, or expired handshake"))
     );
 }
 

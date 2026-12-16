@@ -699,6 +699,27 @@ pub async fn public(url: &str, most: usize, timeout: Duration) -> Result<Answer,
     guarded(url, Typed::get(true, most, timeout)).await
 }
 
+/// A host's addresses, as the system resolves it.
+async fn lookup(host: &str, port: u16) -> std::io::Result<Vec<IpAddr>> {
+    #[cfg(test)]
+    if let Some(addresses) = tests::named(host) {
+        return Ok(addresses);
+    }
+    Ok(tokio::net::lookup_host((host, port))
+        .await?
+        .map(|address| address.ip())
+        .collect())
+}
+
+/// The address a connection to a checked `address` is made at.
+fn dialed(address: IpAddr) -> IpAddr {
+    #[cfg(test)]
+    if let Some(routed) = tests::routed(address) {
+        return routed;
+    }
+    address
+}
+
 /// The one guard of [`typed`] and [`public`].
 async fn guarded(url: &str, options: Typed) -> Result<Answer, Refused> {
     let defaults = || {
@@ -738,11 +759,7 @@ async fn guarded(url: &str, options: Typed) -> Result<Answer, Refused> {
                 };
                 let addresses: Vec<IpAddr> = match host.parse::<IpAddr>() {
                     Ok(address) => vec![address],
-                    Err(_) => tokio::net::lookup_host((host.as_str(), port))
-                        .await
-                        .map_err(|_| refused())?
-                        .map(|address| address.ip())
-                        .collect(),
+                    Err(_) => lookup(&host, port).await.map_err(|_| refused())?,
                 };
                 if addresses.is_empty() || !addresses.iter().all(|address| is_public(*address)) {
                     return Err(refused());
@@ -750,7 +767,7 @@ async fn guarded(url: &str, options: Typed) -> Result<Answer, Refused> {
                 let pinned = Pinned(
                     addresses
                         .iter()
-                        .map(|address| SocketAddr::new(*address, 0))
+                        .map(|address| SocketAddr::new(dialed(*address), 0))
                         .collect(),
                 );
                 send_typed(

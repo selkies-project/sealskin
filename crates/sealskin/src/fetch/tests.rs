@@ -71,6 +71,159 @@ pub(crate) async fn listener(
     (port, seen)
 }
 
+/// Host names a test gives addresses.
+static NAMES: Mutex<Vec<(&str, Vec<IpAddr>)>> = Mutex::new(Vec::new());
+/// Checked addresses a test reaches elsewhere, and every address dialed.
+struct Routes {
+    to: Vec<(IpAddr, IpAddr)>,
+    dialed: Vec<IpAddr>,
+}
+
+static ROUTES: Mutex<Routes> = Mutex::new(Routes {
+    to: Vec::new(),
+    dialed: Vec::new(),
+});
+
+pub(super) fn named(host: &str) -> Option<Vec<IpAddr>> {
+    NAMES
+        .lock()
+        .expect("the names")
+        .iter()
+        .find(|(name, _)| *name == host)
+        .map(|(_, addresses)| addresses.clone())
+}
+
+pub(super) fn routed(address: IpAddr) -> Option<IpAddr> {
+    let mut routes = ROUTES.lock().expect("the routes");
+    routes.dialed.push(address);
+    routes
+        .to
+        .iter()
+        .find(|(checked, _)| *checked == address)
+        .map(|(_, to)| *to)
+}
+
+/// The stand-in table of `test_netguard.py`: a public host reached on the loopback address.
+fn names() {
+    let public: IpAddr = "93.184.216.34".parse().expect("an address");
+    let mut names = NAMES.lock().expect("the names");
+    if names.is_empty() {
+        names.extend([
+            ("public.netguard.test", vec![public]),
+            (
+                "inside.netguard.test",
+                vec!["10.0.0.5".parse().expect("an address")],
+            ),
+            (
+                "mixed.netguard.test",
+                vec![public, "127.0.0.1".parse().expect("an address")],
+            ),
+            ("unknown.netguard.test", Vec::new()),
+        ]);
+        ROUTES
+            .lock()
+            .expect("the routes")
+            .to
+            .push((public, "127.0.0.1".parse().expect("an address")));
+    }
+}
+
+#[tokio::test]
+async fn a_public_host_is_fetched_at_the_address_that_was_checked() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    names();
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = socket.local_addr().expect("an address").port();
+    let served = tokio::spawn(async move {
+        let (mut stream, _) = socket.accept().await.expect("a connection");
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => request.extend_from_slice(&chunk[..read]),
+            }
+        }
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello")
+            .await;
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    let fetched = public(
+        &format!("http://public.netguard.test:{port}/feed"),
+        1000,
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("fetched");
+    assert_eq!(
+        (
+            fetched.status,
+            fetched.body.as_slice(),
+            fetched.media_type().as_str()
+        ),
+        (200, b"hello".as_slice(), "text/plain")
+    );
+    let head = served.await.expect("a request").to_lowercase();
+    assert!(
+        head.contains(&format!("\r\nhost: public.netguard.test:{port}\r\n")),
+        "{head}"
+    );
+    assert!(
+        ROUTES
+            .lock()
+            .expect("the routes")
+            .dialed
+            .contains(&"93.184.216.34".parse().expect("an address")),
+        "connected at the address checked"
+    );
+}
+
+#[tokio::test]
+async fn a_host_with_an_inside_address_is_refused_at_any_hop() {
+    names();
+    let (port, seen) = listener(vec![
+        ("/", 200, "text/plain", b"hello".to_vec()),
+        (
+            "/hop",
+            302,
+            "text/plain",
+            b"http://inside.netguard.test:{port}/secret".to_vec(),
+        ),
+        ("/secret", 200, "text/plain", b"secret".to_vec()),
+    ])
+    .await;
+    for url in [
+        "http://inside.netguard.test",
+        "http://mixed.netguard.test",
+        "http://unknown.netguard.test",
+        "http://public.netguard.test",
+    ] {
+        let path = if url.contains("public") { "hop" } else { "" };
+        let refused = public(
+            &format!("{url}:{port}/{path}"),
+            1000,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect_err("refused");
+        assert!(
+            refused.0.contains("public internet"),
+            "{url}: {}",
+            refused.0
+        );
+    }
+    assert!(
+        !seen
+            .lock()
+            .expect("the notes")
+            .iter()
+            .any(|(path, _)| path == "/secret")
+    );
+}
+
 #[test]
 fn addresses_off_the_public_internet_are_not_public() {
     for address in [

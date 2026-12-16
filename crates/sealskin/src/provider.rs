@@ -373,6 +373,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn host_port_brackets_ipv6() {
+        assert_eq!(host_port("10.0.0.5", &json!(3000)), "10.0.0.5:3000");
+        assert_eq!(
+            host_port("fd00:10:244::b", &json!(3000)),
+            "[fd00:10:244::b]:3000"
+        );
+    }
+
+    #[test]
     fn the_container_s_published_ports_are_read_as_inspect_self_reads_them() {
         let settings = crate::settings::Settings::read(|_| None);
         let container =

@@ -443,6 +443,254 @@ async fn the_first_exchange_settles_the_origin_and_a_room_stays_on_the_shared_on
     );
 }
 
+const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
+
+/// The test's session: its proxy's own credentials, with `extra` fields beside them.
+fn origin_session(state: &Path, extra: &Value) -> Value {
+    let mut session = json!({ "access_token": "tok", "ip": "10.0.0.2", "port": 3000, "custom_user": "u", "password": "p" });
+    for (name, value) in extra.as_object().into_iter().flatten() {
+        session[name] = value.clone();
+    }
+    seed_sessions(state, &json!({ SID: session }));
+    session
+}
+
+/// A directory holding an exported web client's page.
+fn web_client(state: &Path) -> String {
+    let client = state.join("web/abc/selkies-dashboard");
+    std::fs::create_dir_all(&client).expect("a directory");
+    std::fs::write(client.join("index.html"), "<html>").expect("written");
+    client.to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn a_web_sign_in_session_opens_on_its_own_origin_by_default() {
+    let state = tempfile::tempdir().expect("a directory");
+    let root = web_client(state.path());
+    origin_session(state.path(), &json!({ "native": true, "web_root": root }));
+    let app = start_with(state.path(), &[]);
+    assert!(
+        app.settings.session_isolation,
+        "isolated unless the administrator turns it off"
+    );
+    let exchange = format!("/{SID}/?access_token=tok");
+    let (status, _, refused) = call_full(
+        &app,
+        "GET",
+        &exchange,
+        &proxied(&app, "sealskin.example:8443", None),
+        "",
+    )
+    .await;
+    assert_eq!(
+        (status, &refused["detail"]),
+        (StatusCode::FORBIDDEN, &json!(OWN_ORIGIN_NEEDED))
+    );
+}
+
+#[tokio::test]
+async fn a_web_sign_in_session_needs_the_exported_client_on_the_shared_origin() {
+    let state = tempfile::tempdir().expect("a directory");
+    origin_session(state.path(), &json!({ "native": true }));
+    let app = start_with(state.path(), &[("session_isolation", "false")]);
+    let shared = "sealskin.example:8443";
+    let exchange = format!("/{SID}/?access_token=tok");
+    let (status, _, refused) =
+        call_full(&app, "GET", &exchange, &proxied(&app, shared, None), "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refused["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("web client")),
+        "{refused}"
+    );
+    let root = web_client(state.path());
+    if let Some(Value::Object(record)) = app.sessions.write().expect("the sessions").get_mut(SID) {
+        record.insert("web_root".into(), json!(root));
+    }
+    let (status, _, _) = call_full(&app, "GET", &exchange, &proxied(&app, shared, None), "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        app.sessions.read().expect("the sessions")[SID]["own_origin"],
+        json!(false)
+    );
+    let cookie = format!("sealskin_session_token_{SID}=tok");
+    let resolve = format!("/internal/resolve_session/{SID}");
+    let (status, headers, _) = call_full(
+        &app,
+        "GET",
+        &resolve,
+        &proxied(&app, shared, Some(&cookie)),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get("x-web-root")
+            .and_then(|value| value.to_str().ok()),
+        Some(root.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_container_served_session_does_not_open_for_a_web_sign_in_on_the_shared_origin() {
+    let state = tempfile::tempdir().expect("a directory");
+    origin_session(state.path(), &json!({}));
+    let app = start_with(state.path(), &[("proxy_auth_user_header", "Remote-User")]);
+    let (shared, own) = (
+        "sealskin.example:8443",
+        format!("{SID}.sealskin.example:8443"),
+    );
+    let token = format!("sealskin_session_token_{SID}=tok");
+    let signed_in = format!("{token}; {}=anything", crate::sso::SESSION_COOKIE);
+    let resolve = format!("/internal/resolve_session/{SID}");
+    let status = |host: String, cookie: String, extra: Option<(&'static str, String)>| {
+        let app = app.clone();
+        let resolve = resolve.clone();
+        async move {
+            let mut headers = proxied(&app, &host, Some(&cookie));
+            headers.extend(extra);
+            call_full(&app, "GET", &resolve, &headers, "").await.0
+        }
+    };
+    assert_eq!(
+        status(shared.into(), token.clone(), None).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status(shared.into(), signed_in.clone(), None).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(
+            shared.into(),
+            token.clone(),
+            Some(("remote-user", "bob".into()))
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    // On its own origin no web sign-in travels with the request, and none is looked for.
+    let edit = |fields: Value| {
+        if let Some(Value::Object(record)) =
+            app.sessions.write().expect("the sessions").get_mut(SID)
+        {
+            record.extend(fields.as_object().cloned().unwrap_or_default());
+        }
+    };
+    edit(json!({ "own_origin": true }));
+    assert_eq!(status(own.clone(), signed_in, None).await, StatusCode::OK);
+    // A web sign-in's session whose exported client went missing is not handed to its container either.
+    edit(json!({ "native": true, "own_origin": false, "web_root": "/nowhere" }));
+    assert_eq!(
+        status(shared.into(), token, None).await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn with_isolation_a_web_sign_in_session_stays_off_the_shared_origin() {
+    let state = tempfile::tempdir().expect("a directory");
+    origin_session(
+        state.path(),
+        &json!({ "native": true, "web_root": "/nowhere" }),
+    );
+    let app = start_with(state.path(), &[("session_isolation", "true")]);
+    let (shared, own) = (
+        "sealskin.example:8443",
+        format!("{SID}.sealskin.example:8443"),
+    );
+    let exchange = format!("/{SID}/?access_token=tok");
+    let (status, _, refused) =
+        call_full(&app, "GET", &exchange, &proxied(&app, shared, None), "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refused["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("own origin")),
+        "{refused}"
+    );
+    let (status, _, _) = call_full(&app, "GET", &exchange, &proxied(&app, &own, None), "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    // A client this node has none of leaves the container to serve its page.
+    let cookie = format!("sealskin_session_token_{SID}=tok");
+    let resolve = format!("/internal/resolve_session/{SID}");
+    let (status, headers, _) = call_full(
+        &app,
+        "GET",
+        &resolve,
+        &proxied(&app, &own, Some(&cookie)),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("x-web-root").is_none());
+}
+
+#[tokio::test]
+async fn a_stopped_session_page_closes_its_tab() {
+    use tower::ServiceExt as _;
+    let state = tempfile::tempdir().expect("a directory");
+    let ui = state.path().join("ui");
+    std::fs::create_dir_all(ui.join("i18n")).expect("a directory");
+    for (name, text) in [
+        (
+            "en.0000.js",
+            "export default {\"options\": {\"status\": {\"sessionStopped\": \"Stopped.\"}}};\n",
+        ),
+        (
+            "de.1111.js",
+            "export default {\"options\": {\"status\": {\"sessionStopped\": \"Beendet <b>.\"}}};\n",
+        ),
+        // A file that is not the build's module is passed over for the next language.
+        (
+            "fr.2222.js",
+            "{\"options\": {\"status\": {\"sessionStopped\": \"Arrêtée.\"}}}",
+        ),
+    ] {
+        std::fs::write(ui.join("i18n").join(name), text).expect("written");
+    }
+    let app = start_with(state.path(), &[("ui_path", &ui.to_string_lossy())]);
+    let resolve = format!("/internal/resolve_session/{SID}");
+    let page = |language: Option<&'static str>| {
+        let app = app.clone();
+        let resolve = resolve.clone();
+        async move {
+            let mut request = axum::http::Request::get(&resolve)
+                .header("x-sealskin-secret", app.proxy_secret.clone())
+                .header("host", "sealskin.example:8443");
+            if let Some(language) = language {
+                request = request
+                    .header("sec-fetch-dest", "document")
+                    .header("accept-language", language);
+            }
+            let response = super::super::router(app.clone())
+                .oneshot(request.body(axum::body::Body::empty()).expect("a request"))
+                .await
+                .expect("an answer");
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("a body");
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    let (status, text) = page(Some("fr, de-DE;q=0.8")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        text.contains("<script>close()</script>") && text.contains("Beendet &lt;b&gt;."),
+        "{text}"
+    );
+    assert!(page(Some("../../x")).await.1.contains("<p>Stopped.</p>"));
+    let (status, text) = page(None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).ok(),
+        Some(json!({ "detail": "Session not found." }))
+    );
+}
+
 #[tokio::test]
 async fn forward_auth_accepts_each_token_and_nothing_else() {
     let state = tempfile::tempdir().expect("a directory");

@@ -6,6 +6,7 @@
 //! bundle case hold them.
 
 use super::certificates::{self, Certificates};
+use rustls_pki_types::pem::PemObject as _;
 
 fn pems(text: &str) -> Vec<String> {
     text.split_inclusive("-----END CERTIFICATE-----")
@@ -53,6 +54,72 @@ fn the_ml_dsa_key_is_issued_once_and_served_only_once_caddy_loads_it() {
             .pq_tls_line()
             .contains("curves x25519mlkem768 x25519 secp256r1 secp384r1")
     );
+    // Go parses an ML-DSA private key only as its seed: the expanded key is refused.
+    let key = rustls_pki_types::PrivateKeyDer::from_pem_file(&pq_key).expect("the key");
+    assert!(key.secret_der().len() < 100, "{}", key.secret_der().len());
+    let der = der_of(&own[1]);
+    let (_, certificate) = x509_parser::parse_x509_certificate(&der).expect("a certificate");
+    assert_eq!(
+        certificate.public_key().algorithm.algorithm.to_id_string(),
+        ML_DSA_65
+    );
+    assert_eq!(certificate.subject().to_string(), "CN=sealskin-peer");
+    let names: Vec<String> = certificate
+        .subject_alternative_name()
+        .expect("a SAN")
+        .expect("a SAN")
+        .value
+        .general_names
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(names, ["DNSName(sealskin-peer)"]);
+}
+
+const ML_DSA_65: &str = "2.16.840.1.101.3.4.3.18";
+
+fn der_of(pem: &str) -> Vec<u8> {
+    rustls_pki_types::CertificateDer::from_pem_slice(pem.as_bytes())
+        .expect("PEM")
+        .to_vec()
+}
+
+#[test]
+fn the_node_publishes_both_certificates_once_caddy_loads_the_key() {
+    let state = tempfile::tempdir().expect("a directory");
+    let refused = Certificates::init_with(state.path(), |_, _, _| false);
+    assert_eq!(pems(&refused.own()).len(), 1);
+    assert!(refused.pq_tls_line().is_empty());
+    let taken = Certificates::init_with(state.path(), |_, _, _| true);
+    let published = pems(&taken.own());
+    let ecdsa = der_of(&published[0]);
+    let (_, ecdsa) = x509_parser::parse_x509_certificate(&ecdsa).expect("a certificate");
+    let key = ecdsa.public_key();
+    assert_eq!(key.algorithm.algorithm.to_id_string(), "1.2.840.10045.2.1");
+    let curve = key
+        .algorithm
+        .parameters
+        .as_ref()
+        .and_then(|parameters| parameters.as_oid().ok())
+        .map(|oid| oid.to_id_string());
+    assert_eq!(curve.as_deref(), Some("1.3.132.0.34"), "secp384r1");
+    assert_eq!(
+        ecdsa.signature_algorithm.algorithm.to_id_string(),
+        "1.2.840.10045.4.3.3",
+        "ecdsa-with-SHA384"
+    );
+    let pq = der_of(&published[1]);
+    let (_, pq) = x509_parser::parse_x509_certificate(&pq).expect("a certificate");
+    assert_eq!(
+        pq.public_key().algorithm.algorithm.to_id_string(),
+        ML_DSA_65
+    );
+    let (pq_cert, pq_key) = certificates::pq_paths(state.path());
+    assert!(taken.pq_tls_line().starts_with(&format!(
+        "tls {} {} {{",
+        pq_cert.display(),
+        pq_key.display()
+    )));
 }
 
 #[test]
