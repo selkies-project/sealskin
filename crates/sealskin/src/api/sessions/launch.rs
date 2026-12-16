@@ -2042,7 +2042,7 @@ mod tests {
         let policy =
             json!([{ "id": "p1", "name": "Kiosk", "firefox": { "DisableAppUpdate": true } }]);
         crate::persistence::write_yaml(records, &policy).expect("written");
-        app.browser_policies.reload();
+        app.browser_policies.reload().expect("readable");
         let built = spec_of(&app, &firefox, None).await.expect("a spec");
         let mounted = built
             .volumes
@@ -2055,7 +2055,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&mounted.0).expect("written")).expect("JSON");
         assert_eq!(written, json!({ "policies": { "DisableAppUpdate": true } }));
         crate::persistence::write_yaml(records, &json!([])).expect("written");
-        app.browser_policies.reload();
+        app.browser_policies.reload().expect("readable");
         assert!(!files.join("p1").exists());
         assert!(spec_of(&app, &firefox, None).await.is_err());
     }

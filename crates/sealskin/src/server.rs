@@ -881,25 +881,30 @@ impl App {
             )),
             collaboration_profiles: crate::collaboration_profiles::Profiles::load(Path::new(
                 &settings.collaboration_profiles_path,
-            )),
+            ))
+            .map_err(failed(&settings.collaboration_profiles_path))?,
             browser_policies: crate::browser_policies::Policies::load(
                 Path::new(&settings.browser_policies_path),
                 Path::new(&settings.browser_policy_files_path),
-            ),
-            proot: crate::prootapps::Proot::load(&settings),
+            )
+            .map_err(failed(&settings.browser_policies_path))?,
+            proot: crate::prootapps::Proot::load(&settings)
+                .map_err(failed(&settings.proot_catalogs_path))?,
             dashboards: crate::dashboards::Dashboards::new(
                 Path::new(&settings.dashboards_path),
                 &settings.dashboard_link_schemes,
             ),
             running,
-            vpn: crate::vpn::Profiles::load(Path::new(&settings.vpn_profiles_path)),
+            vpn: crate::vpn::Profiles::load(Path::new(&settings.vpn_profiles_path))
+                .map_err(failed(&settings.vpn_profiles_path))?,
             gateways: crate::vpn::gateways::Gateways::default(),
             bakes: crate::bakery::builds::Bakes::default(),
             sso_flows: crate::sso::provider::Flows::default(),
             bakery: crate::bakery::Recipes::load(
                 Path::new(&settings.bakery_path),
                 Path::new(&settings.node_state_path),
-            ),
+            )
+            .map_err(failed(&settings.bakery_path))?,
             storage_usage: Arc::new(StorageUsage::new(
                 storage,
                 Path::new(&settings.node_state_path),
@@ -1022,7 +1027,9 @@ impl App {
         crate::catalog::refresh_autostart_caches(&self.catalog).await;
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
-        self.bakery.reload(&catalog);
+        self.bakery
+            .reload(&catalog)
+            .map_err(failed(&self.settings.bakery_path))?;
         log::info!("Populating initial image metadata cache...");
         let mut images: Vec<String> = catalog
             .apps()

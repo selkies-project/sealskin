@@ -356,31 +356,23 @@ type Model = fn(&Map<String, Value>) -> Result<Map<String, Value>, String>;
 /// and the application as baked from it.
 ///
 /// Returns the record and the SHA-256 of `recipes.yml` as read, empty for none.
-fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> (Kept, String) {
-    let unread = |error: io::Error| {
-        log::warn!("Could not read the Bakery recipes: {error}");
-    };
-    let library = persistence::read_yaml(&directory.join(LIBRARY_NAME)).unwrap_or_else(|error| {
-        unread(error);
-        Value::Null
-    });
-    let raw = persistence::read_bytes(&directory.join(RECIPES_NAME)).unwrap_or_else(|error| {
-        unread(error);
-        None
-    });
+///
+/// # Errors
+///
+/// A file of the record exists and cannot be read.
+fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> io::Result<(Kept, String)> {
+    let library = persistence::read_yaml(&directory.join(LIBRARY_NAME))?;
+    let raw = persistence::read_bytes(&directory.join(RECIPES_NAME))?;
     let mirror_read = raw.as_deref().map(sha256_hex).unwrap_or_default();
-    let document = raw.map_or(Value::Null, |raw| {
-        String::from_utf8(raw)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-            .and_then(|text| {
-                crate::yaml::parse(&text)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-            })
-            .unwrap_or_else(|error| {
-                unread(error);
-                Value::Null
-            })
-    });
+    let document = match raw {
+        None => Value::Null,
+        Some(raw) => {
+            let text = String::from_utf8(raw)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            crate::yaml::parse(&text)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+        }
+    };
     let record = if library.is_object() {
         &library
     } else {
@@ -433,7 +425,7 @@ fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> (Kept, Stri
             .collect();
         take_older(&mut kept, older, catalog);
     }
-    (kept, mirror_read)
+    Ok((kept, mirror_read))
 }
 
 fn sha256_hex(data: &[u8]) -> String {
@@ -563,15 +555,18 @@ fn take_older(kept: &mut Kept, older: Map<String, Value>, catalog: &crate::catal
 impl Recipes {
     /// The recipes and baked applications of `bakery_path`, each that validates, read before
     /// any application is installed: [`Recipes::reload`] reads them again once they are.
-    #[must_use]
-    pub fn load(directory: &Path, node_state: &Path) -> Self {
-        let (kept, mirror_read) = read_kept(directory, &crate::catalog::Catalog::default());
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// A file of the record exists and cannot be read.
+    pub fn load(directory: &Path, node_state: &Path) -> io::Result<Self> {
+        let (kept, mirror_read) = read_kept(directory, &crate::catalog::Catalog::default())?;
+        Ok(Self {
             directory: directory.to_path_buf(),
             node_state: node_state.to_path_buf(),
             kept: RwLock::new(kept),
             mirror_read: std::sync::Mutex::new(mirror_read),
-        }
+        })
     }
 
     fn mirror_read(&self) -> std::sync::MutexGuard<'_, String> {
@@ -1046,12 +1041,18 @@ pub mod render;
 
 impl Recipes {
     /// Read the recipes again, as another node or an administrator left them; `catalog` names the
-    /// applications a record from before recipes were kept apart was kept with.
-    pub fn reload(&self, catalog: &crate::catalog::Catalog) {
+    /// applications a record from before recipes were kept apart was kept with. A record that
+    /// cannot be read leaves the recipes held.
+    ///
+    /// # Errors
+    ///
+    /// A file of the record exists and cannot be read.
+    pub fn reload(&self, catalog: &crate::catalog::Catalog) -> io::Result<()> {
         let mut kept = self.write();
-        let (read, mirror_read) = read_kept(&self.directory, catalog);
+        let (read, mirror_read) = read_kept(&self.directory, catalog)?;
         *kept = read;
         *self.mirror_read() = mirror_read;
+        Ok(())
     }
 }
 

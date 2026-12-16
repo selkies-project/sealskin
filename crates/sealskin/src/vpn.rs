@@ -1284,12 +1284,12 @@ pub struct Profiles {
 
 impl Profiles {
     /// The record at `path`, each profile of a known kind.
-    #[must_use]
-    pub fn load(path: &Path) -> Self {
-        let document = persistence::read_yaml(path).unwrap_or_else(|error| {
-            log::warn!("Could not read {}: {error}", path.display());
-            Value::Null
-        });
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        let document = persistence::read_yaml(path)?;
         let mut kept = Map::new();
         if let Some(profiles) = document.get("profiles").and_then(Value::as_object) {
             for (id, record) in profiles {
@@ -1302,10 +1302,10 @@ impl Profiles {
                 }
             }
         }
-        Self {
+        Ok(Self {
             path: path.to_path_buf(),
             kept: RwLock::new(kept),
-        }
+        })
     }
 
     /// The profiles, by id, in the record's order.
@@ -1841,9 +1841,14 @@ pub fn add_endpoints(
 }
 
 impl Profiles {
-    /// Read the record again, as another node or an administrator left it.
-    pub fn reload(&self) {
-        let fresh = Self::load(&self.path);
+    /// Read the record again, as another node or an administrator left it; one that cannot be
+    /// read leaves the profiles held.
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn reload(&self) -> std::io::Result<()> {
+        let fresh = Self::load(&self.path)?;
         *self
             .kept
             .write()
@@ -1851,6 +1856,7 @@ impl Profiles {
             .kept
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(())
     }
 }
 

@@ -13,7 +13,8 @@ fn place() -> (tempfile::TempDir, Recipes) {
     let recipes = Recipes::load(
         &directory.path().join("bakery"),
         &directory.path().join("node"),
-    );
+    )
+    .expect("readable");
     (directory, recipes)
 }
 
@@ -61,7 +62,8 @@ fn recipes_and_bakes_are_written_without_their_defaults_as_the_python_server_wri
     let again = Recipes::load(
         &directory.path().join("bakery"),
         &directory.path().join("node"),
-    );
+    )
+    .expect("readable");
     assert_eq!(again.get("firefox"), recipes.get("firefox"));
     assert_eq!(again.recipe("r1"), recipes.recipe("r1"));
 }
@@ -102,7 +104,7 @@ fn recipes_kept_with_their_applications_become_recipes_of_their_own_at_version_o
         { "app_id": "ghost", "enabled": false, "revision": 1 },
     ] });
     persistence::write_yaml(&directory.path().join("bakery/recipes.yml"), &old).expect("written");
-    recipes.reload(&catalog);
+    recipes.reload(&catalog).expect("readable");
     let read = recipes.read();
     let bakes: Vec<(&String, Value)> = read
         .bakes
@@ -167,7 +169,9 @@ fn recipes_kept_with_their_applications_become_recipes_of_their_own_at_version_o
         )
     );
     assert_eq!(keys(RECIPES_NAME), Some(vec!["recipes".to_owned()]));
-    recipes.reload(&crate::catalog::Catalog::default());
+    recipes
+        .reload(&crate::catalog::Catalog::default())
+        .expect("readable");
     assert_eq!(
         (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
         before
@@ -399,7 +403,8 @@ fn deleting_a_baked_application_leaves_its_recipe() {
     let again = Recipes::load(
         &directory.path().join("bakery"),
         &directory.path().join("node"),
-    );
+    )
+    .expect("readable");
     assert!(again.read().bakes.is_empty());
     assert_eq!(again.read().recipes.keys().collect::<Vec<_>>(), ["r"]);
 }
@@ -447,7 +452,9 @@ fn what_an_older_node_writes_is_taken_into_the_library_and_never_overwrites_it()
         ] }),
     )
     .expect("written");
-    recipes.reload(&crate::catalog::Catalog::default());
+    recipes
+        .reload(&crate::catalog::Catalog::default())
+        .expect("readable");
     assert_eq!(
         std::fs::read_to_string(bakery.join(LIBRARY_NAME)).expect("kept"),
         library
@@ -501,7 +508,9 @@ fn what_an_older_node_writes_is_taken_into_the_library_and_never_overwrites_it()
     recipes.save(&read).expect("saved");
     let before = (read.recipes.clone(), read.bakes.clone());
     drop(read);
-    recipes.reload(&crate::catalog::Catalog::default());
+    recipes
+        .reload(&crate::catalog::Catalog::default())
+        .expect("readable");
     assert_eq!(
         (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
         before
@@ -541,7 +550,9 @@ fn a_read_between_the_two_writes_of_a_save_takes_no_change_from_the_copy_it_repl
     drop(kept);
     // Another node reads after library.yml was written and before recipes.yml was.
     std::fs::write(&legacy, &before).expect("written");
-    recipes.reload(&crate::catalog::Catalog::default());
+    recipes
+        .reload(&crate::catalog::Catalog::default())
+        .expect("readable");
     assert_eq!(
         (recipes.read().recipes.clone(), recipes.read().bakes.clone()),
         expected

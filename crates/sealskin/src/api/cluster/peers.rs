@@ -248,6 +248,16 @@ fn store_failed(failed: Failed) -> HttpError {
     }
 }
 
+/// Log a record that could not be read again, as the Python server's watchers log a reload that
+/// raised; what was read before is kept.
+fn reload_failed(target: &str, error: &dyn std::fmt::Display) {
+    crate::log_as!(
+        "app.persistence",
+        error,
+        "Reload callback for '{target}' failed: {error}"
+    );
+}
+
 /// After shared records changed, by another node or an administrator, read each again where this
 /// server keeps it read, as the Python server's watcher callbacks do: `keys` are the objects'
 /// keys, and each record is read once whatever number of its objects changed.
@@ -281,25 +291,36 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
     }
     if hit("proot_catalogs.yml") {
         log::info!("PRoot Apps catalogs changed; reloading.");
-        app.proot.reload(settings);
-        crate::prootapps::sync::reconcile(app);
+        match app.proot.reload(settings) {
+            Ok(()) => crate::prootapps::sync::reconcile(app),
+            Err(error) => reload_failed(&settings.proot_catalogs_path, &error),
+        }
     }
     if hit("browser_policies.yml") {
         log::info!("Browser policies changed; reloading.");
-        app.browser_policies.reload();
+        if let Err(error) = app.browser_policies.reload() {
+            reload_failed(&settings.browser_policies_path, &error);
+        }
     }
     if hit("collaboration_profiles.yml") {
         log::info!("Collaboration profiles changed; reloading.");
-        app.collaboration_profiles.reload();
+        if let Err(error) = app.collaboration_profiles.reload() {
+            reload_failed(&settings.collaboration_profiles_path, &error);
+        }
     }
     if hit("vpn_profiles.yml") {
         log::info!("VPN profiles changed; reloading.");
-        app.vpn.reload();
+        if let Err(error) = app.vpn.reload() {
+            reload_failed(&settings.vpn_profiles_path, &error);
+        }
     }
     if hit("bakery/") {
         log::info!("The Bakery's recipes changed; reloading.");
-        app.bakery.reload(&*app.catalog.read().await);
-        crate::bakery::builds::reconcile(app).await;
+        let reloaded = app.bakery.reload(&*app.catalog.read().await);
+        match reloaded {
+            Ok(()) => crate::bakery::builds::reconcile(app).await,
+            Err(error) => reload_failed(&settings.bakery_path, &error),
+        }
     }
     if hit("keys/users") || hit("keys/admins") || hit("groups/") {
         log::info!("Users or groups changed on disk; reloading.");
@@ -309,7 +330,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .reload();
         if let Err(error) = reloaded {
-            log::error!("Could not read the users again: {error}");
+            reload_failed(&settings.keys_base_path, &error);
         }
     }
     if hit("cluster/") {
@@ -324,7 +345,7 @@ pub(crate) async fn reload(app: &Shared, keys: &std::collections::HashSet<String
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .load();
         if let Err(error) = reloaded {
-            log::error!("Could not read the application keys again: {error}");
+            reload_failed(&settings.cluster_path, &error);
         }
     }
     if hit("branding/") {

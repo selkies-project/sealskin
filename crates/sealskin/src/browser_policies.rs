@@ -399,12 +399,12 @@ pub struct Policies {
 impl Policies {
     /// The record at `path`, each entry that validates; the folders under `files` of policies it
     /// does not hold are removed.
-    #[must_use]
-    pub fn load(path: &Path, files: &Path) -> Self {
-        let records = persistence::read_yaml(path).unwrap_or_else(|error| {
-            log::warn!("Could not read {}: {error}", path.display());
-            Value::Null
-        });
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn load(path: &Path, files: &Path) -> std::io::Result<Self> {
+        let records = persistence::read_yaml(path)?;
         let mut kept = Map::new();
         for record in records.as_array().into_iter().flatten() {
             match record
@@ -428,11 +428,11 @@ impl Policies {
                 forget_files(files, &name);
             }
         }
-        Self {
+        Ok(Self {
             path: path.to_path_buf(),
             files: files.to_path_buf(),
             kept: RwLock::new(kept),
-        }
+        })
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Map<String, Value>> {
@@ -686,9 +686,14 @@ pub fn used_by<'a>(
 }
 
 impl Policies {
-    /// Read the record again, as another node or an administrator left it.
-    pub fn reload(&self) {
-        let fresh = Self::load(&self.path, &self.files);
+    /// Read the record again, as another node or an administrator left it; one that cannot be
+    /// read leaves the policies and their files held.
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn reload(&self) -> std::io::Result<()> {
+        let fresh = Self::load(&self.path, &self.files)?;
         *self
             .kept
             .write()
@@ -696,6 +701,7 @@ impl Policies {
             .kept
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(())
     }
 }
 
@@ -869,7 +875,8 @@ mod tests {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let directory = tempfile::tempdir().expect("a directory");
         let files = directory.path().join("files");
-        let policies = Policies::load(&directory.path().join("policies.yml"), &files);
+        let policies =
+            Policies::load(&directory.path().join("policies.yml"), &files).expect("readable");
         let mut kept = policy(&json!({"chromium": {"ShowHomeButton": true}}));
         policies.put(kept.clone()).expect("kept");
         let mounts = policies.mounts_for(Some("p1")).expect("mounts");
@@ -938,7 +945,7 @@ mod tests {
             directory.path().join("policies.yml"),
             directory.path().join("files"),
         );
-        let policies = Policies::load(&path, &files);
+        let policies = Policies::load(&path, &files).expect("readable");
         policies
             .put(policy(&json!({"firefox": {"DisableAppUpdate": true}})))
             .expect("kept");
@@ -947,7 +954,7 @@ mod tests {
         other.insert("name".into(), json!("kiosk"));
         assert!(matches!(policies.put(other), Err(Refused::Invalid(_))));
         policies.mounts_for(Some("p1")).expect("mounts");
-        let policies = Policies::load(&path, &files);
+        let policies = Policies::load(&path, &files).expect("readable");
         assert_eq!(
             policies.all()[0]["firefox"],
             json!({"DisableAppUpdate": true})
@@ -958,7 +965,12 @@ mod tests {
         ));
         policies.delete("p1", &[]).expect("deleted");
         assert!(!files.join("p1").exists());
-        assert!(Policies::load(&path, &files).all().is_empty());
+        assert!(
+            Policies::load(&path, &files)
+                .expect("readable")
+                .all()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1015,7 +1027,7 @@ mod tests {
     fn a_policy_the_store_refused_is_not_kept_on_this_node() {
         let directory = tempfile::tempdir().expect("a directory");
         let path = directory.path().join("policies.yml");
-        let policies = Policies::load(&path, &directory.path().join("files"));
+        let policies = Policies::load(&path, &directory.path().join("files")).expect("readable");
         policies
             .put(policy(&json!({"firefox": {"DisableAppUpdate": true}})))
             .expect("kept");

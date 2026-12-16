@@ -1097,7 +1097,8 @@ mod tests {
     #[test]
     fn an_unnamed_file_is_removed_only_after_it_stayed_unnamed() {
         let directory = tempfile::tempdir().expect("a directory");
-        let recipes = super::super::Recipes::load(directory.path(), &directory.path().join("node"));
+        let recipes = super::super::Recipes::load(directory.path(), &directory.path().join("node"))
+            .expect("readable");
         let draft = recipes
             .save_file("draft.txt", b"not saved yet")
             .expect("kept");
@@ -1129,7 +1130,8 @@ mod tests {
     #[test]
     fn the_files_of_every_kept_version_stay() {
         let directory = tempfile::tempdir().expect("a directory");
-        let recipes = super::super::Recipes::load(directory.path(), &directory.path().join("node"));
+        let recipes = super::super::Recipes::load(directory.path(), &directory.path().join("node"))
+            .expect("readable");
         let old = recipes.save_file("old.txt", b"in version 1").expect("kept");
         recipes.write().recipes.insert(
             "r".into(),
@@ -1400,7 +1402,8 @@ mod tests {
         let again = crate::bakery::Recipes::load(
             std::path::Path::new(&app.settings.bakery_path),
             std::path::Path::new(&app.settings.node_state_path),
-        );
+        )
+        .expect("readable");
         assert_eq!(
             again.get("firefox").expect("kept")["files"][0]["hash"],
             kept["hash"]

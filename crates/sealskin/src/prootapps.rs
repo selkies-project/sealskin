@@ -352,13 +352,13 @@ pub struct Proot {
 
 impl Proot {
     /// The record at `path`, each entry that validates.
-    #[must_use]
-    pub fn load(settings: &crate::settings::Settings) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn load(settings: &crate::settings::Settings) -> std::io::Result<Self> {
         let path = PathBuf::from(&settings.proot_catalogs_path);
-        let records = persistence::read_yaml(&path).unwrap_or_else(|error| {
-            log::warn!("Could not read {}: {error}", path.display());
-            Value::Null
-        });
+        let records = persistence::read_yaml(&path)?;
         let mut catalogs = Map::new();
         for record in records.as_array().into_iter().flatten() {
             match record
@@ -375,7 +375,7 @@ impl Proot {
                 }
             }
         }
-        Self {
+        Ok(Self {
             path,
             apps_path: PathBuf::from(&settings.proot_apps_path),
             state_path: Path::new(&settings.node_state_path).join("proot-apps"),
@@ -385,7 +385,7 @@ impl Proot {
             remotes: Mutex::default(),
             syncs: Mutex::default(),
             locks: Mutex::default(),
-        }
+        })
     }
 
     /// The catalogs whose copy on this node is older than their record or missing, after the
@@ -662,9 +662,14 @@ impl Proot {
 }
 
 impl Proot {
-    /// Read the catalogs again, as another node or an administrator left them.
-    pub fn reload(&self, settings: &crate::settings::Settings) {
-        let fresh = Self::load(settings);
+    /// Read the catalogs again, as another node or an administrator left them; a record that
+    /// cannot be read leaves the catalogs held.
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn reload(&self, settings: &crate::settings::Settings) -> std::io::Result<()> {
+        let fresh = Self::load(settings)?;
         *self
             .catalogs
             .write()
@@ -672,6 +677,7 @@ impl Proot {
             .catalogs
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(())
     }
 }
 
@@ -796,7 +802,7 @@ mod tests {
             .join("state")
             .to_string_lossy()
             .into_owned();
-        let proot = Proot::load(&settings);
+        let proot = Proot::load(&settings).expect("readable");
         let catalog = model(
             json!({"id": "c1", "name": "C"})
                 .as_object()

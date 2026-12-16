@@ -178,12 +178,12 @@ pub struct Profiles {
 
 impl Profiles {
     /// The record at `path`, each entry that validates.
-    #[must_use]
-    pub fn load(path: &Path) -> Self {
-        let records = persistence::read_yaml(path).unwrap_or_else(|error| {
-            log::warn!("Could not read {}: {error}", path.display());
-            Value::Null
-        });
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        let records = persistence::read_yaml(path)?;
         let mut kept = Map::new();
         for record in records.as_array().into_iter().flatten() {
             let Some(record) = record.as_object() else {
@@ -202,10 +202,10 @@ impl Profiles {
                 ),
             }
         }
-        Self {
+        Ok(Self {
             path: path.to_path_buf(),
             kept: RwLock::new(kept),
-        }
+        })
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Map<String, Value>> {
@@ -334,9 +334,14 @@ impl Profiles {
 }
 
 impl Profiles {
-    /// Read the record again, as another node or an administrator left it.
-    pub fn reload(&self) {
-        let fresh = Self::load(&self.path);
+    /// Read the record again, as another node or an administrator left it; one that cannot be
+    /// read leaves the profiles held.
+    ///
+    /// # Errors
+    ///
+    /// The record exists and cannot be read.
+    pub fn reload(&self) -> std::io::Result<()> {
+        let fresh = Self::load(&self.path)?;
         *self
             .kept
             .write()
@@ -344,6 +349,7 @@ impl Profiles {
             .kept
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(())
     }
 }
 
@@ -411,11 +417,23 @@ mod tests {
     #[test]
     fn a_room_is_not_started_under_a_profile_no_longer_kept() {
         let directory = tempfile::tempdir().expect("a directory");
-        let profiles = Profiles::load(&directory.path().join("profiles.yml"));
+        let profiles = Profiles::load(&directory.path().join("profiles.yml")).expect("readable");
         let mut effective = Map::new();
         effective.insert("collaboration_profiles".into(), json!(["gone"]));
         assert!(profiles.rules_for(&effective).is_err());
         assert_eq!(profiles.rules_for(&Map::new()), Ok(default_rules()));
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_again_leaves_the_profiles_held() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("profiles.yml");
+        std::fs::write(&path, "- id: a\n  name: A\n").expect("written");
+        let profiles = Profiles::load(&path).expect("readable");
+        std::fs::write(&path, "- id: a\n  name: [\n").expect("written");
+        assert!(profiles.reload().is_err());
+        assert!(Profiles::load(&path).is_err(), "a start refuses it");
+        assert_eq!(profiles.names(), [json!({ "id": "a", "name": "A" })]);
     }
 
     #[test]
@@ -433,7 +451,7 @@ mod tests {
             "- id: a\n  name: A\n- id: b\n- x\n- id: c\n  name: C\n  readonly_invites: false\n  participant_invites: false\n",
         )
         .expect("written");
-        let profiles = Profiles::load(&path);
+        let profiles = Profiles::load(&path).expect("readable");
         assert_eq!(profiles.names(), [json!({ "id": "a", "name": "A" })]);
         let second = ok(&json!({ "id": "b", "name": "a" }));
         assert!(matches!(profiles.put(second), Err(Refused::Invalid(_))));

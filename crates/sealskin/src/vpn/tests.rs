@@ -300,7 +300,7 @@ fn the_chosen_type_must_match_the_config_and_an_upload_needs_a_config() {
 fn secrets_are_sealed_under_the_store_key_and_survive_a_save() {
     let directory = tempfile::tempdir().expect("a directory");
     let path = directory.path().join("vpn_profiles.yml");
-    let profiles = Profiles::load(&path);
+    let profiles = Profiles::load(&path).expect("readable");
     let asked = Import {
         name: "Office".into(),
         username: "u".into(),
@@ -331,7 +331,7 @@ fn secrets_are_sealed_under_the_store_key_and_survive_a_save() {
     );
     let written = std::fs::read_to_string(&path).expect("written");
     assert!(!written.contains("auth-user-pass") && !written.contains("u\n"));
-    let again = Profiles::load(&path);
+    let again = Profiles::load(&path).expect("readable");
     let kept = again.read();
     let loaded = kept[record["id"].as_str().expect("an id")]
         .as_object()
