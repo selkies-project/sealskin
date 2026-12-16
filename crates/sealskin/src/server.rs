@@ -1007,7 +1007,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1120,6 +1120,165 @@ mod tests {
         assert!(
             caddyfile(&settings, "s3cret", "").contains("protocols h1 h2"),
             "behind another port, no HTTP/3"
+        );
+    }
+
+    /// The body of the named Caddyfile snippet.
+    fn block<'a>(text: &'a str, name: &str) -> &'a str {
+        let rest = text
+            .split_once(&format!("({name}) {{"))
+            .expect("the snippet")
+            .1;
+        rest.split_once("\n}\n").map_or(rest, |(body, _)| body)
+    }
+
+    /// The body of the site the Caddyfile serves at `address`.
+    fn site<'a>(text: &'a str, address: &str) -> &'a str {
+        let rest = text
+            .split_once(&format!("\n{address} {{\n"))
+            .expect("the site")
+            .1;
+        rest.split_once("\n}\n").map_or(rest, |(body, _)| body)
+    }
+
+    /// Assert that a Caddyfile block answers every path under `prefix` with 403 before its
+    /// catch-all, and routes none of it elsewhere.
+    fn assert_refused(block: &str, prefix: &str, place: &str) {
+        let lines: Vec<&str> = block
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect();
+        let opening = format!("handle {prefix}/* {{");
+        let at = lines
+            .iter()
+            .position(|line| line.trim_start_matches(' ') == opening)
+            .unwrap_or_else(|| panic!("{place} does not refuse {prefix}/* to clients."));
+        let indent = &lines[at][..lines[at].len() - opening.len()];
+        assert_eq!(
+            (lines[at + 1].trim_start_matches(' '), lines[at + 2]),
+            ("respond \"Forbidden\" 403", format!("{indent}}}").as_str()),
+            "{place} does not refuse {prefix}/* to clients."
+        );
+        // The catch-all at the refusal's own level; Caddy also tries a single path matcher first.
+        let catch_all = format!("{indent}handle {{");
+        assert!(
+            lines[at..].iter().any(|line| *line == catch_all),
+            "{place} refuses {prefix}/* after its catch-all."
+        );
+        // A longer path under the prefix would be tried before the refusal.
+        let others: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains(&format!("{prefix}/")))
+            .map(|line| line.trim())
+            .collect();
+        assert_eq!(
+            others,
+            [opening.as_str()],
+            "{place} routes paths under {prefix}/"
+        );
+    }
+
+    /// Assert that the client listeners refuse every prefix in `proxy_only` and `peer_only`, and
+    /// the peer listener those in `proxy_only`: the routes only the proxy, or only the nodes, call.
+    pub(crate) fn assert_the_proxy_refuses(proxy_only: &[&str], peer_only: &[&str]) {
+        let text = CADDYFILE_TEMPLATE;
+        let entrance = block(text, "entrance");
+        for prefix in proxy_only.iter().chain(peer_only) {
+            assert_refused(entrance, prefix, "The entrance");
+        }
+        // Clients reach the API through the entrance alone, on every listener but the peer one.
+        assert!(
+            text.contains("{{HTTP_SITE}}")
+                && HTTP_SITE.contains("import entrance")
+                && !HTTP_SITE.contains("reverse_proxy")
+        );
+        let sites: Vec<&str> = regex::Regex::new(r"(?m)^([^\s(].*) \{$")
+            .expect("a pattern")
+            .captures_iter(text)
+            .map(|found| found.get(1).expect("an address").as_str())
+            .collect();
+        let peer_sites: Vec<&str> = sites
+            .iter()
+            .copied()
+            .filter(|address| {
+                site(text, address).contains("request_header X-SealSkin-Listener \"peer\"")
+            })
+            .collect();
+        assert_eq!(peer_sites.len(), 1, "{sites:?}");
+        for address in sites.iter().filter(|address| **address != peer_sites[0]) {
+            let body = site(text, address);
+            assert!(
+                body.contains("import entrance")
+                    && !body.contains("reverse_proxy")
+                    && !body.contains("import session_routes"),
+                "{address}"
+            );
+        }
+        // The peer listener stamps the proxy's mark too, and passes the nodes' routes on.
+        for prefix in proxy_only {
+            assert_refused(site(text, peer_sites[0]), prefix, "The peer listener");
+        }
+    }
+
+    #[test]
+    fn the_container_gets_no_cookie_but_the_token_cookie_of_its_own_client() {
+        let container = block(CADDYFILE_TEMPLATE, "to_container");
+        let found = regex::Regex::new(r#"header_up Cookie "([^"]+)" "\$1""#)
+            .expect("a pattern")
+            .captures(container)
+            .unwrap_or_else(|| panic!("{container}"));
+        // Caddy's `header_up` replaces with Go's regexp, whose syntax this crate's shares.
+        let keep = regex::Regex::new(&found[1]).expect("the template's pattern");
+        let kept = |cookies: &str| keep.replace_all(cookies, "$1").into_owned();
+        let sid = "3487533d-0e2d-47e1-a1a9-9620aee90512";
+        // The sign-in cookie and a proxy's own stay with the node; Selkies' `selkies_token` goes on as it was sent.
+        assert_eq!(kept("__Host-sealskin=abc; authentik_session=def"), "");
+        assert_eq!(
+            kept(&format!(
+                "sealskin_session_token_{sid}=tok; collab_token_{sid}=c"
+            )),
+            ""
+        );
+        assert_eq!(
+            kept("__Host-sealskin=abc; selkies_token=t%3D1; collab_token_x=c"),
+            "selkies_token=t%3D1"
+        );
+        assert_eq!(kept("selkies_token=t; a=1"), "selkies_token=t");
+        assert_eq!(
+            kept("xselkies_token=no; selkies_token=yes"),
+            "selkies_token=yes"
+        );
+        // The node that runs a session resolves it from its cookies itself, so the peer gets them all.
+        assert!(!block(CADDYFILE_TEMPLATE, "to_peer").contains("Cookie"));
+    }
+
+    #[test]
+    fn the_served_session_pages_are_framed_by_this_origin_and_the_shells_alone() {
+        let routes = block(CADDYFILE_TEMPLATE, "session_routes");
+        let served = routes.split_once("handle @served {").expect("served").1;
+        let files: Vec<&str> = served.split("file_server").collect();
+        assert_eq!(files.len(), 3);
+        for handle in &files[..2] {
+            let policy = handle.rsplit_once("header {").expect("a header").1;
+            assert!(
+                policy.contains("Content-Security-Policy \"frame-ancestors 'self' ")
+                    && policy.contains("defer"),
+                "{handle}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_apps_own_name_passes_the_preflight_of_another_origin() {
+        let entrance = block(CADDYFILE_TEMPLATE, "entrance");
+        let allowed = regex::Regex::new(r#"Access-Control-Allow-Headers "([^"]+)""#)
+            .expect("a pattern")
+            .captures(entrance)
+            .expect("the allowed headers");
+        assert!(
+            allowed[1]
+                .split(',')
+                .any(|name| name.trim() == "X-SealSkin-App")
         );
     }
 }

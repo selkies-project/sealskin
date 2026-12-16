@@ -4,7 +4,8 @@
 
 //! The server's first start and a key-file client's calls, through the router as a request
 //! reaches it, as the Python server's `test_application_keys.py` and `test_api_smoke.py` hold
-//! them.
+//! them; and the routes themselves: each listed in `tests/parity/routes.json`, and each taking a
+//! credential but those `PUBLIC` names.
 
 use super::*;
 use crate::application_keys;
@@ -722,4 +723,449 @@ fn an_edit_of_a_record_is_told_from_this_server_s_own_write() {
     let member = groups.join("staff.yml");
     assert_eq!(keys(&[&member, &file]), ["groups/", "installed_apps.yml"]);
     assert!(keys(&[&dir.path().join("other.yml")]).is_empty());
+}
+
+/// The routes of `tests/parity/routes.json`, each as its method and its path with every
+/// parameter written `{}`, a parameter that takes the rest of the path `{*}`.
+fn listed_routes() -> Vec<(String, String)> {
+    let listed: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../tests/parity/routes.json"))
+            .expect("the routes");
+    let parameter = regex::Regex::new(r"\{[^}:]+(:[a-z]+)?\}").expect("a pattern");
+    listed
+        .iter()
+        .map(|route| {
+            let path = parameter.replace_all(
+                route["path"].as_str().expect("a path"),
+                |found: &regex::Captures| {
+                    if found.get(1).is_some_and(|kind| kind.as_str() == ":path") {
+                        "{*}"
+                    } else {
+                        "{}"
+                    }
+                },
+            );
+            (
+                route["method"].as_str().expect("a method").to_owned(),
+                path.into_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The routes the router's sources declare, as [`listed_routes`] writes them: `ANY` for a
+/// route of `any`, whose handler answers the methods itself.
+fn declared_routes() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![root.join("api.rs")];
+    let mut folders = vec![root.join("api")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && path.file_stem().is_some_and(|stem| stem != "tests")
+            {
+                files.push(path);
+            }
+        }
+    }
+    let parameter = regex::Regex::new(r"\{(\*?)[^}]+\}").expect("a pattern");
+    let method =
+        regex::Regex::new(r"(?:^|[\s.:])(get|post|put|delete|patch|any)\(").expect("a pattern");
+    let mut routes = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source");
+        let text = text
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap_or_default();
+        for (start, _) in text.match_indices(".route(") {
+            let rest = &text[start + ".route(".len()..];
+            let mut depth = 1;
+            let end = rest
+                .char_indices()
+                .find(|(_, character)| {
+                    depth += match character {
+                        '(' => 1,
+                        ')' => -1,
+                        _ => 0,
+                    };
+                    depth == 0
+                })
+                .expect("a closing parenthesis")
+                .0;
+            let (path, chain) = rest[..end].split_once(',').expect("a path and a handler");
+            let path = path.trim();
+            let path = path.strip_prefix('"').map_or_else(
+                || {
+                    let constant = format!("const {path}: &str = \"");
+                    let value = text.split_once(&constant).expect("the path's constant").1;
+                    value.split_once('"').expect("a string").0.to_owned()
+                },
+                |literal| literal.trim_end_matches('"').to_owned(),
+            );
+            let path = parameter.replace_all(
+                &path,
+                |found: &regex::Captures| {
+                    if found[1].is_empty() { "{}" } else { "{*}" }
+                },
+            );
+            // A `fallback` serves the methods the route does not name, as the UI's files do.
+            let chain = chain.split(".fallback(").next().unwrap_or_default();
+            for found in method.captures_iter(chain) {
+                routes.push((found[1].to_uppercase(), path.clone().into_owned()));
+            }
+        }
+    }
+    routes
+}
+
+#[test]
+fn the_parity_harness_lists_every_route() {
+    let listed = listed_routes();
+    let mut declared: Vec<(String, String)> = Vec::new();
+    for (method, path) in declared_routes() {
+        // A static segment axum tries before a parameter, where Starlette takes the parameter's
+        // route listed first: the same answer, the handler naming the segment's value.
+        let path = match path.as_str() {
+            "/api/keys/wake" if method == "DELETE" => "/api/keys/{}".to_owned(),
+            "/api/admin/vpn/import" | "/api/admin/vpn/mesh" if method != "POST" => {
+                "/api/admin/vpn/{}".to_owned()
+            }
+            // Starlette's `path` takes an empty rest too.
+            "/peer/store/" => "/peer/store/{*}".to_owned(),
+            _ => path,
+        };
+        if method == "ANY" {
+            let methods: Vec<&String> = listed
+                .iter()
+                .filter(|(_, listed)| *listed == path)
+                .map(|(method, _)| method)
+                .collect();
+            assert!(!methods.is_empty(), "routes.json does not list {path}");
+            declared.extend(
+                methods
+                    .into_iter()
+                    .map(|method| (method.clone(), path.clone())),
+            );
+        } else {
+            declared.push((method, path));
+        }
+    }
+    declared.sort();
+    declared.dedup();
+    let mut listed = listed;
+    listed.sort();
+    let missing: Vec<_> = listed
+        .iter()
+        .filter(|route| !declared.contains(route))
+        .collect();
+    let unlisted: Vec<_> = declared
+        .iter()
+        .filter(|route| !listed.contains(route))
+        .collect();
+    assert!(
+        missing.is_empty() && unlisted.is_empty(),
+        "routes.json lists routes the router lacks: {missing:?}; the router has routes routes.json does not list: {unlisted:?}"
+    );
+}
+
+const SESSION_PAGE: &str = "checks the session's cookie or a collaborator's itself";
+const SIGN_IN: &str =
+    "a step of a sign-in, which checks the provider's answer or the browser's binding itself";
+const SAML_LOGOUT: &str = "checks the provider's signed logout request itself";
+
+/// Every route that takes no credential, as `routes.json` lists it, and why.
+const PUBLIC: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "/api/handshake/initiate",
+        "opens the encrypted lane a key-file client signs in over",
+    ),
+    (
+        "POST",
+        "/api/handshake/exchange",
+        "opens the encrypted lane a key-file client signs in over",
+    ),
+    (
+        "GET",
+        "/api/logos/{name}",
+        "this node's copies of the logos stores name, by a hash it handed out",
+    ),
+    (
+        "GET",
+        "/room/{session_id:uuid}",
+        "checks the session's, the controller's, a viewer's, or an invite token itself",
+    ),
+    (
+        "WS",
+        "/ws/room/{session_id:uuid}",
+        "checks the controller's or a viewer's token itself",
+    ),
+    (
+        "GET",
+        "/{session_id:uuid}/",
+        "exchanges the session's one-time access token itself",
+    ),
+    ("GET", "/{session_id:uuid}/manifest.json", SESSION_PAGE),
+    ("GET", "/{session_id:uuid}/icon.png", SESSION_PAGE),
+    ("GET", "/{session_id:uuid}/icon-512.png", SESSION_PAGE),
+    ("GET", "/{session_id:uuid}/favicon.ico", SESSION_PAGE),
+    (
+        "GET",
+        "/public/{share_id}",
+        "a public share, or the password prompt of a protected one",
+    ),
+    (
+        "POST",
+        "/public/{share_id}",
+        "checks a protected share's password itself",
+    ),
+    (
+        "GET",
+        "/public/download/{token}",
+        "checks the one-time token a share's password bought itself",
+    ),
+    (
+        "GET",
+        "/api/ui/template_schema",
+        "the template editor's setting definitions, the same for everyone",
+    ),
+    (
+        "GET",
+        "/api/ui/version",
+        "the server's version, for a client to check it speaks the same protocol",
+    ),
+    ("GET", "/", "the web app's page, which signs in itself"),
+    ("GET", "/ui/", "sends the web app's old address to `/`"),
+    (
+        "GET",
+        "/ui/index.html",
+        "sends the web app's old address to `/`",
+    ),
+    (
+        "GET",
+        "/ui/manifest.webmanifest",
+        "the web app's manifest, for installing it",
+    ),
+    (
+        "GET",
+        "/ui/opensearch.xml",
+        "the web app's search engine description",
+    ),
+    ("GET", "/ui/{path:path}", "the web app's files"),
+    (
+        "GET",
+        "/app/{app_id}",
+        "sends an application's address to the one with its trailing slash",
+    ),
+    (
+        "GET",
+        "/app/{app_id}/",
+        "an application's page, which signs in itself",
+    ),
+    (
+        "GET",
+        "/app/{app_id}/icon.png",
+        "an application's icon, which an installing browser asks for without the sign-in",
+    ),
+    ("GET", "/api/auth/config", "the sign-ins this server offers"),
+    (
+        "GET",
+        "/api/auth/proxy",
+        "what a request carried, for the check of the reverse proxy in front",
+    ),
+    ("GET", "/api/auth/oidc/login", SIGN_IN),
+    ("GET", "/api/auth/oidc/callback", SIGN_IN),
+    (
+        "POST",
+        "/api/auth/oidc/backchannel-logout",
+        "checks the provider's signed logout token itself",
+    ),
+    (
+        "GET",
+        "/api/auth/oidc/frontchannel-logout",
+        "ends the sign-ins of the session the provider's issuer and session id name",
+    ),
+    ("GET", "/api/auth/saml/login", SIGN_IN),
+    ("POST", "/api/auth/saml/acs", SIGN_IN),
+    ("GET", "/api/auth/saml/done", SIGN_IN),
+    (
+        "GET",
+        "/api/auth/saml/metadata",
+        "the metadata an administrator registers this server with",
+    ),
+    ("GET", "/api/auth/saml/slo", SAML_LOGOUT),
+    ("POST", "/api/auth/saml/slo", SAML_LOGOUT),
+    (
+        "POST",
+        "/api/auth/register",
+        "starts the sign-in a provider's grant names, in the browser that went through it",
+    ),
+    ("POST", "/api/auth/key", "checks the root key itself"),
+    (
+        "POST",
+        "/api/auth/signout",
+        "ends the sign-in the caller's own cookie names",
+    ),
+    (
+        "GET",
+        "/api/branding/logo",
+        "the brand's logo, which the sign-in page shows",
+    ),
+    (
+        "GET",
+        "/api/branding/wallpaper",
+        "the brand's wallpaper, which the sign-in page shows",
+    ),
+    (
+        "GET",
+        "/api/dashboard/icons/{name}",
+        "an uploaded dashboard icon, which an `<img>` loads",
+    ),
+    (
+        "POST",
+        "/peer/join",
+        "checks the peer listener and the proof of an administrator's join code itself",
+    ),
+];
+
+/// Which credential a route refused a request without any for: none where it took the request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Guard {
+    /// A user's: the sealed lane's session, or a sign-in.
+    User,
+    /// The proxy's secret.
+    Proxy,
+    /// Another node's signature.
+    Peer,
+}
+
+/// The guard whose refusal an answer is.
+fn guard_of(status: StatusCode, answer: &Value) -> Option<Guard> {
+    match (status.as_u16(), answer["detail"].as_str()) {
+        (400, Some(SESSION_REQUIRED)) | (401, Some("Authorization header missing or invalid")) => {
+            Some(Guard::User)
+        }
+        (403, Some("Forbidden.")) => Some(Guard::Proxy),
+        (401, Some("Not a peer request.")) => Some(Guard::Peer),
+        _ => None,
+    }
+}
+
+/// Every route of `routes.json` with the guard that refuses it a request with no credential.
+async fn guarded_routes(app: &Shared) -> Vec<(String, String, Option<Guard>)> {
+    let listed: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../tests/parity/routes.json"))
+            .expect("the routes");
+    let parameter = regex::Regex::new(r"\{[^}]+\}").expect("a pattern");
+    let mut routes = Vec::new();
+    for route in listed {
+        let method = route["method"].as_str().expect("a method");
+        let template = route["path"].as_str().expect("a path");
+        let path = parameter.replace_all(template, |found: &regex::Captures| {
+            if found[0].ends_with(":uuid}") {
+                "0b000000-0000-4000-8000-000000000001"
+            } else {
+                "x"
+            }
+        });
+        let sent = if method == "WS" { "GET" } else { method };
+        let (status, answer) = call(app, sent, &path, &[], "").await;
+        routes.push((
+            method.to_owned(),
+            template.to_owned(),
+            guard_of(status, &answer),
+        ));
+    }
+    routes
+}
+
+#[tokio::test]
+async fn every_route_takes_a_credential_but_the_public_ones() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let open: Vec<(String, String)> = guarded_routes(&app)
+        .await
+        .into_iter()
+        .filter(|(_, _, guard)| guard.is_none())
+        .map(|(method, path, _)| (method, path))
+        .collect();
+    let listed: Vec<(String, String)> = PUBLIC
+        .iter()
+        .map(|(method, path, _)| ((*method).to_owned(), (*path).to_owned()))
+        .collect();
+    let unlisted: Vec<_> = open
+        .iter()
+        .filter(|route| !listed.contains(route))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "Routes anyone may call that PUBLIC does not list: {unlisted:?}"
+    );
+    let stale: Vec<_> = listed
+        .iter()
+        .filter(|route| !open.contains(route))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "PUBLIC lists routes the server does not answer without a credential: {stale:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_proxy_refuses_clients_every_prefix_of_the_proxys_and_the_nodes_routes() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let routes = guarded_routes(&app).await;
+    let prefixes = |guard: Guard| -> Vec<String> {
+        let mut prefixes: Vec<String> = routes
+            .iter()
+            .filter(|(_, _, refused)| *refused == Some(guard))
+            .map(|(_, path, _)| format!("/{}", path.split('/').nth(1).unwrap_or_default()))
+            .collect();
+        prefixes.dedup();
+        prefixes
+    };
+    let (proxy_only, peer_only) = (prefixes(Guard::Proxy), prefixes(Guard::Peer));
+    assert!(!proxy_only.is_empty() && !peer_only.is_empty());
+    let proxy_only: Vec<&str> = proxy_only.iter().map(String::as_str).collect();
+    let peer_only: Vec<&str> = peer_only.iter().map(String::as_str).collect();
+    crate::server::tests::assert_the_proxy_refuses(&proxy_only, &peer_only);
+}
+
+#[tokio::test]
+async fn the_internal_routes_answer_the_proxys_sub_requests_alone() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let sid = "3487533d-0e2d-47e1-a1a9-9620aee90512";
+    for (secret, status) in [
+        (None, StatusCode::FORBIDDEN),
+        (Some("not-it".to_owned()), StatusCode::FORBIDDEN),
+        (Some(app.proxy_secret.clone()), StatusCode::OK),
+    ] {
+        let headers: Vec<(&str, String)> = secret
+            .into_iter()
+            .map(|secret| ("x-sealskin-secret", secret))
+            .chain([("x-forwarded-for", "203.0.113.9".to_owned())])
+            .collect();
+        let (code, _) = call(&app, "GET", &format!("/internal/route/{sid}"), &headers, "").await;
+        assert_eq!(code, status);
+        let (code, _) = call(
+            &app,
+            "GET",
+            &format!("/internal/resolve_session/{sid}"),
+            &headers,
+            "",
+        )
+        .await;
+        let missing = if status == StatusCode::OK {
+            StatusCode::NOT_FOUND
+        } else {
+            status
+        };
+        assert_eq!(code, missing);
+    }
 }

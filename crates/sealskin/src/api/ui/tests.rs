@@ -545,3 +545,63 @@ async fn manifest_opens_what_installed_apps_open() {
         json!([{ "protocol": "web+sealskin", "url": "/?url=%s" }])
     );
 }
+
+#[tokio::test]
+async fn the_icon_is_the_store_logo_or_the_uploaded_one() {
+    const APP_ID: &str = "0f3a9b2c-1111-4222-8333-444455556666";
+    let state = tempfile::tempdir().expect("a directory");
+    let app = served(state.path(), BUILD);
+    let install = |logo: &str| {
+        let Value::Object(record) = json!({
+            "id": APP_ID, "source": "Test Store", "source_app_id": "firefox", "app_template": "Default",
+            "users": ["all"], "groups": [], "auto_update": true, "home_directories": true, "is_meta_app": false,
+            "overrides": { "name": "Firefox", "logo": logo, "url": "x", "provider": "docker", "provider_config": {
+                "image": "img:latest", "port": 3000, "nvidia_support": false, "dri3_support": true, "type": "browser",
+                "url_support": true, "open_support": false, "extensions": [], "env": [], "docker_overrides": {},
+            } },
+        }) else {
+            unreachable!("an object literal")
+        };
+        record
+    };
+    let icon = format!("/app/{APP_ID}/icon.png");
+    let store = "https://example.invalid/firefox.png";
+    let local = crate::logos::local(store, false);
+    assert!(local.starts_with("/api/logos/"));
+    // A store's logo reaches the catalog as this node's copy of it.
+    for logo in [store, local.as_str()] {
+        assert!(
+            app.catalog
+                .write()
+                .await
+                .set_record(install(logo))
+                .is_some()
+        );
+        let answer = get(&app, "GET", &icon, &[]).await;
+        assert_eq!(
+            (answer.status, answer.header("location")),
+            (StatusCode::FOUND, local.as_str())
+        );
+    }
+    let uploaded = format!("/api/app_icon/{APP_ID}");
+    assert!(
+        app.catalog
+            .write()
+            .await
+            .set_record(install(&uploaded))
+            .is_some()
+    );
+    let icons = Path::new(&app.settings.app_icons_path);
+    std::fs::create_dir_all(icons).expect("a directory");
+    std::fs::write(icons.join(format!("{APP_ID}.png")), b"\x89PNG-uploaded").expect("written");
+    let answer = get(&app, "GET", &icon, &[]).await;
+    assert_eq!(
+        (answer.status, answer.body.as_slice()),
+        (StatusCode::OK, b"\x89PNG-uploaded".as_slice())
+    );
+    assert!(app.catalog.write().await.set_record(install("")).is_some());
+    assert_eq!(
+        get(&app, "GET", &icon, &[]).await.text(),
+        "icons/icon128.png"
+    );
+}
