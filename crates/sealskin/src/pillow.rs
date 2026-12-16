@@ -354,6 +354,39 @@ pub fn png_opens(data: &[u8]) -> bool {
     chunks_hold(data, &[b"IDAT", b"fdAT", b"IEND"])
 }
 
+/// Whether the chunks after a PNG's image data read as Pillow's `load_end` reads them: each
+/// chunk up to `IEND` whole, its checksum unread; a header cut short or a type that is no name
+/// ends the read, a chunk whose length runs past the end refuses the picture.
+#[must_use]
+pub fn png_tail_holds(data: &[u8]) -> bool {
+    let Some(mut rest) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    let mut past_image = false;
+    while let Some((head, after)) = rest.split_first_chunk::<8>() {
+        let kind = &head[4..];
+        if !kind
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            || kind == b"IEND"
+        {
+            return true;
+        }
+        let length = usize::try_from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]))
+            .unwrap_or(usize::MAX);
+        let image = kind == b"IDAT";
+        if past_image && !image && after.len() < length {
+            return false;
+        }
+        past_image |= image;
+        let Some(after) = after.get(length.saturating_add(4)..) else {
+            return true;
+        };
+        rest = after;
+    }
+    true
+}
+
 /// Whether a PNG's chunks hold together up to the first of `ends`, which is not read.
 fn chunks_hold(data: &[u8], ends: &[&[u8; 4]]) -> bool {
     let Some(mut rest) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") else {

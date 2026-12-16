@@ -274,11 +274,12 @@ fn text_is_escaped_as_python_escapes_it() {
 /// Broken PNGs an icon upload answers otherwise than Pillow: the png crate checks the checksum of
 /// every image data chunk and wants an `IEND`, and Pillow refuses a chunk past the image data
 /// whose length runs past the end, which the png crate never reads.
-const ICON_GAPS: [&str; 4] = [
+/// Icons refused here that Pillow keeps: image data whose checksum is off, and no `IEND`, both
+/// a corrupt PNG by its specification, which the png crate holds to.
+const ICON_GAPS: [&str; 3] = [
     "checksum of IDAT off",
     "checksum of the second image data chunk off",
     "no IEND",
-    "length past the end",
 ];
 
 #[test]
