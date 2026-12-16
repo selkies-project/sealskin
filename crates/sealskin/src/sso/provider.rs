@@ -663,9 +663,13 @@ pub async fn oidc_start(
 }
 
 /// Python's `secrets.token_hex(bytes)`.
+///
+/// # Panics
+///
+/// Where the system's random source fails, as `secrets` raises there.
 fn token_hex(bytes: usize) -> String {
     let mut data = vec![0u8; bytes];
-    let _ = aws_lc_rs::rand::fill(&mut data);
+    aws_lc_rs::rand::fill(&mut data).expect("the system's random source");
     data.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
