@@ -6,6 +6,7 @@ proves a join code instead, takes only a request signed by an approved node.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -197,9 +198,14 @@ async def take_upload_chunk(
     if not _UPLOAD_FILE.fullmatch(name):
         raise HTTPException(status_code=400, detail="Not a file of an upload.")
     directory = upload_path(username, upload_id)
-    os.makedirs(directory, exist_ok=True, mode=0o700)
-    with open(safe_join(directory, os.path.basename(name)), "wb") as handle:
-        handle.write(await request.body())
+    data = await request.body()
+
+    def keep() -> None:
+        os.makedirs(directory, exist_ok=True, mode=0o700)
+        with open(safe_join(directory, os.path.basename(name)), "wb") as handle:
+            handle.write(data)
+
+    await asyncio.to_thread(keep)
     return Response(status_code=204)
 
 

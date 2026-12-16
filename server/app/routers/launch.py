@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any
@@ -28,7 +29,7 @@ from ..security import (
     verify_token,
 )
 from ..settings import settings
-from .uploads import reassemble_file
+from .uploads import reassemble_file, take_reassembled
 
 logger = logging.getLogger(__name__)
 router = APIRouter(route_class=EncryptedRoute, dependencies=[Depends(routing.place_launch)])
@@ -123,12 +124,7 @@ async def launch_file(
         raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
 
     reassembled_path = await reassemble_file(auth_user["username"], req.upload_id, req.total_chunks)
-    try:
-        with open(reassembled_path, "rb") as handle:
-            file_bytes = handle.read()
-    finally:
-        if os.path.exists(reassembled_path):
-            os.remove(reassembled_path)
+    file_bytes = await asyncio.to_thread(take_reassembled, reassembled_path)
 
     return await launch_application(
         req.application_id,

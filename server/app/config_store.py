@@ -198,21 +198,28 @@ async def repoint_store(store: AppStore, url: str) -> None:
     """
     cache_path = store_cache_file(store.name)
     previous_url = store.url
-    previous = None
-    if os.path.exists(cache_path):
+
+    def read_previous() -> bytes | None:
+        if not os.path.exists(cache_path):
+            return None
         with open(cache_path, "rb") as handle:
-            previous = handle.read()
-    store.url = url
-    try:
-        await fetch_store_apps(store, True)
-    except Exception:
-        store.url = previous_url
+            return handle.read()
+
+    def restore_previous() -> None:
         if previous is None:
             if os.path.exists(cache_path):
                 os.remove(cache_path)
         else:
             with open(cache_path, "wb") as handle:
                 handle.write(previous)
+
+    previous = await asyncio.to_thread(read_previous)
+    store.url = url
+    try:
+        await fetch_store_apps(store, True)
+    except Exception:
+        store.url = previous_url
+        await asyncio.to_thread(restore_previous)
         load_store_entries()
         resolve_all_apps()
         raise
@@ -221,6 +228,24 @@ async def repoint_store(store: AppStore, url: str) -> None:
         os.remove(cache_path + ".meta")
     except FileNotFoundError:
         pass
+
+
+def _read_text(path: str) -> str:
+    """Return the text of a UTF-8 file."""
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _write_text(path: str, text: str) -> None:
+    """Write `text` to a file as UTF-8, replacing what it held."""
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _read_json(path: str) -> Any:
+    """Return the JSON document a UTF-8 file holds."""
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 def store_cache_file(store_name: str) -> str:
@@ -405,8 +430,7 @@ async def _fetch_and_cache_app_store(store: AppStore) -> None:
     headers: dict[str, str] = {}
     if os.path.exists(meta_path):
         try:
-            with open(meta_path, encoding="utf-8") as handle:
-                meta = json.load(handle)
+            meta = await asyncio.to_thread(_read_json, meta_path)
             if "etag" in meta:
                 headers["If-None-Match"] = meta["etag"]
         except (json.JSONDecodeError, OSError):
@@ -466,8 +490,7 @@ async def fetch_store_apps(store: AppStore, refresh: bool) -> list[dict[str, Any
     cache_path = store_cache_file(store_name)
     if not refresh and os.path.exists(cache_path):
         try:
-            with open(cache_path, encoding="utf-8") as handle:
-                return process_store_content(handle.read(), store_name)
+            return process_store_content(await asyncio.to_thread(_read_text, cache_path), store_name)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Cache read failed for %s: %s", store_name, exc)
 
@@ -475,8 +498,7 @@ async def fetch_store_apps(store: AppStore, refresh: bool) -> list[dict[str, Any
         response = await client.get(store.url, follow_redirects=True, timeout=15)
         response.raise_for_status()
     ensure_config_dir()
-    with open(cache_path, "w", encoding="utf-8") as handle:
-        handle.write(response.text)
+    await asyncio.to_thread(_write_text, cache_path, response.text)
     apps = process_store_content(response.text, store_name)
     load_store_entries()
     resolve_all_apps()
@@ -528,8 +550,7 @@ async def _fetch_and_cache_single_script(
     headers: dict[str, str] = {}
     if os.path.exists(meta_path):
         try:
-            with open(meta_path, encoding="utf-8") as handle:
-                meta = json.load(handle)
+            meta = await asyncio.to_thread(_read_json, meta_path)
             if "etag" in meta:
                 headers["If-None-Match"] = meta["etag"]
         except (json.JSONDecodeError, OSError):
@@ -546,10 +567,14 @@ async def _fetch_and_cache_single_script(
             logger.debug("Autostart script for '%s%s' in '%s' is up to date.", app_id, suffix, store_name)
             return
         if response.status_code == 404:
-            with open(cache_path, "w", encoding="utf-8") as handle:
-                handle.write("")
-            if os.path.exists(meta_path):
-                os.remove(meta_path)
+
+            def clear_cache_and_meta() -> None:
+                with open(cache_path, "w", encoding="utf-8") as handle:
+                    handle.write("")
+                if os.path.exists(meta_path):
+                    os.remove(meta_path)
+
+            await asyncio.to_thread(clear_cache_and_meta)
             return
         response.raise_for_status()
         script_content = response.text
@@ -582,8 +607,7 @@ async def refresh_autostart_caches() -> None:
             if not os.path.exists(path):
                 continue
             try:
-                with open(path, encoding="utf-8") as handle:
-                    apps = {a["id"]: a for a in _extract_apps(yaml.safe_load(handle)) if a.get("id")}
+                apps = {a["id"]: a for a in _extract_apps(yaml.safe_load(await asyncio.to_thread(_read_text, path))) if a.get("id")}
             except Exception as exc:  # noqa: BLE001
                 logger.error("Error reading cached store '%s': %s", store.name, exc)
                 continue

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 import uuid
 from typing import Any
@@ -17,7 +16,7 @@ from ..models import BakeRecipe, LaunchResponse, Recipe, RecipeContent, RecipeVe
 from ..security import EncryptedRoute, get_decrypted_request_body, verify_admin
 from ..state import state
 from . import admin
-from .uploads import reassemble_file
+from .uploads import reassemble_file, take_reassembled
 
 admin_router = APIRouter(
     prefix="/api/admin/bakery",
@@ -202,14 +201,9 @@ async def upload_file(
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
     path = await reassemble_file(user["username"], req.upload_id, req.total_chunks)
-    try:
-        if os.path.getsize(path) > bakery.MAX_FILE_BYTES:
-            raise HTTPException(status_code=413, detail=f"A recipe file is at most {bakery.MAX_FILE_BYTES // (1024 * 1024)} MiB.")
-        with open(path, "rb") as handle:
-            data = handle.read()
-    finally:
-        if os.path.exists(path):
-            os.remove(path)
+    data = await asyncio.to_thread(take_reassembled, path, bakery.MAX_FILE_BYTES)
+    if data is None:
+        raise HTTPException(status_code=413, detail=f"A recipe file is at most {bakery.MAX_FILE_BYTES // (1024 * 1024)} MiB.")
     try:
         kept = await asyncio.to_thread(bakery.save_file, req.filename, data)
     except ValueError as exc:

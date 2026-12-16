@@ -149,6 +149,26 @@ async def reassemble_file(username: str, upload_id: str, total_chunks: int) -> s
         raise HTTPException(status_code=500, detail="Failed to reassemble file.") from exc
 
 
+def take_reassembled(path: str, limit: int | None = None) -> bytes | None:
+    """Read a reassembled upload into memory and remove its file.
+
+    Args:
+        path: The file `reassemble_file` returned.
+        limit: The most bytes the caller takes, or `None` for any size.
+
+    Returns:
+        The file's bytes, or `None` when it is larger than `limit`. The file is gone either way.
+    """
+    try:
+        if limit is not None and os.path.getsize(path) > limit:
+            return None
+        with open(path, "rb") as handle:
+            return handle.read()
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+
 def _open_uploads(username: str) -> list[str]:
     """The user's unfinished uploads, after clearing those idle past `UPLOAD_TTL_SECONDS`."""
     root = user_upload_root(username)
@@ -188,9 +208,14 @@ async def upload_initiate(
         raise HTTPException(status_code=429, detail="Too many uploads in progress; finish or wait for one.")
     upload_id = str(uuid.uuid4())
     directory = upload_path(user["username"], upload_id)
-    os.makedirs(directory, exist_ok=True, mode=0o700)
-    with open(os.path.join(directory, "metadata.json"), "w", encoding="utf-8") as handle:
-        json.dump({"filename": req.filename, "size": req.total_size, "started": time.time()}, handle)
+    metadata = {"filename": req.filename, "size": req.total_size, "started": time.time()}
+
+    def open_upload() -> None:
+        os.makedirs(directory, exist_ok=True, mode=0o700)
+        with open(os.path.join(directory, "metadata.json"), "w", encoding="utf-8") as handle:
+            json.dump(metadata, handle)
+
+    await asyncio.to_thread(open_upload)
     return {"upload_id": upload_id}
 
 

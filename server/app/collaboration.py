@@ -68,6 +68,12 @@ GATED_ACTIONS = {
 }
 
 
+def _read_text(path: str) -> str:
+    """Return the text of a UTF-8 file."""
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def _room_full(session_id: str, rules: dict[str, Any], token: str | None = None) -> bool:
     """Whether the room has as many viewers connected as its rules allow, not counting `token`."""
     limit = rules.get("max_viewers", -1)
@@ -230,8 +236,7 @@ async def collaborative_room(
 
     try:
         room_template_path = os.path.join(settings.ui_path, "room", "room.html")
-        with open(room_template_path, encoding="utf-8") as handle:
-            html_content = handle.read()
+        html_content = await asyncio.to_thread(_read_text, room_template_path)
     except FileNotFoundError as exc:
         logger.error("Collaboration room template not found at %s", room_template_path)
         raise HTTPException(status_code=500, detail="Room UI template is missing.") from exc

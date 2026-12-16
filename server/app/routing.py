@@ -12,6 +12,7 @@ reach one node only, are always answered here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -40,6 +41,12 @@ def stays_here(user: dict[str, Any]) -> bool:
     return bool(user.get("forwarded")) or user.get("via") == "key" or not cluster.is_clustered()
 
 
+def _read_bytes(path: str) -> bytes:
+    """Return a file's bytes."""
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
 async def push_upload(node_id: str, username: str, upload_id: str) -> None:
     """Move the chunks of an upload this node received to the node that will use them.
 
@@ -53,14 +60,13 @@ async def push_upload(node_id: str, username: str, upload_id: str) -> None:
         return
     try:
         for name in sorted(os.listdir(directory)):
-            with open(os.path.join(directory, name), "rb") as handle:
-                answer = await cluster.call(
-                    node_id,
-                    "PUT",
-                    f"/peer/upload/{username}/{upload_id}/{name}",
-                    content=handle.read(),
-                    timeout=300,
-                )
+            answer = await cluster.call(
+                node_id,
+                "PUT",
+                f"/peer/upload/{username}/{upload_id}/{name}",
+                content=await asyncio.to_thread(_read_bytes, os.path.join(directory, name)),
+                timeout=300,
+            )
             if answer.status_code >= 300:
                 raise HTTPException(
                     status_code=503,

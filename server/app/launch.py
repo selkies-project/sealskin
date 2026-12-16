@@ -998,14 +998,18 @@ async def launch_application(
     if file_bytes is not None and filename and shared_files_path:
         # The user's sessions write this folder: the file is created in it by name, past
         # whatever symlink holds a name already, never by opening a path that could lead out.
-        dir_fd = open_within(shared_files_path, shared_files_path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            out_fd, actual_filename = create_exclusive(dir_fd, os.path.basename(filename))
-            with os.fdopen(out_fd, "wb") as handle:
-                handle.write(file_bytes)
-                os.fchmod(handle.fileno(), 0o644)
-        finally:
-            os.close(dir_fd)
+        def place(directory: str, name: str, data: bytes) -> str:
+            dir_fd = open_within(directory, directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                out_fd, placed = create_exclusive(dir_fd, os.path.basename(name))
+                with os.fdopen(out_fd, "wb") as handle:
+                    handle.write(data)
+                    os.fchmod(handle.fileno(), 0o644)
+            finally:
+                os.close(dir_fd)
+            return placed
+
+        actual_filename = await asyncio.to_thread(place, shared_files_path, filename, file_bytes)
         storage_usage.stored(shared_files_path, len(file_bytes))
         if open_file_on_launch:
             spec.env["SEALSKIN_FILE"] = os.path.join(

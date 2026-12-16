@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -18,7 +17,7 @@ from ..models import (
     VpnProfileView,
 )
 from ..security import EncryptedRoute, get_decrypted_request_body, verify_admin
-from .uploads import reassemble_file
+from .uploads import reassemble_file, take_reassembled
 
 admin_router = APIRouter(
     prefix="/api/admin/vpn",
@@ -48,14 +47,9 @@ async def import_profiles(
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
     path = await reassemble_file(user["username"], req.upload_id, req.total_chunks)
-    try:
-        if os.path.getsize(path) > vpn.MAX_BUNDLE_BYTES:
-            raise HTTPException(status_code=413, detail="The upload is larger than 64 MiB.")
-        with open(path, "rb") as handle:
-            data = handle.read()
-    finally:
-        if os.path.exists(path):
-            os.remove(path)
+    data = await asyncio.to_thread(take_reassembled, path, vpn.MAX_BUNDLE_BYTES)
+    if data is None:
+        raise HTTPException(status_code=413, detail="The upload is larger than 64 MiB.")
     try:
         records = await asyncio.to_thread(
             vpn.import_profiles, req.name, req.filename, data, req.username, req.password, req.users, req.groups, req.kind
@@ -123,14 +117,9 @@ async def add_endpoints(
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid request body: {exc}") from exc
     path = await reassemble_file(user["username"], req.upload_id, req.total_chunks)
-    try:
-        if os.path.getsize(path) > vpn.MAX_BUNDLE_BYTES:
-            raise HTTPException(status_code=413, detail="The upload is larger than 64 MiB.")
-        with open(path, "rb") as handle:
-            data = handle.read()
-    finally:
-        if os.path.exists(path):
-            os.remove(path)
+    data = await asyncio.to_thread(take_reassembled, path, vpn.MAX_BUNDLE_BYTES)
+    if data is None:
+        raise HTTPException(status_code=413, detail="The upload is larger than 64 MiB.")
     try:
         await asyncio.to_thread(vpn.add_endpoints, record, req.filename, data)
     except (ValueError, vpn.Unusable) as exc:

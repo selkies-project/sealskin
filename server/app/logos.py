@@ -141,6 +141,23 @@ def _find(name: str) -> tuple[str, str] | None:
     return None
 
 
+def _cached(name: str) -> tuple[bytes, str] | None:
+    """Return the bytes and media type of a cached picture, or `None` where there is none."""
+    found = _find(name)
+    if not found:
+        return None
+    with open(found[0], "rb") as handle:
+        return handle.read(), found[1]
+
+
+def _keep(path: str, data: bytes) -> None:
+    """Write a fetched picture into the cache, whole or not at all."""
+    os.makedirs(_dir(), exist_ok=True)
+    with open(path + ".part", "wb") as handle:
+        handle.write(data)
+    os.replace(path + ".part", path)
+
+
 async def _download(client: httpx.AsyncClient, address: str) -> tuple[bytes, str] | None:
     """Fetch a picture, or return `None` when what answers is not a picture this server keeps."""
     async with client.stream("GET", address) as response:
@@ -187,10 +204,9 @@ async def fetch(name: str) -> tuple[bytes, str] | None:
         return None
     lock = _locks.setdefault(name, asyncio.Lock())
     async with lock:
-        found = _find(name)
-        if found:
-            with open(found[0], "rb") as handle:
-                return handle.read(), found[1]
+        cached = await asyncio.to_thread(_cached, name)
+        if cached:
+            return cached
         if name in _trusted:
             try:
                 async with httpx.AsyncClient(
@@ -207,10 +223,7 @@ async def fetch(name: str) -> tuple[bytes, str] | None:
         data, media = picture
         path = safe_join(_dir(), f"{name}.{TYPES[media]}")
         try:
-            os.makedirs(_dir(), exist_ok=True)
-            with open(path + ".part", "wb") as handle:
-                handle.write(data)
-            os.replace(path + ".part", path)
+            await asyncio.to_thread(_keep, path, data)
         except OSError as exc:
             logger.warning("Logo %s not kept: %s", address, exc)
         return data, media

@@ -164,14 +164,18 @@ class KubeClient:
         verify.verify_flags &= ~ssl.VERIFY_X509_STRICT
         return cls(f"https://{host_port(host, port)}", namespace, verify)
 
+    def _token(self) -> str:
+        """Return the service account's token, read again each time since the kubelet rotates it."""
+        with open(self.token_path, encoding="utf-8") as handle:
+            return handle.read().strip()
+
     async def request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         """Send one request and return the decoded body.
 
         Raises:
             KubeError: When the API server answers with an error status.
         """
-        with open(self.token_path, encoding="utf-8") as handle:
-            token = handle.read().strip()
+        token = await asyncio.to_thread(self._token)
         headers = {"Authorization": f"Bearer {token}", **(kwargs.pop("headers", None) or {})}
         response = await self.http.request(method, path, headers=headers, **kwargs)
         if response.status_code >= 400:
@@ -188,8 +192,7 @@ class KubeClient:
         Raises:
             KubeError: When the API server answers with an error status.
         """
-        with open(self.token_path, encoding="utf-8") as handle:
-            token = handle.read().strip()
+        token = await asyncio.to_thread(self._token)
         response = await self.http.request(
             method, path, headers={"Authorization": f"Bearer {token}"}, **kwargs
         )
@@ -218,8 +221,7 @@ class KubeClient:
         """
         from urllib.parse import urlencode
 
-        with open(self.token_path, encoding="utf-8") as handle:
-            token = handle.read().strip()
+        token = await asyncio.to_thread(self._token)
         streams = [("container", container), ("stdout", "true"), ("stderr", "true")] + ([("stdin", "true")] if stdin is not None else [])
         query = urlencode(streams + [("command", part) for part in command])
         base = str(self.http.base_url).rstrip("/")
