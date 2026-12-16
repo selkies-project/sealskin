@@ -573,29 +573,49 @@ async fn detect_gpus_falls_back_to_this_node() {
     let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
     let (_stand, app) = started(&fake, dir.path(), &[]).await;
     fake.with(|state| state.nodes_forbidden = true);
-    let kube = kube(&app);
-    let scan = |local: Vec<&'static str>| {
+    let render = |nodes: &[(&str, &str)]| -> Vec<crate::server::Gpu> {
+        nodes
+            .iter()
+            .map(|(device, driver)| crate::server::Gpu {
+                device: (*device).into(),
+                driver: (*driver).into(),
+                model: None,
+                offered: None,
+            })
+            .collect()
+    };
+    let scan = |render: Vec<crate::server::Gpu>, nvidia: std::path::PathBuf| {
         let app = Arc::clone(&app);
         async move {
             *app.kube.get().expect("a client").scanned.lock().await = None;
             gpus::refresh_with(&app, app.kube.get().expect("a client"), move || {
-                local.into_iter().map(str::to_owned).collect()
+                gpus::resources_of(&render, &nvidia)
             })
             .await
             .expect("the GPUs");
         }
     };
+    let no_nvidia = dir.path().join("no-nvidia");
     // A render node of NVIDIA's driver; another driver's has no resource.
-    scan(vec!["nvidia.com/gpu"]).await;
+    scan(
+        render(&[
+            ("/dev/dri/renderD128", "nvidia"),
+            ("/dev/dri/renderD129", "simpledrm"),
+        ]),
+        no_nvidia.clone(),
+    )
+    .await;
     assert_eq!(devices(&app), ["nvidia.com/gpu"]);
-    scan(vec![]).await;
+    scan(Vec::new(), no_nvidia).await;
     assert!(devices(&app).is_empty());
+    // A GPU NVIDIA's driver lists, with no render node, under quotas that leave nvidia.com/gpu open.
+    let nvidia = dir.path().join("gpus");
+    std::fs::create_dir_all(nvidia.join("0000:06:00.0")).expect("a GPU");
     fake.with(|state| {
         state.quotas = vec![json!({"spec": {"hard": {"requests.nvidia.com/h100": "0", "limits.nvidia.com/h100": "0"}}})];
     });
-    scan(vec!["nvidia.com/gpu"]).await;
+    scan(Vec::new(), nvidia).await;
     assert_eq!(devices(&app), ["nvidia.com/gpu"]);
-    let _ = kube;
 }
 
 #[tokio::test]
@@ -821,6 +841,10 @@ async fn gpu_options_stand_while_the_templates_cannot_be_read() {
     });
     gpus::detect(&app, kube(&app)).await.expect("the GPUs");
     fake.with(|state| state.nodes = vec![node(json!({}), json!({"nvidia.com/gpu": "4"}))]);
+    fake.with(|state| state.pod_templates_unanswered = true);
+    gpus::refresh(&app, kube(&app)).await.expect("the GPUs");
+    assert_eq!(devices(&app), ["radeon"], "unreachable");
+    fake.with(|state| state.pod_templates_unanswered = false);
     for failure in [503, 429, 401] {
         fake.with(|state| state.pod_templates_failure = Some(failure));
         gpus::refresh(&app, kube(&app)).await.expect("the GPUs");

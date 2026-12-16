@@ -52,11 +52,23 @@ fn driver_resource(driver: &str) -> Option<&'static str> {
 /// often have no render node on a headless node.
 #[must_use]
 pub fn local_resources() -> Vec<String> {
-    let mut local: Vec<String> = crate::server::render_nodes()
+    resources_of(
+        &crate::server::render_nodes(),
+        std::path::Path::new(NVIDIA_GPUS_DIR),
+    )
+}
+
+/// The resources of the render nodes `render`, and NVIDIA's where its driver lists a GPU in
+/// `nvidia_gpus`.
+pub(crate) fn resources_of(
+    render: &[crate::server::Gpu],
+    nvidia_gpus: &std::path::Path,
+) -> Vec<String> {
+    let mut local: Vec<String> = render
         .iter()
         .filter_map(|gpu| driver_resource(&gpu.driver).map(str::to_owned))
         .collect();
-    if std::fs::read_dir(NVIDIA_GPUS_DIR).is_ok_and(|mut entries| entries.next().is_some()) {
+    if std::fs::read_dir(nvidia_gpus).is_ok_and(|mut entries| entries.next().is_some()) {
         local.push("nvidia.com/gpu".into());
     }
     local

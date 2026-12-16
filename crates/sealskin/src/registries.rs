@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn references_split_and_mirror_as_python_splits_them() {
         let split = |image: &str| {
-            let (registry, repository, reference) = split_reference(image);
+            let (registry, repository, reference) = super::split_reference(image);
             format!("{registry}|{repository}|{reference}")
         };
         assert_eq!(
@@ -746,5 +746,42 @@ mod tests {
             None,
             "a backend's credential is not the file's"
         );
+    }
+
+    #[test]
+    fn split_reference() {
+        let digest = format!("sha256:{}", "b".repeat(64));
+        let pinned = format!("ghcr.io/x/y@{digest}");
+        for (image, expected) in [
+            (
+                "firefox",
+                ("registry-1.docker.io", "library/firefox", "latest"),
+            ),
+            (
+                "linuxserver/firefox:1.2",
+                ("registry-1.docker.io", "linuxserver/firefox", "1.2"),
+            ),
+            (
+                "docker.io/library/nginx",
+                ("registry-1.docker.io", "library/nginx", "latest"),
+            ),
+            (
+                "lscr.io/linuxserver/firefox:latest",
+                ("lscr.io", "linuxserver/firefox", "latest"),
+            ),
+            ("localhost:5000/app", ("localhost:5000", "app", "latest")),
+            (
+                "registry.test:5000/team/app:v2",
+                ("registry.test:5000", "team/app", "v2"),
+            ),
+            (pinned.as_str(), ("ghcr.io", "x/y", digest.as_str())),
+        ] {
+            let (registry, repository, reference) = super::split_reference(image);
+            assert_eq!(
+                (registry.as_str(), repository.as_str(), reference.as_str()),
+                expected,
+                "{image}"
+            );
+        }
     }
 }

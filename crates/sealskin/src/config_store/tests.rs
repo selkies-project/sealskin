@@ -285,3 +285,75 @@ fn an_editor_keeps_what_only_an_administrator_sets() {
         "[1, 'a', True, None, 2.5]"
     );
 }
+
+#[test]
+fn template_editors_keep_docker_and_identity_settings_to_administrators() {
+    let stored = object(json!({ "TITLE": "Old", "DOCKER_DEVICES": "/dev/dri", "PUID": "1000" }));
+    assert_eq!(
+        Value::Object(editor_settings(&stored, &object(json!({ "TITLE": "New" }))).expect("taken")),
+        json!({ "TITLE": "New", "DOCKER_DEVICES": "/dev/dri", "PUID": "1000" })
+    );
+    assert_eq!(
+        editor_settings(
+            &stored,
+            &object(json!({ "PUID": 1000, "DOCKER_DEVICES": "/dev/dri" }))
+        )
+        .expect("taken")["PUID"],
+        json!("1000")
+    );
+    for change in [
+        json!({ "PUID": "0" }),
+        json!({ "PGID": "0" }),
+        json!({ "CUSTOM_USER": "abc" }),
+        json!({ "PASSWORD": "x" }),
+        json!({ "SUBFOLDER": "/" }),
+        json!({ "SELKIES_MASTER_TOKEN": "t" }),
+        json!({ "SELKIES_ALLOWED_ORIGINS": "*" }),
+    ] {
+        let refused = editor_settings(&stored, &object(change.clone())).expect_err("refused");
+        assert!(
+            refused.0 == 403 && refused.1.contains("administrator"),
+            "{change}: {}",
+            refused.1
+        );
+    }
+    let refused = editor_settings(&stored, &object(json!({ "DOCKER_PRIVILEGED": "true" })))
+        .expect_err("refused");
+    assert_eq!(refused.0, 403);
+    let placed = object(json!({ "TITLE": "Old", "KUBERNETES_POD_TEMPLATE": "cad" }));
+    assert_eq!(
+        Value::Object(editor_settings(&placed, &object(json!({ "TITLE": "New" }))).expect("taken")),
+        json!({ "TITLE": "New", "KUBERNETES_POD_TEMPLATE": "cad" })
+    );
+    for change in [
+        json!({ "KUBERNETES_POD_TEMPLATE": "privileged" }),
+        json!({ "KUBERNETES_ANYTHING": "x" }),
+    ] {
+        assert_eq!(
+            editor_settings(&placed, &object(change.clone()))
+                .expect_err("refused")
+                .0,
+            403,
+            "{change}"
+        );
+    }
+    let settings = crate::settings::Settings::read(|_| None);
+    let base = crate::launch::session_base_env(&settings, "s", "u", "p", Some("m"), "Etc/UTC");
+    assert!(RESERVED_ENV.iter().all(|name| base.contains_key(*name)));
+}
+
+#[test]
+fn a_template_names_the_session_pod_template_outside_the_environment() {
+    assert!(valid_pod_template_name("cad-workstation") && valid_pod_template_name("a.b-1"));
+    for name in [
+        "../secrets/x",
+        "Cad",
+        "-cad",
+        "cad-",
+        &"a".repeat(254),
+        "cad/x",
+        "cad?x",
+    ] {
+        assert!(!valid_pod_template_name(name), "{name}");
+    }
+}

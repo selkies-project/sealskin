@@ -386,4 +386,49 @@ mod tests {
         assert_eq!(view["error"], "No.");
         assert!(running.progress(id, "bob").is_none());
     }
+
+    #[test]
+    fn a_launch_reports_its_stages_to_the_user_who_started_it() {
+        let running = Running::default();
+        let launch = "123e4567-e89b-12d3-a456-426614174abc";
+        assert_eq!(running.begin(Some(&json!("not-a-uuid")), "alice"), None);
+        running.step(None, "storage", &[]);
+        let followed = running.begin(Some(&json!(launch)), "alice");
+        assert_eq!(followed.as_deref(), Some(launch));
+        running.step(
+            followed.as_deref(),
+            "image",
+            &[("image", "example/app:latest")],
+        );
+        assert!(running.progress(launch, "bob").is_none());
+        assert_eq!(running.begin(Some(&json!(launch)), "bob"), None);
+        running.begin(Some(&json!(launch)), "alice");
+        let seen = running.progress(launch, "alice").expect("followed");
+        assert_eq!(seen["stage"], "image");
+        assert_eq!(seen["detail"], json!({ "image": "example/app:latest" }));
+        let Value::Object(result) =
+            json!({ "session_url": "/x/?access_token=t", "session_id": "x" })
+        else {
+            unreachable!("an object")
+        };
+        running.finish(followed.as_deref(), result, "");
+        running.step(followed.as_deref(), "waiting", &[]);
+        let done = running.progress(launch, "alice").expect("followed");
+        assert_eq!(
+            (&done["stage"], &done["session_id"]),
+            (&json!("ready"), &json!("x"))
+        );
+        let other = "123e4567-e89b-12d3-a456-426614174abd";
+        let followed = running.begin(Some(&json!(other)), "alice");
+        running.finish(
+            followed.as_deref(),
+            Map::new(),
+            "No node open to this account has room for the session.",
+        );
+        assert!(
+            running.progress(other, "alice").expect("followed")["error"]
+                .as_str()
+                .is_some_and(|error| error.starts_with("No node"))
+        );
+    }
 }

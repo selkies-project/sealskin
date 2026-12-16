@@ -74,7 +74,8 @@ async fn install(app: &Shared, id: &str, more: Value) {
     for (key, value) in more.as_object().into_iter().flatten() {
         match key.as_str() {
             "docker_overrides" => overrides["provider_config"][key] = value.clone(),
-            "home_directories" | "is_meta_app" | "home_template_name" | "app_template" => {
+            "home_directories" | "is_meta_app" | "home_template_name" | "app_template"
+            | "users" => {
                 record[key] = value.clone();
             }
             _ => overrides[key] = value.clone(),
@@ -206,7 +207,7 @@ async fn every_cleanroom_home_of_a_room_lives_until_the_session_ends() {
     seed(&app, &first, None);
     let mut homes = vec![first];
     for app_id in ["app-2", "app-3"] {
-        install(&app, app_id, json!({ "home_directories": false })).await;
+        install(&app, app_id, json!({})).await;
         ensure_container_for_session(&app, "s", app_id, None)
             .await
             .expect("started");
@@ -327,5 +328,204 @@ async fn a_file_reaches_a_rooms_kept_shared_files_from_a_cleanroom_app() {
                     .is_some_and(|sub| sub.ends_with("alice/_sealskin_shared_files"))
         }),
         "{mounts}"
+    );
+    // A file sent to the session lands there.
+    let upload = "0e000000-0000-4000-8000-000000000001";
+    let chunks = Path::new(&app.settings.upload_dir)
+        .join("alice")
+        .join(upload);
+    std::fs::create_dir_all(&chunks).expect("an upload");
+    std::fs::write(chunks.join("chunk_0"), "sent").expect("a chunk");
+    let alice = SignedIn {
+        username: "alice".into(),
+        is_admin: false,
+        held: false,
+        effective: app
+            .users
+            .read()
+            .expect("not poisoned")
+            .effective_settings("alice", None),
+        groups: Vec::new(),
+        provider_groups: Vec::new(),
+        via: "key".into(),
+        expires: None,
+        sid: None,
+        key_id: None,
+        forwarded: false,
+    };
+    let Value::Object(body) =
+        json!({ "upload_id": upload, "total_chunks": 1, "filename": "note.txt" })
+    else {
+        unreachable!("an object literal")
+    };
+    super::super::own::send_file(
+        axum::extract::State(app.clone()),
+        alice,
+        Param("s".to_owned()),
+        crate::api::Document(body),
+    )
+    .await
+    .expect("sent");
+    assert_eq!(
+        std::fs::read(shared.join("note.txt")).ok().as_deref(),
+        Some(&b"sent"[..])
+    );
+}
+
+/// `ann` in a group that ends a session after 2 hours, or 10 minutes with nobody connected, and
+/// `root`, an administrator in it: their names on the server, and the Kiosk app on `template`.
+async fn timed(app: &Shared, template: Value) {
+    {
+        let mut users = app.users.write().expect("not poisoned");
+        let Value::Object(limits) = json!({ "session_hours": 2, "session_idle_minutes": 10 })
+        else {
+            unreachable!("an object literal")
+        };
+        users.write_group("timed", &limits).expect("the group");
+        for (name, extra) in [
+            ("ann", json!({ "groups": ["timed"] })),
+            ("root", json!({ "groups": ["timed"], "admin": true })),
+        ] {
+            let mut settings = crate::users::default_user_settings();
+            settings.extend(extra.as_object().cloned().unwrap_or_default());
+            users.create_user(name, None, &settings).expect("a user");
+        }
+    }
+    let mut template = template;
+    template["name"] = json!("Kiosk");
+    template["settings"] = json!({ "TITLE": "Kiosk" });
+    app.templates
+        .write()
+        .expect("not poisoned")
+        .save(template.as_object().expect("a map"))
+        .expect("saved");
+    install(
+        app,
+        "kiosk",
+        json!({ "app_template": "Kiosk", "home_directories": false, "users": ["all"] }),
+    )
+    .await;
+}
+
+/// Start the Kiosk app as `username`, and the session's id.
+async fn launch_kiosk(app: &Shared, username: &str) -> String {
+    let (effective, is_admin) = {
+        let users = app.users.read().expect("not poisoned");
+        let user = users.get(username).expect("a user");
+        (users.effective_settings(username, None), user.is_admin)
+    };
+    let user = SignedIn {
+        username: username.into(),
+        is_admin,
+        held: false,
+        effective,
+        groups: Vec::new(),
+        provider_groups: Vec::new(),
+        via: "key".into(),
+        expires: None,
+        sid: None,
+        key_id: None,
+        forwarded: false,
+    };
+    let request = LaunchRequest {
+        application_id: "kiosk".into(),
+        ..LaunchRequest::default()
+    };
+    let started = launch_application(app, request, &user, None)
+        .await
+        .expect("started");
+    started["session_id"].as_str().expect("an id").to_owned()
+}
+
+fn limits_of(app: &Shared, session_id: &str) -> Value {
+    let sessions = app.sessions.read().expect("not poisoned");
+    let data = &sessions[session_id];
+    data["container_registry"][data["provider_app_id"].as_str().unwrap_or_default()]
+        ["template_limits"]
+        .clone()
+}
+
+fn age(app: &Shared, session_id: &str, hours: f64) {
+    app.sessions.write().expect("not poisoned")[session_id]["created_at"] =
+        json!(crate::running::now() - hours * 3600.0);
+}
+
+#[tokio::test]
+async fn an_unset_template_leaves_the_session_its_users_and_groups_limits() {
+    use super::super::presence::{alone_seconds, seen_at};
+    use crate::quota::{overdue, watched};
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    timed(&app, json!({})).await;
+    let session = launch_kiosk(&app, "ann").await;
+    assert_eq!(limits_of(&app, &session), json!({}));
+    assert_eq!(watched(&app), std::slice::from_ref(&session));
+    age(&app, &session, 1.5);
+    assert!(overdue(&app, alone_seconds).is_empty());
+    seen_at(&session, crate::running::now() - 11.0 * 60.0);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            session.clone(),
+            "nobody was connected to it for 10 minute(s)".to_owned()
+        )]
+    );
+    age(&app, &session, 2.5);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            session,
+            "it reached the session length of 2 hour(s)".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn an_administrators_session_stays_under_no_limit() {
+    use super::super::presence::{alone_seconds, seen_at};
+    use crate::quota::{overdue, watched};
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    timed(
+        &app,
+        json!({ "session_hours": 1, "session_idle_minutes": 1 }),
+    )
+    .await;
+    let session = launch_kiosk(&app, "root").await;
+    assert_eq!(
+        limits_of(&app, &session),
+        json!({ "session_hours": 1.0, "session_idle_minutes": 1.0 })
+    );
+    age(&app, &session, 5.0);
+    seen_at(&session, crate::running::now() - 5.0 * 3600.0);
+    assert!(watched(&app).is_empty() && overdue(&app, alone_seconds).is_empty());
+}
+
+#[tokio::test]
+async fn a_session_keeps_the_limits_its_template_held_when_it_started() {
+    use super::super::presence::alone_seconds;
+    use crate::quota::overdue;
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    timed(&app, json!({ "session_hours": 1 })).await;
+    let session = launch_kiosk(&app, "ann").await;
+    assert_eq!(limits_of(&app, &session), json!({ "session_hours": 1.0 }));
+    let Value::Object(longer) =
+        json!({ "name": "Kiosk", "settings": { "TITLE": "Kiosk" }, "session_hours": 8 })
+    else {
+        unreachable!("an object literal")
+    };
+    app.templates
+        .write()
+        .expect("not poisoned")
+        .save(&longer)
+        .expect("saved");
+    age(&app, &session, 1.5);
+    assert_eq!(
+        overdue(&app, alone_seconds),
+        [(
+            session,
+            "it reached the session length of 1.0 hour(s)".to_owned()
+        )]
     );
 }

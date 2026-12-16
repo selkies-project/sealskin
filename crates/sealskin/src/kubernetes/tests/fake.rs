@@ -58,6 +58,7 @@ pub(crate) struct State {
     pub pod_status: Value,
     pub pod_templates: BTreeMap<String, Value>,
     pub pod_templates_failure: Option<u16>,
+    pub pod_templates_unanswered: bool,
     pub secrets: BTreeMap<String, Value>,
     pub events: Vec<Value>,
     pub log: String,
@@ -82,6 +83,7 @@ impl Default for State {
             pod_status: json!({"phase": "Running", "podIP": "fd00::5"}),
             pod_templates: BTreeMap::new(),
             pod_templates_failure: None,
+            pod_templates_unanswered: false,
             secrets: BTreeMap::new(),
             events: Vec::new(),
             log: String::new(),
@@ -126,6 +128,9 @@ impl State {
             return Answer::Json(200, json!({ "items": self.nodes }));
         }
         if path.ends_with("/podtemplates") {
+            if self.pod_templates_unanswered {
+                return Answer::Silence;
+            }
             if let Some(status) = self.pod_templates_failure {
                 return message(status, "podtemplates failed");
             }

@@ -51,6 +51,8 @@ pub(crate) enum Answer {
     Text(u16, String),
     Exec(String, String, Value),
     Redirect(String),
+    /// No answer at all, as an API server that cannot be reached.
+    Silence,
 }
 
 /// The requests a stand-in got, each with what an exec sent on its stdin.
@@ -122,6 +124,7 @@ async fn respond(handler: Handler, calls: Calls, mut request: Request<Body>) -> 
         kept.len() - 1
     };
     match answer {
+        Answer::Silence => std::future::pending().await,
         Answer::Json(status, value) => (
             StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
             [(header::CONTENT_TYPE, "application/json")],

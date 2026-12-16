@@ -885,7 +885,14 @@ mod tests {
             json!(["/dev/snd", "/dev/dri/renderD128"])
         );
         assert_eq!(overrides["shm_size"], "2g");
-        assert_eq!(spec.volumes.len(), 2);
+        let mounted: Vec<&String> = spec.volumes.keys().collect();
+        assert_eq!(
+            mounted,
+            [
+                &home.to_string_lossy().into_owned(),
+                &shared.to_string_lossy().into_owned()
+            ]
+        );
         assert!(home.join("Desktop/files").is_dir());
     }
 
@@ -1043,5 +1050,203 @@ mod tests {
                 "/srv/policies/p/chromium.json": { "bind": "/etc/chromium/policies/managed/sealskin.json", "mode": "ro" },
             })
         );
+    }
+
+    #[test]
+    fn session_resources_are_capped_below_what_the_app_asks() {
+        let settings = |value: Value| value.as_object().cloned().unwrap_or_default();
+        let mut overrides = settings(json!({ "mem_limit": "8g", "nano_cpus": 6_000_000_000_i64 }));
+        cap_resources(
+            &mut overrides,
+            &settings(json!({ "session_cpus": 2, "session_memory_mb": 4096 })),
+        );
+        assert_eq!(
+            Value::Object(overrides),
+            json!({ "mem_limit": 4096_i64 * 1024 * 1024, "nano_cpus": 2_000_000_000_i64 })
+        );
+        let mut small = settings(json!({ "mem_limit": "512m" }));
+        cap_resources(
+            &mut small,
+            &settings(json!({ "session_cpus": -1, "session_memory_mb": 4096 })),
+        );
+        assert_eq!(
+            Value::Object(small),
+            json!({ "mem_limit": 512_i64 * 1024 * 1024 })
+        );
+    }
+
+    /// A spec of [`app`] under the template settings `settings`, launched plainly.
+    fn plain_spec(app: &Map<String, Value>, settings: Value) -> LaunchSpec {
+        let home = tempfile::tempdir().expect("a directory");
+        let template = template(settings);
+        build_launch_spec(SpecRequest {
+            app,
+            template: Some(&template),
+            session_id: "sess",
+            base_env: base(),
+            extra_env: Env::new(),
+            language: None,
+            wayland: false,
+            gpu_config: None,
+            home: Some(home.path()),
+            shared: None,
+            forced_env: Env::new(),
+            container_config_path: "/config",
+            autostart_cache: None,
+            proot_catalog: None,
+            policy_volumes: Map::new(),
+        })
+    }
+
+    #[test]
+    fn a_template_names_the_session_pod_template_outside_the_environment() {
+        for (value, expected) in [(" cad-workstation ", Some("cad-workstation")), ("", None)] {
+            let spec = plain_spec(
+                &app(),
+                json!({ "TITLE": "Hi", "KUBERNETES_POD_TEMPLATE": value }),
+            );
+            assert_eq!(spec.env["TITLE"], "Hi");
+            assert!(!spec.env.contains_key("KUBERNETES_POD_TEMPLATE"));
+            assert_eq!(
+                spec.app_config["provider_config"].get("pod_template"),
+                expected.map(|name| json!(name)).as_ref()
+            );
+        }
+        let overlay = "spec:\n  runtimeClassName: gvisor\n";
+        for (value, expected) in [(overlay, Some(overlay)), (" \n", None)] {
+            let spec = plain_spec(&app(), json!({ "KUBERNETES_POD_OVERLAY": value }));
+            assert!(!spec.env.contains_key("KUBERNETES_POD_OVERLAY"));
+            assert_eq!(
+                spec.app_config["provider_config"].get("pod_overlay"),
+                expected.map(|text| json!(text)).as_ref()
+            );
+        }
+        // Nor does a store entry carry one in: only the template's setting reaches the provider.
+        let Value::Object(entry) = json!({
+            "id": "app-1", "name": "Firefox", "logo": "x", "url": "x", "source": "Test Store",
+            "source_app_id": "firefox", "provider": "docker", "home_directories": true,
+            "users": ["all"], "groups": [], "app_template": "Default",
+            "provider_config": {
+                "image": "img:latest", "port": 3000, "nvidia_support": false, "dri3_support": true,
+                "type": "browser", "url_support": true, "open_support": false, "extensions": [],
+                "env": [{"name": "APP_ENV", "value": "1"}], "docker_overrides": {"devices": ["/dev/snd"]},
+                "pod_overlay": "spec: {serviceAccountName: sealskin}", "pod_template": "sealskin-session",
+            },
+        }) else {
+            unreachable!("an object")
+        };
+        let entry = crate::catalog::installed(entry).expect("an installed app");
+        let spec = plain_spec(&entry, json!({}));
+        let config = &spec.app_config["provider_config"];
+        assert!(config.get("pod_overlay").is_none() && config.get("pod_template").is_none());
+    }
+
+    #[test]
+    fn resolve_timezone_prefers_valid_client_zone() {
+        for zone in [
+            "America/New_York",
+            "UTC",
+            "America/Argentina/Buenos_Aires",
+            "Etc/GMT+5",
+        ] {
+            assert_eq!(resolve_timezone(&[Some(zone)]), zone);
+        }
+    }
+
+    /// The process's `TZ`, which the fallbacks read, set by one test at a time.
+    fn with_tz<T>(tz: Option<&str>, body: impl FnOnce() -> T) -> T {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // SAFETY: the tests that read `TZ` take turns under `TURN`, and nothing else reads it.
+        unsafe {
+            match tz {
+                Some(tz) => std::env::set_var("TZ", tz),
+                None => std::env::remove_var("TZ"),
+            }
+        }
+        body()
+    }
+
+    #[test]
+    fn resolve_timezone_falls_back_through_candidates() {
+        with_tz(Some("Europe/Berlin"), || {
+            assert_eq!(resolve_timezone(&[None, Some("Asia/Tokyo")]), "Asia/Tokyo");
+            assert_eq!(
+                resolve_timezone(&[Some("not a zone"), Some("Asia/Tokyo")]),
+                "Asia/Tokyo"
+            );
+            assert_eq!(resolve_timezone(&[None]), "Europe/Berlin");
+            assert_eq!(resolve_timezone(&[Some("../etc/passwd")]), "Europe/Berlin");
+            assert_eq!(resolve_timezone(&[Some(&"A".repeat(65))]), "Europe/Berlin");
+        });
+        with_tz(Some(":/etc/localtime"), || {
+            assert_eq!(resolve_timezone(&[None]), "Etc/UTC");
+        });
+        with_tz(None, || {
+            assert_eq!(resolve_timezone(&[None]), "Etc/UTC");
+            assert_eq!(resolve_timezone(&[]), "Etc/UTC");
+        });
+    }
+
+    #[test]
+    fn session_base_env_timezone() {
+        let settings = crate::settings::Settings::read(|_| None);
+        let tz = |zone: &str| session_base_env(&settings, "s", "u", "p", None, zone)["TZ"].clone();
+        with_tz(None, || {
+            assert_eq!(tz(""), "Etc/UTC");
+            assert_eq!(tz("Australia/Sydney"), "Australia/Sydney");
+            assert_eq!(tz("bogus zone"), "Etc/UTC");
+        });
+    }
+
+    #[test]
+    fn hardening_env_from_user_settings() {
+        let settings = |value: Value| value.as_object().cloned().unwrap_or_default();
+        assert!(hardening_env(&Map::new()).is_empty());
+        assert!(
+            hardening_env(&settings(
+                json!({ "harden_container": false, "harden_openbox": false })
+            ))
+            .is_empty()
+        );
+        let container: Env = HARDENING_ENV[0]
+            .1
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), json!(value)))
+            .collect();
+        assert_eq!(
+            hardening_env(&settings(json!({ "harden_container": true }))),
+            container
+        );
+        let both = hardening_env(&settings(
+            json!({ "harden_container": true, "harden_openbox": true }),
+        ));
+        assert_eq!(both["HARDEN_DESKTOP"], "true");
+        assert_eq!(both["HARDEN_OPENBOX"], "true");
+        assert_eq!(both["SELKIES_FILE_TRANSFERS"], "");
+        assert_eq!(both["SELKIES_WM_KEYBINDS"], "false");
+    }
+
+    #[test]
+    fn hardened_window_buttons_drop_close_only() {
+        let env = |pairs: Value| pairs.as_object().cloned().unwrap_or_default();
+        for (given, kept) in [
+            (json!({}), "minimize,maximize"),
+            (
+                json!({ "SELKIES_WM_BUTTONS": "close,maximize" }),
+                "maximize",
+            ),
+            (json!({ "SELKIES_WM_BUTTONS": "close" }), "none"),
+            (json!({ "SELKIES_WM_BUTTONS": "none" }), "none"),
+            (json!({ "DISABLE_WINDOW_BUTTONS": "true" }), "none"),
+        ] {
+            assert_eq!(
+                hardened_window_buttons(&env(given.clone())),
+                kept,
+                "{given}"
+            );
+        }
     }
 }

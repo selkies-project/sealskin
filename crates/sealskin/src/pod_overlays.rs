@@ -305,54 +305,6 @@ mod tests {
             assert_eq!(parse_overlay(empty, "overlay"), Ok(json!({})), "{empty}");
         }
         for (text, part) in [
-            // test_an_overlay_refuses_a_field_by_name
-            (
-                "spec: {volumes: [{name: s, secret: {secretName: tls}}]}",
-                "spec.volumes",
-            ),
-            (
-                "spec: {serviceAccountName: sealskin}",
-                "spec.serviceAccountName",
-            ),
-            ("spec: {serviceAccount: sealskin}", "spec.serviceAccount"),
-            (
-                "spec: {automountServiceAccountToken: true}",
-                "spec.automountServiceAccountToken",
-            ),
-            (
-                "spec: {initContainers: [{name: i, image: busybox}]}",
-                "spec.initContainers",
-            ),
-            (
-                "spec: {containers: [{name: app, env: [{name: A, valueFrom: {secretKeyRef: {name: s, key: k}}}]}]}",
-                "app.env",
-            ),
-            (
-                "spec: {containers: [{name: app, envFrom: [{secretRef: {name: s}}]}]}",
-                "app.envFrom",
-            ),
-            (
-                "spec: {containers: [{name: app, volumeMounts: [{name: s, mountPath: /s}]}]}",
-                "app.volumeMounts",
-            ),
-            (
-                "spec: {containers: [{name: app, image: other}]}",
-                "app.image",
-            ),
-            (
-                "spec: {containers: [{name: app, command: [sh]}]}",
-                "app.command",
-            ),
-            ("spec: {hostNetwork: true}", "spec.hostNetwork"),
-            ("spec: {hostPID: true}", "spec.hostPID"),
-            ("spec: {nodeName: node-a}", "spec.nodeName"),
-            ("spec: {restartPolicy: Always}", "spec.restartPolicy"),
-            ("kind: Pod", "overlay.kind"),
-            ("metadata: {name: x}", "metadata.name"),
-            (
-                "metadata: {ownerReferences: []}",
-                "metadata.ownerReferences",
-            ),
             // test_an_overlay_of_the_wrong_shape_is_refused
             ("spec: {containers: [{name: sidecar}]}", "`app` alone"),
             (
@@ -403,6 +355,124 @@ mod tests {
         ] {
             let refused = parse_overlay(text, "overlay").expect_err(text);
             assert!(refused.contains(part), "{text}: {refused}");
+        }
+    }
+
+    #[test]
+    fn an_overlay_refuses_a_field_by_name() {
+        for (text, named) in [
+            (
+                "spec: {volumes: [{name: s, secret: {secretName: tls}}]}",
+                "spec.volumes",
+            ),
+            (
+                "spec: {serviceAccountName: sealskin}",
+                "spec.serviceAccountName",
+            ),
+            ("spec: {serviceAccount: sealskin}", "spec.serviceAccount"),
+            (
+                "spec: {automountServiceAccountToken: true}",
+                "spec.automountServiceAccountToken",
+            ),
+            (
+                "spec: {initContainers: [{name: i, image: busybox}]}",
+                "spec.initContainers",
+            ),
+            (
+                "spec: {containers: [{name: app, env: [{name: A, valueFrom: {secretKeyRef: {name: s, key: k}}}]}]}",
+                "app.env",
+            ),
+            (
+                "spec: {containers: [{name: app, envFrom: [{secretRef: {name: s}}]}]}",
+                "app.envFrom",
+            ),
+            (
+                "spec: {containers: [{name: app, volumeMounts: [{name: s, mountPath: /s}]}]}",
+                "app.volumeMounts",
+            ),
+            (
+                "spec: {containers: [{name: app, image: other}]}",
+                "app.image",
+            ),
+            (
+                "spec: {containers: [{name: app, command: [sh]}]}",
+                "app.command",
+            ),
+            ("spec: {hostNetwork: true}", "spec.hostNetwork"),
+            ("spec: {hostPID: true}", "spec.hostPID"),
+            ("spec: {nodeName: node-a}", "spec.nodeName"),
+            ("spec: {restartPolicy: Always}", "spec.restartPolicy"),
+            ("kind: Pod", "overlay.kind"),
+            ("metadata: {name: x}", "metadata.name"),
+            (
+                "metadata: {ownerReferences: []}",
+                "metadata.ownerReferences",
+            ),
+        ] {
+            let refused = parse_overlay(text, "overlay").expect_err(text);
+            assert!(
+                refused.contains("is not a field a SealSkin pod overlay takes")
+                    && refused.contains(named),
+                "{text}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_options_are_named_overlays_with_a_driver() {
+        let options = parse_gpu_options(
+            "\n- name: l40s\n  driver: nvidia\n  template:\n    spec:\n      nodeSelector: {nvidia.com/gpu.product: NVIDIA-L40S}\n      containers: [{name: app, resources: {limits: {nvidia.com/gpu: 1}}}]\n- name: radeon.w7900\n  driver: amdgpu\n",
+        )
+        .expect("options");
+        let named: Vec<(&Value, &Value)> = options
+            .iter()
+            .map(|option| (&option["name"], &option["driver"]))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (&json!("l40s"), &json!("nvidia")),
+                (&json!("radeon.w7900"), &json!("amdgpu"))
+            ]
+        );
+        assert_eq!(
+            options[0]["template"]["spec"]["nodeSelector"],
+            json!({"nvidia.com/gpu.product": "NVIDIA-L40S"})
+        );
+        assert_eq!(options[1]["template"], json!({}));
+        assert_eq!(parse_gpu_options(""), Ok(Vec::new()));
+        assert_eq!(parse_gpu_options("[]"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn gpu_options_of_the_wrong_shape_are_refused() {
+        for (text, message) in [
+            ("name: l40s", "are a list"),
+            ("- l40s", "is a map"),
+            (
+                "- {name: l40s, driver: nvidia, count: 2}",
+                "count is not a field",
+            ),
+            ("- {driver: nvidia}", "needs a `name`"),
+            // The launcher's own words, a device on another node, and anything a PodTemplate could not be called.
+            ("- {name: auto, driver: nvidia}", "other than 'auto'"),
+            ("- {name: l40s@node-a, driver: nvidia}", "needs a `name`"),
+            ("- {name: nvidia.com/gpu, driver: nvidia}", "needs a `name`"),
+            ("- {name: L40S, driver: nvidia}", "needs a `name`"),
+            (
+                "- {name: l40s, driver: nvidia}\n- {name: l40s, driver: nvidia}",
+                "named twice",
+            ),
+            ("- {name: l40s}", "kernel `driver`"),
+            ("- {name: l40s, driver: NVIDIA Corp}", "kernel `driver`"),
+            (
+                "- {name: l40s, driver: nvidia, template: {spec: {volumes: []}}}",
+                "'l40s'.template.spec.volumes",
+            ),
+            ("- [", "not YAML"),
+        ] {
+            let refused = parse_gpu_options(text).expect_err(text);
+            assert!(refused.contains(message), "{text}: {refused}");
         }
     }
 }

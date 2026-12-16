@@ -143,7 +143,7 @@ fn limited(app: &Shared, user: &SignedIn) -> bool {
 }
 
 /// Refuse a launch that would take a user past the session limit or the allowance.
-fn check_launch(app: &Shared, user: &SignedIn) -> Result<(), HttpError> {
+pub(in crate::api) fn check_launch(app: &Shared, user: &SignedIn) -> Result<(), HttpError> {
     if user.is_admin {
         return Ok(());
     }
@@ -2151,5 +2151,159 @@ mod tests {
         assert_eq!(sanitize_for_filename("Ünïcode!"), "ncode");
         assert_eq!(sanitize_for_filename("!!!"), "unnamed");
         assert_eq!(sanitize_for_filename(&"a".repeat(80)).len(), 50);
+    }
+
+    fn gpu(device: &str, driver: &str) -> crate::server::Gpu {
+        crate::server::Gpu {
+            device: device.into(),
+            driver: driver.into(),
+            model: None,
+            offered: None,
+        }
+    }
+
+    /// The application of `test_launch.py`'s `make_app`, with or without NVIDIA support.
+    fn nvidia_app(nvidia: bool) -> Map<String, Value> {
+        json!({
+            "id": "app-1", "name": "Firefox",
+            "provider_config": { "image": "img:latest", "port": 3000, "nvidia_support": nvidia, "dri3_support": true },
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+    }
+
+    fn effective(gpu: bool) -> Map<String, Value> {
+        json!({ "gpu": gpu })
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn validate_gpu_rejects_unsupported() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        *app.gpus.write().expect("not poisoned") = vec![gpu("/dev/dri/renderD128", "nvidia")];
+        let app_1 = nvidia_app(false);
+        assert_eq!(
+            validate_gpu(&app, None, &effective(true), &app_1).ok(),
+            Some(None)
+        );
+        assert_eq!(
+            validate_gpu(&app, Some("/dev/dri/renderD128"), &effective(false), &app_1).ok(),
+            Some(None)
+        );
+        assert!(validate_gpu(&app, Some("/dev/dri/renderD128"), &effective(true), &app_1).is_err());
+        assert!(validate_gpu(&app, Some("/dev/dri/renderD999"), &effective(true), &app_1).is_err());
+        assert!(!spec::supports_gpu(&app_1, "nvidia"));
+    }
+
+    #[test]
+    fn auto_takes_a_gpu_of_the_kind_asked_for_and_the_kind_the_node_prefers() {
+        let igpu = json!({ "device": "/dev/dri/renderD128", "driver": "i915", "type": "dri3" });
+        let nvidia = json!({ "device": "/dev/dri/renderD129", "driver": "nvidia", "type": "nvidia", "index": 0 });
+        let both = nvidia_app(true);
+        let pick = |app: &Shared, selected: &str, installed: &Map<String, Value>| {
+            validate_gpu(app, Some(selected), &effective(true), installed)
+        };
+        let state = tempfile::tempdir().expect("a directory");
+        let plain = crate::api::tests::start_with(state.path(), &[]);
+        let preferring =
+            crate::api::tests::start_with(state.path(), &[("node_gpu_prefer", "nvidia")]);
+        for app in [&plain, &preferring] {
+            *app.gpus.write().expect("not poisoned") = vec![
+                gpu("/dev/dri/renderD128", "i915"),
+                gpu("/dev/dri/renderD129", "nvidia"),
+            ];
+        }
+        assert_eq!(pick(&plain, "auto", &both).ok(), Some(Some(igpu.clone())));
+        assert_eq!(
+            pick(&plain, "auto:nvidia", &both).ok(),
+            Some(Some(nvidia.clone()))
+        );
+        assert_eq!(
+            pick(&plain, "auto:dri3", &both).ok(),
+            Some(Some(igpu.clone()))
+        );
+        assert_eq!(
+            pick(&preferring, "auto", &both).ok(),
+            Some(Some(nvidia.clone()))
+        );
+        // The preferred kind gives way while a GPU of it is held alone.
+        preferring.sessions.write().expect("not poisoned").insert(
+            "held".into(),
+            json!({ "gpu_config": nvidia, "gpu_exclusive": true }),
+        );
+        assert_eq!(pick(&preferring, "auto", &both).ok(), Some(Some(igpu)));
+        let taken = pick(&preferring, "auto:nvidia", &both).expect_err("taken");
+        assert_eq!(taken.status, StatusCode::SERVICE_UNAVAILABLE);
+        let unsupported =
+            pick(&preferring, "auto:nvidia", &nvidia_app(false)).expect_err("unsupported");
+        assert_eq!(unsupported.status, StatusCode::BAD_REQUEST);
+        assert!(pick(&preferring, "auto:quantum", &both).is_err());
+        *preferring.gpus.write().expect("not poisoned") = vec![gpu("/dev/dri/renderD128", "i915")];
+        let missing = pick(&preferring, "auto:nvidia", &both).expect_err("missing");
+        assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+        assert!(
+            missing
+                .detail
+                .as_str()
+                .is_some_and(|detail| detail.contains("NVIDIA")),
+            "{:?}",
+            missing.detail
+        );
+    }
+
+    #[test]
+    fn a_preferred_kind_of_gpu_is_read_in_any_case_and_a_typo_is_reported() {
+        let state = tempfile::tempdir().expect("a directory");
+        let nvidia = json!({ "device": "/dev/dri/renderD129", "driver": "nvidia", "type": "nvidia", "index": 0 });
+        for (written, preferred) in [
+            ("NVIDIA", Some(&nvidia)),
+            (" nvidia ", Some(&nvidia)),
+            ("nvdia", None),
+        ] {
+            let app = crate::api::tests::start_with(state.path(), &[("node_gpu_prefer", written)]);
+            *app.gpus.write().expect("not poisoned") = vec![
+                gpu("/dev/dri/renderD128", "i915"),
+                gpu("/dev/dri/renderD129", "nvidia"),
+            ];
+            let picked = validate_gpu(&app, Some("auto"), &effective(true), &nvidia_app(true))
+                .expect("a GPU")
+                .expect("a GPU");
+            assert_eq!(picked == nvidia, preferred.is_some(), "{written}");
+        }
+    }
+
+    #[tokio::test]
+    async fn home_name_stays_in_the_callers_storage() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let storage = Path::new(&app.settings.storage_path);
+        for (user, home) in [("attacker", "work"), ("victim", "private")] {
+            std::fs::create_dir_all(storage.join(user).join(home)).expect("a home");
+        }
+        let mut app_1 = nvidia_app(false);
+        app_1.insert("home_directories".into(), json!(true));
+        let allowed = json!({ "persistent_storage": true })
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let resolve = |home: &'static str| {
+            let (app, app_1, allowed) = (app.clone(), app_1.clone(), allowed.clone());
+            async move {
+                resolve_storage(&app, &app_1, "s1", "attacker", &allowed, Some(home), None).await
+            }
+        };
+        let (own, _) = resolve("work").await.expect("its home");
+        assert_eq!(
+            own,
+            std::fs::canonicalize(storage.join("attacker/work")).expect("real")
+        );
+        for name in ["../victim/private", "../../etc", "/etc"] {
+            let refused = resolve(name).await.expect_err(name);
+            assert_eq!(refused.status, StatusCode::NOT_FOUND, "{name}");
+        }
     }
 }

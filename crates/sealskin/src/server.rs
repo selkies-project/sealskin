@@ -399,12 +399,17 @@ fn public_port(url: &str) -> i64 {
 /// The render nodes under `/sys/class/drm` this node offers: those `node_gpus` names, where it
 /// names any. NVIDIA's carry their device index in the order they are found.
 fn scan_gpus(node_gpus: &str) -> Vec<Gpu> {
+    offered_gpus(render_nodes(), node_gpus)
+}
+
+/// The GPUs of `found` that `node_gpus` names, all of them where it names none.
+fn offered_gpus(found: Vec<Gpu>, node_gpus: &str) -> Vec<Gpu> {
     let named: Vec<&str> = node_gpus
         .split(',')
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .collect();
-    render_nodes()
+    found
         .into_iter()
         .filter(|gpu| named.is_empty() || named.contains(&gpu.device.as_str()))
         .collect()
@@ -942,14 +947,22 @@ impl App {
     /// `check_gpu_settings` does once the GPUs are found: a `node_gpu_prefer` that names no kind,
     /// and devices `node_gpus` names that no GPU of this node is.
     fn check_gpu_settings(&self) {
+        for warning in self.gpu_setting_warnings() {
+            log::warn!("{warning}");
+        }
+    }
+
+    /// What [`App::check_gpu_settings`] warns of.
+    fn gpu_setting_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
         let prefer = self.settings.node_gpu_prefer.trim();
         let kinds = crate::launch::GPU_KINDS.map(|(id, _)| id);
         if !prefer.is_empty() && !kinds.contains(&prefer.to_lowercase().as_str()) {
-            log::warn!(
+            warnings.push(format!(
                 "SEALSKIN_NODE_GPU_PREFER is '{}', which is not a kind of GPU ({}): no kind is preferred.",
                 self.settings.node_gpu_prefer,
                 kinds.join(" or ")
-            );
+            ));
         }
         let offered: Vec<String> = self
             .gpus
@@ -978,7 +991,7 @@ impl App {
             let mut offered = offered.clone();
             offered.sort();
             offered.dedup();
-            log::warn!(
+            warnings.push(format!(
                 "SEALSKIN_NODE_GPUS names {}, which no GPU of this node is; it offers {}. A device is named by its path, such as `/dev/dri/renderD128`, or on Kubernetes by its option's name.",
                 unknown.join(", "),
                 if offered.is_empty() {
@@ -986,8 +999,9 @@ impl App {
                 } else {
                     offered.join(", ")
                 }
-            );
+            ));
         }
+        warnings
     }
 
     /// What the engine shows of the server's own container, which a Docker provider maps its
@@ -1320,6 +1334,191 @@ pub(crate) mod tests {
                 .split(',')
                 .any(|name| name.trim() == "X-SealSkin-App")
         );
+    }
+
+    #[test]
+    fn the_http_listener_opens_only_for_trusted_proxies() {
+        let mut settings = Settings::read(|_| None);
+        settings.http_port = 8080;
+        settings.trusted_proxies = String::new();
+        assert!(!caddyfile(&settings, "s3cret", "").contains("http://:8080"));
+        settings.trusted_proxies = "10.0.0.5".into();
+        settings.public_url = "https://sealskin.example".into();
+        let site = caddyfile(&settings, "s3cret", "");
+        assert!(site.contains("http://:8080"));
+        assert!(
+            site.contains("not remote_ip 10.0.0.5")
+                && site.contains("redir https://sealskin.example{uri} 308")
+        );
+        settings.http_port = 0;
+        assert!(!caddyfile(&settings, "s3cret", "").contains("http://:"));
+    }
+
+    #[test]
+    fn a_gpu_is_named_by_its_model_where_the_node_can_name_it() {
+        let tmp = tempfile::tempdir().expect("a directory");
+        let tmp = tmp.path();
+        let device = |name: &str, vendor: &str, number: &str, address: &str| {
+            let target = tmp.join("devices").join(address);
+            std::fs::create_dir_all(target.join("driver")).expect("a device");
+            std::fs::write(target.join("vendor"), format!("0x{vendor}\n")).expect("written");
+            std::fs::write(target.join("device"), format!("0x{number}\n")).expect("written");
+            std::fs::create_dir_all(tmp.join("drm").join(name)).expect("a node");
+            let link = tmp.join("drm").join(name).join("device");
+            std::os::unix::fs::symlink(&target, &link).expect("a link");
+            link
+        };
+        let ids = tmp.join("pci.ids");
+        std::fs::write(
+            &ids,
+            "# comment\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t7480  Navi 33 [Radeon RX 7600/7600 XT/7600M XT/7600S/7700S / PRO W7600]\n\
+             \t7481  Navi 33 [Radeon Graphics]\n10de  NVIDIA Corporation\n\t1436  GM206GLM [Quadro M2200 Mobile]\n\
+             8086  Intel Corporation\n\t0001  Other\n# Kaby Lake\n\n\t591b  HD Graphics 630\n\t\t17aa 224d  ThinkPad P51\n\
+             1ae0  Google, Inc.\n\t0001  Virtual GPU\n",
+        )
+        .expect("written");
+        let nvidia = tmp.join("nvidia");
+        std::fs::create_dir_all(nvidia.join("0000:01:00.0")).expect("a GPU");
+        std::fs::write(
+            nvidia.join("0000:01:00.0/information"),
+            "Model: \t\t Quadro M2200\nIRQ: 150\n",
+        )
+        .expect("written");
+        let missing = tmp.join("missing");
+        let databases: [&Path; 2] = [&missing, &ids];
+        let named = |device: &Path, driver: &str| gpu_model(device, driver, &nvidia, &databases);
+        let cases = [
+            (
+                "renderD128",
+                "10de",
+                "1436",
+                "0000:01:00.0",
+                "nvidia",
+                Some("NVIDIA Quadro M2200"),
+            ),
+            (
+                "renderD129",
+                "8086",
+                "591b",
+                "0000:00:02.0",
+                "i915",
+                Some("Intel HD Graphics 630"),
+            ),
+            (
+                "renderD130",
+                "1ae0",
+                "0001",
+                "0000:00:03.0",
+                "virtio",
+                Some("Google, Inc. Virtual GPU"),
+            ),
+            (
+                "renderD133",
+                "1002",
+                "7481",
+                "0000:03:00.0",
+                "amdgpu",
+                Some("AMD Radeon Graphics"),
+            ),
+            // The database names the NVIDIA card too when its driver does not.
+            (
+                "renderD131",
+                "10de",
+                "1436",
+                "0000:02:00.0",
+                "nvidia",
+                Some("NVIDIA Quadro M2200 Mobile"),
+            ),
+            ("renderD132", "8086", "ffff", "0000:00:04.0", "i915", None),
+        ];
+        for (name, vendor, number, address, driver, model) in cases {
+            assert_eq!(
+                named(&device(name, vendor, number, address), driver).as_deref(),
+                model,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            gpu_model(&tmp.join("drm/renderD129/device"), "i915", &nvidia, &[]),
+            None
+        );
+    }
+
+    fn found(devices: &[&str]) -> Vec<Gpu> {
+        devices
+            .iter()
+            .map(|device| Gpu {
+                device: (*device).to_owned(),
+                driver: "i915".into(),
+                model: None,
+                offered: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_node_offers_only_the_gpus_node_gpus_names() {
+        let devices = |gpus: Vec<Gpu>| gpus.into_iter().map(|gpu| gpu.device).collect::<Vec<_>>();
+        let both = ["/dev/dri/renderD128", "/dev/dri/renderD129"];
+        assert_eq!(devices(offered_gpus(found(&both), "")), both);
+        assert_eq!(
+            devices(offered_gpus(found(&both), " /dev/dri/renderD129 ,")),
+            ["/dev/dri/renderD129"]
+        );
+    }
+
+    #[test]
+    fn a_preferred_kind_of_gpu_is_read_in_any_case_and_a_typo_is_reported() {
+        let state = tempfile::tempdir().expect("a directory");
+        for written in ["NVIDIA", " nvidia "] {
+            let app = crate::api::tests::start_with(
+                state.path(),
+                &[("node_gpu_prefer", written), ("node_gpus", "")],
+            );
+            assert!(app.gpu_setting_warnings().is_empty(), "{written}");
+        }
+        let app = crate::api::tests::start_with(
+            state.path(),
+            &[("node_gpu_prefer", "nvdia"), ("node_gpus", "")],
+        );
+        let warned = app.gpu_setting_warnings();
+        assert!(
+            warned.len() == 1 && warned[0].contains("SEALSKIN_NODE_GPU_PREFER is 'nvdia'"),
+            "{warned:?}"
+        );
+    }
+
+    #[test]
+    fn a_device_node_gpus_names_and_no_gpu_is_is_reported() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(
+            state.path(),
+            &[
+                ("node_gpu_prefer", ""),
+                ("node_gpus", "/dev/dri/renderD128, renderD129"),
+            ],
+        );
+        *app.gpus.write().expect("not poisoned") = found(&["/dev/dri/renderD128"]);
+        let warned: Vec<String> = app
+            .gpu_setting_warnings()
+            .into_iter()
+            .filter(|warning| warning.contains("SEALSKIN_NODE_GPUS"))
+            .collect();
+        assert!(
+            warned.len() == 1
+                && warned[0].contains("names renderD129,")
+                && warned[0].contains("offers /dev/dri/renderD128"),
+            "{warned:?}"
+        );
+        let app = crate::api::tests::start_with(
+            state.path(),
+            &[
+                ("node_gpu_prefer", ""),
+                ("node_gpus", "/dev/dri/renderD128"),
+            ],
+        );
+        *app.gpus.write().expect("not poisoned") = found(&["/dev/dri/renderD128"]);
+        assert!(app.gpu_setting_warnings().is_empty());
     }
 
     #[test]

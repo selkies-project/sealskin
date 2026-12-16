@@ -167,3 +167,56 @@ async fn a_socket_that_falls_behind_loses_media_then_is_closed() {
     // The writer is told to close it, ahead of what is still queued.
     assert!(matches!(receiver.next().await, Some(Out::Close(1013))));
 }
+
+#[test]
+fn the_rules_gate_the_actions_a_room_takes() {
+    let mut rules = crate::collaboration_profiles::default_rules();
+    rules.insert("app_switcher".into(), json!(false));
+    rules.insert("input_handoff".into(), json!(false));
+    rules.insert("resolution".into(), json!("controller"));
+    for action in [
+        "swap_app",
+        "get_apps",
+        "assign_mk",
+        "client_resolution",
+        "request_resolutions",
+    ] {
+        assert!(!action_allowed(&rules, Some(action)), "{action}");
+    }
+    for action in ["send_chat_message", "assign_slot", "set_username"] {
+        assert!(action_allowed(&rules, Some(action)), "{action}");
+    }
+}
+
+#[test]
+fn collaboration_initial_tokens() {
+    let Value::Object(session) = json!({
+        "controller_token": "c", "controller_slot": 1, "mk_owner_token": "v1",
+        "viewers": [{ "token": "v1", "slot": null }, { "token": "v2", "slot": 2 }],
+    }) else {
+        unreachable!("an object")
+    };
+    let tokens = initial_tokens(&session);
+    assert_eq!(
+        tokens["c"],
+        json!({ "role": "controller", "slot": 1, "mk_control": false })
+    );
+    assert_eq!(tokens["v1"]["mk_control"], json!(true));
+    assert_eq!(tokens["v2"]["mk_control"], json!(false));
+}
+
+/// A participant holding several slots hands Selkies the list, and one holding one the number it
+/// always did.
+#[test]
+fn collaboration_initial_tokens_slot_lists() {
+    let Value::Object(session) = json!({
+        "controller_token": "c", "controller_slot": [1],
+        "viewers": [{ "token": "v1", "slot": [3, 4] }, { "token": "v2", "slot": [] }],
+    }) else {
+        unreachable!("an object")
+    };
+    let tokens = initial_tokens(&session);
+    assert_eq!(tokens["c"]["slot"], json!(1));
+    assert_eq!(tokens["v1"]["slot"], json!([3, 4]));
+    assert_eq!(tokens["v2"]["slot"], Value::Null);
+}
