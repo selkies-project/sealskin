@@ -556,6 +556,64 @@ fn a_record_removed_as_read_keeps_what_another_node_wrote_meanwhile() {
 }
 
 #[test]
+fn forgetting_the_last_home_keeps_one_another_node_recorded_meanwhile() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    let cluster = state.path().join("cluster_path");
+    let path = cluster.join("homes/alice.yml");
+    sealskin::persistence::write_yaml(&path, &json!({ "games": "node-a" })).expect("written");
+    // Another node records a home after this one read the record, as it looks before its delete.
+    *held(&bucket.after_head) = Some(b"games: node-a\nmusic: node-b\n".to_vec());
+    sealskin::homes::record_home(&cluster, "alice", "games", None).expect("recorded");
+    assert!(
+        held(&bucket.requests)
+            .iter()
+            .any(|(method, _, headers)| method == "DELETE" && headers.contains_key("if-match")),
+        "the forget raced the other node's write"
+    );
+    assert_eq!(
+        sealskin::persistence::read_yaml(&path).expect("read"),
+        json!({ "music": "node-b" }),
+        "the home recorded meanwhile stays"
+    );
+    store::install(None);
+}
+
+#[test]
+fn a_deleted_template_leaves_the_shared_store_too() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    let settings = settings(state.path());
+    let directory = Path::new(&settings.app_templates_path);
+    let path = directory.join("gaming.yml");
+    sealskin::persistence::write_yaml(&path, &json!({ "name": "Gaming", "settings": {} }))
+        .expect("written");
+    let mut templates =
+        sealskin::config_store::Templates::load(directory, &state.path().join("defaults"));
+    let key = store::key_for(&settings, &path).expect("a key");
+    let listed = || {
+        let remote = store::remote().expect("a store");
+        remote.remote.list(&key).expect("listed").contains_key(&key)
+    };
+    assert!(listed());
+    templates.delete("Gaming").expect("deleted");
+    assert!(
+        !listed(),
+        "the template is gone from the store, not only from the mirror"
+    );
+    let templates =
+        sealskin::config_store::Templates::load(directory, &state.path().join("defaults"));
+    assert!(!templates.names().any(|name| name == "Gaming"));
+    store::install(None);
+}
+
+#[test]
 fn a_conditional_delete_leaves_a_version_written_after_its_look() {
     let _turn = one_at_a_time();
     let state = tempfile::tempdir().expect("a directory");

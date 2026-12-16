@@ -230,7 +230,15 @@ impl Mirrored {
     ///
     /// [`Failed::Conflict`] where `if_match` names another tag.
     pub fn delete(&self, key: &str, if_match: Option<&str>) -> Result<(), Failed> {
-        self.remote.delete(key, if_match)?;
+        if let Err(error) = self.remote.delete(key, if_match) {
+            if matches!(error, Failed::Conflict) {
+                // What this node holds of the object is stale: the next read asks the store.
+                let mut kept = self.kept();
+                kept.tags.remove(key);
+                kept.listed.clear();
+            }
+            return Err(error);
+        }
         {
             let mut kept = self.kept();
             kept.reachable = true;
