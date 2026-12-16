@@ -88,6 +88,107 @@ async fn the_chunks_hold_no_more_than_the_upload_declared() {
         StatusCode::BAD_REQUEST,
         "no index reaches the declared size"
     );
+    let big = start_upload(&app, &headers, 64 * 1024 * 1024).await;
+    assert_eq!(
+        send(
+            &app,
+            &headers,
+            &big,
+            0,
+            &vec![b'q'; super::uploads::MAX_CHUNK_BYTES + 1]
+        )
+        .await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+}
+
+/// The `chunk_*` files of an upload of the administrator's, by name, with their sizes.
+fn chunks(app: &Shared, upload: &str) -> Vec<(String, u64)> {
+    let directory = Path::new(&app.settings.upload_dir)
+        .join("admin")
+        .join(upload);
+    let mut found: Vec<(String, u64)> = std::fs::read_dir(directory)
+        .expect("the upload")
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            name.starts_with("chunk_")
+                .then(|| Some((name, entry.metadata().ok()?.len())))
+                .flatten()
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn simultaneous_chunks_cannot_exceed_declared_size() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers) = signed_in(state.path()).await;
+    let upload = start_upload(&app, &headers, 10).await;
+    let (first, second) = tokio::join!(
+        send(&app, &headers, &upload, 0, &[b'x'; 9]),
+        send(&app, &headers, &upload, 1, &[b'y'; 9]),
+    );
+    let mut answers = [first, second];
+    answers.sort();
+    assert_eq!(answers, [StatusCode::OK, StatusCode::PAYLOAD_TOO_LARGE]);
+    let held: u64 = chunks(&app, &upload).iter().map(|(_, size)| size).sum();
+    assert_eq!(held, 9);
+    // Two chunks admitted before either is written: the second is held to the first's bytes.
+    let other = start_upload(&app, &headers, 10).await;
+    let directory = Path::new(&app.settings.upload_dir)
+        .join("admin")
+        .join(&other);
+    let admit = |name: &str, index: i64| {
+        super::uploads::admit_chunk(&app, &directory, name, index, 9, app.running.ticket(), 100)
+    };
+    assert!(admit("chunk_0", 0).is_ok());
+    assert_eq!(
+        admit("chunk_1", 1).map_err(|refused| refused.status),
+        Err(StatusCode::PAYLOAD_TOO_LARGE)
+    );
+}
+
+#[tokio::test]
+async fn empty_chunks_and_indices_past_the_file_make_no_entries() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers) = signed_in(state.path()).await;
+    let upload = start_upload(&app, &headers, 10).await;
+    assert_eq!(
+        send(&app, &headers, &upload, 5, b"").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(&app, &headers, &upload, 10, b"x").await,
+        StatusCode::BAD_REQUEST,
+        "ten bytes hold ten one-byte chunks at most"
+    );
+    assert_eq!(send(&app, &headers, &upload, 9, b"x").await, StatusCode::OK);
+    let empty = start_upload(&app, &headers, 0).await;
+    assert_eq!(send(&app, &headers, &empty, 0, b"").await, StatusCode::OK);
+    assert_eq!(
+        send(&app, &headers, &empty, 1, b"").await,
+        StatusCode::BAD_REQUEST
+    );
+    // At most two chunks: a third name is refused, a chunk sent again replaces itself.
+    let directory = Path::new(&app.settings.upload_dir)
+        .join("admin")
+        .join(&upload);
+    let admit = |name: &str, index: i64| {
+        super::uploads::admit_chunk(&app, &directory, name, index, 1, app.running.ticket(), 2)
+            .map_err(|refused| refused.status)
+    };
+    assert_eq!(admit("chunk_0", 0), Ok(()));
+    std::fs::write(directory.join("chunk_0"), b"x").expect("written");
+    app.running.writing.lock().expect("the writes").clear();
+    assert_eq!(admit("chunk_1", 1), Err(StatusCode::PAYLOAD_TOO_LARGE));
+    assert_eq!(admit("chunk_0", 0), Ok(()));
+    let names: Vec<String> = chunks(&app, &upload)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["chunk_0", "chunk_9"]);
 }
 
 #[tokio::test]
@@ -914,6 +1015,49 @@ async fn a_thumbnail_is_the_shrunk_screenshot_asked_with_the_sessions_credential
     let (_, _, fresh) = call_full(&app, "GET", &format!("{path}?fresh=true"), &headers, "").await;
     assert_eq!(fresh["width"], 640);
     assert_eq!(seen.lock().expect("seen").len(), 2);
+    // Past the fresh window a page is shown a new capture.
+    age_screenshot(&app, 5.0).await;
+    call_full(&app, "GET", &path, &headers, "").await;
+    assert_eq!(seen.lock().expect("seen").len(), 3);
+    // Outside a room the basic login is the only credential; without one, the master token is the
+    // bearer.
+    sessions_of(&app)[SID]
+        .as_object_mut()
+        .expect("a session")
+        .remove("master_token");
+    app.running
+        .screenshots
+        .lock()
+        .expect("the captures")
+        .clear();
+    call_full(&app, "GET", &path, &headers, "").await;
+    {
+        let seen = seen.lock().expect("seen");
+        assert_eq!(seen[3].0, format!("GET /{SID}/api/screenshot HTTP/1.1"));
+        assert!(seen[3].1.starts_with("Basic "));
+    }
+    {
+        let mut sessions = sessions_of(&app);
+        sessions[SID]["custom_user"] = json!("");
+        sessions[SID]["master_token"] = json!("m");
+    }
+    app.running
+        .screenshots
+        .lock()
+        .expect("the captures")
+        .clear();
+    call_full(&app, "GET", &path, &headers, "").await;
+    let seen = seen.lock().expect("seen");
+    assert_eq!(seen[4].0, format!("GET /{SID}/api/screenshot HTTP/1.1"));
+    assert_eq!(seen[4].1, "Bearer m");
+}
+
+/// Make the kept capture of [`SID`] `seconds` older.
+async fn age_screenshot(app: &Shared, seconds: f64) {
+    let kept = app.running.screenshots.lock().expect("the captures")[SID].clone();
+    if let Some((taken, _)) = kept.lock().await.as_mut() {
+        *taken -= seconds;
+    }
 }
 
 #[tokio::test]
@@ -935,6 +1079,65 @@ async fn a_container_without_screenshots_is_left_alone_for_a_while() {
         );
     }
     assert_eq!(seen.lock().expect("seen").len(), 1);
+    // What is kept for a session that ended goes with it, at the next ask of any session's.
+    let session = sessions_of(&app).remove(SID).expect("the session");
+    let other = SID.replace("3487", "9999");
+    sessions_of(&app).insert(other.clone(), session.clone());
+    call_full(
+        &app,
+        "GET",
+        &format!("/api/sessions/{other}/screenshot"),
+        &headers,
+        "",
+    )
+    .await;
+    assert!(
+        !app.running
+            .screenshots
+            .lock()
+            .expect("the captures")
+            .contains_key(SID)
+    );
+    let (port, _) = container(320, 200).await;
+    let mut session = session;
+    session["port"] = json!(port);
+    sessions_of(&app).insert(SID.into(), session);
+    let (status, _, shown) = call_full(&app, "GET", &path, &headers, "").await;
+    assert_eq!((status, &shown["width"]), (StatusCode::OK, &json!(320)));
+}
+
+#[tokio::test]
+async fn only_the_owner_is_shown_a_sessions_thumbnail() {
+    let (port, _) = container(800, 600).await;
+    let other = SID.replace("3487", "9999");
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({
+            SID: { "username": "admin", "ip": "127.0.0.1", "port": port, "custom_user": "u", "password": "p" },
+            other.clone(): { "username": "alice", "ip": "127.0.0.1", "port": port },
+        }),
+    );
+    let (app, headers) = signed_in(state.path()).await;
+    let path = format!("/api/sessions/{SID}/screenshot");
+    let (status, _, shown) = call_full(&app, "GET", &path, &headers, "").await;
+    assert_eq!((status, &shown["height"]), (StatusCode::OK, &json!(480)));
+    let (status, _, _) = call_full(&app, "GET", &format!("{path}?fresh=1"), &headers, "").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = call_full(
+        &app,
+        "GET",
+        &format!("/api/sessions/{other}/screenshot"),
+        &headers,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call_full(&app, "GET", &path, &[], "").await;
+    assert!(
+        [StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED].contains(&status),
+        "{status}"
+    );
 }
 
 /// A Selkies that lists the pages connected to it: its answer a status, or the list of pages.

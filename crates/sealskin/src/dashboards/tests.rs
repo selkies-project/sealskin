@@ -152,7 +152,18 @@ fn without_dashboards_the_page_is_the_brands_links_and_the_applications() {
         placed,
         [(json!("link"), json!(0)), (json!("apps"), json!(1))]
     );
-    assert_eq!(board["tiles"][0]["open"], "isolated");
+    let mut shown = board["tiles"][0].clone();
+    shown["id"] = json!("");
+    let mut expected = Value::Object(
+        tile(
+            &json!({"id": "x", "kind": "link", "name": "Docs", "url": "https://docs.corp/", "open": "isolated"}),
+            &link_schemes(""),
+        )
+        .expect("a tile"),
+    );
+    expected["id"] = json!("");
+    expected["image"] = json!("");
+    assert_eq!(shown, expected);
 }
 
 #[test]
@@ -352,4 +363,240 @@ fn a_page_names_its_icons_in_its_order() {
             "https://cdn.example/apple.png"
         ]
     );
+}
+
+const ALICE: &str = "alice@corp";
+
+fn sources() -> Sources {
+    Sources {
+        weather: String::new(),
+        stocks: String::new(),
+        geocoding: String::new(),
+        secrets: String::new(),
+    }
+}
+
+fn item(value: Value) -> Map<String, Value> {
+    object(value)
+}
+
+#[tokio::test]
+async fn a_widgets_data_is_read_only_for_whom_it_names_and_a_users_own_only_where_allowed() {
+    let folder = tempfile::tempdir().expect("a directory");
+    let dashboards = Dashboards::new(folder.path(), "");
+    let library = library_body(&object(json!({"widgets": [
+        {"id": "ops-note", "name": "Ops", "type": "text", "config": {"text": "secret plan"}, "groups": ["ops"]},
+    ]})))
+    .expect("a library");
+    dashboards.save_library(&library).expect("kept");
+    let (ops, plain) = (vec!["ops".to_owned()], vec!["default".to_owned()]);
+    let (open, no_feeds, fixed) = (
+        Map::new(),
+        settings(json!({"dashboard_feeds": false})),
+        settings(json!({"dashboard_customize": false})),
+    );
+    let alice = Viewer {
+        username: ALICE,
+        is_admin: false,
+        groups: &ops,
+        effective: &open,
+    };
+    let bob = Viewer {
+        username: "bob",
+        is_admin: false,
+        groups: &plain,
+        effective: &no_feeds,
+    };
+    let carol = Viewer {
+        username: "carol",
+        is_admin: false,
+        groups: &plain,
+        effective: &fixed,
+    };
+    let sources = sources();
+    let read = async |viewer: &Viewer<'_>, wanted: Value| {
+        dashboards
+            .data_for(&sources, viewer, &item(wanted), false)
+            .await
+    };
+    assert_eq!(
+        read(&alice, json!({"widget": "ops-note"})).await["data"]["text"],
+        "secret plan"
+    );
+    assert_eq!(
+        read(&bob, json!({"widget": "ops-note"})).await,
+        json!({"ok": false, "error": "No such widget."})
+    );
+    // A user's own widget: never an administrator's type, never a feed where feeds are off,
+    // never anything where the page is fixed.
+    assert_eq!(
+        read(
+            &alice,
+            json!({"type": "api", "config": {"url": "http://10.0.0.1/"}})
+        )
+        .await["ok"],
+        false
+    );
+    let feed = json!({"type": "feed", "config": {"urls": ["https://example.org/rss"]}});
+    assert!(
+        read(&bob, feed).await["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("turned off"))
+    );
+    assert_eq!(
+        read(&carol, json!({"type": "clock", "config": {}})).await["ok"],
+        false
+    );
+    assert_eq!(
+        read(
+            &bob,
+            json!({"type": "clock", "config": {"timezone": "Europe/Berlin"}})
+        )
+        .await["data"]["timezone"],
+        "Europe/Berlin"
+    );
+    let inside = read(
+        &alice,
+        json!({"type": "feed", "config": {"urls": ["http://127.0.0.1:9/rss"]}}),
+    )
+    .await;
+    assert_eq!(inside["ok"], false);
+    assert!(
+        inside["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("public internet")),
+        "{inside}"
+    );
+}
+
+#[tokio::test]
+async fn a_links_status_is_told_only_to_whom_its_dashboard_names_and_only_when_asked_for() {
+    let (port, seen) = crate::fetch::tests::listener(vec![
+        ("/~alice%40corp", 401, "text/plain", Vec::new()),
+        ("/down", 503, "text/plain", Vec::new()),
+    ])
+    .await;
+    let folder = tempfile::tempdir().expect("a directory");
+    let dashboards = Dashboards::new(folder.path(), "mailto,tel,ssh,sftp,rdp,vnc");
+    let at = |path: &str| format!("http://127.0.0.1:{port}{path}");
+    let boards = boards_body(&object(json!({"boards": [
+        {"id": "ops", "name": "Ops", "groups": ["ops"], "isolated_app": "firefox", "tiles": [
+            {"id": "wiki", "kind": "link", "name": "Wiki", "url": at("/~{username}"), "open": "isolated", "status": true, "vpn": "office", "vpn_endpoint": "e1"},
+            {"id": "down", "kind": "link", "name": "Wiki", "url": at("/down"), "status": true, "vpn": "office", "x": 1},
+            {"id": "quiet", "kind": "link", "name": "Wiki", "url": at("/quiet"), "x": 2},
+            {"id": "ssh", "kind": "link", "name": "Wiki", "url": "ssh://bastion.lan", "status": true, "x": 3},
+        ]},
+    ]})), &schemes())
+    .expect("boards");
+    dashboards.save_boards(&boards).expect("kept");
+    let (ops, plain, empty) = (
+        vec!["ops".to_owned()],
+        vec!["default".to_owned()],
+        Map::new(),
+    );
+    let alice = Viewer {
+        username: ALICE,
+        is_admin: false,
+        groups: &ops,
+        effective: &empty,
+    };
+    let bob = Viewer {
+        username: "bob",
+        is_admin: false,
+        groups: &plain,
+        effective: &empty,
+    };
+    let board = &dashboards.view(&alice, &[])["boards"][0];
+    assert_eq!(board["isolated_app"], "firefox");
+    let tiles: Vec<Value> = board["tiles"]
+        .as_array()
+        .expect("tiles")
+        .iter()
+        .map(|tile| {
+            json!([
+                tile["id"],
+                tile["status"],
+                tile["vpn"],
+                tile["vpn_endpoint"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        tiles,
+        [
+            json!(["wiki", true, "office", "e1"]),
+            json!(["down", true, "", ""]),
+            json!(["quiet", false, "", ""]),
+            json!(["ssh", false, "", ""]),
+        ]
+    );
+    let sources = sources();
+    // An answer that asks for a sign-in is still an answer; a server error is not.
+    let wiki = dashboards
+        .data_for(
+            &sources,
+            &alice,
+            &item(json!({"link": "wiki", "board": "ops"})),
+            false,
+        )
+        .await;
+    assert_eq!(wiki["data"]["up"], true, "{wiki}");
+    let paths = || -> Vec<String> {
+        seen.lock()
+            .expect("the notes")
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect()
+    };
+    assert_eq!(paths(), ["/~alice%40corp"]);
+    let down = dashboards
+        .data_for(
+            &sources,
+            &alice,
+            &item(json!({"link": "down", "board": "ops"})),
+            false,
+        )
+        .await;
+    assert_eq!(down["data"]["up"], false, "{down}");
+    for (viewer, wanted) in [
+        (&bob, json!({"link": "wiki", "board": "ops"})),
+        (&alice, json!({"link": "quiet", "board": "ops"})),
+        (&alice, json!({"link": "wiki", "board": "other"})),
+    ] {
+        assert_eq!(
+            dashboards
+                .data_for(&sources, viewer, &item(wanted), false)
+                .await,
+            json!({"ok": false, "error": "No such link."})
+        );
+    }
+    assert_eq!(paths().len(), 2);
+}
+
+#[tokio::test]
+async fn a_sites_icon_is_read_through_the_guard_and_handed_back_as_a_png() {
+    let mut ico = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 255, 255]))
+        .write_to(&mut ico, image::ImageFormat::Ico)
+        .expect("an icon");
+    let page = br#"<html><head><link rel="shortcut icon" href="/static/fav.ico"></head></html>"#;
+    let (port, _) = crate::fetch::tests::listener(vec![
+        ("/", 200, "text/html", page.to_vec()),
+        ("/static/fav.ico", 200, "image/x-icon", ico.into_inner()),
+    ])
+    .await;
+    // A test's listener is on the loopback address: the node's own network, never the public one.
+    let inside = format!("http://127.0.0.1:{port}/");
+    let icon = site_icon(&inside, false).await.expect("an icon");
+    let data = icon
+        .strip_prefix("data:image/png;base64,")
+        .expect("a PNG data URL");
+    assert!(data.starts_with("iVBOR"), "{icon}");
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .expect("base64");
+    let picture =
+        image::load_from_memory_with_format(&png, image::ImageFormat::Png).expect("a PNG");
+    assert_eq!((picture.width(), picture.height()), (32, 32));
+    assert!(site_icon(&inside, true).await.is_err());
 }

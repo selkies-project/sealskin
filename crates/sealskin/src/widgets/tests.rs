@@ -111,6 +111,15 @@ fn a_configuration_is_held_to_its_type() {
         Value::Object(validate("clock", &Value::Null).expect("taken")),
         json!({"timezone": "", "label": "", "seconds": false})
     );
+    for (kind, config) in [
+        ("feed", json!({"urls": ["file:///etc/passwd"]})),
+        ("embed", json!({"url": "javascript:alert(1)"})),
+        ("weather", json!({"latitude": 200, "longitude": 0})),
+        ("nope", json!({})),
+        ("clock", json!({"timezone": "Mars/Base"})),
+    ] {
+        assert!(validate(kind, &config).is_err(), "{kind} {config}");
+    }
     assert!(validate("clock", &json!({"timezone": "Mars/Olympus"})).is_err());
     assert!(validate("clock", &json!({"timezone": "europe/berlin"})).is_err());
     assert!(validate("clock", &json!({"timezone": "Europe/Berlin"})).is_ok());
@@ -206,4 +215,252 @@ async fn a_notice_shows_between_its_times_and_a_secret_is_filled_from_the_node()
             false
         );
     }
+}
+
+/// The head of every request a stand-in got.
+type Heads = Arc<Mutex<Vec<String>>>;
+
+/// A stand-in on a loopback port answering each request's path with `answer`.
+async fn stand(answer: impl Fn(&str) -> (u16, Value) + Send + Sync + 'static) -> (u16, Heads) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = socket.local_addr().expect("an address").port();
+    let heads: Heads = Arc::default();
+    let noted = Arc::clone(&heads);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = socket.accept().await {
+            let mut request = vec![0u8; 8192];
+            let read = stream.read(&mut request).await.unwrap_or_default();
+            let head = String::from_utf8_lossy(&request[..read]).into_owned();
+            let path = head
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned();
+            noted.lock().expect("the heads").push(head);
+            let (status, body) = answer(&path);
+            let body = body.to_string();
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    (port, heads)
+}
+
+fn sources_at(weather: String, stocks: String, secrets: String) -> Sources {
+    Sources {
+        weather,
+        stocks,
+        geocoding: String::new(),
+        secrets,
+    }
+}
+
+#[tokio::test]
+async fn an_api_widget_fills_its_secret_on_the_node_and_shows_mapped_values() {
+    let folder = tempfile::tempdir().expect("a directory");
+    std::fs::write(folder.path().join("TOKEN"), "s3cret\n").expect("written");
+    let secrets = folder.path().to_string_lossy().into_owned();
+    let environment = ["SEALSKIN_WIDGET_SECRET_OTHER", "PATH"].map(std::ffi::OsString::from);
+    assert_eq!(
+        secret_names_among(environment.into_iter(), &secrets),
+        ["OTHER", "TOKEN"]
+    );
+    let (port, heads) = stand(|_| {
+        (
+            200,
+            json!({"queue": {"size": 3}, "state": "ok", "items": [{"n": "a", "v": 1}, {"n": "b", "v": 2}]}),
+        )
+    })
+    .await;
+    let sources = sources_at(String::new(), String::new(), secrets);
+    let cache = Cache::default();
+    let url = format!("http://127.0.0.1:{port}/api");
+    let config = validate(
+        "api",
+        &json!({"url": url, "headers": {"X-Api-Key": "{{secret.TOKEN}}"}, "mappings": [
+            {"field": "queue.size", "label": "Queued", "format": "number"}, {"field": "state"},
+        ]}),
+    )
+    .expect("taken");
+    let answer = cache.data(&sources, "api", &config, 0, false, false).await;
+    let head = heads.lock().expect("the heads")[0].to_lowercase();
+    assert!(head.contains("x-api-key: s3cret\r\n"), "{head}");
+    assert!(!answer.to_string().contains("s3cret"));
+    let fields: Vec<Value> = answer["data"]["fields"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .map(|field| json!([field["label"], field["value"]]))
+        .collect();
+    assert_eq!(fields, [json!(["Queued", 3]), json!(["state", "ok"])]);
+    cache.data(&sources, "api", &config, 0, false, false).await;
+    assert_eq!(heads.lock().expect("the heads").len(), 1);
+    let rows = validate(
+        "api",
+        &json!({"url": url, "display": "dynamic-list", "mappings": {"items": "items", "name": "n", "label": "v", "limit": 1}}),
+    )
+    .expect("taken");
+    assert_eq!(
+        cache.data(&sources, "api", &rows, 0, false, false).await["data"]["rows"],
+        json!([{"name": "a", "value": 1, "link": ""}])
+    );
+    let missing = validate(
+        "api",
+        &json!({"url": format!("http://127.0.0.1:{port}/{{{{secret.ABSENT}}}}")}),
+    )
+    .expect("taken");
+    let failed = cache.data(&sources, "api", &missing, 0, false, false).await;
+    assert_eq!(failed["ok"], false);
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("ABSENT")),
+        "{failed}"
+    );
+}
+
+#[tokio::test]
+async fn stocks_give_each_symbols_price_change_and_closes() {
+    let (port, heads) = stand(|path| {
+        if path.contains("NOPE") {
+            return (404, json!({"chart": {"result": null}}));
+        }
+        (
+            200,
+            json!({"chart": {"result": [{"meta": {"shortName": "Apple <b>", "currency": "USD", "regularMarketPrice": 110.0}, "indicators": {"quote": [{"close": [90.0, null, 100.0, 109.999_992_37]}]}}]}}),
+        )
+    })
+    .await;
+    let config = validate(
+        "stocks",
+        &json!({"symbols": [" aapl ", "^gspc", "AAPL", "nope"]}),
+    )
+    .expect("taken");
+    assert_eq!(
+        Value::Object(config.clone()),
+        json!({"symbols": ["AAPL", "^GSPC", "NOPE"]})
+    );
+    let sources = sources_at(
+        String::new(),
+        format!("http://127.0.0.1:{port}/{{symbol}}"),
+        String::new(),
+    );
+    let quotes = Cache::default()
+        .data(&sources, "stocks", &config, 0, false, false)
+        .await["data"]["quotes"]
+        .clone();
+    let mut first = quotes[0].clone();
+    first["points"] = json!(0);
+    assert_eq!(
+        first,
+        json!({"symbol": "AAPL", "ok": true, "name": "Apple <b>", "currency": "USD", "price": 110.0, "change": 10.0, "percent": 10.0, "points": 0})
+    );
+    // The source's closes are single precision.
+    assert_eq!(quotes[0]["points"], json!([90.0, 100.0, 110.0]));
+    assert_eq!(quotes[2], json!({"symbol": "NOPE", "ok": false}));
+    for head in heads.lock().expect("the heads").iter() {
+        let path = head.split_whitespace().nth(1).unwrap_or_default();
+        if !path.contains("NOPE") {
+            assert!(
+                (path.starts_with("/AAPL?") || path.starts_with("/%5EGSPC?"))
+                    && path.contains("range=1mo"),
+                "{path}"
+            );
+        }
+    }
+    for symbols in [
+        json!([]),
+        json!(["AAPL/../x"]),
+        json!(["a b"]),
+        json!(["x".repeat(20)]),
+    ] {
+        assert!(
+            validate("stocks", &json!({"symbols": symbols})).is_err(),
+            "{symbols}"
+        );
+    }
+    assert_eq!(
+        validate(
+            "calendar",
+            &json!({"urls": ["webcal://example.org/cal.ics"]})
+        )
+        .expect("taken")["urls"],
+        json!(["https://example.org/cal.ics"])
+    );
+}
+
+#[tokio::test]
+async fn weather_gives_now_the_coming_hours_and_the_coming_days() {
+    let (port, heads) = stand(|_| {
+        (
+            200,
+            json!({
+                "current": {"temperature_2m": 11.8, "apparent_temperature": 9.3, "relative_humidity_2m": 80, "weather_code": 61, "wind_speed_10m": 14.4, "is_day": 0},
+                "hourly": {"time": ["2026-11-14T11:00", "2026-11-14T12:00"], "temperature_2m": [11.5, 12.0], "weather_code": [61, 3], "precipitation_probability": [13, null], "is_day": [1, 0]},
+                "daily": {"time": ["2026-11-14"], "weather_code": [61], "temperature_2m_max": [12.7], "temperature_2m_min": [8.1], "precipitation_probability_max": [91], "sunrise": ["2026-11-14T07:13"], "sunset": ["2026-11-14T16:33"]},
+            }),
+        )
+    })
+    .await;
+    let sources = sources_at(
+        format!("http://127.0.0.1:{port}/v1/forecast"),
+        String::new(),
+        String::new(),
+    );
+    let config = validate(
+        "weather",
+        &json!({"latitude": 47.6, "longitude": -122.33, "label": "Seattle", "units": "imperial"}),
+    )
+    .expect("taken");
+    let shown = Cache::default()
+        .data(&sources, "weather", &config, 0, false, false)
+        .await["data"]
+        .clone();
+    let head = heads.lock().expect("the heads")[0].clone();
+    let target = head.split_whitespace().nth(1).unwrap_or_default();
+    assert!(
+        target.starts_with("/v1/forecast?")
+            && target.contains("forecast_hours=24")
+            && target.contains("temperature_unit=fahrenheit"),
+        "{target}"
+    );
+    assert!(
+        crate::settings::Settings::read(|_| None)
+            .weather_url
+            .starts_with("https://api.open-meteo.com/")
+    );
+    assert_eq!(
+        json!([shown["temperature"], shown["day"], shown["label"]]),
+        json!([11.8, false, "Seattle"])
+    );
+    assert_eq!(
+        shown["hours"],
+        json!([
+            {"time": "2026-11-14T11:00", "temperature": 11.5, "code": 61, "rain": 13, "day": true},
+            {"time": "2026-11-14T12:00", "temperature": 12.0, "code": 3, "rain": null, "day": false},
+        ])
+    );
+    assert_eq!(
+        shown["days"],
+        json!([{"date": "2026-11-14", "code": 61, "max": 12.7, "min": 8.1, "rain": 91, "sunrise": "2026-11-14T07:13", "sunset": "2026-11-14T16:33"}])
+    );
+    let (port, _) = stand(|_| (200, json!({"current": "?", "hourly": [], "daily": null}))).await;
+    let broken = sources_at(
+        format!("http://127.0.0.1:{port}/v1/forecast"),
+        String::new(),
+        String::new(),
+    );
+    let plain = validate("weather", &json!({"latitude": 1, "longitude": 1})).expect("taken");
+    assert_eq!(
+        Cache::default()
+            .data(&broken, "weather", &plain, 0, false, false)
+            .await["data"]["hours"],
+        json!([])
+    );
 }

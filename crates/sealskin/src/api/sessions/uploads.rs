@@ -23,7 +23,7 @@ use crate::form::{Field, Kind};
 use crate::{audit, fsutil, users};
 
 /// The most one chunk may carry; the clients send 1-2 MiB.
-const MAX_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 /// Chunk files one upload may hold.
 const MAX_CHUNKS: usize = 1_000_000;
 /// Uploads a user may have open at once.
@@ -255,15 +255,16 @@ fn lenient_b64(text: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "Incorrect padding".to_owned())
 }
 
-/// Hold a chunk of `length` bytes against its upload's declared size and chunk count, and record
+/// Hold a chunk of `length` bytes against its upload's declared size and `most_chunks`, and record
 /// it as being written; the directory's listing and the writes under way are read under one lock.
-fn admit_chunk(
+pub(super) fn admit_chunk(
     app: &Shared,
     directory: &Path,
     name: &str,
     index: i64,
     length: u64,
     ticket: u64,
+    most_chunks: usize,
 ) -> Result<(), HttpError> {
     let declared = std::fs::read(directory.join("metadata.json"))
         .ok()
@@ -305,7 +306,7 @@ fn admit_chunk(
         }
         HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, detail)
     };
-    if sizes.len() >= MAX_CHUNKS {
+    if sizes.len() >= most_chunks {
         return Err(refuse(&mut writing, "The upload has too many chunks."));
     }
     let held: u64 = sizes.values().sum();
@@ -372,7 +373,7 @@ async fn chunk(
         data.len() as u64,
     );
     tokio::task::spawn_blocking(move || {
-        admit_chunk(&admitting, &room, &chunk, index, length, ticket)
+        admit_chunk(&admitting, &room, &chunk, index, length, ticket, MAX_CHUNKS)
     })
     .await
     .map_err(|error| super::super::accounts::internal(&error.to_string()))??;

@@ -350,6 +350,38 @@ fn a_meta_app_runs_the_bake_of_the_application_it_was_made_from_while_their_imag
 }
 
 #[test]
+fn a_meta_app_runs_the_bake_of_the_application_it_was_made_from() {
+    let (_directory, recipes) = place();
+    let packages = |app_id: &str, name: &str| {
+        Value::Object(
+            recipe(&body(
+                json!({ "app_id": app_id, "steps": [{ "kind": "packages", "packages": [name] }] }),
+            ))
+            .expect("a recipe"),
+        )
+    };
+    let base = body(json!({ "id": "firefox", "provider_config": { "image": "a:1" } }));
+    let meta = body(
+        json!({ "id": "variant", "base_app_id": "firefox", "home_template_name": "meta_variant", "provider_config": { "image": "a:1" } }),
+    );
+    recipes
+        .write()
+        .bakes
+        .insert("firefox".into(), packages("firefox", "vim"));
+    let taken = |recipes: &Recipes| {
+        recipes
+            .recipe_for(&meta, Some(&base))
+            .map(|recipe| recipe["app_id"].clone())
+    };
+    assert_eq!(taken(&recipes), Some(json!("firefox")));
+    recipes
+        .write()
+        .bakes
+        .insert("variant".into(), packages("variant", "git"));
+    assert_eq!(taken(&recipes), Some(json!("variant")));
+}
+
+#[test]
 fn deleting_a_baked_application_leaves_its_recipe() {
     let (directory, recipes) = place();
     {

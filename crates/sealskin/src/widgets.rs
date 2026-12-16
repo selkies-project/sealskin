@@ -483,8 +483,16 @@ pub fn from_homepage(text: &str) -> Result<Value, String> {
 /// The names of the secrets this node holds, never their values.
 #[must_use]
 pub fn secret_names(folder: &str) -> Vec<String> {
-    let mut names: Vec<String> = std::env::vars_os()
-        .filter_map(|(name, _)| name.into_string().ok())
+    secret_names_among(std::env::vars_os().map(|(name, _)| name), folder)
+}
+
+/// The names of the secrets among the environment's `variables` and `folder`'s files.
+fn secret_names_among(
+    variables: impl Iterator<Item = std::ffi::OsString>,
+    folder: &str,
+) -> Vec<String> {
+    let mut names: Vec<String> = variables
+        .filter_map(|name| name.into_string().ok())
         .filter_map(|name| name.strip_prefix(SECRET_ENV).map(str::to_owned))
         .filter(|name| !name.is_empty())
         .collect();
