@@ -49,7 +49,7 @@ import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
-import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
+import { announce, byCodeUnits, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
 import { noticeDialog } from '../lib/modal.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
 import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
@@ -502,7 +502,7 @@ function visibleApps(): Fields[] {
 }
 
 function renderTypeChips(): void {
-  const types = [...new Set(apps.map((app) => String(app.type || '')))].sort();
+  const types = [...new Set(apps.map((app) => String(app.type || '')))].sort(byCodeUnits);
   const chips: [string, string][] = [['all', t('web.home.typeAll')]];
   if (memory.recent.some((id) => apps.some((app) => app.id === id))) chips.push(['recent', t('web.home.typeRecent')]);
   // One kind of application needs no filter.

@@ -6,6 +6,19 @@
 
 import type { Translator } from './i18n.ts';
 
+/**
+ * The comparison `Array.prototype.sort` makes when it is given none.
+ * @param a A value to order.
+ * @param b The value to order it against.
+ * @returns Negative, zero or positive as `String(a)` sorts before, with or after `String(b)` by UTF-16 code units.
+ */
+export function byCodeUnits(a: unknown, b: unknown): number {
+  const x = String(a);
+  const y = String(b);
+  if (x === y) return 0;
+  return x < y ? -1 : 1;
+}
+
 /** Escape a value for insertion into HTML text or attribute context. */
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')

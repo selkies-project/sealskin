@@ -83,7 +83,7 @@ await Python.write(files, outDir);
 
 // The folder's sidebar entry: the package page first, then every module in
 // alphabetical order (the extractor's order is arbitrary).
-const moduleNames = Object.keys(pkg.modules ?? {}).sort();
+const moduleNames = Object.keys(pkg.modules ?? {}).sort((a, b) => (a < b ? -1 : 1));
 await fs.writeFile(
   join(outDir, 'meta.json'),
   JSON.stringify({ title: 'Server Reference', pages: ['index', ...moduleNames] }, null, 2) + '\n',

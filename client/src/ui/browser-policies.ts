@@ -17,7 +17,7 @@
 
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
-import { escapeHtml, showToast } from '../lib/dom.ts';
+import { byCodeUnits, escapeHtml, showToast } from '../lib/dom.ts';
 import { byId as $, checkedIn, closestTo, inputText, query as part, queryAll, valueIn } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
 import { fields, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
@@ -386,7 +386,7 @@ function matches(): Definition[] {
 function uncatalogued(): Definition[] {
   const catalog = shownCatalog();
   const names = [...Object.keys(partOf(engine, 'managed')), ...(engine === 'chromium' ? Object.keys(editing().chromium_recommended) : [])];
-  return names.filter((name) => !catalog.byName[name]).sort().map((name) => ({ name, title: name, description: tk('uncataloguedHelp'), schema: {}, unknown: true, hay: '' }));
+  return names.filter((name) => !catalog.byName[name]).sort(byCodeUnits).map((name) => ({ name, title: name, description: tk('uncataloguedHelp'), schema: {}, unknown: true, hay: '' }));
 }
 
 function paintBody(): void {

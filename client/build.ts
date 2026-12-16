@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { byCodeUnits } from './src/lib/format.ts';
 import { isRecord, listOf, type Fields } from './src/lib/narrow.ts';
 
 const CLIENT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -89,7 +90,7 @@ function hashOfDir(root: string, parts: string[]): string {
   for (const part of parts) {
     const base = path.join(root, part);
     if (!fs.existsSync(base)) continue;
-    for (const file of fs.readdirSync(base, { recursive: true }).map(String).sort()) {
+    for (const file of fs.readdirSync(base, { recursive: true }).map(String).sort(byCodeUnits)) {
       const abs = path.join(base, file);
       if (!fs.statSync(abs).isFile()) continue;
       hash.update(`${part}/${file.split(path.sep).join('/')}\0`).update(fs.readFileSync(abs));
@@ -217,7 +218,7 @@ function collectI18nKeys(sources: Iterable<string>): Set<string> {
  */
 function emitShellI18n(outDir: string, sources: Iterable<string>): string[] {
   const namespaces = stringsOf(readJson(path.join(SRC, 'shell', 'i18n-namespaces.json'), DEFAULT_SHELL_NAMESPACES));
-  const keys = [...new Set([...namespaces, ...collectI18nKeys(sources)])].sort();
+  const keys = [...new Set([...namespaces, ...collectI18nKeys(sources)])].sort(byCodeUnits);
   mkdirp(path.join(outDir, 'i18n'));
   for (const lang of LANGS) {
     const dict = pick(mergedLanguage(lang), keys);

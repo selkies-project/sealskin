@@ -8,7 +8,7 @@ import { secureFetch } from './api.ts';
 import type { Translator } from './i18n.ts';
 import { fields, isRecord, isTag } from './narrow.ts';
 
-export { escapeHtml, formatBytes, formatDate } from './format.ts';
+export { byCodeUnits, escapeHtml, formatBytes, formatDate } from './format.ts';
 
 /** Locale reported by the shell, falling back to the browser's. */
 export function currentLocale(): string {

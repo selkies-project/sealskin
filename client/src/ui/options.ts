@@ -26,7 +26,7 @@ import { openBakery, editBaked } from './bakery.ts';
 import { openBrowserPolicies } from './browser-policies.ts';
 import { openCollaborationProfiles } from './collaboration-profiles.ts';
 import {
-  announce, escapeHtml, formatBytes, formatDate, timeAgo, formatLogoSrc, hydrateLogos, showToast, tOr,
+  announce, byCodeUnits, escapeHtml, formatBytes, formatDate, timeAgo, formatLogoSrc, hydrateLogos, showToast, tOr,
   addMobileSafeArea, addMobileBackButton, downloadBlob, currentLocale, apiUrl,
 } from '../lib/dom.ts';
 
@@ -1525,7 +1525,7 @@ async function moveHome(url: string, homeName: string, nodes: PickableNode[], re
 function renderClusterNodes(): void {
   const data = theCluster();
   const tbody = query(document, '#cluster-nodes-table tbody');
-  const pools = Object.keys(data.pools).sort();
+  const pools = Object.keys(data.pools).sort(byCodeUnits);
   tbody.innerHTML = data.nodes.map((node) => {
     const id = escapeHtml(node.id);
     let state = node.alive ? t('options.cluster.online') : t('options.cluster.offline');
@@ -1574,7 +1574,7 @@ function renderClusterNodes(): void {
 function renderClusterPools(): void {
   const data = theCluster();
   const tbody = query(document, '#cluster-pools-table tbody');
-  const names = Object.keys(data.pools).sort();
+  const names = Object.keys(data.pools).sort(byCodeUnits);
   tbody.innerHTML = names.map((name) => {
     const pool = data.pools[name];
     const nodes = data.nodes.filter((node) => node.pool === name).length;
@@ -2823,7 +2823,7 @@ function auditQuery(): { query: URLSearchParams; label: string } {
 function renderAuditRanges(days: unknown): void {
   const select = $('audit-range', 'select');
   const current = select.value || 'today';
-  const listed = [...new Set([...listOf(days), ...(current.startsWith('day:') ? [current.slice(4)] : [])])].map(String).sort().reverse();
+  const listed = [...new Set([...listOf(days), ...(current.startsWith('day:') ? [current.slice(4)] : [])])].map(String).sort(byCodeUnits).reverse();
   select.innerHTML = `
         <option value="today">${escapeHtml(t('options.audit.today'))}</option>
         <option value="last:7">${escapeHtml(t('options.audit.last7'))}</option>
@@ -3452,13 +3452,13 @@ function calculateEffectiveSettings(user: Fields | null | undefined): Fields {
       effective.allowance_period = members.find((g) => g[key] === effective[key])?.allowance_period || base.allowance_period;
     }
   });
-  effective.pools = [...new Set([...members.flatMap((g) => listOf(g.pools)), ...listOf(base.pools)])].sort();
-  effective.pools_denied = [...new Set([...members.flatMap((g) => listOf(g.pools_denied)), ...listOf(base.pools_denied)])].sort();
+  effective.pools = [...new Set([...members.flatMap((g) => listOf(g.pools)), ...listOf(base.pools)])].sort(byCodeUnits);
+  effective.pools_denied = [...new Set([...members.flatMap((g) => listOf(g.pools_denied)), ...listOf(base.pools_denied)])].sort(byCodeUnits);
   // The apps a key may come from: the user's own, narrowed by every group that names any.
   effective.application_key_clients = members
     .filter((g) => Array.isArray(g.application_key_clients))
     .reduce((kept, g) => kept.filter((c) => listOf(g.application_key_clients).includes(c)), [...listOf(base.application_key_clients)])
-    .sort();
+    .sort(byCodeUnits);
   // A catalog is a choice: the user's own, else the first group's that makes one.
   effective.proot_catalog = base.proot_catalog || members.find((g) => g.proot_catalog)?.proot_catalog || null;
   // Profiles bind like switches: every group's that names one, else the user's own.
@@ -4442,9 +4442,9 @@ const readAccess = (select: HTMLSelectElement): string[] => [...select.selectedO
 
 async function fillAccessSelects(usersSelect: HTMLSelectElement, groupsSelect: HTMLSelectElement, users: unknown[], groups: unknown[]): Promise<void> {
   if (!adminData.users.length && !adminData.groups.length) await refreshAdminData();
-  const userNames = [...adminData.admins.map((u) => u.username), ...adminData.users.map((u) => u.username)].filter((n, i, all) => all.indexOf(n) === i).sort();
+  const userNames = [...adminData.admins.map((u) => u.username), ...adminData.users.map((u) => u.username)].filter((n, i, all) => all.indexOf(n) === i).sort(byCodeUnits);
   fillAccessSelect(usersSelect, userNames, users);
-  fillAccessSelect(groupsSelect, adminData.groups.map((g) => g.name).sort(), groups);
+  fillAccessSelect(groupsSelect, adminData.groups.map((g) => g.name).sort(byCodeUnits), groups);
   usersSelect.dataset.wasEveryone = users.includes('all') ? '1' : '0';
   groupsSelect.dataset.wasEveryone = groups.includes('all') ? '1' : '0';
 }

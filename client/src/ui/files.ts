@@ -12,7 +12,7 @@ import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.
 import { confirmDialog } from '../lib/modal.ts';
 import { fields, isElement, isTag, listOf, messageOf, numberOr, recordsOf, type Fields } from '../lib/narrow.ts';
 import {
-  announce, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
+  announce, byCodeUnits, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
   addMobileSafeArea, addMobileBackButton,
 } from '../lib/dom.ts';
 
@@ -230,7 +230,7 @@ function holderName(dir: string): string {
 function renderSidebar(): void {
   homeDirNav.innerHTML = '';
 
-  const normalHomeDirs = state.homeDirs.filter((d) => d !== SPECIAL_HOME).sort();
+  const normalHomeDirs = state.homeDirs.filter((d) => d !== SPECIAL_HOME).sort(byCodeUnits);
   const clustered = Boolean(state.cluster);
 
   const specialBtn = document.createElement('button');
