@@ -265,10 +265,7 @@ impl S3Store {
         let client = self.client.clone();
         blocking(async move {
             let exchange = async move {
-                let response = client
-                    .request(request)
-                    .await
-                    .map_err(|error| crate::fetch::describe(&error))?;
+                let response = crate::fetch::send_pooled(&client, request).await?;
                 let (parts, incoming) = response.into_parts();
                 let body = incoming
                     .collect()

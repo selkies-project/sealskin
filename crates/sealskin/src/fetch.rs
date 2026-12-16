@@ -11,6 +11,10 @@
 //! redirect leaves the host; one somebody else chose ([`public`], the Python server's
 //! `netguard.fetch` with `public_only`) is resolved here, refused unless every address of its host
 //! is of the public internet, connected to the address checked, and carries no credential.
+//!
+//! Every fetch goes through the proxy the environment names for its address, as httpx's clients
+//! take `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` ([`route`]); `SSL_CERT_FILE`, else
+//! `SSL_CERT_DIR`, replaces the system's roots.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -160,7 +164,18 @@ impl rustls::client::danger::ServerCertVerifier for Unchecked {
 fn tls() -> rustls::ClientConfig {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = rustls::RootCertStore::empty();
-    for certificate in rustls_native_certs::load_native_certs().certs {
+    let named = |name: &str| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    // httpx's order: the file alone, else the directory alone.
+    let found = match (named("SSL_CERT_FILE"), named("SSL_CERT_DIR")) {
+        (Some(file), _) => rustls_native_certs::load_certs_from_paths(Some(&file), None),
+        (None, Some(folder)) => rustls_native_certs::load_certs_from_paths(None, Some(&folder)),
+        (None, None) => rustls_native_certs::load_native_certs(),
+    };
+    for certificate in found.certs {
         let _ = roots.add(certificate);
     }
     rustls::ClientConfig::builder_with_provider(provider)
@@ -181,16 +196,457 @@ where
     R::Future: Send,
     R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let client: Client<_, Empty<Bytes>> =
-        Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector);
     let mut request = hyper::Request::get(url.as_str())
-        .body(Empty::new())
+        .body(Empty::<Bytes>::new())
         .map_err(|error| error.to_string())?;
     *request.headers_mut() = headers.clone();
-    client
-        .request(request)
+    let route = route(url)?;
+    send_routed(connector, route, request, None)
         .await
         .map_err(|error| describe(&error))
+}
+
+/// Send `request` straight with `direct`, or through the proxy `route` names; through a proxy,
+/// to `pinned` where its host was resolved and checked here, as `netguard` sends the address it
+/// checked with the name in `Host` and the TLS server name.
+async fn send_routed<C, B>(
+    direct: C,
+    route: Route,
+    mut request: hyper::Request<B>,
+    pinned: Option<IpAddr>,
+) -> Result<hyper::Response<hyper::body::Incoming>, hyper_util::client::legacy::Error>
+where
+    C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
+    B: hyper::body::Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    fn client<C, B>(connector: C) -> Client<C, B>
+    where
+        C: hyper_util::client::legacy::connect::Connect + Clone,
+        B: hyper::body::Body + Send,
+        B::Data: Send,
+    {
+        Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector)
+    }
+    let Route::Proxy(proxy, credential) = route else {
+        return client(direct).request(request).await;
+    };
+    let to_proxy = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+    if request.uri().scheme() == Some(&hyper::http::uri::Scheme::HTTPS) {
+        let mut tunnel = hyper_util::client::legacy::connect::proxy::Tunnel::new(proxy, to_proxy);
+        if let Some(credential) = credential {
+            tunnel = tunnel.with_auth(credential);
+        }
+        let through = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_tls_config(tls())
+            .https_or_http()
+            .enable_http1()
+            .wrap_connector(PinTo {
+                inner: tunnel,
+                pinned,
+            });
+        return client(through).request(request).await;
+    }
+    if let Some(credential) = credential {
+        request
+            .headers_mut()
+            .insert(hyper::header::PROXY_AUTHORIZATION, credential);
+    }
+    if let (Some(address), Some(authority)) = (pinned, request.uri().authority().cloned()) {
+        if !request.headers().contains_key(hyper::header::HOST)
+            && let Ok(host) = HeaderValue::from_str(authority.as_str())
+        {
+            request.headers_mut().insert(hyper::header::HOST, host);
+        }
+        let mut parts = request.uri().clone().into_parts();
+        parts.authority = pinned_authority(address, authority.port_u16()).parse().ok();
+        if let Ok(uri) = hyper::Uri::from_parts(parts) {
+            *request.uri_mut() = uri;
+        }
+    }
+    client(ToProxy {
+        inner: to_proxy,
+        proxy,
+    })
+    .request(request)
+    .await
+}
+
+/// Where a request goes: straight to its address, or through a proxy with its credential.
+#[derive(Debug, PartialEq)]
+enum Route {
+    Direct,
+    Proxy(hyper::Uri, Option<HeaderValue>),
+}
+
+/// A key of httpx's mounts (`URLPattern`): a scheme, empty for any; a host, empty for any, `*x`
+/// for `x` and its subdomains, `*.x` for its subdomains alone; and a port.
+#[derive(Debug)]
+struct Pattern {
+    scheme: String,
+    host: String,
+    port: Option<u16>,
+}
+
+impl Pattern {
+    fn parse(key: &str) -> Self {
+        let (scheme, rest) = key.split_once("://").unwrap_or((key, ""));
+        let scheme = scheme.to_ascii_lowercase();
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let (host, port) = match authority.strip_prefix('[') {
+            Some(bracketed) => match bracketed.split_once(']') {
+                Some((host, after)) => (host, after.strip_prefix(':')),
+                None => (bracketed, None),
+            },
+            None => match authority.rsplit_once(':') {
+                Some((host, port)) if !host.contains(':') => (host, Some(port)),
+                _ => (authority, None),
+            },
+        };
+        let port = port
+            .and_then(|port| port.parse().ok())
+            .filter(|port| !matches!((scheme.as_str(), port), ("http", 80) | ("https", 443)));
+        let host = host.to_ascii_lowercase();
+        Self {
+            scheme: if scheme == "all" {
+                String::new()
+            } else {
+                scheme
+            },
+            host: if host == "*" { String::new() } else { host },
+            port,
+        }
+    }
+
+    fn matches(&self, url: &url::Url) -> bool {
+        let host = url.host_str().unwrap_or_default();
+        let host = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let below = |domain: &str| {
+            host.len() > domain.len() + 1
+                && host.ends_with(domain)
+                && host[..host.len() - domain.len()].ends_with('.')
+        };
+        let host_matches = if self.host.is_empty() {
+            true
+        } else if let Some(domain) = self.host.strip_prefix("*.") {
+            below(domain)
+        } else if let Some(domain) = self.host.strip_prefix('*') {
+            host == domain || below(domain)
+        } else {
+            host == self.host
+        };
+        (self.scheme.is_empty() || self.scheme == url.scheme())
+            && host_matches
+            && self.port.is_none_or(|port| Some(port) == url.port())
+    }
+
+    /// httpx's order: a port first, then the longer host, then the longer scheme.
+    fn priority(&self) -> (bool, std::cmp::Reverse<usize>, std::cmp::Reverse<usize>) {
+        (
+            self.port.is_none(),
+            std::cmp::Reverse(self.host.len()),
+            std::cmp::Reverse(self.scheme.len()),
+        )
+    }
+}
+
+/// The proxies `environment` names, as `urllib.request.getproxies_environment` reads them: any
+/// `<scheme>_proxy` in any case, the lower-case one winning (one set empty removes it), and
+/// `http` dropped under CGI's `REQUEST_METHOD`.
+fn environment_proxies(environment: &[(String, String)]) -> Vec<(String, String)> {
+    let mut proxies: Vec<(String, String)> = Vec::new();
+    let mut set = |scheme: &str, value: Option<&str>| {
+        proxies.retain(|(held, _)| held != scheme);
+        if let Some(value) = value {
+            proxies.push((scheme.to_owned(), value.to_owned()));
+        }
+    };
+    for (name, value) in environment {
+        let lower = name.to_lowercase();
+        if let Some(scheme) = lower.strip_suffix("_proxy")
+            && !value.is_empty()
+        {
+            set(scheme, Some(value));
+        }
+    }
+    if environment.iter().any(|(name, _)| name == "REQUEST_METHOD") {
+        set("http", None);
+    }
+    for (name, value) in environment {
+        if let Some(scheme) = name.strip_suffix("_proxy") {
+            set(&scheme.to_lowercase(), (!value.is_empty()).then_some(value));
+        }
+    }
+    proxies
+}
+
+/// httpx's mounts for `environment` (`get_environment_proxies`), most specific first: each
+/// pattern with the proxy it goes through, none for one `NO_PROXY` sends straight.
+///
+/// # Errors
+///
+/// A proxy httpx cannot go through, which fails every request of its client.
+fn mounts(environment: &[(String, String)]) -> Result<Vec<(Pattern, Option<url::Url>)>, String> {
+    let proxies = environment_proxies(environment);
+    let named = |scheme: &str| {
+        proxies
+            .iter()
+            .find(|(held, _)| held == scheme)
+            .map(|(_, value)| value.as_str())
+    };
+    let mut keys: Vec<(String, Option<String>)> = Vec::new();
+    let mut mount =
+        |key: String, proxy: Option<String>| match keys.iter_mut().find(|(held, _)| *held == key) {
+            Some(held) => held.1 = proxy,
+            None => keys.push((key, proxy)),
+        };
+    for scheme in ["http", "https", "all"] {
+        if let Some(proxy) = named(scheme).filter(|proxy| !proxy.is_empty()) {
+            let proxy = if proxy.contains("://") {
+                proxy.to_owned()
+            } else {
+                format!("http://{proxy}")
+            };
+            mount(format!("{scheme}://"), Some(proxy));
+        }
+    }
+    for host in named("no").unwrap_or_default().split(',').map(str::trim) {
+        let address = host.split('/').next().unwrap_or_default();
+        if host == "*" {
+            return Ok(Vec::new());
+        } else if host.is_empty() {
+            continue;
+        } else if host.contains("://") {
+            mount(host.to_owned(), None);
+        } else if address.parse::<Ipv4Addr>().is_ok() {
+            mount(format!("all://{host}"), None);
+        } else if address.parse::<Ipv6Addr>().is_ok() {
+            mount(format!("all://[{host}]"), None);
+        } else if host.eq_ignore_ascii_case("localhost") {
+            mount(format!("all://{host}"), None);
+        } else {
+            mount(format!("all://*{host}"), None);
+        }
+    }
+    let mut mounts = Vec::new();
+    for (key, proxy) in keys {
+        let proxy = match proxy {
+            None => None,
+            Some(proxy) => {
+                let parsed =
+                    url::Url::parse(&proxy).map_err(|error| format!("Invalid URL: {error}"))?;
+                match parsed.scheme() {
+                    "http" | "https" => Some(parsed),
+                    "socks5" | "socks5h" => {
+                        return Err("Using SOCKS proxy, but the 'socksio' package is not installed. Make sure to install httpx using `pip install httpx[socks]`.".into());
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Unknown scheme for proxy URL URL({})",
+                            crate::users::python_repr(parsed.as_str().trim_end_matches('/'))
+                        ));
+                    }
+                }
+            }
+        };
+        mounts.push((Pattern::parse(&key), proxy));
+    }
+    mounts.sort_by_key(|(pattern, _)| pattern.priority());
+    Ok(mounts)
+}
+
+/// How a request to `url` goes, as an httpx client made now sends it.
+///
+/// # Errors
+///
+/// A proxy of the environment httpx cannot go through.
+fn route(url: &url::Url) -> Result<Route, String> {
+    let environment: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, value)| {
+            Some((
+                name.into_string().ok()?,
+                value.to_string_lossy().into_owned(),
+            ))
+        })
+        .collect();
+    route_in(&environment, url)
+}
+
+fn route_in(environment: &[(String, String)], url: &url::Url) -> Result<Route, String> {
+    let mounts = mounts(environment)?;
+    let Some((_, Some(proxy))) = mounts.into_iter().find(|(pattern, _)| pattern.matches(url))
+    else {
+        return Ok(Route::Direct);
+    };
+    let decode = |text: &str| {
+        percent_encoding::percent_decode_str(text)
+            .decode_utf8_lossy()
+            .into_owned()
+    };
+    let credential = (!proxy.username().is_empty() || proxy.password().is_some()).then(|| {
+        let pair = format!(
+            "{}:{}",
+            decode(proxy.username()),
+            decode(proxy.password().unwrap_or_default())
+        );
+        HeaderValue::from_str(&format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(pair)
+        ))
+    });
+    let host = proxy.host_str().unwrap_or_default();
+    let port = proxy.port_or_known_default().unwrap_or(80);
+    let address: hyper::Uri = format!("{}://{host}:{port}", proxy.scheme())
+        .parse()
+        .map_err(|error: hyper::http::uri::InvalidUri| error.to_string())?;
+    Ok(Route::Proxy(
+        address,
+        credential.transpose().map_err(|error| error.to_string())?,
+    ))
+}
+
+/// `address` with `port`, bracketed where it is IPv6.
+fn pinned_authority(address: IpAddr, port: Option<u16>) -> String {
+    let literal = match address {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+    };
+    port.map_or_else(|| literal.clone(), |port| format!("{literal}:{port}"))
+}
+
+/// A connector asked for an address and given it with its host replaced by `pinned`, so that a
+/// tunnel is opened to the address checked while TLS still names the host.
+#[derive(Clone)]
+struct PinTo<C> {
+    inner: C,
+    pinned: Option<IpAddr>,
+}
+
+impl<C: tower_service::Service<hyper::Uri>> tower_service::Service<hyper::Uri> for PinTo<C> {
+    type Response = C::Response;
+    type Error = C::Error;
+    type Future = C::Future;
+
+    fn poll_ready(
+        &mut self,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(context)
+    }
+
+    fn call(&mut self, address: hyper::Uri) -> Self::Future {
+        let address = match (self.pinned, address.authority()) {
+            (Some(pinned), Some(authority)) => {
+                let mut parts = address.clone().into_parts();
+                parts.authority = pinned_authority(pinned, authority.port_u16()).parse().ok();
+                hyper::Uri::from_parts(parts).unwrap_or(address)
+            }
+            _ => address,
+        };
+        self.inner.call(address)
+    }
+}
+
+/// Send `request` with `pooled`, or where the environment names a proxy for its address,
+/// through that proxy.
+///
+/// # Errors
+///
+/// What the exchange fails with, a proxy of the environment httpx cannot go through among it.
+pub(crate) async fn send_pooled<B>(
+    pooled: &Client<hyper_rustls::HttpsConnector<HttpConnector>, B>,
+    request: hyper::Request<B>,
+) -> Result<hyper::Response<hyper::body::Incoming>, String>
+where
+    B: hyper::body::Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let address = url::Url::parse(&request.uri().to_string()).map_err(|error| error.to_string())?;
+    let answered = match route(&address)? {
+        Route::Direct => pooled.request(request).await,
+        route => {
+            let direct = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+            send_routed(direct, route, request, None).await
+        }
+    };
+    answered.map_err(|error| describe(&error))
+}
+
+/// A connector that reaches the proxy whatever address it is asked for, the connection marked
+/// as a proxy's so that requests name their whole address.
+#[derive(Clone)]
+struct ToProxy {
+    inner: hyper_rustls::HttpsConnector<HttpConnector>,
+    proxy: hyper::Uri,
+}
+
+type ProxyStream = hyper_rustls::MaybeHttpsStream<hyper_util::rt::TokioIo<tokio::net::TcpStream>>;
+
+impl tower_service::Service<hyper::Uri> for ToProxy {
+    type Response = Forwarded;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+    type Future =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<Forwarded, Self::Error>> + Send>>;
+
+    fn poll_ready(
+        &mut self,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(context)
+    }
+
+    fn call(&mut self, _address: hyper::Uri) -> Self::Future {
+        let connecting = self.inner.call(self.proxy.clone());
+        Box::pin(async move { connecting.await.map(Forwarded) })
+    }
+}
+
+/// A connection to a proxy that requests are forwarded through.
+struct Forwarded(ProxyStream);
+
+impl hyper_util::client::legacy::connect::Connection for Forwarded {
+    fn connected(&self) -> hyper_util::client::legacy::connect::Connected {
+        self.0.connected().proxy(true)
+    }
+}
+
+impl hyper::rt::Read for Forwarded {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: hyper::rt::ReadBufCursor<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_read(context, buffer)
+    }
+}
+
+impl hyper::rt::Write for Forwarded {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        data: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_write(context, data)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_shutdown(context)
+    }
 }
 
 /// The error and its causes, as one line.
@@ -443,12 +899,8 @@ pub async fn post_form(
                 request.headers_mut().insert(name, value);
             }
         }
-        let client: Client<_, http_body_util::Full<Bytes>> =
-            Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector(
-                hyper_util::client::legacy::connect::dns::GaiResolver::new(),
-            ));
-        let response = client
-            .request(request)
+        let direct = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+        let response = send_routed(direct, route(&url)?, request, None)
             .await
             .map_err(|error| describe(&error))?;
         read(response, &url, None).await
@@ -654,6 +1106,7 @@ async fn send_typed<R>(
     url: &url::Url,
     headers: &HeaderMap,
     body: Option<&str>,
+    pinned: Option<IpAddr>,
 ) -> Result<hyper::Response<hyper::body::Incoming>, Refused>
 where
     R: tower_service::Service<Name> + Clone + Send + Sync + 'static,
@@ -661,8 +1114,13 @@ where
     R::Future: Send,
     R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let client: Client<_, http_body_util::Full<Bytes>> =
-        Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector);
+    // The proxy is picked for the address checked, as httpx picks it for netguard's pinned URL.
+    let mut routed = url.clone();
+    if let Some(address) = pinned {
+        let _ = routed.set_ip_host(address);
+    }
+    let route = route(&routed)
+        .map_err(|error| Refused(format!("The address could not be fetched: {error}.")))?;
     let content = Bytes::from(body.unwrap_or_default().to_owned());
     let mut request = hyper::Request::builder()
         .method(method)
@@ -675,12 +1133,14 @@ where
             .headers_mut()
             .insert(hyper::header::CONTENT_LENGTH, HeaderValue::from(body.len()));
     }
-    client.request(request).await.map_err(|error| {
-        Refused(format!(
-            "The address could not be fetched: {}.",
-            failure(&error)
-        ))
-    })
+    send_routed(connector, route, request, pinned)
+        .await
+        .map_err(|error| {
+            Refused(format!(
+                "The address could not be fetched: {}.",
+                failure(&error)
+            ))
+        })
 }
 
 /// The scheme's host and port of an address, as `netguard.split` reads it.
@@ -800,6 +1260,7 @@ async fn guarded(url: &str, options: Typed) -> Result<Answer, Refused> {
                     &parsed,
                     &headers,
                     body.as_deref(),
+                    addresses.first().copied(),
                 )
                 .await?
             } else {
@@ -810,6 +1271,7 @@ async fn guarded(url: &str, options: Typed) -> Result<Answer, Refused> {
                     &parsed,
                     &headers,
                     body.as_deref(),
+                    None,
                 )
                 .await?
             };

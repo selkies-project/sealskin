@@ -580,3 +580,236 @@ async fn an_address_that_does_not_parse_keeps_its_query_out_of_the_error() {
     .expect_err("no port");
     assert!(!refused.contains("held"), "{refused}");
 }
+
+/// What an httpx 0.29 client sends each address through under each environment, recorded with
+/// the Python server's dependencies (`get_environment_proxies`, its mounts and their order).
+#[test]
+fn the_environment_routes_a_fetch_as_httpx_does() {
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str);
+    let cases: &[Case] = &[
+        (
+            &[("HTTPS_PROXY", "http://proxy:3128")],
+            "https://example.com/x",
+            "http://proxy:3128",
+        ),
+        (
+            &[("HTTPS_PROXY", "http://proxy:3128")],
+            "http://example.com/x",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "proxy:3128")],
+            "http://example.com/x",
+            "http://proxy:3128",
+        ),
+        (
+            &[("ALL_PROXY", "http://u%40x:p%3Aw@proxy:3128")],
+            "https://example.com/",
+            "http://proxy:3128 Basic dUB4OnA6dw==",
+        ),
+        (
+            &[
+                ("https_proxy", "http://low:1"),
+                ("HTTPS_PROXY", "http://up:2"),
+            ],
+            "https://example.com/",
+            "http://low:1",
+        ),
+        (
+            &[("https_proxy", ""), ("HTTPS_PROXY", "http://up:2")],
+            "https://example.com/",
+            "direct",
+        ),
+        (
+            &[("HTTP_PROXY", "http://p:1"), ("REQUEST_METHOD", "GET")],
+            "http://example.com/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "example.com")],
+            "https://example.com/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "example.com")],
+            "https://www.example.com/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "example.com")],
+            "https://wwwexample.com/",
+            "http://p:1",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", ".example.com")],
+            "https://example.com/",
+            "http://p:1",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", ".example.com")],
+            "https://a.example.com/",
+            "direct",
+        ),
+        (
+            &[
+                ("ALL_PROXY", "http://p:1"),
+                ("NO_PROXY", "10.0.0.5, localhost"),
+            ],
+            "http://10.0.0.5:8080/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "10.0.0.0/8")],
+            "http://10.1.2.3/",
+            "http://p:1",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "::1")],
+            "http://[::1]:9/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "LOCALHOST")],
+            "http://localhost/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://p:1"), ("NO_PROXY", "*")],
+            "https://example.com/",
+            "direct",
+        ),
+        (
+            &[
+                ("ALL_PROXY", "http://p:1"),
+                ("NO_PROXY", "example.com:8443"),
+            ],
+            "https://example.com:8443/",
+            "direct",
+        ),
+        (
+            &[
+                ("ALL_PROXY", "http://p:1"),
+                ("NO_PROXY", "example.com:8443"),
+            ],
+            "https://example.com/",
+            "http://p:1",
+        ),
+        (
+            &[
+                ("ALL_PROXY", "http://p:1"),
+                ("NO_PROXY", "https://example.com"),
+            ],
+            "http://example.com/",
+            "http://p:1",
+        ),
+        (
+            &[
+                ("ALL_PROXY", "http://p:1"),
+                ("NO_PROXY", "https://example.com"),
+            ],
+            "https://example.com/",
+            "direct",
+        ),
+        (
+            &[("ALL_PROXY", "http://a:1"), ("HTTPS_PROXY", "http://b:2")],
+            "https://example.com/",
+            "http://b:2",
+        ),
+        (
+            &[("ALL_PROXY", "http://a:1"), ("HTTPS_PROXY", "http://b:2")],
+            "http://example.com/",
+            "http://a:1",
+        ),
+        (
+            &[("HTTPS_PROXY", "https://secure:8443")],
+            "https://example.com/",
+            "https://secure:8443",
+        ),
+        (
+            &[("ALL_PROXY", "socks5://s:1080")],
+            "https://example.com/",
+            "error: Using SOCKS proxy, but the 'socksio' package is not installed. Make sure to install httpx using `pip install httpx[socks]`.",
+        ),
+        (
+            &[("ALL_PROXY", "ftp://f:21")],
+            "https://example.com/",
+            "error: Unknown scheme for proxy URL URL('ftp://f')",
+        ),
+        (&[], "https://example.com/", "direct"),
+    ];
+    for (environment, url, expected) in cases {
+        let environment: Vec<(String, String)> = environment
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let found = match route_in(&environment, &url::Url::parse(url).expect("an address")) {
+            Ok(Route::Direct) => "direct".to_owned(),
+            Ok(Route::Proxy(proxy, credential)) => {
+                let mut shown = format!(
+                    "{}://{}:{}",
+                    proxy.scheme_str().unwrap_or_default(),
+                    proxy.host().unwrap_or_default(),
+                    proxy.port_u16().unwrap_or_default()
+                );
+                if let Some(credential) = credential {
+                    shown.push(' ');
+                    shown.push_str(credential.to_str().expect("text"));
+                }
+                shown
+            }
+            Err(error) => format!("error: {error}"),
+        };
+        assert_eq!(&found, expected, "{environment:?} {url}");
+    }
+}
+
+/// What a proxy on loopback is first sent for `url` through it, pinned to `pinned`.
+async fn proxy_sees(url: &str, pinned: Option<IpAddr>) -> String {
+    use tokio::io::AsyncReadExt as _;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let proxy: hyper::Uri = format!("http://{}", listener.local_addr().expect("an address"))
+        .parse()
+        .expect("a proxy");
+    let seen = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("a connection");
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).await.unwrap_or(0) == 1 {
+            head.push(byte[0]);
+        }
+        String::from_utf8_lossy(&head).to_lowercase()
+    });
+    let request = hyper::Request::get(url)
+        .body(Empty::<Bytes>::new())
+        .expect("a request");
+    let direct = connector(hyper_util::client::legacy::connect::dns::GaiResolver::new());
+    let _ = tokio::time::timeout(
+        Duration::from_secs(2),
+        send_routed(direct, Route::Proxy(proxy, None), request, pinned),
+    )
+    .await;
+    seen.await.expect("the head")
+}
+
+#[tokio::test]
+async fn a_checked_address_is_what_the_proxy_is_asked_for() {
+    let pinned = Some(IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14)));
+    let tunnel = proxy_sees("https://feed.example/x", pinned).await;
+    assert!(
+        tunnel.starts_with("connect 93.184.215.14:443 http/1.1"),
+        "{tunnel}"
+    );
+    let forward = proxy_sees("http://feed.example:8080/x?a=1", pinned).await;
+    assert!(
+        forward.starts_with("get http://93.184.215.14:8080/x?a=1 http/1.1"),
+        "{forward}"
+    );
+    assert!(forward.contains("host: feed.example:8080"), "{forward}");
+    let named = proxy_sees("https://feed.example/x", None).await;
+    assert!(
+        named.starts_with("connect feed.example:443 http/1.1"),
+        "{named}"
+    );
+}

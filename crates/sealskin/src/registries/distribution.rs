@@ -52,10 +52,9 @@ async fn open(
         let request = request
             .body(Empty::new())
             .map_err(|error| error.to_string())?;
-        let response = tokio::time::timeout(timeout, client.request(request))
+        let response = tokio::time::timeout(timeout, crate::fetch::send_pooled(&client, request))
             .await
-            .map_err(|_| "ReadTimeout".to_owned())?
-            .map_err(|error| crate::fetch::describe(&error))?;
+            .map_err(|_| "ReadTimeout".to_owned())??;
         if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
             && let Some(next) = response
                 .headers()
