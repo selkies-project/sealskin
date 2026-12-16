@@ -53,6 +53,16 @@ struct Queue {
 const URGENT: u8 = 0;
 const BACKGROUND: u8 = 1;
 
+/// What adds up the bytes under a directory.
+#[derive(Clone)]
+struct Walker(Arc<dyn Fn(&Path) -> u64 + Send + Sync>);
+
+impl std::fmt::Debug for Walker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Walker")
+    }
+}
+
 /// The measures of this node.
 #[derive(Debug)]
 pub struct StorageUsage {
@@ -61,6 +71,7 @@ pub struct StorageUsage {
     measures: Mutex<Option<Measures>>,
     queue: Mutex<Queue>,
     wake: tokio::sync::Notify,
+    walker: Walker,
 }
 
 fn now() -> f64 {
@@ -96,12 +107,17 @@ impl StorageUsage {
     /// The measures of the users under `storage`, kept in `node_state`.
     #[must_use]
     pub fn new(storage: &Path, node_state: &Path) -> Self {
+        Self::with_walker(storage, node_state, Walker(Arc::new(walk)))
+    }
+
+    fn with_walker(storage: &Path, node_state: &Path, walker: Walker) -> Self {
         Self {
             storage: storage.to_path_buf(),
             file: node_state.join("storage_usage.yml"),
             measures: Mutex::new(None),
             queue: Mutex::new(Queue::default()),
             wake: tokio::sync::Notify::new(),
+            walker,
         }
     }
 
@@ -213,8 +229,8 @@ impl StorageUsage {
                 continue;
             };
             let started = now();
-            let path = self.storage.join(&name);
-            let found = tokio::task::spawn_blocking(move || walk(&path))
+            let (path, walker) = (self.storage.join(&name), self.walker.clone());
+            let found = tokio::task::spawn_blocking(move || (walker.0)(&path))
                 .await
                 .unwrap_or_default();
             let Some((_, walk, _)) = self.queue().running.take() else {
@@ -342,6 +358,140 @@ mod tests {
             22,
             "a restart keeps the measure"
         );
+    }
+
+    /// Users `ann`, `bob`, and `cy`, ten bytes each in their storage; the walks made of it; and a
+    /// gate ann's walks wait at while it is shut.
+    struct Walks {
+        root: tempfile::TempDir,
+        usage: Arc<StorageUsage>,
+        made: Arc<Mutex<Vec<String>>>,
+        gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl Walks {
+        fn new(open: bool) -> Self {
+            let root = tempfile::tempdir().expect("a directory");
+            let storage = root.path().join("storage");
+            for name in ["ann", "bob", "cy"] {
+                std::fs::create_dir_all(storage.join(name)).expect("a home");
+                std::fs::write(storage.join(name).join("a"), [b'x'; 10]).expect("a file");
+            }
+            let made = Arc::new(Mutex::new(Vec::new()));
+            let gate = Arc::new((Mutex::new(open), std::sync::Condvar::new()));
+            let (noted, held) = (Arc::clone(&made), Arc::clone(&gate));
+            let walker = Walker(Arc::new(move |path: &Path| {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if name == "ann" {
+                    let (open, opened) = &*held;
+                    let mut open = open.lock().expect("the gate");
+                    while !*open {
+                        open = opened.wait(open).expect("the gate");
+                    }
+                }
+                noted.lock().expect("the walks").push(name);
+                walk(path)
+            }));
+            let usage = Arc::new(StorageUsage::with_walker(&storage, root.path(), walker));
+            Self {
+                root,
+                usage,
+                made,
+                gate,
+            }
+        }
+
+        fn made(&self) -> Vec<String> {
+            self.made.lock().expect("the walks").clone()
+        }
+
+        fn age(&self, name: &str, seconds: f64) {
+            self.usage.with_measures(|measures| {
+                if let Some(measure) = measures.get_mut(name) {
+                    measure.0 -= seconds;
+                }
+            });
+        }
+
+        fn write(&self, name: &str, file: &str, size: usize) {
+            std::fs::write(
+                self.root.path().join("storage").join(name).join(file),
+                vec![b'x'; size],
+            )
+            .expect("a file");
+        }
+
+        /// What the walk of a user asked for now answers.
+        fn pending(&self, name: &str) -> tokio::sync::watch::Receiver<Option<u64>> {
+            let queue = self.usage.queue();
+            match &queue.running {
+                Some((running, walk, _)) if running == name => walk.done.subscribe(),
+                _ => queue.waiting[name].done.subscribe(),
+            }
+        }
+
+        fn open(&self) {
+            let (open, opened) = &*self.gate;
+            *open.lock().expect("the gate") = true;
+            opened.notify_all();
+        }
+    }
+
+    async fn answered(mut pending: tokio::sync::watch::Receiver<Option<u64>>) -> u64 {
+        pending
+            .wait_for(Option::is_some)
+            .await
+            .map(|total| total.unwrap_or_default())
+            .expect("an answer")
+    }
+
+    #[tokio::test]
+    async fn a_measure_is_kept_and_only_a_storage_limit_waits_for_a_stale_one() {
+        let walks = Walks::new(true);
+        let usage = &walks.usage;
+        assert_eq!(tokio::join!(usage.used("ann"), usage.used("ann")), (10, 10));
+        walks.write("ann", "b", 5);
+        assert_eq!(usage.current("ann").await, 10);
+        assert_eq!(walks.made(), ["ann"]);
+        // Stale, the old measure answers the profile at once and the next one lands behind it.
+        walks.age("ann", MEASURE_SECONDS + 1.0);
+        assert_eq!(usage.used("ann").await, 10);
+        answered(walks.pending("ann")).await;
+        assert_eq!(usage.used("ann").await, 15);
+        assert_eq!(walks.made(), ["ann", "ann"]);
+        // A storage limit waits for a walk rather than judge on a stale measure.
+        walks.write("ann", "c", 5);
+        walks.age("ann", MEASURE_SECONDS + 1.0);
+        assert_eq!(usage.current("ann").await, 20);
+        assert_eq!(walks.made(), ["ann", "ann", "ann"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_walk_somebody_waits_on_goes_before_those_in_the_background() {
+        let walks = Walks::new(false);
+        let usage = Arc::clone(&walks.usage);
+        let first = tokio::spawn({
+            let usage = Arc::clone(&usage);
+            async move { usage.used("ann").await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Bob's stale measure is refreshed in the background; Cy's limit waits for one.
+        usage.with_measures(|measures| measures.insert("bob".into(), (0.0, 10)));
+        assert_eq!(usage.used("bob").await, 10);
+        let behind = walks.pending("bob");
+        let waiting = tokio::spawn({
+            let usage = Arc::clone(&usage);
+            async move { usage.current("cy").await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        walks.open();
+        assert_eq!(first.await.expect("ann"), 10);
+        assert_eq!(waiting.await.expect("cy"), 10);
+        assert_eq!(answered(behind).await, 10);
+        assert_eq!(walks.made(), ["ann", "cy", "bob"]);
     }
 
     #[tokio::test]
