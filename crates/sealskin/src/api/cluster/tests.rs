@@ -34,7 +34,11 @@ fn other_node(
         "id": node_id, "name": name, "public_key": public, "address": format!("{name}:8444"),
         "roles": roles, "approved": approved, "pool": "default", "peer_cert": "",
     });
-    persistence::write_yaml(&app.cluster.node_file(&node_id), &record).expect("written");
+    persistence::write_yaml(
+        &app.cluster.node_file(&node_id).expect("a record path"),
+        &record,
+    )
+    .expect("written");
     cluster::apply_registry(app);
     let key = crate::keys::ServerKey::from_pem(private.as_bytes()).expect("a key");
     (node_id, key)
@@ -108,8 +112,11 @@ async fn a_node_started_again_with_a_new_key_takes_its_record_over() {
         json!("-----BEGIN PUBLIC KEY-----\nold\n-----END PUBLIC KEY-----\n"),
     );
     record.insert("pool".into(), json!("gpu"));
-    persistence::write_yaml(&app.cluster.node_file("east"), &Value::Object(record))
-        .expect("written");
+    persistence::write_yaml(
+        &app.cluster.node_file("east").expect("a record path"),
+        &Value::Object(record),
+    )
+    .expect("written");
     cluster::apply_registry(&app);
     let taken = app.cluster.node("east").expect("its record");
     assert_eq!(taken["public_key"], json!(app.key.public_pem()));
@@ -156,8 +163,11 @@ async fn a_peer_request_is_taken_only_signed_by_an_approved_node_on_the_peer_lis
     );
     let mut record = app.cluster.node(&node_id).expect("its record");
     record.insert("approved".into(), json!(false));
-    persistence::write_yaml(&app.cluster.node_file(&node_id), &Value::Object(record))
-        .expect("written");
+    persistence::write_yaml(
+        &app.cluster.node_file(&node_id).expect("a record path"),
+        &Value::Object(record),
+    )
+    .expect("written");
     cluster::apply_registry(&app);
     let fresh = signed(&app, &node_id, &key, "GET", "/peer/status", b"", None);
     assert_eq!(
@@ -775,11 +785,13 @@ async fn a_recreated_container_takes_over_the_records_of_its_earlier_names_and_s
         stale.insert(key.into(), value);
     }
     persistence::write_yaml(
-        &app.cluster.node_file("0123456789ab"),
+        &app.cluster
+            .node_file("0123456789ab")
+            .expect("a record path"),
         &Value::Object(stale),
     )
     .expect("written");
-    persistence::remove(&app.cluster.node_file("east")).expect("removed");
+    persistence::remove(&app.cluster.node_file("east").expect("a record path")).expect("removed");
     cluster::register_self(&app);
     app.cluster.reload();
     assert_eq!(
@@ -795,7 +807,7 @@ async fn a_recreated_container_takes_over_the_records_of_its_earlier_names_and_s
     assert!(app.cluster.is_approved(None) && !app.cluster.is_clustered());
     assert_eq!(cluster::members(&app, None, true), ["east"]);
     // A record of another node, under another address and key, makes the new name a new node that waits.
-    persistence::remove(&app.cluster.node_file("east")).expect("removed");
+    persistence::remove(&app.cluster.node_file("east").expect("a record path")).expect("removed");
     other_node(&app, "bravo", &["runtime"], true);
     cluster::register_self(&app);
     app.cluster.reload();
@@ -921,7 +933,7 @@ async fn the_pool_view_and_a_users_view_follow_the_pools() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());
     persistence::write_yaml(
-        &app.cluster.pool_file("gpu"),
+        &app.cluster.pool_file("gpu").expect("a record path"),
         &json!({ "restricted": true, "users": ["alice"], "groups": ["render"], "cost": 2.5 }),
     )
     .expect("written");
@@ -1044,8 +1056,11 @@ async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
     let (charlie, _) = other_node(&app, "charlie", &["runtime"], true);
     let mut record = app.cluster.node(&charlie).expect("its record");
     record.insert("pool".into(), json!("gpu"));
-    persistence::write_yaml(&app.cluster.node_file(&charlie), &Value::Object(record))
-        .expect("written");
+    persistence::write_yaml(
+        &app.cluster.node_file(&charlie).expect("a record path"),
+        &Value::Object(record),
+    )
+    .expect("written");
     cluster::apply_registry(&app);
     let busy = (0..3)
         .map(|n| json!({ "session_id": n.to_string(), "username": "x", "gpu": false }))
@@ -1075,7 +1090,7 @@ async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
         Err(503)
     );
     persistence::write_yaml(
-        &app.cluster.pool_file("gpu"),
+        &app.cluster.pool_file("gpu").expect("a record path"),
         &json!({ "restricted": true, "groups": ["render"] }),
     )
     .expect("written");

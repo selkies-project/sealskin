@@ -125,4 +125,14 @@ mod tests {
         assert_eq!(homes_of(&storage, &cluster, "alice"), ["work"]);
         assert_eq!(homes_of(&storage, &cluster, "../x"), Vec::<String>::new());
     }
+
+    #[test]
+    fn record_files_stay_inside_the_cluster_records() {
+        let root = tempfile::tempdir().expect("a directory");
+        assert_eq!(
+            file(root.path(), "alice"),
+            Some(root.path().join("homes/alice.yml"))
+        );
+        assert_eq!(file(root.path(), "../../escape"), None);
+    }
 }

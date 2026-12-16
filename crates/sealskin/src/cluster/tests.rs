@@ -198,3 +198,20 @@ fn a_secret_setting_sealed_under_the_cluster_key_is_opened_only_with_it() {
             .is_none()
     );
 }
+
+#[test]
+fn record_files_stay_inside_the_cluster_records() {
+    let state = tempfile::tempdir().expect("a directory");
+    let base = std::fs::canonicalize(state.path()).expect("real");
+    let settings = crate::settings::Settings::read(|name| {
+        (name == "cluster_path").then(|| base.to_string_lossy().into_owned())
+    });
+    let records = super::Cluster::new("east".into(), &settings);
+    assert_eq!(
+        records.pool_file("gpu").expect("a record path"),
+        base.join("pools/gpu.yml")
+    );
+    assert!(records.node_file("../../escape").is_err());
+    assert!(records.pool_file("../../escape").is_err());
+    assert!(records.join_file("../../escape").is_err());
+}

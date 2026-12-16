@@ -159,24 +159,46 @@ impl Cluster {
         self.peers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The path of a record in `folder` of the cluster's records.
+    ///
+    /// # Errors
+    ///
+    /// A name that would put the record outside the cluster's records.
+    fn record_file(&self, folder: &str, name: &str) -> std::io::Result<PathBuf> {
+        let file = format!("{name}.yml");
+        crate::fsutil::safe_join(&self.cluster_path, &[folder, &file])
+            .map(|_| {
+                self.cluster_path
+                    .join(crate::fsutil::normpath(&format!("{folder}/{file}")))
+            })
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("The record '{name}' would be outside the cluster's records."),
+                )
+            })
+    }
+
     /// The path of a node record.
-    #[must_use]
-    pub fn node_file(&self, node_id: &str) -> PathBuf {
-        self.cluster_path
-            .join("nodes")
-            .join(format!("{node_id}.yml"))
+    ///
+    /// # Errors
+    ///
+    /// A node id that would put the record outside the cluster's records.
+    pub fn node_file(&self, node_id: &str) -> std::io::Result<PathBuf> {
+        self.record_file("nodes", node_id)
     }
 
     /// The path of a pool record.
-    #[must_use]
-    pub fn pool_file(&self, name: &str) -> PathBuf {
-        self.cluster_path.join("pools").join(format!("{name}.yml"))
+    ///
+    /// # Errors
+    ///
+    /// A pool name that would put the record outside the cluster's records.
+    pub fn pool_file(&self, name: &str) -> std::io::Result<PathBuf> {
+        self.record_file("pools", name)
     }
 
-    fn join_file(&self, code_id: &str) -> PathBuf {
-        self.cluster_path
-            .join("join")
-            .join(format!("{code_id}.yml"))
+    fn join_file(&self, code_id: &str) -> std::io::Result<PathBuf> {
+        self.record_file("join", code_id)
     }
 
     /// The path of the cluster's written settings.
@@ -361,7 +383,13 @@ pub fn record_of(
 /// key, and takes their place: the pool, approval, and joining time of the newest.
 pub fn register_self(app: &App) {
     let cluster = &app.cluster;
-    let path = cluster.node_file(&cluster.node_id);
+    let path = match cluster.node_file(&cluster.node_id) {
+        Ok(path) => path,
+        Err(error) => {
+            log::error!("Could not write this node's record: {error}");
+            return;
+        }
+    };
     let by_right = members_by_right();
     for _attempt in 0..3 {
         let existing = match persistence::read_yaml(&path) {
@@ -404,7 +432,9 @@ pub fn register_self(app: &App) {
                 record.entry("joined_at").or_insert(json!(now()));
                 for past in &former {
                     if let Some(id) = past.get("id").and_then(Value::as_str)
-                        && let Err(error) = persistence::remove(&cluster.node_file(id))
+                        && let Err(error) = cluster
+                            .node_file(id)
+                            .and_then(|path| persistence::remove(&path))
                     {
                         log::warn!("Could not remove the record of node {id}: {error}");
                     }
@@ -1120,7 +1150,7 @@ pub fn create_join_code(app: &App, pool: &str) -> std::io::Result<Value> {
     let expires = now() + JOIN_CODE_SECONDS;
     let pool = if pool.is_empty() { DEFAULT_POOL } else { pool };
     persistence::write_yaml(
-        &app.cluster.join_file(&code_id),
+        &app.cluster.join_file(&code_id)?,
         &json!({ "key": hex(&join_key(&secret)), "expires": expires, "pool": pool }),
     )?;
     Ok(json!({
@@ -1155,7 +1185,9 @@ pub fn accept_join(
     if code_id.is_empty() || !code_id.chars().all(char::is_alphanumeric) {
         return Err(JoinRefused::Invalid);
     }
-    let path = cluster.join_file(code_id);
+    let Ok(path) = cluster.join_file(code_id) else {
+        return Err(JoinRefused::Invalid);
+    };
     let Ok(Value::Object(entry)) = persistence::read_yaml(&path) else {
         return Err(JoinRefused::Invalid);
     };
@@ -1199,7 +1231,9 @@ pub fn accept_join(
     kept.insert("approved".into(), json!(true));
     kept.insert("pool".into(), pool.clone());
     kept.insert("joined_at".into(), json!(now()));
-    persistence::write_yaml(&cluster.node_file(&node_id), &Value::Object(kept.clone()))
+    cluster
+        .node_file(&node_id)
+        .and_then(|path| persistence::write_yaml(&path, &Value::Object(kept.clone())))
         .map_err(JoinRefused::Failed)?;
     log::info!(
         "Node '{}' ({node_id}) joined with a join code.",

@@ -335,7 +335,9 @@ async fn update_node(
     {
         record.insert("pool".into(), json!(pool));
     }
-    persistence::write_yaml(&app.cluster.node_file(&node_id), &Value::Object(record))
+    app.cluster
+        .node_file(&node_id)
+        .and_then(|path| persistence::write_yaml(&path, &Value::Object(record)))
         .map_err(|error| failed(&error))?;
     changed(&app);
     let record = app.cluster.node(&node_id).unwrap_or_default();
@@ -361,7 +363,10 @@ async fn remove_node(
     if app.cluster.node(&node_id).is_none() {
         return Err(HttpError::new(StatusCode::NOT_FOUND, "No such node."));
     }
-    persistence::remove(&app.cluster.node_file(&node_id)).map_err(|error| failed(&error))?;
+    app.cluster
+        .node_file(&node_id)
+        .and_then(|path| persistence::remove(&path))
+        .map_err(|error| failed(&error))?;
     changed(&app);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -412,7 +417,9 @@ async fn write_pool(
     plain_name(&name, "pool")?;
     let mut record = parse("PoolRecord", &pool_fields(), &body)?;
     record.retain(|_, value| !value.is_null());
-    persistence::write_yaml(&app.cluster.pool_file(&name), &Value::Object(record))
+    app.cluster
+        .pool_file(&name)
+        .and_then(|path| persistence::write_yaml(&path, &Value::Object(record)))
         .map_err(|error| failed(&error))?;
     changed(&app);
     Ok(answer(StatusCode::OK, &app.cluster.pool_record(&name)))
@@ -439,7 +446,10 @@ async fn delete_pool(
     }
     // A name no file can have keeps no record to remove.
     if plain_name(&name, "pool").is_ok() {
-        persistence::remove(&app.cluster.pool_file(&name)).map_err(|error| failed(&error))?;
+        app.cluster
+            .pool_file(&name)
+            .and_then(|path| persistence::remove(&path))
+            .map_err(|error| failed(&error))?;
     }
     changed(&app);
     Ok(StatusCode::NO_CONTENT.into_response())
