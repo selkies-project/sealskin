@@ -38,7 +38,10 @@ export default async function Page(props: PageProps<'/[[...slug]]'>) {
   if (!page) notFound();
 
   const MDX = page.data.body;
-  const edit = <EditOnGitHub href={editUrl(page.path)} />;
+  // A release's Server Reference was generated from its Python modules, so it
+  // has no Markdown source to edit.
+  const generated = page.path.startsWith('reference/');
+  const edit = generated ? undefined : <EditOnGitHub href={editUrl(page.path)} />;
   const markdownUrl = pageMarkdownUrl(page);
 
   return (
@@ -59,7 +62,7 @@ export default async function Page(props: PageProps<'/[[...slug]]'>) {
           with the page's URL, for the reader and for an agent alike. */}
       <div className="flex flex-row items-center gap-2 mb-4">
         <MarkdownCopyButton markdownUrl={markdownUrl} />
-        <ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={blobUrl(page.path)} />
+        <ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={generated ? undefined : blobUrl(page.path)} />
       </div>
       <DocsBody>
         <MDX

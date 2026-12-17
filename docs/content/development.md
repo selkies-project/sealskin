@@ -452,7 +452,10 @@ that shipped the site and one for `main`. The newest release is built as
 `latest`, which its own version segment and the site root redirect to. The
 sidebar's version dropdown switches between them. Every version is rendered by the current `docs/`
 tooling over that version's own `docs/content`, so a fix to
-the site reaches every version the next time it is published.
+the site reaches every version the next time it is published. The releases up
+to 0.5.3 carried the Python server and a Server Reference generated from its
+modules; their own `docs/scripts/generate-python-docs.mjs` generates it again
+from their own tree, which takes `python3` and PyPI for `build:versions`.
 
 One page is generated: **the Settings Reference** (`docs/content/settings.md`)
 is rendered from the server's settings table, `DEFINITIONS` in

@@ -2,7 +2,9 @@ name: Docs
 
 # Builds the documentation site from docs/ and publishes it to GitHub Pages.
 # Pull requests get the build and the link check but no deployment. The
-# Settings Reference is held to the server's table by its tests (ci.yml).
+# Settings Reference is held to the server's table by its tests (ci.yml); the
+# releases that carried the Python server keep the Server Reference their own
+# script generates from their own tree (scripts/build-versions.mjs).
 
 on:
   workflow_dispatch:
@@ -21,6 +23,7 @@ permissions:
 
 env:
   NODE_VERSION: "24"
+  PYTHON_VERSION: "3.13"
 
 jobs:
   build:
@@ -35,6 +38,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+
+      # The releases' reference generators make a venv with python3 and install their extractor
+      # from PyPI into it
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Resolve the site address
         # The site lives under the repository name on GitHub Pages unless

@@ -9,7 +9,9 @@
  * own pages and source, so a fix to the site reaches every version the next
  * time the site is published. A tag is exported with `git archive` into a
  * temporary tree that gets this tree's site directory and node_modules; the
- * branch builds in place.
+ * branch builds in place. A release that carried the Python server has a
+ * Server Reference generated from its server/app, which that release's own
+ * script writes again into its tree before the build (python3 and PyPI).
  *
  * Each build receives NEXT_PUBLIC_BASE_PATH=<site path>/<segment> and the
  * version index as NEXT_PUBLIC_DOCS_VERSIONS, which lib/shared.ts reads. The
@@ -28,6 +30,8 @@ const siteDir = basename(site);
 // Directories inside the site directory that belong to a version rather than
 // to the tooling, and so stay as the tag has them.
 const CONTENT = ['content'];
+// A release's own generator of its Server Reference, where it has one.
+const REFERENCE = 'scripts/generate-python-docs.mjs';
 // The branch the working tree stands for; gitConfig.branch in lib/shared.ts.
 const BRANCH = 'main';
 const LATEST = 'latest';
@@ -105,6 +109,11 @@ async function exportTag(tag, tree) {
   // Copied rather than linked: Turbopack refuses a node_modules that resolves
   // outside the tree it builds.
   run('cp', ['-a', join(site, 'node_modules'), join(tree, siteDir, 'node_modules')]);
+
+  if (spawnSync('git', ['cat-file', '-e', `${tag}:${siteDir}/${REFERENCE}`], { cwd: repoRoot }).status === 0) {
+    await writeFile(join(tree, siteDir, REFERENCE), git(['show', `${tag}:${siteDir}/${REFERENCE}`]));
+    run('node', [join(tree, siteDir, REFERENCE)], { cwd: join(tree, siteDir) });
+  }
 }
 
 /** Moves a directory, copying when the destination is on another filesystem. */
