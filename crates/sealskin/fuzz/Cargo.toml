@@ -23,6 +23,7 @@ x509-parser = "0.18"
 libc = "0.2"
 libz-sys = { version = "1.1", default-features = false, features = ["libc", "static"] }
 turbojpeg-sys = { version = "1.2", default-features = false, features = ["cmake", "require-simd"] }
+png = "0.18"
 
 [build-dependencies]
 cc = "1"
@@ -37,6 +38,13 @@ bench = false
 [[bin]]
 name = "jpeg"
 path = "fuzz_targets/jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "png"
+path = "fuzz_targets/png.rs"
 test = false
 doc = false
 bench = false

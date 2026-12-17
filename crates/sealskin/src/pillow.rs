@@ -17,6 +17,7 @@
 //! files are read and written as Pillow reads and writes them ([`jpeg`]).
 
 use std::mem::MaybeUninit;
+use std::sync::LazyLock;
 
 // Named by its path so that the fuzz target, which compiles this file on its own, finds it too.
 #[path = "pillow/jpeg.rs"]
@@ -131,14 +132,14 @@ fn bicubic(x: f64) -> f64 {
 }
 
 /// Each output pixel's first source pixel and its weights over the source span `from` to `to`,
-/// as Pillow's `precompute_coeffs` and `normalize_coeffs_8bpc` make them.
-fn coefficients(
+/// as Pillow's `precompute_coeffs` makes them.
+fn weights(
     filter: Filter,
     in_size: usize,
     from: f32,
     to: f32,
     out_size: usize,
-) -> Vec<(usize, Vec<i32>)> {
+) -> Vec<(usize, Vec<f64>)> {
     #[expect(clippy::cast_precision_loss, reason = "a picture's size")]
     let scale = f64::from(to - from) / out_size as f64;
     let filter_scale = scale.max(1.0);
@@ -157,21 +158,37 @@ fn coefficients(
             )]
             let last = ((center + support + 0.5) as i64).min(in_size as i64);
             #[expect(clippy::cast_precision_loss, reason = "a pixel's index")]
-            let weights: Vec<f64> = (first..last)
+            let mut weights: Vec<f64> = (first..last)
                 .map(|x| filter.weight((x as f64 - center + 0.5) * inverse))
                 .collect();
             let total: f64 = weights.iter().sum();
+            if total != 0.0 {
+                for weight in &mut weights {
+                    *weight /= total;
+                }
+            }
+            (usize::try_from(first).unwrap_or_default(), weights)
+        })
+        .collect()
+}
+
+/// [`weights`] in Pillow's fixed point (`normalize_coeffs_8bpc`).
+fn coefficients(
+    filter: Filter,
+    in_size: usize,
+    from: f32,
+    to: f32,
+    out_size: usize,
+) -> Vec<(usize, Vec<i32>)> {
+    weights(filter, in_size, from, to, out_size)
+        .into_iter()
+        .map(|(first, weights)| {
             let fixed = weights
                 .iter()
                 .map(|weight| {
-                    let weight = if total == 0.0 {
-                        *weight
-                    } else {
-                        weight / total
-                    };
                     let scaled = weight * f64::from(1_u32 << PRECISION_BITS);
                     #[expect(clippy::cast_possible_truncation, reason = "C's (int) of a double")]
-                    let fixed = if weight < 0.0 {
+                    let fixed = if *weight < 0.0 {
                         (scaled - 0.5) as i32
                     } else {
                         (scaled + 0.5) as i32
@@ -179,7 +196,7 @@ fn coefficients(
                     fixed
                 })
                 .collect();
-            (usize::try_from(first).unwrap_or_default(), fixed)
+            (first, fixed)
         })
         .collect()
 }
@@ -268,14 +285,18 @@ fn horizontal<const B: usize>(
 ) -> Vec<u8> {
     let out_width = weights.len();
     let mut out = vec![0_u8; out_width * rows.len() * B];
+    // Each source row widened once, which every output pixel's kernel then reads several times.
+    let mut wide = vec![[0_i32; B]; width];
     for (row, target) in rows.zip(out.chunks_exact_mut(out_width * B)) {
         let source = &pixels[row * width * B..(row + 1) * width * B];
+        for (wide, sample) in wide.iter_mut().zip(source.as_chunks::<B>().0) {
+            *wide = sample.map(i32::from);
+        }
         for ((first, kernel), pixel) in weights.iter().zip(target.as_chunks_mut::<B>().0) {
             let mut sums = [1_i32 << (PRECISION_BITS - 1); B];
-            let span = &source[first * B..(first + kernel.len()) * B];
-            for (sample, weight) in span.as_chunks::<B>().0.iter().zip(kernel) {
+            for (sample, weight) in wide[*first..first + kernel.len()].iter().zip(kernel) {
                 for (sum, value) in sums.iter_mut().zip(sample) {
-                    *sum = sum.wrapping_add(i32::from(*value).wrapping_mul(*weight));
+                    *sum = sum.wrapping_add(value.wrapping_mul(*weight));
                 }
             }
             for (value, sum) in pixel.iter_mut().zip(sums) {
@@ -387,22 +408,33 @@ fn resample<const B: usize>(
 /// where the picture is more than twice the size in a direction, resampled (the vertical pass
 /// first where the height shrinks by more than twice what the width does), and unpremultiplied.
 #[must_use]
-pub fn resize(pixels: &[u8], from: (u32, u32), to: (u32, u32), filter: Filter) -> Vec<u8> {
-    let premultiplied: Vec<u8> = pixels
+pub fn resize(mut pixels: Vec<u8>, from: (u32, u32), to: (u32, u32), filter: Filter) -> Vec<u8> {
+    // `MULDIV255` of every value by every alpha, looked up.
+    static PREMULTIPLIED: LazyLock<Box<[u8; 65_536]>> = LazyLock::new(|| {
+        let mut table = Box::new([0_u8; 65_536]);
+        for alpha in 0..=255_u8 {
+            for value in 0..=255_u8 {
+                table[usize::from(alpha) << 8 | usize::from(value)] = muldiv255(value, alpha);
+            }
+        }
+        table
+    });
+    // An opaque picture is its own premultiplied one.
+    if pixels
         .as_chunks::<4>()
         .0
         .iter()
-        .flat_map(|pixel| {
-            let alpha = pixel[3];
-            [
-                muldiv255(pixel[0], alpha),
-                muldiv255(pixel[1], alpha),
-                muldiv255(pixel[2], alpha),
-                alpha,
-            ]
-        })
-        .collect();
-    let mut image = resample::<4>(premultiplied, from, to, filter);
+        .any(|pixel| pixel[3] != 255)
+    {
+        let table = &**PREMULTIPLIED;
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let alpha = usize::from(pixel[3]) << 8;
+            for band in &mut pixel[..3] {
+                *band = table[(alpha | usize::from(*band)) & 0xffff];
+            }
+        }
+    }
+    let mut image = resample::<4>(pixels, from, to, filter);
     for pixel in image.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         if alpha != 0 && alpha != 255 {
@@ -414,11 +446,300 @@ pub fn resize(pixels: &[u8], from: (u32, u32), to: (u32, u32), filter: Filter) -
     image
 }
 
-/// RGB pixels made `to` in size, as Pillow's `thumbnail` makes them of an RGB picture with
-/// `filter` and its `reducing_gap` of 2.
+/// The pixels of a PNG in the mode Pillow's `open` reads it in (`PngImagePlugin._MODES`):
+/// eight-bit samples, the high byte of sixteen-bit ones but in sixteen-bit gray (`I;16`); a
+/// transparent colour (`tRNS`) is not applied, as `convert("RGB")` does not apply it.
+pub enum Pixels {
+    /// `1` and `P`: an index into the palette for each pixel, `1`'s black and white.
+    Indexed(Vec<u8>, Vec<[u8; 3]>),
+    /// `L`, gray of two and four bits scaled up.
+    Gray(Vec<u8>),
+    /// `I;16`.
+    Gray16(Vec<u16>),
+    /// `RGB`.
+    Rgb(Vec<u8>),
+    /// `RGBA`, and `LA` as the RGBA of its gray.
+    Rgba(Vec<u8>),
+}
+
+/// A PNG as Pillow opens it, its size and its pixels; none where Pillow refuses its chunks
+/// ([`png_opens`], [`png_tail_holds`]) or its size (`Image.open`'s decompression bomb check), or
+/// it does not decode.
 #[must_use]
-pub fn resize_rgb(pixels: Vec<u8>, from: (u32, u32), to: (u32, u32), filter: Filter) -> Vec<u8> {
-    resample::<3>(pixels, from, to, filter)
+pub fn png_pixels(data: &[u8]) -> Option<(u32, u32, Pixels)> {
+    if !(png_opens(data) && png_tail_holds(data)) {
+        return None;
+    }
+    let mut decoder = png::Decoder::new_with_limits(
+        std::io::Cursor::new(data),
+        png::Limits { bytes: usize::MAX },
+    );
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let mut reader = decoder.read_info().ok()?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    if bomb(width, height) {
+        return None;
+    }
+    // Pillow's palette is black past the entries `PLTE` gives.
+    let mut palette = vec![[0_u8; 3]; 256];
+    if let Some(given) = reader.info().palette.as_deref() {
+        for (entry, color) in palette.iter_mut().zip(given.as_chunks::<3>().0) {
+            *entry = *color;
+        }
+    }
+    let mut buffer = vec![0_u8; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    buffer.truncate(frame.line_size * height as usize);
+    let count = width as usize;
+    // The samples of rows of one, two, or four bits, which start each on a byte.
+    let packed = |bits: usize| -> Vec<u8> {
+        let mask = (1_u8 << bits) - 1;
+        buffer
+            .chunks_exact(frame.line_size)
+            .flat_map(|row| {
+                (0..count).map(move |index| {
+                    let bit = index * bits;
+                    (row[bit / 8] >> (8 - bits - bit % 8)) & mask
+                })
+            })
+            .collect()
+    };
+    // Rows of eight or sixteen bits a sample are whole bytes, without padding.
+    let high = || -> Vec<u8> { buffer.iter().step_by(2).copied().collect() };
+    use png::{BitDepth, ColorType};
+    let pixels = match (frame.color_type, frame.bit_depth) {
+        (ColorType::Grayscale, BitDepth::One) => {
+            let mut two = vec![[0_u8; 3]; 2];
+            two[1] = [255; 3];
+            Pixels::Indexed(packed(1), two)
+        }
+        (ColorType::Grayscale, BitDepth::Two) => {
+            Pixels::Gray(packed(2).into_iter().map(|v| v * 85).collect())
+        }
+        (ColorType::Grayscale, BitDepth::Four) => {
+            Pixels::Gray(packed(4).into_iter().map(|v| v * 17).collect())
+        }
+        (ColorType::Grayscale, BitDepth::Sixteen) => Pixels::Gray16(
+            buffer
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes(*pair))
+                .collect(),
+        ),
+        (ColorType::Indexed, BitDepth::One) => Pixels::Indexed(packed(1), palette),
+        (ColorType::Indexed, BitDepth::Two) => Pixels::Indexed(packed(2), palette),
+        (ColorType::Indexed, BitDepth::Four) => Pixels::Indexed(packed(4), palette),
+        (ColorType::Indexed, _) => Pixels::Indexed(buffer, palette),
+        (ColorType::Grayscale, _) => Pixels::Gray(buffer),
+        (ColorType::Rgb, BitDepth::Sixteen) => Pixels::Rgb(high()),
+        (ColorType::Rgb, _) => Pixels::Rgb(buffer),
+        (ColorType::GrayscaleAlpha, depth) => {
+            let pairs = if depth == BitDepth::Sixteen {
+                high()
+            } else {
+                buffer
+            };
+            Pixels::Rgba(
+                pairs
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .flat_map(|[gray, alpha]| [*gray, *gray, *gray, *alpha])
+                    .collect(),
+            )
+        }
+        (ColorType::Rgba, BitDepth::Sixteen) => Pixels::Rgba(high()),
+        (ColorType::Rgba, _) => Pixels::Rgba(buffer),
+    };
+    Some((width, height, pixels))
+}
+
+/// Indices made `to` in size as Pillow's `resize` makes them with `NEAREST`, the filter it takes
+/// for `1` and `P` whatever is asked (`ImagingScaleAffine`, its source positions summed up a
+/// step at a time in double precision).
+fn nearest(indices: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    let step = |from: u32, to: u32| f64::from(from) / f64::from(to);
+    let positions = |from: u32, to: u32| {
+        let step = step(from, to);
+        let mut at = step * 0.5;
+        (0..to)
+            .map(|_| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "C's (int) of a double"
+                )]
+                let index = at as usize;
+                at += step;
+                (index < from as usize).then_some(index)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (columns, rows) = (positions(from.0, to.0), positions(from.1, to.1));
+    let width = from.0 as usize;
+    rows.iter()
+        .flat_map(|row| {
+            columns.iter().map(move |column| match (row, column) {
+                (Some(row), Some(column)) => indices[row * width + column],
+                _ => 0,
+            })
+        })
+        .collect()
+}
+
+/// Sixteen-bit gray made `to` in size as Pillow's `resize` makes `I;16` (its double-precision
+/// passes, `ROUND_UP` and `CLIP16`); none where `reducing_gap` would average blocks first,
+/// which `reduce` refuses for `I;16`.
+fn resample16(
+    pixels: &[u16],
+    from: (u32, u32),
+    to: (u32, u32),
+    filter: Filter,
+) -> Option<Vec<u16>> {
+    let (in_width, in_height) = (from.0 as usize, from.1 as usize);
+    let (out_width, out_height) = (to.0 as usize, to.1 as usize);
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Python's int() of a float quotient"
+    )]
+    let factor = |from: usize, to: usize| (from as f64 / to as f64 / 2.0) as usize;
+    if factor(in_width, out_width) > 1 || factor(in_height, out_height) > 1 {
+        return None;
+    }
+    #[expect(clippy::cast_precision_loss, reason = "a picture's size")]
+    let span = (in_width as f32, in_height as f32);
+    let need_horizontal = out_width != in_width;
+    let need_vertical = out_height != in_height;
+    #[expect(clippy::cast_possible_wrap, reason = "a picture's size")]
+    let horizontal_first = !(in_height > out_height
+        && (in_height - out_height) as i64 > (in_width as i64 - out_width as i64) * 2);
+    let mut rows = weights(filter, in_height, 0.0, span.1, out_height);
+    let columns = weights(filter, in_width, 0.0, span.0, out_width);
+    let round = |sum: f64| -> u16 {
+        #[expect(clippy::cast_possible_truncation, reason = "C's ROUND_UP")]
+        let rounded = if sum >= 0.0 { sum + 0.5 } else { sum - 0.5 } as i64;
+        u16::try_from(rounded.clamp(0, 65_535)).unwrap_or(u16::MAX)
+    };
+    let horizontal = |image: &[u16], width: usize, rows: std::ops::Range<usize>| -> Vec<u16> {
+        rows.flat_map(|row| {
+            let source = &image[row * width..(row + 1) * width];
+            columns.iter().map(move |(first, kernel)| {
+                let mut sum = 0.0;
+                for (value, weight) in source[*first..first + kernel.len()].iter().zip(kernel) {
+                    sum += f64::from(*value) * weight;
+                }
+                round(sum)
+            })
+        })
+        .collect()
+    };
+    let vertical = |image: &[u16], width: usize, rows: &[(usize, Vec<f64>)]| -> Vec<u16> {
+        rows.iter()
+            .flat_map(|(first, kernel)| {
+                (0..width).map(move |column| {
+                    let mut sum = 0.0;
+                    for (offset, weight) in kernel.iter().enumerate() {
+                        sum += f64::from(image[(first + offset) * width + column]) * weight;
+                    }
+                    round(sum)
+                })
+            })
+            .collect()
+    };
+    let mut image = pixels.to_vec();
+    let mut width = in_width;
+    if horizontal_first {
+        if need_horizontal {
+            let first = rows.first().map_or(0, |(first, _)| *first);
+            let last = rows
+                .last()
+                .map_or(0, |(first, weights)| first + weights.len());
+            image = horizontal(&image, width, first..last);
+            width = out_width;
+            for (row, _) in &mut rows {
+                *row -= first;
+            }
+        }
+        if need_vertical {
+            image = vertical(&image, width, &rows);
+        }
+    } else {
+        if need_vertical {
+            image = vertical(&image, width, &rows);
+        }
+        if need_horizontal {
+            image = horizontal(&image, width, 0..out_height);
+        }
+    }
+    Some(image)
+}
+
+/// A PNG's pixels as the RGB of Pillow's `thumbnail(bounds, filter)` and `convert("RGB")`, with
+/// their size: `1` and `P` resized nearest, `L`, `RGB`, and `RGBA` as [`resize`] and its kin,
+/// `I;16` in sixteen bits and then its low byte where its high one is 0, else white.
+///
+/// # Errors
+///
+/// `I;16` more than twice the size of `bounds`, which Pillow's `reduce` refuses.
+pub fn thumbnail_rgb(
+    pixels: Pixels,
+    from: (u32, u32),
+    bounds: (u32, u32),
+    filter: Filter,
+) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let size = thumbnail_size(from.0, from.1, bounds);
+    let to = size.unwrap_or(from);
+    let rgb = match pixels {
+        Pixels::Indexed(indices, palette) => {
+            let indices = match size {
+                Some(to) => nearest(&indices, from, to),
+                None => indices,
+            };
+            indices
+                .iter()
+                .flat_map(|index| palette[usize::from(*index)])
+                .collect()
+        }
+        Pixels::Gray(gray) => {
+            let gray = match size {
+                Some(to) => resample::<1>(gray, from, to, filter),
+                None => gray,
+            };
+            gray.iter().flat_map(|value| [*value; 3]).collect()
+        }
+        Pixels::Gray16(gray) => {
+            let gray = match size {
+                Some(to) => resample16(&gray, from, to, filter)
+                    .ok_or_else(|| "image has wrong mode".to_owned())?,
+                None => gray,
+            };
+            gray.iter()
+                .flat_map(|value| {
+                    let [high, low] = value.to_be_bytes();
+                    [if high == 0 { low } else { 255 }; 3]
+                })
+                .collect()
+        }
+        Pixels::Rgb(rgb) => match size {
+            Some(to) => resample::<3>(rgb, from, to, filter),
+            None => rgb,
+        },
+        Pixels::Rgba(rgba) => {
+            let rgba = match size {
+                Some(to) => resize(rgba, from, to, filter),
+                None => rgba,
+            };
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|[red, green, blue, _]| [*red, *green, *blue])
+                .collect()
+        }
+    };
+    Ok((rgb, to))
 }
 
 fn distance(bytes: &[u8]) -> u64 {

@@ -1762,6 +1762,7 @@ dependencies = [
  "nix",
  "notify",
  "percent-encoding",
+ "png",
  "rcgen",
  "regex",
  "roxmltree",

@@ -11,7 +11,9 @@ truncation, what follows `IEND`) and what `branding._inspect` and
 `logos.to_png` answer for each; `jpegs.json` JPEG files of every layout an
 upload comes in and broken ones, with what `logos.to_png` keeps of each (or its
 refusal) and `branding._inspect`'s answer; `thumbnails.json` what
-`screenshots._shrink` makes of desktop screenshots of three shapes.
+`screenshots._shrink` makes of desktop screenshots of three shapes and of
+PNGs in the other modes Pillow opens (palette, one bit, sixteen-bit gray and
+colour, a transparent colour), or the error it raises.
 Run from the repository root with the server's Python:
 `python crates/sealskin/tests/fixtures/write_pictures.py`.
 """
@@ -99,16 +101,40 @@ def main() -> None:
         json.dump(jpegs(), handle, indent=1)
         handle.write("\n")
     thumbnails = {}
-    for name, picture in {
-        "screen-wide.png": drawn(1300, 24).convert("RGB"),
-        "screen-alpha.png": drawn(700, 60),
-        "screen-tall.png": drawn(20, 2700).convert("RGB"),
+    gray16 = Image.new("I;16", (700, 60))
+    gray16.putdata([(x * 3 + y * 5) % 320 for y in range(60) for x in range(700)])
+    wide16 = Image.new("I;16", (2600, 10))
+    trns = drawn(700, 60).convert("RGB").quantize(32).convert("RGB")
+    for name, (picture, options) in {
+        "screen-wide.png": (drawn(1300, 24).convert("RGB"), {}),
+        "screen-alpha.png": (drawn(700, 60), {}),
+        "screen-tall.png": (drawn(20, 2700).convert("RGB"), {}),
+        "screen-palette.png": (drawn(1300, 24).convert("RGB").quantize(64), {"transparency": 3}),
+        "screen-bits.png": (drawn(700, 60).convert("1"), {}),
+        "screen-gray16.png": (gray16, {}),
+        "screen-gray16-wide.png": (wide16, {}),
+        "screen-transparent-color.png": (trns, {"transparency": trns.getpixel((0, 0))}),
+        "screen-rgb16.png": (drawn(700, 60).convert("RGB"), {"rgb16": True}),
     }.items():
         buffer = io.BytesIO()
-        picture.save(buffer, format="PNG")
+        if options.pop("rgb16", False):
+            # Sixteen bits a sample, each low byte unlike its high one; Pillow writes no such PNG.
+            data = picture.tobytes()
+            rows = b"".join(
+                b"\0" + b"".join(bytes([value, (value * 7 + x) % 256]) for x, value in enumerate(data[y * 2100 : (y + 1) * 2100]))
+                for y in range(60)
+            )
+            header = struct.pack(">IIBBBBB", 700, 60, 16, 2, 0, 0, 0)
+            buffer.write(assembled([(b"IHDR", header), (b"IDAT", zlib.compress(rows)), (b"IEND", b"")]))
+        else:
+            picture.save(buffer, format="PNG", **options)
         with open(os.path.join(HERE, name), "wb") as handle:
             handle.write(buffer.getvalue())
-        shrunk = screenshots._shrink(buffer.getvalue())
+        try:
+            shrunk = screenshots._shrink(buffer.getvalue())
+        except ValueError as exc:
+            thumbnails[name] = {"error": str(exc)}
+            continue
         jpeg = base64.b64decode(shrunk["image"].split(",", 1)[1])
         thumbnails[name] = {"width": shrunk["width"], "height": shrunk["height"], "sha256": hashlib.sha256(jpeg).hexdigest()}
     with open(os.path.join(HERE, "thumbnails.json"), "w", encoding="utf-8") as handle:

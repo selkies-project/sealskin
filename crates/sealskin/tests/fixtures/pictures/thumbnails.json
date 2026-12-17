@@ -4,10 +4,38 @@
     "sha256": "41cbe18ecbc07189620a256c4beb3dab2493fa555cba7621be46de12517aa620",
     "width": 640
   },
+  "screen-bits.png": {
+    "height": 55,
+    "sha256": "c9453beb2dfd6e8784255c983b4a5cd3588d12dd3f4a5dfc81df573ecd5c71b3",
+    "width": 640
+  },
+  "screen-gray16-wide.png": {
+    "error": "image has wrong mode"
+  },
+  "screen-gray16.png": {
+    "height": 55,
+    "sha256": "aee0cc899ee404a674d16b888e32b99c3d57d9fd54739e96c76d3e725cc012a5",
+    "width": 640
+  },
+  "screen-palette.png": {
+    "height": 12,
+    "sha256": "bcbfa5630c107e6352761c7315bbf5ddde85a6dbbce2d26dc1fb90302696d74b",
+    "width": 640
+  },
+  "screen-rgb16.png": {
+    "height": 55,
+    "sha256": "e38953a47ab8c378f7916f6ecf0523f054d0a7666759a0054398078cf1d73ee1",
+    "width": 640
+  },
   "screen-tall.png": {
     "height": 2560,
     "sha256": "68bd82e87bb162b5d8f3328c73cad90d6d25c82a086b77f243a38a4e518cdd81",
     "width": 19
+  },
+  "screen-transparent-color.png": {
+    "height": 55,
+    "sha256": "4eb987b390de68123a2f076ec4e7c68de3375a118ca773d96c7bc81f1df3dd42",
+    "width": 640
   },
   "screen-wide.png": {
     "height": 12,

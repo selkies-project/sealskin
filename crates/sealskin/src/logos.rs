@@ -329,7 +329,7 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
     let (pixels, width, height) = match crate::pillow::thumbnail_size(width, height, (edge, edge)) {
         Some(size) => (
             crate::pillow::resize(
-                &pixels,
+                pixels,
                 (width, height),
                 size,
                 crate::pillow::Filter::Bicubic,

@@ -111,35 +111,17 @@ pub(super) fn credentials(session: &Map<String, Value>) -> (Vec<(&'static str, S
 }
 
 /// A PNG scaled to [`WIDTH`] across as a JPEG data URI, with its size, as Pillow's
-/// `thumbnail((WIDTH, WIDTH * 4), LANCZOS)` and `save(..., "JPEG", quality=QUALITY,
-/// optimize=True)` make it of an RGB or RGBA picture.
+/// `thumbnail((WIDTH, WIDTH * 4), LANCZOS)`, `convert("RGB")`, and `save(..., "JPEG",
+/// quality=QUALITY, optimize=True)` make it of a PNG in whichever mode Pillow opens it.
 fn shrink(png: &[u8]) -> Result<Value, String> {
-    use crate::pillow::{Filter, resize, resize_rgb, thumbnail_size};
-    let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    let (width, height) = (picture.width(), picture.height());
-    let size = thumbnail_size(width, height, (WIDTH, WIDTH * 4));
-    let (rgb, (width, height)) = if picture.color().has_alpha() {
-        let pixels = picture.into_rgba8().into_raw();
-        let pixels = match size {
-            Some(size) => resize(&pixels, (width, height), size, Filter::Lanczos),
-            None => pixels,
-        };
-        let rgb: Vec<u8> = pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-            .collect();
-        (rgb, size.unwrap_or((width, height)))
-    } else {
-        let pixels = picture.into_rgb8().into_raw();
-        let pixels = match size {
-            Some(size) => resize_rgb(pixels, (width, height), size, Filter::Lanczos),
-            None => pixels,
-        };
-        (pixels, size.unwrap_or((width, height)))
-    };
+    let (width, height, pixels) =
+        crate::pillow::png_pixels(png).ok_or_else(|| "cannot identify image file".to_owned())?;
+    let (rgb, (width, height)) = crate::pillow::thumbnail_rgb(
+        pixels,
+        (width, height),
+        (WIDTH, WIDTH * 4),
+        crate::pillow::Filter::Lanczos,
+    )?;
     let out = crate::pillow::jpeg::encode(&rgb, width, height, QUALITY)?;
     Ok(json!({
         "image": format!("data:image/jpeg;base64,{}", STANDARD.encode(out)),
@@ -463,9 +445,17 @@ mod tests {
         )
         .expect("JSON");
         let expected = expected.as_object().expect("an object");
-        assert_eq!(expected.len(), 3);
+        assert_eq!(expected.len(), 9);
         for (name, kept) in expected {
             let png = std::fs::read(folder.join(name)).expect("a screenshot");
+            if let Some(error) = kept.get("error") {
+                assert_eq!(
+                    super::shrink(&png).err().as_deref(),
+                    error.as_str(),
+                    "{name}"
+                );
+                continue;
+            }
             let shrunk = super::shrink(&png).expect("a thumbnail");
             let image = shrunk["image"].as_str().expect("a data URI");
             let jpeg = base64::engine::general_purpose::STANDARD

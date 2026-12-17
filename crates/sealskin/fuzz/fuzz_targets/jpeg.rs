@@ -38,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let (pixels, width, height) = match pillow::thumbnail_size(width, height, (64, 256)) {
         Some(size) => (
-            pillow::resize(&pixels, (width, height), size, filter),
+            pillow::resize(pixels, (width, height), size, filter),
             size.0,
             size.1,
         ),

@@ -39,6 +39,8 @@ granit-parser = "3"
 regex = "1"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "gif", "bmp", "ico"] }
+# PNG as Pillow opens it, palette and sixteen-bit gray kept; the version image decodes PNG with.
+png = "0.18"
 # libjpeg-turbo, the JPEG codec of Pillow's wheels, built from its source with the SIMD code
 turbojpeg-sys = { version = "1.2", default-features = false, features = ["cmake", "require-simd"] }
 md5 = "0.8"
