@@ -62,7 +62,7 @@ it on P-384 (a node that issued its certificate on P-256 keeps it until its
 one beside it where its Caddy loads that key (Caddy built with Go 1.27 or
 later; the node tries it at each start). The listener serves the ML-DSA
 certificate to a client that offers ML-DSA signatures, another node's current
-Caddy or Python's TLS, and the ECDSA one to every other, such as a node on an
+Caddy or its server, and the ECDSA one to every other, such as a node on an
 older Caddy, so nodes upgrade in any order. A TLS 1.2 client gets the ECDSA one
 if it offers P-384, as browsers, OpenSSL, Go and Python do. A node trusts exactly
 the certificates in the records of the approved nodes. Every call is signed

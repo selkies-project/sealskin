@@ -27,8 +27,8 @@ site root, and every page address without a version redirect into it.
 `out/versions.json` lists the versions, and the sidebar's version dropdown
 switches between them. Every
 version is rendered by the tooling in this directory over that version's own
-`content/` and server source, so a fix here reaches every version when the
-site is next published.
+`content/`, so a fix here reaches every version when the site is next
+published.
 
 `NEXT_PUBLIC_BASE_PATH` is the path the site is served from. It is empty for
 a local run; the workflow sets it to `/sealskin` for the GitHub Pages project

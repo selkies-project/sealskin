@@ -126,24 +126,20 @@ what differs.
 
 ### Which server the image runs
 
-The image runs SealSkin's Rust server, `/app/sealskin/sealskin`. It answers
-every route as the Python server did, reads the same `/config` and `/storage`,
-and takes the same `SEALSKIN_*` settings, so nothing changes on disk or in a
-compose file when an installation moves to it; its log has the same format,
-`[time] [LEVEL] [logger] message` on standard output. The Python server is still in
-the image: set `SEALSKIN_SERVER=python` and recreate the container to run it
-instead, and remove the variable to come back. Nodes of a
-[cluster](cluster.md) may run either server, so a cluster switches one node at
-a time.
+The image runs SealSkin's server, `/app/sealskin/sealskin`, written in Rust. It
+answers every route as the Python server it replaced did, reads the same
+`/config` and `/storage`, and takes the same `SEALSKIN_*` settings, so nothing
+changes on disk or in a compose file when an installation that ran the Python
+server moves to it; its log has the same format,
+`[time] [LEVEL] [logger] message` on standard output.
 
-Outside the image, every release carries the Rust server for Linux on x86_64
-and ARM64 (`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`): one static
+Outside the image, every release carries the server for Linux on x86_64 and
+ARM64 (`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`): one static
 executable with the served UI, the template schema, and the browser policy
 translations beside it, where it reads them from. It needs Caddy on the
 `PATH`, access to a Docker daemon (or a Kubernetes namespace), and the same key
-and certificate files. The Python server is published as a wheel; it needs
-Python 3.11 or newer. Both routes are meant for developers and are described
-in [Development](development.md#running-it-locally).
+and certificate files. That route is meant for developers and is described in
+[Development](development.md#running-it-locally).
 
 ## First run
 

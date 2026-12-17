@@ -374,7 +374,7 @@ record holds no credential.
 The names, descriptions, and value shapes come from the engines' own policy
 definitions, read at a pinned revision by the `policy-catalog` tool of the
 Cargo workspace (`cargo run -p policy-catalog`) into the two catalogs under
-`server/app/browser_policy_catalog/`; running it again refreshes them.
+`crates/sealskin/assets/browser_policy_catalog/`; running it again refreshes them.
 The titles and descriptions are shown in the language of the web UI where the
 engine publishes a translation (Chromium in 13 of the UI's languages, Firefox
 in all of them, each with gaps) and in English otherwise. The translations

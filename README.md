@@ -35,7 +35,8 @@ visit **[sealskin.app](https://sealskin.app)**.
 | **Any browser**, nothing to install | the web app at `https://<server>:8443/` |
 
 Every [release](https://github.com/selkies-project/sealskin/releases) also
-carries the extension zips, the APK, the IPA, and the server wheel.
+carries the extension zips, the APK, the IPA, and the server as a static
+executable for Linux on x86_64 and ARM64.
 
 ### Server
 
@@ -134,7 +135,7 @@ the site is rebuilt on every push to `main`.
 ```
 VERSION              the one version number for server, UI, extension and app
 assets/              the logo tile the README shows
-server/              Python API server, Caddy template, tests, wheel
+crates/              the server (crates/sealskin), its YAML (crates/yaml), the policy catalog tool
 client/              web UI source and build (dist/ui, dist/extension, dist/mobile)
 browser_extension/   manifests, icons and packaging for the extension shell
 mobile/              Capacitor project for the iOS and Android shells
@@ -146,7 +147,7 @@ release-notes/       one file per stable release
 
 ```bash
 cd client && npm install && npm run build   # served UI + extension + mobile web dir
-cd server && pip install -r requirements.txt && pytest
+cargo test --workspace                      # the server's tests, from the repository root
 cd docs && npm install && npm run dev       # documentation at http://localhost:3000
 ```
 

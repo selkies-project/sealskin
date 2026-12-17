@@ -33,8 +33,8 @@ site is <https://sealskin.app>.
 | Server | [linuxserver/sealskin](https://github.com/linuxserver/docker-sealskin) container image |
 
 Every [release](https://github.com/selkies-project/sealskin/releases) also
-carries the extension zips, the Android APK, the iOS IPA, the server wheel, and
-the built web UI for anyone who prefers to sideload.
+carries the extension zips, the Android APK, the iOS IPA, the server for Linux
+(x86_64 and ARM64), and the built web UI for anyone who prefers to sideload.
 
 ## Get the server
 

@@ -25,7 +25,7 @@ POST /api/handshake/exchange         {"encrypted_session_key": b64}
 ```
 
 That is the first version, which the server keeps answering. The second
-agrees on the key over ML-KEM-768 beside RSA (`server/app/e2ee.py` describes
+agrees on the key over ML-KEM-768 beside RSA (`crates/sealskin/src/e2ee.rs` describes
 it, and `client/src/lib/e2ee.ts` is a client of it):
 
 ```

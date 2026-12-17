@@ -2,8 +2,8 @@
 
 ## What this project does and where untrusted input enters
 - SealSkin is a self-hosted platform that launches desktop applications as per-session containers (Selkies
-  images) on Docker or Kubernetes, on one server or a cluster of them, and streams them to browsers: a FastAPI
-  control plane (`server/app`), a Caddy data plane on :8443 with a peer listener on :8444 (`Caddyfile.tpl`), and
+  images) on Docker or Kubernetes, on one server or a cluster of them, and streams them to browsers: a Rust (axum)
+  control plane (`crates/sealskin`), a Caddy data plane on :8443 with a peer listener on :8444 (`Caddyfile.tpl`), and
   clients built from `client/` (the web app the server serves at `/`, an MV3 browser extension, a Capacitor
   mobile shell).
 - Principals, weakest first: an anonymous internet client (the web app's pages, the sign-in flows, public shares,
@@ -154,14 +154,14 @@
 - Out of scope: `docs/` (the documentation site) and the Selkies images the sessions run.
 
 ## How to exercise it
-- `pytest server/tests` runs offline: the sign-in flows, application keys, the handshake, JWT and AES-GCM lanes
-  under FastAPI's TestClient, the peer protocol and store conflicts, file sync, launch specifications on both
-  providers with fake clients, VPN gateways, public routes, every route's guard against the list of public
-  ones and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and
-  Kubernetes are never touched.
-- `cargo test -p sealskin` holds the Rust server's XML signature checks to what the Python server decides on
-  the signed corpora `crates/sealskin/tests/fixtures/write_saml.py` writes (signature wrapping and ML-DSA
-  contexts included), and
+- `cargo test --workspace` (`env -u KUBERNETES_SERVICE_HOST` inside a pod) runs offline: the sign-in flows,
+  application keys, the handshake, JWT and AES-GCM lanes through the router, the peer protocol and store
+  conflicts, file sync, launch specifications on both providers with stand-ins, VPN gateways, public routes,
+  every route's guard against the list of public ones (`every_route_takes_a_credential_but_the_public_ones`)
+  and the prefixes Caddy refuses clients, path traversal and scrypt checks; Docker and Kubernetes are never
+  touched.
+- The same tests hold the XML signature checks to what the Python server decided on the signed corpora
+  recorded in `crates/sealskin/tests/fixtures/saml` (signature wrapping and ML-DSA contexts included), and
   `cargo +nightly fuzz run xmldsig` in `crates/sealskin/fuzz` fuzzes them.
 - `cd client && npm run build` builds the three client targets, and `npm test` runs the handshake against a
   server written in its test (the ML-KEM-768 cases on Node 26 or later) and the shell host's panels for a refused
@@ -207,5 +207,5 @@
   with either ends both.
 - A node with the bucket's credentials is a member of the cluster by design ("the bucket keys are the master
   key"); a file-store cluster approves nodes by hand.
-- Reports should name the file and line, give a reproducer (a pytest test against the TestClient is ideal), and
+- Reports should name the file and line, give a reproducer (a cargo test against the router is ideal), and
   propose a patch.

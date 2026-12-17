@@ -7,12 +7,12 @@ description: Versioning, release notes, the GitHub workflows, what each release 
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| **CI** (`ci.yml`) | every push to `main` and every pull request | Lints (`ruff`) and tests (`pytest`) the server, builds the client and checks that every manifest carries the version from `VERSION`, builds and validates the wheel. |
+| **CI** (`ci.yml`) | every push to `main` and every pull request | Lints the workflow files; checks the formatting of the server, lints it (`clippy`) and tests it (`cargo test`), and runs its TLS handshake tests on Alpine; builds and tests the client and checks that every manifest carries the version from `VERSION`; holds the server to the parity scenarios; fetches the browser policy translations as a release does. |
 | **Pre-release** (`prerelease.yml`) | every push to `main` | Builds everything, including the mobile apps, and publishes a GitHub pre-release named after the short commit SHA with all the artifacts attached. Nothing is uploaded to a store. |
 | **Release** (`release.yml`) | by hand from the Actions tab, or every pushed tag | Refuses to run unless the tag matches `VERSION` and `release-notes/<VERSION>.md` exists; then builds everything, uploads the mobile apps to TestFlight and the Google Play internal track, and publishes a stable GitHub release with the notes as its body. |
-| **Server executables** (`server-binaries.yml`) | called by the two above, or by hand from the Actions tab | Builds the Rust server as a static executable for x86_64 and ARM64. |
+| **Server executables** (`server-binaries.yml`) | called by the two above, or by hand from the Actions tab | Builds the server as a static executable for x86_64 and ARM64. |
 | **Mobile** (`mobile.yml`) | called by the two above, or by hand from the Actions tab | Builds the signed IPA, APK, and AAB. Uploads to the stores only when the `upload` input is set, which the Release workflow does and a manual run can. |
-| **Docs** (`docs.yml`) | every push to `main` and every pull request | Builds this site, checks every link and anchor, verifies the Settings Reference is current, and (on `main`) deploys it to GitHub Pages. |
+| **Docs** (`docs.yml`) | every push to `main` and every pull request | Builds this site, checks every link and anchor, and (on `main`) deploys it to GitHub Pages. CI's `cargo test` verifies the Settings Reference is current. |
 
 ## Cutting a release
 
@@ -50,8 +50,7 @@ so a release the stores already received fails at the upload.
 | --- | --- |
 | `sealskin-chrome-v<VERSION>.zip`, `sealskin-firefox-v<VERSION>.zip` | `browser_extension/build.sh` |
 | `sealskin-v<VERSION>.apk`, `sealskin-v<VERSION>.ipa` | `mobile/build.sh` and the iOS job |
-| `sealskin-server-v<VERSION>-linux-x86_64.tar.gz`, `sealskin-server-v<VERSION>-linux-aarch64.tar.gz` | `server-binaries.yml`: the Rust server built static in Alpine's musl toolchain on a runner of each architecture, packaged with `client/dist/ui`, `template_schema.yml`, and the browser policy translations beside it; what the container image runs |
-| `sealskin_server-<VERSION>-py3-none-any.whl` | `python -m build --wheel server/` with the UI copied into the package; what the image runs with `SEALSKIN_SERVER=python` |
+| `sealskin-server-v<VERSION>-linux-x86_64.tar.gz`, `sealskin-server-v<VERSION>-linux-aarch64.tar.gz` | `server-binaries.yml`: the server built static in Alpine's musl toolchain on a runner of each architecture, packaged with `client/dist/ui`, `template_schema.yml`, and the browser policy translations beside it; what the container image runs |
 | `sealskin-ui-v<VERSION>.tar.gz` | `tar` of `client/dist/ui` |
 
 ### Stores

@@ -7,7 +7,7 @@ description: Running the server from source, building the client, loading the ex
 
 ```
 VERSION              the one version number: server, UI, extension, app
-server/              Python API server, Caddy template, tests, wheel packaging
+crates/              the server (sealskin), its YAML (yaml), the policy catalog tool (policy-catalog)
 client/              web UI source and the esbuild pipeline (dist/ui, dist/extension, dist/mobile)
 browser_extension/   manifests, icons and the zip script for the extension shell
 mobile/              Capacitor project for the iOS and Android shells
@@ -19,35 +19,45 @@ release-notes/       one Markdown file per stable release
 .github/workflows/   CI, Pre-release, Release, Mobile, Mobile Unsigned Validation and Docs
 ```
 
-The server is a FastAPI application; the client is TypeScript (`client/src`),
+The server is Rust (axum on tokio), the `sealskin` executable of
+`crates/sealskin` in the Cargo workspace at the repository root;
+`crates/sealskin/assets` holds the files it compiles in or reads: the Caddyfile
+template, the share password page, the template schema, and the browser policy
+catalogs. The client is TypeScript (`client/src`),
 bundled by esbuild (`client/build.ts`) with no framework; the shells are the same sources
 packaged for Chrome, Firefox, and Capacitor.
 
 ## Prerequisites
 
-* Python 3.11 or newer (3.13 in CI)
+* A Rust toolchain, a C compiler, CMake, and NASM (libjpeg-turbo, the JPEG
+  codec the server decodes with, is built from its source with its SIMD code)
 * Node.js 22.18 or newer, which runs the client's build and tests as the TypeScript they are
+  (26 for the parity harness)
 * Caddy on the `PATH` (the server starts it as a child process)
 * Docker, with your user able to reach `/var/run/docker.sock`
-* For the Rust server: a Rust toolchain, a C compiler, CMake, and NASM (libjpeg-turbo, the JPEG
-  codec Pillow decodes with, is built from its source with its SIMD code)
 * For the mobile shells: Android Studio with a JDK 21, or Xcode
 
 ## The server
 
+From the repository root:
+
 ```bash
-cd server
-python -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt ruff pytest pytest-asyncio
-ruff check .
-pytest
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-The tests redirect every path setting into a temporary directory and never
-touch Docker, so they run anywhere.
+The tests put every path setting in a temporary directory and speak to no
+real Docker engine (the cases that need images use a stand-in engine on a
+loopback port), so they run anywhere. Inside a Kubernetes pod, run them under
+`env -u KUBERNETES_SERVICE_HOST`, or the server takes the pod's cluster for
+its backend. The handshake tests of the node's TLS
+(`crates/sealskin/src/cluster/peer/tls_tests.rs`) need OpenSSL 3.5 or later
+and Caddy on the `PATH` and skip without them; `SEALSKIN_TLS_TESTS=required`
+makes a missing tool a failure, which is how CI's `tls-groups` job runs them,
+built static, on the Alpine of the image's base and the release after it.
 
-CI runs them from the repository root with `--cov=server/app --cov-report=xml --junitxml=junit.xml` and uploads the
-coverage and the results of the server's and the client's tests to Codecov.
+CI uploads the coverage and the results of the client's tests to Codecov.
 
 ### Running it locally
 
@@ -62,7 +72,7 @@ openssl genpkey -algorithm RSA -out server_key.pem -pkeyopt rsa_keygen_bits:4096
 openssl req -new -x509 -days 365 -nodes -out proxy_cert.pem -keyout proxy_key.pem -subj "/CN=localhost"
 ```
 
-Then, from `server/` with the venv active:
+Then, from the repository root:
 
 ```bash
 export SEALSKIN_SERVER_PRIVATE_KEY_PATH=~/sealskin-dev/config/ssl/server_key.pem
@@ -89,21 +99,15 @@ export SEALSKIN_SSO_KEYS_PATH=~/sealskin-dev/config/sso_keys.yml
 export SEALSKIN_ROOT_KEY_PATH=~/sealskin-dev/config/root_key
 export SEALSKIN_SHARED_FILES_PATH=~/sealskin-dev/storage/shared_store
 export HOST_URL=localhost
-python main.py          # or: python -m app
+cargo build --release -p sealskin
+target/release/sealskin
 ```
 
-The same works from the release wheel: `pip install
-sealskin_server-<VERSION>-py3-none-any.whl` installs the `sealskin-server`
-command with the built UI, the Caddyfile template, and all dependencies
-inside the package, so only the environment above and the key files are
-needed.
-
-The Rust server takes the same environment: run `target/release/sealskin`
-after `cargo build --release -p sealskin` from the repository root, which
-serves `client/dist/ui` and reads `server/app/template_schema.yml` from the
-checkout, or `sealskin` from the folder of a release's
-`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`, which reads them from beside
-itself.
+Built in the checkout, it serves `client/dist/ui` and reads
+`crates/sealskin/assets/template_schema.yml` from it. The same environment
+runs `sealskin` from the folder of a release's
+`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`, which reads the UI, the
+template schema, and the browser policy translations from beside itself.
 
 The first start writes the key file of the built-in administrator `admin`,
 `admin.json`, into `~/sealskin-dev/config`, three levels above the keys
@@ -121,8 +125,9 @@ network, which is the case on a Linux host.
 
 ### The parity harness
 
-`tests/parity` holds what a server answers, recorded from this one, so that
-another implementation of it can be held to the same answers. It starts the
+`tests/parity` holds what the server answers, recorded first from the Python
+server that came before it and now from the server of this tree, so that a
+build can be held to the same answers. It starts the
 server under test as an operator does, on a state directory of its own with
 no container engine, no Kubernetes, and no address outside the run, and
 speaks to it over HTTP and WebSocket alone: as a key-file client through the
@@ -135,37 +140,37 @@ secret the server wrote into its Caddyfile. The module docblocks under
 cd client && npm ci --ignore-scripts
 npm run parity                        # every scenario, and the count of routes driven
 SEALSKIN_PARITY_ONLY=shares npm run parity    # the scenarios whose file names contain a word
-npm run parity:record -- shares       # record them again from the server under test
+npm run parity:record -- shares       # record them again from the server of this tree
 ```
 
 It needs Node 26, whose WebCrypto has the ML-KEM-768 the hybrid handshake
-uses, and the server's Python (`SEALSKIN_TEST_PYTHON`, else `python3` on the
-`PATH`); `SEALSKIN_TEST_SERVER` names another executable to hold to the
-recordings in place of this tree's server. `npm run parity:rust` builds the
-Rust server of `crates/sealskin` and holds it to the scenarios it declares in
-`crates/sealskin/parity.json`, each whole or its leading steps, the rest
-skipped; a declared step that differs fails the run, so a step is declared in
-the commit that makes it pass.
+uses, and what the server builds with (above): without
+`SEALSKIN_TEST_SERVER`, which names another executable to hold to the
+recordings, it builds the server of this tree with Cargo's `iterate` profile,
+under `CARGO_TARGET_DIR` where that is set, and starts it.
+`SEALSKIN_PARITY_KEEP_STATE` leaves every state directory, the server's log in
+it, where the run made it.
 
-The Rust server checks a SAML Response and a logout by form with its own XML
+The server checks a SAML Response and a logout by form with its own XML
 signature verifier (`crates/sealskin/src/sso/xmldsig.rs`), held case by case
-to what signxml and lxml decide in the Python server.
-`crates/sealskin/tests/fixtures/write_saml.py`, run with the server's Python,
-writes that record: canonical forms of hand-written and random documents under
-the six canonicalization methods, base64 texts, and signed Responses and
-logout requests (Keycloak, Okta and Azure AD shapes, every signature and digest
-method, key info, schema breaks, and the signature wrapping corpus; ML-DSA under
-a `SignatureContext` in a file of its own), each with Python's verdict, the
-bytes it signs, and `xmlsec1`'s verdict where `xmlsec1` is on the `PATH`
-(conda-forge's `xmlsec`, for this only); naming a fixture writes only that one.
-`cargo test` reads them without Python. `cargo +nightly fuzz run xmldsig` in
-`crates/sealskin/fuzz` fuzzes the parser, the canonicalizer, and the verifier
-from the seeds under `fuzz/seeds`, and `cargo bench -p sealskin --bench
-xmldsig` times a check beside `tests/fixtures/time_saml.py`'s timing of the
-Python server's. In CI, ClusterFuzzLite (`fuzz.yml`, `.clusterfuzzlite/`)
-fuzzes the changed code of a pull request that touches them for five minutes
-and every target for an hour a day, and CodSpeed (`codspeed.yml`) counts the
-benchmark's instructions under `cargo codspeed` beside the Python ones.
+to what signxml and lxml decided in the Python server. The record of those
+decisions, under `crates/sealskin/tests/fixtures/saml`, was written with the
+Python server and stays as the specification: canonical forms of hand-written
+and random documents under the six canonicalization methods, base64 texts, and
+signed Responses and logout requests (Keycloak, Okta and Azure AD shapes, every
+signature and digest method, key info, schema breaks, and the signature
+wrapping corpus; ML-DSA under a `SignatureContext` in a file of its own), each
+with the Python server's verdict, the bytes it signs, and `xmlsec1`'s verdict
+where `xmlsec1` was there to ask. `cargo test` reads it. `cargo +nightly fuzz
+run xmldsig` in `crates/sealskin/fuzz` fuzzes the parser, the canonicalizer,
+and the verifier from the seeds under `fuzz/seeds`, and `cargo bench -p
+sealskin --bench xmldsig` times a check. In CI, ClusterFuzzLite (`fuzz.yml`,
+`.clusterfuzzlite/`) fuzzes the changed code of a pull request that touches
+them for five minutes and every target for an hour a day, and CodSpeed
+(`codspeed.yml`) counts the instructions of the benchmarks under
+`crates/sealskin/benches` (`xmldsig`, and `hot_paths`: the E2EE envelope, a
+credential compared, a home's path joined, a user record read, a template's
+settings brought up to date) under `cargo codspeed`.
 
 A scenario is a JSON file under `tests/parity/scenarios`: ordered steps, each
 a request and the answer recorded for it, with `${name}` for a value an
@@ -175,35 +180,36 @@ recording never holds an id, a time, or a key of one run. A change to what a
 route answers is recorded again in the commit that makes it, and the
 recording's diff is the change to the contract.
 
-`tests/parity/routes.json` lists the server's routes
-(`python server/scripts/dump_routes.py` writes it, and
-`server/tests/test_parity_routes.py` fails when it is stale). A route is
-driven by a scenario or named in `tests/parity/undriven.json` with the reason
-it cannot be here; the run fails on a route in neither.
+`tests/parity/routes.json` lists the server's routes, by method and path
+template in the order the server matches them; the server's test
+`the_parity_harness_lists_every_route` (`crates/sealskin/src/api/tests.rs`)
+fails where it and the router differ. Every route is driven by a scenario, and
+one the scenarios can only see refused (it needs a container engine, a second
+node, an identity provider) is named in `tests/parity/refusals.json` with what
+it would take to have more of it: the run fails on a route no scenario drives,
+on one only refused and not named there, and on one named there that a
+scenario gets an answer from.
 
 ### In a container, and as a cluster
 
-The released image brings Caddy and the init scripts; a wheel built from a
-checkout lays the server and the served UI over it, so a change can be run
-the way it ships. From the repository root, with the UI built:
+The released image brings Caddy and the init scripts; a static build of the
+server from the checkout replaces the one it runs, `/app/sealskin/sealskin`,
+so a change can be run the way it ships. From the repository root, build it as
+`server-binaries.yml` does:
+
+```bash
+docker run --rm -v "$PWD:/src" -w /src rust:alpine sh -c \
+  'apk add musl-dev cmake make nasm && cargo build --release -p sealskin'
+```
+
+and lay it over the image:
 
 ```dockerfile
 FROM lscr.io/linuxserver/sealskin:latest
-COPY server/dist/*.whl /tmp/
-RUN apk add --no-cache --virtual=build-dependencies py3-pip && \
-    pip3 uninstall -y --break-system-packages sealskin-server && \
-    pip3 install --break-system-packages /tmp/*.whl && \
-    apk del --purge build-dependencies && rm -rf /tmp/*.whl
+COPY target/release/sealskin /app/sealskin/sealskin
 ```
 
-(`cp -r client/dist/ui server/app/ui && cp VERSION server/app/VERSION &&
-python -m build --wheel server/` makes the wheel, as the release workflow
-does.) That replaces the Python server, which the image runs with
-`SEALSKIN_SERVER=python`; the Rust server it runs by default is
-`/app/sealskin/sealskin`, which a static build from the checkout replaces
-(`docker run --rm -v "$PWD:/src" -w /src rust:alpine sh -c 'apk add musl-dev
-cmake make nasm && cargo build --release -p sealskin'`, as `server-binaries.yml` builds it,
-then `COPY target/release/sealskin /app/sealskin/sealskin` over the image). A change to what nodes say to each other is tried as a
+A change to what nodes say to each other is tried as a
 [cluster](cluster.md#a-lab-on-one-machine), with two nodes at least.
 
 ### The VPN gateway image
@@ -215,7 +221,7 @@ Docker, `/dev/net/tun` and the kernel's WireGuard:
 ```bash
 docker build -t sealskin-vpn:test vpn
 vpn/tests/image.sh sealskin-vpn:test
-# kind and kubectl on the PATH, the server's requirements in PYTHON (python3)
+# kind, kubectl and jq on the PATH, and what the server builds with
 vpn/tests/kind.sh sealskin-vpn:test ghcr.io/selkies-project/sealskin-vpn:0.5.3
 ```
 
@@ -224,14 +230,14 @@ session behind it, and a hub carries spokes over WireGuard, with a preshared
 key and without one. On a kind cluster, the server's own code, signed in as
 the service account `kubernetes/sealskin.yml` grants, starts hubs of the
 image and of the release before it, adds spokes over `pods/exec` with their
-preshared keys, and starts a deleted hub again (`test_vpn_kind.py`, which
-skips anywhere else). The VPN gateway image workflow runs both on every
+preshared keys, and starts a deleted hub again (the kind tests of
+`crates/sealskin/src/vpn/hubs/tests.rs`, which skip anywhere else). The VPN gateway image workflow runs both on every
 change to `vpn/` or to the server's code that runs the image on Kubernetes,
 and publishes the image only once they pass: as `main` and `main-<commit>`
 from every push to `main`, the image to name in `SEALSKIN_VPN_IMAGE` when
 trying a server built from `main`, and as `<version>` and `latest` from the
 push that brings a new version alone (`vpn/tags.sh`, tested by
-`server/tests/test_vpn_image_tags.py`). `server/tests/test_vpn_entrypoint.py`
+`crates/sealskin/tests/vpn_image_tags.rs`). `crates/sealskin/tests/vpn_entrypoint.rs`
 checks the entrypoint's commands with stand-ins and needs none of this.
 
 ## The client
@@ -400,9 +406,9 @@ remote payload.
 
 `VERSION` at the repository root is read by the client build (stamped into
 the served UI manifest, both extension manifests, and the mobile package), by
-the packaging scripts (artifact names, Android `versionCode`), by
-`server/app/version.py` (the API and `/api/ui/version`), and by the wheel
-build. [Releasing](releasing.md) explains how a version becomes a release.
+the packaging scripts (artifact names, Android `versionCode`), and by the
+server, which compiles it in (`crates/sealskin/src/server.rs`; the API and
+`/api/ui/version`). [Releasing](releasing.md) explains how a version becomes a release.
 
 ## This documentation
 
@@ -423,7 +429,7 @@ be added there to appear. Links between pages are written the way GitHub
 resolves them (`start.md`, `administration.md#gpus`) and rewritten to site
 URLs at build time. Images live in `docs/content/assets`.
 
-Previewing the site needs Node.js and, for the Server Reference, `python3`:
+Previewing the site needs Node.js:
 
 ```bash
 cd docs
@@ -439,24 +445,16 @@ what the Docs workflow uploads, builds one copy per release tag from the first
 that shipped the site and one for `main`. The newest release is built as
 `latest`, which its own version segment and the site root redirect to. The
 sidebar's version dropdown switches between them. Every version is rendered by the current `docs/`
-tooling over that version's own `docs/content` and server source, so a fix to
+tooling over that version's own `docs/content`, so a fix to
 the site reaches every version the next time it is published.
 
-Two parts of the site are generated:
-
-* **The Server Reference** is rendered from the docstrings of `server/app`
-  by [fumadocs-python](https://fumadocs.dev/docs/integrations/python). It is
-  never committed: `docs/content/reference` is gitignored, and `npm run dev`
-  and `npm run build` regenerate it, so the published site always matches
-  the code that built it. `npm run generate:api` regenerates it on its own.
-  The generator bootstraps a private Python venv in `docs/.venv-docs` on
-  first use; delete that directory to rebuild it.
-* **The Settings Reference** (`docs/content/settings.md`) is rendered from
-  `SETTING_DEFINITIONS` by `docs/scripts/generate-settings-doc.py`. Unlike
-  the reference it is committed so it reads on GitHub; run
-  `npm run generate:settings` after changing a setting and commit the page.
-  The Docs workflow runs the script with `--check` and fails when the page
-  is stale.
+One page is generated: **the Settings Reference** (`docs/content/settings.md`)
+is rendered from the server's settings table, `DEFINITIONS` in
+`crates/sealskin/src/settings.rs`, by the server's test
+`settings::tests::the_settings_reference_is_the_tables`. It is committed so it
+reads on GitHub; run `npm run generate:settings` in `docs/` (which runs that
+test with the Rust toolchain) after changing a setting and commit the page.
+The test fails when the page is stale, so `cargo test` in CI does too.
 
 The site is served from the custom domain named in `docs/public/CNAME`
 (`docs.sealskin.app`), so the workflow leaves `NEXT_PUBLIC_BASE_PATH` empty.

@@ -18,17 +18,15 @@ A SealSkin installation is one server container and any number of clients.
  └──────────────────────────────┘                   │                                 │
                                                     │  API    :8000 (control plane)   │
                                                     │   handshake, launch, admin, ... │
-                                                    │   Docker SDK ─► session         │
+                                                    │   Docker API ─► session         │
                                                     │                 containers      │
                                                     └─────────────────────────────────┘
 ```
 
-* **The API server** (the Rust server in `crates/sealskin`, which the image
-  runs, or the Python server in `server/app`, FastAPI on uvicorn, which it
-  runs with `SEALSKIN_SERVER=python`; both answer alike) is the control plane:
-  handshake, authentication, launching, sessions, files, shares, the
-  collaboration WebSocket, and everything administrative. It listens on the
-  API port (`8000`) over plain HTTP.
+* **The API server** (`sealskin`, the server in `crates/sealskin`) is the
+  control plane: handshake, authentication, launching, sessions, files,
+  shares, the collaboration WebSocket, and everything administrative. It
+  listens on the API port (`8000`) over plain HTTP.
 * **Caddy** is the data plane. It listens on the session port (`8443`) with
   the proxy certificate, forwards the API and the served UI to the API
   server, and reverse-proxies every session path to the right container
@@ -59,8 +57,8 @@ other. Requests and answers are JSON as it is, protected by TLS, and only on
 a request that came through the node's own proxy: Caddy adds a secret to
 everything it passes on, which a request made to the API port directly cannot
 carry. The web app's requests authenticate by the cookie of a sign-in
-(`sso.py`), a companion app's by the application key it sends as a bearer
-with the name it gives itself (`application_keys.py`), a proxy's by the
+(`sso`), a companion app's by the application key it sends as a bearer
+with the name it gives itself (`application_keys`), a proxy's by the
 header a trusted address sets, a node's by a signature of its server key.
 A key is not ambient, so its requests skip the origin check that follows,
 and a key cannot manage keys. The apps use the same pages and API under
@@ -74,7 +72,7 @@ refuses anything but the web app's pages; and a web sign-in's session is
 served on an origin of its own (`session_isolation`, on by default), so the
 web client its image carries, the image publisher's code, never runs on the
 origin that holds the cookie. With isolation turned off the page is the
-server's own copy of that client (`webclient.py`), never the container's,
+server's own copy of that client (`webclient`), never the container's,
 and its script runs on the web app's origin.
 
 **The encrypted lane** is the key-file clients', described next. The
@@ -89,7 +87,7 @@ calls. `POST /api/handshake/initiate` returns a nonce and its RSA-PSS
 signature, which the client verifies with the stored server public key, so a
 server that does not hold the private key is rejected before anything is
 sent. The session's AES-256-GCM key is then agreed in one of two versions
-(`server/app/e2ee.py`):
+(`crates/sealskin/src/e2ee.rs`):
 
 * **Version 2.** The client opens the initiate with 32 random bytes and the
   key encapsulation mechanisms it can use, ML-KEM-768 where the browser's
@@ -121,8 +119,8 @@ Session keys live in server memory and are dropped after a day of inactivity
 (`SEALSKIN_CRYPTO_SESSION_TTL_SECONDS`); a version 2 handshake's ML-KEM key
 lives there for a minute at most and serves one exchange.
 
-**Encrypted routes.** Every other JSON endpoint is served by an
-`EncryptedRoute`. Requests carry the crypto session id in `X-Session-ID` and
+**Encrypted routes.** Every other JSON endpoint is served through the
+`sealed` layer of `api.rs`. Requests carry the crypto session id in `X-Session-ID` and
 a body of the form `{"iv": ..., "ciphertext": ...}` (base64, AES-GCM). The
 response body is wrapped the same way. A JSON response for a request without
 a valid crypto session is refused rather than sent in the clear. Non-JSON
@@ -324,7 +322,7 @@ and the mobile app frame `popup.html`.
 
 A launch names itself (`launch_id`) and reserves its tab at the click on
 `launching.html`, a page of the web app's own origin that asks
-`/api/launch/progress/<id>` what stage the launch is at (`progress.py`),
+`/api/launch/progress/<id>` what stage the launch is at (`running`),
 shows it, and navigates itself to the session when it is ready. The tab is
 never navigated by the page that opened it, so nothing depends on keeping a
 handle to it.
@@ -349,7 +347,7 @@ a cookie's request that the browser does not mark as the web app's own.
   opens, and Chrome lets no page close a cross-origin tab it gave no opener,
   so a stopped session's tab closes itself instead: its page reloads to
   reconnect, and Caddy's check answers a page load of a session that is not
-  running with a page that closes its tab (`internal.stopped_page`). Caddy
+  running with a page that closes its tab (`stopped_page`). Caddy
   drops `Service-Worker-Allowed` from session responses, so a session's
   service worker cannot claim `/ui/`, and the web app's, registered with the scope `/ui/`, never claims a session.
 
@@ -366,9 +364,10 @@ bookmarklet sends a page or a selection.
 
 [Clusters](cluster.md) describes what an administrator sees. Underneath:
 
-* **Shared records** are objects under fixed keys (`store.MOUNTS`) in an
-  `ObjectStore`: a node's own files, a bucket, or another node's files over
-  the peer listener. `persistence` routes a path under a mount to the store,
+* **Shared records** are objects under fixed keys (`store::MOUNTS`) in a
+  store: a node's own files (`FileStore`), a bucket (`S3Store`), or another
+  node's files over the peer listener (`PeerStore`), either of the last two
+  mirrored into the node's files. `persistence` routes a path under a mount to the store,
   writes it on the condition that it is as this node last read it, and
   reloads what another node changed.
 * **Peer calls** go to a node's peer listener, a second Caddy site that
@@ -378,9 +377,9 @@ bookmarklet sends a page or a selection.
   server key, binding method, path, and body; a frontend's signature may
   carry the user the call acts for.
 * **Forwarding.** A frontend answers what it can and sends the rest on
-  unchanged: the dependencies in `routing` find the node a session or home
-  directory is on, or the node placement picks for a launch, and return that
-  node's answer.
+  unchanged: the routes find the node a session or home directory is on, or
+  the node placement picks for a launch, and `forward` (`api/cluster/peers.rs`)
+  returns that node's answer.
 * **Session traffic.** Caddy asks the API where a session path goes
   (`/internal/resolve_session`, `/internal/route`). For a session on another
   node the answer is that node's peer listener, and the node authorizes the
@@ -393,10 +392,11 @@ bookmarklet sends a page or a selection.
 
 All state is YAML and flat files under `/config`, described in
 [Configuration](configuration.md). The `persistence` module is the single
-reader and writer: atomic replacement, one lock per path so concurrent
-handlers never interleave, a hash of the last write so the file watcher can
-tell the server's own writes from an administrator's edits, and a
-`watchfiles` loop that reloads the affected file on change. The files the
+reader and writer: atomic replacement through a temporary file renamed over
+the old one, so concurrent writers never interleave and a reader never sees
+half a file, and a hash of the last write so the file watcher can tell the
+server's own writes from an administrator's edits. The watcher (`notify`, in
+`api.rs`) reloads the affected file on change. The files the
 nodes of a cluster share go through the object store the same way, wherever
 it keeps them.
 
@@ -407,39 +407,54 @@ reconciled with the backend at start-up and every 30 seconds after.
 
 ## Server modules
 
+The server is the `sealskin` crate, a library and the `sealskin` executable;
+the doc comment at the head of each module says how it works. Under
+`crates/sealskin/src`:
+
 ```
-server/main.py                thin wrapper: from app.main import main; main()
-server/setup.py               PEP 517 hook that reads ../VERSION for the wheel
-server/app/main.py            renders the Caddyfile, starts Caddy and uvicorn
-server/app/api.py             FastAPI factory, lifespan, background jobs, file watcher
-server/app/settings.py        setting definitions (environment variables), UI path resolution
-server/app/version.py         VERSION from the package (wheel) or the repo root (source)
-server/app/state.py           one container for all in-memory state
-server/app/persistence.py     atomic YAML read/write, per-file locks, change watcher, store routing
-server/app/store.py           the object store: files, S3, another node's files, and the local mirror
-server/app/cluster.py         node identity, registry, peer calls, live state, placement, joining
-server/app/routing.py         dependencies that forward a request to the node it concerns
-server/app/quota.py           session, storage, and time limits; usage records
-server/app/presence.py        whether anyone has a session open, as its Selkies reports
-server/app/progress.py        the stage a launch is at, for the page that waits on it
-server/app/homes.py           moving a home directory between nodes
-server/app/filesync.py        the users' shared files kept in the store
-server/app/sso.py             web sign-ins: OpenID Connect, SAML, the root key
-server/app/config_store.py    stores, installed records and resolution, templates, sessions, shares
-server/app/prootapps.py       PRoot Apps catalogs: the shared records and this node's copies of them
-server/app/security.py        handshake, EncryptedRoute, the lanes and who a request is, password hashing
-server/app/launch.py          build_launch_spec(), launch_application(), stop and swap
-server/app/docker_utils.py    Docker client and self-inspection, render nodes, image cache
-server/app/fsutil.py          filesystem helpers
-server/app/user_manager.py    users, admins and groups; how the settings of several groups combine
-server/app/providers/         provider interface, the Docker and Kubernetes providers
-server/app/routers/           one router per area: handshake, applications, launch, sessions,
-                              homedirs, admin, uploads, files, shares, internal, ui
-server/app/collaboration.py   room page, WebSocket and token fan-out
-server/app/Caddyfile.tpl      Caddy configuration template
-server/app/template_schema.yml  template editor variable definitions
-server/app/static/            landing page and the share password page
-server/tests/                 pytest suite
+main.rs                the executable: the settings, the start, the API until SIGINT or SIGTERM
+server.rs              the start: server key, state directories, Caddyfile, Caddy, admin.json, root key
+settings.rs            setting definitions (environment variables), UI and template schema paths
+api.rs, api/           the router, one module per area (accounts, applications, apps, auth, bakery,
+                       branding, cluster, dashboards, entry, policies, profiles, proot, providers,
+                       proxy_auth, sessions, ui, vpn); the sealed lane; the file watcher
+api/credentials.rs     who a request is, the companion lane, the same-origin check
+e2ee.rs                handshake key agreement, crypto sessions, AES-256-GCM envelopes
+persistence.rs         atomic file and YAML read/write, the hash of the last write, store routing
+store.rs, store/       the object store: files, S3, another node's files, and the local mirror
+cluster.rs, cluster/   node identity, registry, peer calls and certificates, placement, joining, leases
+quota.rs               session, storage, and time limits; usage records
+running.rs             launches a client follows, uploads being written, public shares' tokens
+homes.rs               where each user's home directories are
+filesync.rs            the users' shared files kept in the store
+sso.rs, sso/           web sign-ins: OpenID Connect, SAML and its XML signature check, the root key
+application_keys.rs    application keys and the root key
+users.rs               users, admins and groups; the settings a user's requests run under
+config_store.rs        application templates
+catalog.rs             app stores, the catalogs they publish, installed applications
+prootapps.rs           PRoot Apps catalogs: the shared records and this node's copies of them
+launch.rs              build_launch_spec(): environment, volumes, GPU, autostart, Docker run options
+backend.rs             the backend in use, Docker or Kubernetes
+provider.rs            the Docker provider
+docker.rs              the Docker Engine API client
+kubernetes.rs, kubernetes/  the Kubernetes provider: session pods, images, GPUs
+collaboration.rs       rooms, their WebSocket, and the token table
+vpn.rs, vpn/           VPN profiles, gateways on Docker, hubs on Kubernetes
+webclient.rs           an image's web client, exported once per digest and served by this node
+logging.rs             the log, `[time] [LEVEL] [logger] message`
+```
+
+Beside them:
+
+```
+crates/sealskin/assets/Caddyfile.tpl            Caddy configuration template
+crates/sealskin/assets/template_schema.yml      template editor variable definitions
+crates/sealskin/assets/public_password.html     the share password page
+crates/sealskin/assets/browser_policy_catalog/  browser policy catalogs, written by policy-catalog
+crates/sealskin/tests/                          integration tests, and the fixtures the tests read
+crates/sealskin/benches/, fuzz/                 benchmarks and fuzz targets
+crates/yaml/                                    the YAML the server reads and writes
+crates/policy-catalog/                          the tool that writes the browser policy catalogs
 ```
 
 ## Client layout
