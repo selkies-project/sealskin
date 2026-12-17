@@ -1,0 +1,958 @@
+{
+  "cases": {
+    "env": [
+      [
+        [
+          "api_port",
+          "42"
+        ],
+        [
+          "node_max_sessions",
+          "42"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          " 42 "
+        ],
+        [
+          "node_max_sessions",
+          " 42 "
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "\t42\n"
+        ],
+        [
+          "node_max_sessions",
+          "\t42\n"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "+42"
+        ],
+        [
+          "node_max_sessions",
+          "+42"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "-42"
+        ],
+        [
+          "node_max_sessions",
+          "-42"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "0042"
+        ],
+        [
+          "node_max_sessions",
+          "0042"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "1_000"
+        ],
+        [
+          "node_max_sessions",
+          "1_000"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "-0"
+        ],
+        [
+          "node_max_sessions",
+          "-0"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          ""
+        ],
+        [
+          "node_max_sessions",
+          ""
+        ]
+      ],
+      [
+        [
+          "api_port",
+          " "
+        ],
+        [
+          "node_max_sessions",
+          " "
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "0x10"
+        ],
+        [
+          "node_max_sessions",
+          "0x10"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "1.5"
+        ],
+        [
+          "node_max_sessions",
+          "1.5"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "ten"
+        ],
+        [
+          "node_max_sessions",
+          "ten"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "1__0"
+        ],
+        [
+          "node_max_sessions",
+          "1__0"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "_1"
+        ],
+        [
+          "node_max_sessions",
+          "_1"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "1_"
+        ],
+        [
+          "node_max_sessions",
+          "1_"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "- 5"
+        ],
+        [
+          "node_max_sessions",
+          "- 5"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "+"
+        ],
+        [
+          "node_max_sessions",
+          "+"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "9223372036854775807"
+        ],
+        [
+          "node_max_sessions",
+          "9223372036854775807"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "-9223372036854775808"
+        ],
+        [
+          "node_max_sessions",
+          "-9223372036854775808"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          " 7　"
+        ],
+        [
+          "node_max_sessions",
+          " 7　"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "٣٠"
+        ],
+        [
+          "node_max_sessions",
+          "٣٠"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "８0"
+        ],
+        [
+          "node_max_sessions",
+          "８0"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "1_०"
+        ],
+        [
+          "node_max_sessions",
+          "1_०"
+        ]
+      ],
+      [
+        [
+          "api_port",
+          "\u001c7"
+        ],
+        [
+          "node_max_sessions",
+          "\u001c7"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "true"
+        ],
+        [
+          "sso_force_login",
+          "true"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "True"
+        ],
+        [
+          "sso_force_login",
+          "True"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "TRUE"
+        ],
+        [
+          "sso_force_login",
+          "TRUE"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "1"
+        ],
+        [
+          "sso_force_login",
+          "1"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "yes"
+        ],
+        [
+          "sso_force_login",
+          "yes"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "Yes"
+        ],
+        [
+          "sso_force_login",
+          "Yes"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "YES"
+        ],
+        [
+          "sso_force_login",
+          "YES"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "on"
+        ],
+        [
+          "sso_force_login",
+          "on"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "false"
+        ],
+        [
+          "sso_force_login",
+          "false"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "0"
+        ],
+        [
+          "sso_force_login",
+          "0"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "no"
+        ],
+        [
+          "sso_force_login",
+          "no"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          ""
+        ],
+        [
+          "sso_force_login",
+          ""
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          " true"
+        ],
+        [
+          "sso_force_login",
+          " true"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "true "
+        ],
+        [
+          "sso_force_login",
+          "true "
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "2"
+        ],
+        [
+          "sso_force_login",
+          "2"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "y"
+        ],
+        [
+          "sso_force_login",
+          "y"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "t"
+        ],
+        [
+          "sso_force_login",
+          "t"
+        ]
+      ],
+      [
+        [
+          "legacy_auth",
+          "İ"
+        ],
+        [
+          "sso_force_login",
+          "İ"
+        ]
+      ],
+      [
+        [
+          "node_name",
+          ""
+        ],
+        [
+          "log_level",
+          ""
+        ]
+      ],
+      [
+        [
+          "node_name",
+          " x "
+        ],
+        [
+          "log_level",
+          " x "
+        ]
+      ],
+      [
+        [
+          "node_name",
+          "a,b"
+        ],
+        [
+          "log_level",
+          "a,b"
+        ]
+      ],
+      [
+        [
+          "node_name",
+          "é"
+        ],
+        [
+          "log_level",
+          "é"
+        ]
+      ]
+    ],
+    "written": [
+      {
+        "web_session_seconds": 5,
+        "sso_force_login": 5,
+        "sso_create_users": 5,
+        "oidc_scopes": 5,
+        "auto_sign_in": 5
+      },
+      {
+        "web_session_seconds": -5,
+        "sso_force_login": -5,
+        "sso_create_users": -5,
+        "oidc_scopes": -5,
+        "auto_sign_in": -5
+      },
+      {
+        "web_session_seconds": 3.7,
+        "sso_force_login": 3.7,
+        "sso_create_users": 3.7,
+        "oidc_scopes": 3.7,
+        "auto_sign_in": 3.7
+      },
+      {
+        "web_session_seconds": -3.7,
+        "sso_force_login": -3.7,
+        "sso_create_users": -3.7,
+        "oidc_scopes": -3.7,
+        "auto_sign_in": -3.7
+      },
+      {
+        "web_session_seconds": true,
+        "sso_force_login": true,
+        "sso_create_users": true,
+        "oidc_scopes": true,
+        "auto_sign_in": true
+      },
+      {
+        "web_session_seconds": false,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": false,
+        "auto_sign_in": false
+      },
+      {
+        "web_session_seconds": "5",
+        "sso_force_login": "5",
+        "sso_create_users": "5",
+        "oidc_scopes": "5",
+        "auto_sign_in": "5"
+      },
+      {
+        "web_session_seconds": " 5 ",
+        "sso_force_login": " 5 ",
+        "sso_create_users": " 5 ",
+        "oidc_scopes": " 5 ",
+        "auto_sign_in": " 5 "
+      },
+      {
+        "web_session_seconds": "1_0",
+        "sso_force_login": "1_0",
+        "sso_create_users": "1_0",
+        "oidc_scopes": "1_0",
+        "auto_sign_in": "1_0"
+      },
+      {
+        "web_session_seconds": "x",
+        "sso_force_login": "x",
+        "sso_create_users": "x",
+        "oidc_scopes": "x",
+        "auto_sign_in": "x"
+      },
+      {
+        "web_session_seconds": "yes",
+        "sso_force_login": "yes",
+        "sso_create_users": "yes",
+        "oidc_scopes": "yes",
+        "auto_sign_in": "yes"
+      },
+      {
+        "web_session_seconds": "True",
+        "sso_force_login": "True",
+        "sso_create_users": "True",
+        "oidc_scopes": "True",
+        "auto_sign_in": "True"
+      },
+      {
+        "web_session_seconds": "1.0",
+        "sso_force_login": "1.0",
+        "sso_create_users": "1.0",
+        "oidc_scopes": "1.0",
+        "auto_sign_in": "1.0"
+      },
+      {
+        "web_session_seconds": "",
+        "sso_force_login": "",
+        "sso_create_users": "",
+        "oidc_scopes": "",
+        "auto_sign_in": ""
+      },
+      {
+        "web_session_seconds": null,
+        "sso_force_login": null,
+        "sso_create_users": null,
+        "oidc_scopes": null,
+        "auto_sign_in": null
+      },
+      {
+        "web_session_seconds": 1.0,
+        "sso_force_login": 1.0,
+        "sso_create_users": 1.0,
+        "oidc_scopes": 1.0,
+        "auto_sign_in": 1.0
+      },
+      {
+        "web_session_seconds": 2,
+        "sso_force_login": 2,
+        "sso_create_users": 2,
+        "oidc_scopes": 2,
+        "auto_sign_in": 2
+      },
+      {
+        "web_session_seconds": [
+          "a"
+        ],
+        "sso_force_login": [
+          "a"
+        ],
+        "sso_create_users": [
+          "a"
+        ],
+        "oidc_scopes": [
+          "a"
+        ],
+        "auto_sign_in": [
+          "a"
+        ]
+      },
+      {
+        "web_session_seconds": {
+          "a": 1
+        },
+        "sso_force_login": {
+          "a": 1
+        },
+        "sso_create_users": {
+          "a": 1
+        },
+        "oidc_scopes": {
+          "a": 1
+        },
+        "auto_sign_in": {
+          "a": 1
+        }
+      }
+    ]
+  },
+  "answers": {
+    "env": [
+      {
+        "api_port": 42,
+        "node_max_sessions": 42
+      },
+      {
+        "api_port": 42,
+        "node_max_sessions": 42
+      },
+      {
+        "api_port": 42,
+        "node_max_sessions": 42
+      },
+      {
+        "api_port": 42,
+        "node_max_sessions": 42
+      },
+      {
+        "api_port": -42,
+        "node_max_sessions": -42
+      },
+      {
+        "api_port": 42,
+        "node_max_sessions": 42
+      },
+      {
+        "api_port": 1000,
+        "node_max_sessions": 1000
+      },
+      {
+        "api_port": 0,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "api_port": 9223372036854775807,
+        "node_max_sessions": 9223372036854775807
+      },
+      {
+        "api_port": -9223372036854775808,
+        "node_max_sessions": -9223372036854775808
+      },
+      {
+        "api_port": 7,
+        "node_max_sessions": 7
+      },
+      {
+        "api_port": 30,
+        "node_max_sessions": 30
+      },
+      {
+        "api_port": 80,
+        "node_max_sessions": 80
+      },
+      {
+        "api_port": 10,
+        "node_max_sessions": 10
+      },
+      {
+        "api_port": 8000,
+        "node_max_sessions": 0
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": true,
+        "sso_force_login": true
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "legacy_auth": false,
+        "sso_force_login": false
+      },
+      {
+        "node_name": "",
+        "log_level": ""
+      },
+      {
+        "node_name": " x ",
+        "log_level": " x "
+      },
+      {
+        "node_name": "a,b",
+        "log_level": "a,b"
+      },
+      {
+        "node_name": "é",
+        "log_level": "é"
+      }
+    ],
+    "written": [
+      {
+        "web_session_seconds": 5,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "5",
+        "auto_sign_in": "5"
+      },
+      {
+        "web_session_seconds": -5,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "-5",
+        "auto_sign_in": "-5"
+      },
+      {
+        "web_session_seconds": 3,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "3.7",
+        "auto_sign_in": "3.7"
+      },
+      {
+        "web_session_seconds": -3,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "-3.7",
+        "auto_sign_in": "-3.7"
+      },
+      {
+        "web_session_seconds": 1,
+        "sso_force_login": true,
+        "sso_create_users": true,
+        "oidc_scopes": "True",
+        "auto_sign_in": "True"
+      },
+      {
+        "web_session_seconds": 0,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "False",
+        "auto_sign_in": "False"
+      },
+      {
+        "web_session_seconds": 5,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "5",
+        "auto_sign_in": "5"
+      },
+      {
+        "web_session_seconds": 5,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": " 5 ",
+        "auto_sign_in": " 5 "
+      },
+      {
+        "web_session_seconds": 10,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "1_0",
+        "auto_sign_in": "1_0"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "x",
+        "auto_sign_in": "x"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": true,
+        "sso_create_users": true,
+        "oidc_scopes": "yes",
+        "auto_sign_in": "yes"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": true,
+        "sso_create_users": true,
+        "oidc_scopes": "True",
+        "auto_sign_in": "True"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "1.0",
+        "auto_sign_in": "1.0"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": false,
+        "sso_create_users": true,
+        "oidc_scopes": "openid profile email",
+        "auto_sign_in": ""
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": false,
+        "sso_create_users": true,
+        "oidc_scopes": "openid profile email",
+        "auto_sign_in": ""
+      },
+      {
+        "web_session_seconds": 1,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "1.0",
+        "auto_sign_in": "1.0"
+      },
+      {
+        "web_session_seconds": 2,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "2",
+        "auto_sign_in": "2"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "['a']",
+        "auto_sign_in": "['a']"
+      },
+      {
+        "web_session_seconds": 43200,
+        "sso_force_login": false,
+        "sso_create_users": false,
+        "oidc_scopes": "{'a': 1}",
+        "auto_sign_in": "{'a': 1}"
+      }
+    ]
+  }
+}

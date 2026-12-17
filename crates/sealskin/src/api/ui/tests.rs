@@ -471,27 +471,19 @@ fn http_dates_are_read_as_parsedate_reads_them() {
     assert_eq!(parse_date("yesterday"), None);
 }
 
-/// The schema this server serves is the one the Python on the `PATH` reads from the same file.
+/// The schema this server serves is the one the Python server read from the same file (its
+/// `load_template_schema().model_dump()`, recorded).
 #[test]
-fn the_template_schema_is_the_one_python_reads() {
+fn the_template_schema_is_the_one_python_read() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../server/app/template_schema.yml"
     );
     let ours = template_schema(path).expect("the schema");
-    let script = "import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom app.routers.ui import load_template_schema\nprint(json.dumps(load_template_schema().model_dump()))";
-    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server");
-    let Ok(output) = std::process::Command::new("python3")
-        .args(["-c", script, server])
-        .output()
-    else {
-        return;
-    };
-    if !output.status.success() {
-        // A Python without the server's packages: the parity scenario holds the schema instead.
-        return;
-    }
-    let python: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let python: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/ui/template_schema.json"
+    ))
+    .expect("JSON");
     assert_eq!(ours, python);
     let settings = ours["settings"].as_array().expect("settings");
     let mut names: Vec<&str> = settings

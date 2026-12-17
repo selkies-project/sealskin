@@ -250,46 +250,14 @@ fn addresses_off_the_public_internet_are_not_public() {
     }
 }
 
-/// The first and last address of every range Python's `ipaddress` tables and `netguard` name,
-/// and the ones beside them, judged as `netguard.is_public` judges them.
+/// The first and last address of every range Python's `ipaddress` tables and the Python server's
+/// `netguard` named, and the ones beside them, judged as `netguard.is_public` judged them
+/// (recorded in the docker-sealskin image, Python 3.14.10).
 #[test]
-fn addresses_are_judged_as_python_judges_them() {
-    let script = r#"
-import ipaddress, json, sys
-sys.path.insert(0, sys.argv[1])
-from app import netguard
-nets = [*ipaddress._IPv4Constants._private_networks, *ipaddress._IPv4Constants._private_networks_exceptions,
-        ipaddress._IPv4Constants._public_network, ipaddress._IPv4Constants._multicast_network,
-        *ipaddress._IPv6Constants._private_networks, *ipaddress._IPv6Constants._private_networks_exceptions,
-        ipaddress._IPv6Constants._sitelocal_network, ipaddress._IPv6Constants._multicast_network,
-        *netguard._EMBEDDED_IPV4, ipaddress.ip_network("2001::/32"), ipaddress.ip_network("2002::/16")]
-seen = []
-for net in nets:
-    for ip in (net.network_address, net.broadcast_address):
-        for step in (-1, 0, 1):
-            try:
-                seen.append(str(ip + step))
-            except ipaddress.AddressValueError:
-                pass
-for v4 in ("8.8.8.8", "10.0.0.1", "127.0.0.1", "100.64.0.1", "192.0.0.9"):
-    seen += [f"::ffff:{v4}", f"64:ff9b::{v4}", f"::{v4}", str(ipaddress.ip_address("2002::") + (int(ipaddress.ip_address(v4)) << 80)),
-             str(ipaddress.ip_address(f"2001::") + (((~int(ipaddress.ip_address(v4))) & 0xFFFFFFFF)))]
-print(json.dumps({address: netguard.is_public(address) for address in seen}))
-"#;
-    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server");
-    let python = std::env::var("SEALSKIN_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
-    let Ok(output) = std::process::Command::new(python)
-        .args(["-c", script, server])
-        .output()
-    else {
-        return;
-    };
-    if !output.status.success() {
-        // A Python without the server's packages: the address cases above hold the rule.
-        return;
-    }
+fn addresses_are_judged_as_python_judged_them() {
     let judged: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_slice(&output.stdout).expect("JSON");
+        serde_json::from_str(include_str!("../../tests/fixtures/fetch/is_public.json"))
+            .expect("JSON");
     assert!(judged.len() > 200, "{}", judged.len());
     for (address, public) in judged {
         let parsed: IpAddr = address.parse().expect("an address");
