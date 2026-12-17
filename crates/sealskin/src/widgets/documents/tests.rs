@@ -246,17 +246,20 @@ const ISO_TIMES: &[(&str, &str)] = &[
     ("2024-01-02T10:30:00+24:00", "-"),
     ("2024-01-02T10:30:00Z+01", "-"),
     ("2024-01-02T10:30:00.", "-"),
+    ("2024-01-02T10:30:00.Z", "-"),
+    ("20240102T103000,-0530", "-"),
+    ("2024-01-02T10:30.Z", "-"),
     ("2024-01", "-"),
 ];
 
 #[test]
-fn iso_times_are_read_as_python_3_14_reads_them() {
+fn iso_times_are_read_as_python_3_14_10_reads_them() {
     for (text, reading) in ISO_TIMES {
         assert_eq!(iso_reading(text), *reading, "{text}");
     }
 }
 
-/// Mutations of ISO times read as the `python3` the tests run reads them, where it is 3.14 or
+/// Mutations of ISO times read as the `python3` the tests run reads them, where it is 3.14.10 or
 /// later (the docker-sealskin image's Python).
 #[test]
 fn mutated_iso_times_are_read_as_python_reads_them() {
@@ -299,7 +302,7 @@ fn mutated_iso_times_are_read_as_python_reads_them() {
         cases.push(text.into_iter().collect());
     }
     let script = "import datetime, json, sys\n\
-        if sys.version_info < (3, 14): sys.exit()\n\
+        if sys.version_info < (3, 14, 10): sys.exit()\n\
         epoch = datetime.datetime(1970, 1, 1)\n\
         us = datetime.timedelta(microseconds=1)\n\
         for text in json.load(sys.stdin):\n\
@@ -324,7 +327,7 @@ fn mutated_iso_times_are_read_as_python_reads_them() {
     let output = child.wait_with_output().expect("python3 ran");
     let expected = String::from_utf8_lossy(&output.stdout);
     if expected.is_empty() {
-        eprintln!("This python3 is older than 3.14; nothing compared.");
+        eprintln!("This python3 is older than 3.14.10; nothing compared.");
         return;
     }
     let differing: Vec<String> = cases

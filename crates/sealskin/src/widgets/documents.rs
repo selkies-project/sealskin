@@ -122,7 +122,7 @@ pub fn seconds_of(instant: &Timestamp) -> f64 {
     micros / 1e6
 }
 
-/// The wall time and offset in seconds CPython 3.14's `datetime.fromisoformat` reads (the
+/// The wall time and offset in seconds CPython 3.14.10's `datetime.fromisoformat` reads (the
 /// docker-sealskin image's Python), following its C parser over the UTF-8 text and the NUL after
 /// it; no offset for a naive time. A week date names its day, `24:00` the next day's midnight, and
 /// an offset's fraction of a second moves the wall time instead.
@@ -335,17 +335,18 @@ fn clock_of(bytes: &[u8], start: usize, end: usize) -> Option<([i64; 4], bool)> 
         if index == 0 {
             colons = next == b':';
         }
-        if at >= end {
+        // Python 3.14.10 on: a decimal mark needs a digit after it, whatever follows.
+        if matches!(next, b'.' | b',') {
+            if index < 2 || at >= end {
+                return None;
+            }
+            break;
+        } else if at >= end {
             return Some((parts, next != 0));
         } else if colons && next == b':' {
             if index == 2 {
                 return None;
             }
-        } else if matches!(next, b'.' | b',') {
-            if index < 2 {
-                return None;
-            }
-            break;
         } else if !colons {
             at -= 1;
         } else {
