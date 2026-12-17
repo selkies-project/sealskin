@@ -260,15 +260,17 @@ pub fn rgba(data: &[u8], header: &Header) -> Option<Vec<u8>> {
     if status != 0 {
         return None;
     }
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        if cmyk {
-            // `CMYK;I`, then `cmyk2rgb`.
-            let black = pixel[3];
+    // Any other picture comes as RGBX, which libjpeg-turbo writes with X at 255.
+    if cmyk {
+        // `CMYK;I`, then `cmyk2rgb`, in sixteen bits so that it runs as one vector loop.
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let black = u16::from(pixel[3]);
             for band in &mut pixel[..3] {
-                *band = black - super::muldiv255(255 - *band, black);
+                let product = (255 - u16::from(*band)) * black + 128;
+                *band = (black - (((product >> 8) + product) >> 8)).to_le_bytes()[0];
             }
+            pixel[3] = 255;
         }
-        pixel[3] = 255;
     }
     Some(pixels)
 }
