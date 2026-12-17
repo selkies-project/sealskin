@@ -159,7 +159,8 @@ jobs:
 
       - name: Package the Rust server
         # Each archive holds one folder: the executable, and beside it the UI, the template
-        # schema and the browser policy translations it reads from there.
+        # schema and the browser policy translations it reads from there, and the notices of
+        # what it links in.
         run: |
           VERSION=$(cat VERSION)
           for arch in x86_64 aarch64; do
@@ -168,6 +169,7 @@ jobs:
             install -m 755 "server-bin/server-bin-${arch}/sealskin" "${dir}/sealskin"
             cp -r client/dist/ui "${dir}/ui"
             cp crates/sealskin/assets/template_schema.yml "${dir}/"
+            cp crates/sealskin/THIRD-PARTY-NOTICES.txt "${dir}/"
             cp -r crates/sealskin/assets/browser_policy_catalog/l10n "${dir}/browser_policy_catalog/l10n"
             tar --owner=0 --group=0 --numeric-owner -czf "${dir}.tar.gz" "${dir}"
           done

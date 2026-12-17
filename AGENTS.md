@@ -57,6 +57,10 @@ they are. ESLint refuses the rest and takes no inline configuration.
   `cargo run -p policy-catalog` (`crates/policy-catalog`) from the engines' definitions at the
   revisions it pins, never by hand; their translations are fetched by the same tool with
   `--translations` when the server is packaged and are not committed.
+- `crates/sealskin/THIRD-PARTY-NOTICES.txt`, which the release archives carry beside the
+  executable, is rendered from `Cargo.lock` by cargo-about (the command is in
+  `crates/sealskin/about.toml`); a change to the server's dependencies renders it again, which
+  CI's `notices` job checks.
 - All backend access goes through `backend`, which answers for the provider in use (Docker's also
   through `docker`), all YAML through `persistence`, and every launch through
   `launch::build_launch_spec`.

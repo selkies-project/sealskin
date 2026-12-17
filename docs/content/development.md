@@ -57,6 +57,12 @@ and Caddy on the `PATH` and skip without them; `SEALSKIN_TLS_TESTS=required`
 makes a missing tool a failure, which is how CI's `tls-groups` job runs them,
 built static, on the Alpine of the image's base and the release after it.
 
+The release archives carry `crates/sealskin/THIRD-PARTY-NOTICES.txt`, the
+licenses and notices of everything the executable links in, rendered by
+cargo-about from `Cargo.lock` with `about.toml` and `about.hbs` beside it.
+After a change to the server's dependencies, render it again with the command
+in `about.toml`; CI's `notices` job fails while it differs.
+
 CI uploads the coverage and the results of the client's tests to Codecov.
 
 ### Running it locally

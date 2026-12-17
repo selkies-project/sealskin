@@ -50,7 +50,7 @@ so a release the stores already received fails at the upload.
 | --- | --- |
 | `sealskin-chrome-v<VERSION>.zip`, `sealskin-firefox-v<VERSION>.zip` | `browser_extension/build.sh` |
 | `sealskin-v<VERSION>.apk`, `sealskin-v<VERSION>.ipa` | `mobile/build.sh` and the iOS job |
-| `sealskin-server-v<VERSION>-linux-x86_64.tar.gz`, `sealskin-server-v<VERSION>-linux-aarch64.tar.gz` | `server-binaries.yml`: the server built static in Alpine's musl toolchain on a runner of each architecture, packaged with `client/dist/ui`, `template_schema.yml`, and the browser policy translations beside it; what the container image runs |
+| `sealskin-server-v<VERSION>-linux-x86_64.tar.gz`, `sealskin-server-v<VERSION>-linux-aarch64.tar.gz` | `server-binaries.yml`: the server built static in Alpine's musl toolchain on a runner of each architecture, packaged with `client/dist/ui`, `template_schema.yml`, the browser policy translations, and `THIRD-PARTY-NOTICES.txt` beside it; what the container image runs |
 | `sealskin-ui-v<VERSION>.tar.gz` | `tar` of `client/dist/ui` |
 
 ### Stores

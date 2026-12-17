@@ -1,0 +1,71 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# cargo-about's view of the executable the release ships, for THIRD-PARTY-NOTICES.txt:
+#
+#     cargo about generate --locked -m crates/sealskin/Cargo.toml crates/sealskin/about.hbs \
+#         -o crates/sealskin/THIRD-PARTY-NOTICES.txt
+#
+# The licenses are deny.toml's, and IJG, which libjpeg-turbo carries beside its BSD terms.
+
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "IJG",
+]
+# The release targets; build tools and test-only crates ship in nothing.
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# The C libraries the -sys crates build from their sources and link in: their own license files
+# rather than the bindings' metadata.
+# AWS-LC's one file holds the licenses of all its parts (ISC, Apache-2.0, MIT, BSD-3-Clause and
+# OpenSSL's) with their notices; it is listed once, under ISC, the license its own code offers.
+[aws-lc-sys.clarify]
+license = "ISC"
+
+[[aws-lc-sys.clarify.files]]
+path = "aws-lc/LICENSE"
+license = "ISC"
+checksum = "977c541bd25ffe36975dde25c028c0cd15ddf3d08243983b58e8a6a3d9447523"
+
+[turbojpeg-sys.clarify]
+license = "(Unlicense OR MIT) AND BSD-3-Clause AND IJG"
+
+[[turbojpeg-sys.clarify.files]]
+path = "libjpeg-turbo/LICENSE.md"
+license = "BSD-3-Clause"
+checksum = "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430"
+
+[[turbojpeg-sys.clarify.files]]
+path = "libjpeg-turbo/README.ijg"
+license = "IJG"
+checksum = "00ef065f71b51bcda7e3abea4797fb4faad135ddcdc55ce260927a81ac64bb25"
+start = "LEGAL ISSUES\n============"
+end = "the product vendor.\n"
+
+[libz-sys.clarify]
+license = "(MIT OR Apache-2.0) AND Zlib"
+
+[[libz-sys.clarify.files]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "34c467b6945a22696d060b8fdd2379d464acb3408d4c599d3dc5fe4fa1b4c84f"
+
+[[libz-sys.clarify.files]]
+path = "src/zlib/LICENSE"
+license = "Zlib"
+checksum = "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"

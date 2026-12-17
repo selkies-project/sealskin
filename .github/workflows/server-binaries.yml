@@ -4,7 +4,8 @@ name: Server executables
 # image ships on (linux/amd64 and linux/arm64), each on a runner of its own architecture inside
 # Alpine's musl toolchain, so it runs on any Linux without a C library beside it. The Pre-release
 # and Release workflows call this and package each executable with the served UI, the template
-# schema, and the browser policy translations beside it (the layout the server reads them from).
+# schema, and the browser policy translations beside it (the layout the server reads them from),
+# and the third-party notices of what it links in (crates/sealskin/THIRD-PARTY-NOTICES.txt).
 # libjpeg-turbo is built from its source with its SIMD code, which takes CMake and NASM.
 
 on:
