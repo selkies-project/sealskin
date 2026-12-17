@@ -137,10 +137,6 @@ jobs:
         with:
           node-version: 22
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
       - name: Build served UI and shells
         working-directory: client
         run: |
@@ -152,15 +148,8 @@ jobs:
           VERSION=$(cat VERSION)
           tar -C client/dist -czf "sealskin-ui-v${VERSION}.tar.gz" ui
 
-      - name: Build server wheel
-        run: |
-          cp -r client/dist/ui server/app/ui
-          cp VERSION server/app/VERSION
-          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
-          cargo run --locked -p policy-catalog -- --translations
-          python -m build --wheel server/
-          VERSION=$(cat VERSION)
-          mv "server/dist/sealskin_server-${VERSION}-py3-none-any.whl" "sealskin_server-${VERSION}-py3-none-any.whl"
+      - name: Fetch the browser policy translations
+        run: cargo run --locked -p policy-catalog -- --translations
 
       - name: Fetch the Rust server's executables
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -239,5 +228,4 @@ jobs:
             browser_extension/sealskin-firefox-v*.zip
             mobile-dist/sealskin-v*.apk
             mobile-dist/sealskin-v*.ipa
-            sealskin_server-*-py3-none-any.whl
             sealskin-server-v*-linux-*.tar.gz

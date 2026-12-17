@@ -102,9 +102,6 @@ loading the extension, the mobile shells, and this site.
 [**Troubleshooting and FAQ**](faq.md): certificates, Firefox, mobile, GPUs,
 and Docker.
 
-[**Server Reference**](reference/index.mdx): generated from the server's
-docstrings.
-
 ## Support and source
 
 * Source and issues: <https://github.com/selkies-project/sealskin>

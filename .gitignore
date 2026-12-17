@@ -1,10 +1,7 @@
 codeto*
 client/node_modules/
 client/dist/
-server/.venv/
-__pycache__/
-.pytest_cache/
-.ruff_cache/
+server/app/browser_policy_catalog/l10n/
 */node_modules/
 .DS_Store
 /target/

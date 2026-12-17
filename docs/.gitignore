@@ -5,8 +5,6 @@
 .source
 /public/assets
 /.cache
-/.venv-docs
-/content/reference
 
 # build
 /.next/

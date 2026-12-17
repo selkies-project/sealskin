@@ -36,50 +36,6 @@ jobs:
           tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
           PATH="${PWD}:${PATH}" ./actionlint -color
 
-  server:
-    name: Server lint and tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
-      - name: Install server dependencies
-        run: |
-          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
-          # A server pin the lock lags behind fails here: the tests would run other versions than the wheel ships
-          python - <<'EOF'
-          import importlib.metadata, re, sys
-          pins = (re.match(r"([\w.-]+)(?:\[[^]]*\])?==(\S+)", line) for line in open("server/requirements.txt"))
-          stale = [pin[0] for pin in pins if pin and importlib.metadata.version(pin[1]) != pin[2]]
-          command = next(line.lstrip("# ").strip() for line in open("server/requirements-ci.txt") if line.startswith("#    pip-compile"))
-          sys.exit(f"server/requirements-ci.txt predates {stale}; in server/, on Python 3.11, run: {command}" if stale else 0)
-          EOF
-
-      - name: Lint
-        run: ruff check server
-
-      - name: Tests
-        run: pytest server/tests --cov=server/app --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
-
-      - name: Upload the coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.xml
-          flags: server
-
-      - name: Upload the test results to Codecov
-        if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          report_type: test_results
-          files: junit.xml
-          flags: server
-
   tls-groups:
     name: TLS on Alpine ${{ matrix.alpine }}
     runs-on: ubuntu-latest
@@ -186,33 +142,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
       # 26, whose WebCrypto has the ML-KEM-768 the scenarios' hybrid handshake uses
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
-      - name: Install the server's and the harness's dependencies
-        run: |
-          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
-          npm ci --ignore-scripts --prefix client
+      - name: Install the harness's dependencies
+        run: npm ci --ignore-scripts --prefix client
 
-      # The assembler of libjpeg-turbo's SIMD code, which the Rust server builds from its source
+      # The assembler of libjpeg-turbo's SIMD code, which the server builds from its source
       - name: Install NASM
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
 
-      # The server of this tree held to the answers recorded from it (tests/parity), with no container engine
+      # The server of this tree, built with the runner's rustup toolchain, held to the answers
+      # recorded in tests/parity, with no container engine
       - name: Parity scenarios
         working-directory: client
         run: npm run parity
-
-      # The Rust server, built with the runner's rustup toolchain, held to the scenarios it declares
-      - name: Parity scenarios of the Rust server
-        working-directory: client
-        run: npm run parity:rust
 
   rust:
     name: Rust server build, lint and tests
@@ -236,45 +182,16 @@ jobs:
       - name: Tests
         run: cargo test --locked --workspace
 
-  wheel:
-    name: Build wheel
+  translations:
+    name: Browser policy translations
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
-      - name: Build UI
-        working-directory: client
-        run: |
-          npm ci --ignore-scripts
-          SEALSKIN_BUILD_STRICT=1 node build.ts --target ui
-
-      - name: Copy UI and VERSION into package
-        run: |
-          cp -r client/dist/ui server/app/ui
-          cp VERSION server/app/VERSION
-
+      # What a release packages beside the server, fetched as the release fetches it
       - name: Fetch the browser policy translations
         run: |
-          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
           cargo run --locked -p policy-catalog -- --translations
-
-      - name: Build wheel
-        run: |
-          python -m build --wheel server/
-
-      - name: Validate wheel contents
-        run: |
-          twine check server/dist/*.whl
-          python -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); \
-            assert any('app/main.py' in n for n in names), 'missing app/main.py'; \
-            assert any('app/ui/' in n for n in names), 'missing UI assets'; \
-            assert any('VERSION' in n for n in names), 'missing VERSION'; \
-            print('Wheel contents OK')" server/dist/*.whl
+          ls server/app/browser_policy_catalog/l10n/chromium.de.json server/app/browser_policy_catalog/l10n/firefox.de.json

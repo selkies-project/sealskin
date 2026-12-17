@@ -3,8 +3,8 @@
  * scenario under `scenarios/` (or the files named, with or without `.json`)
  * twice, each time on a server of its own, and writes what the server
  * answered into the file as every step's `expect` (`lib/match.ts` says how
- * two runs become one recording). The server recorded from is the reference:
- * the Python server of this tree.
+ * two runs become one recording). The server recorded from is the server of
+ * this tree, built as `parity.test.ts` builds it.
  * @module
  */
 
@@ -15,6 +15,7 @@ import { isRecord } from '../../client/src/lib/narrow.ts';
 import { matcherOf, merge } from './lib/match.ts';
 import { Origin } from './lib/origin.ts';
 import { HERE, readScenario, World, type Scenario } from './lib/scenario.ts';
+import { buildServer } from './lib/server.ts';
 
 /** What no recording may hold: a private key, an application key, or a signed token. */
 const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY-----|ssk_[0-9a-f]{8,}_[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
@@ -98,6 +99,7 @@ const names = process.argv.slice(2).map((name) => (name.endsWith('.json') ? name
 const files = fs.readdirSync(path.join(HERE, 'scenarios')).filter((name) => name.endsWith('.json') && (names.length === 0 || names.includes(name))).sort();
 const unknown = names.filter((name) => !files.includes(name));
 if (unknown.length) throw new Error(`No scenario named ${unknown.join(', ')}`);
+buildServer();
 const origin = await Origin.start(path.join(HERE, 'fixtures/origin'));
 let failed = 0;
 try {

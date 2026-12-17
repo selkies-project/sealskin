@@ -11,7 +11,6 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p ../tests/parity/tsconfig.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 . && cd ../tests/parity && eslint --flag unstable_native_nodejs_ts_config --max-warnings 0 .",
     "parity": "node --test ../tests/parity/*.test.ts",
-    "parity:rust": "SEALSKIN_PARITY_SERVER=rust node --test ../tests/parity/*.test.ts",
     "parity:record": "node ../tests/parity/record.ts",
     "watch": "node build.ts --watch"
   },

@@ -442,9 +442,6 @@ server/app/static/            landing page and the share password page
 server/tests/                 pytest suite
 ```
 
-The [Server Reference](reference/index.mdx) is generated from these modules'
-docstrings.
-
 ## Client layout
 
 ```

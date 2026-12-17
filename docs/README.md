@@ -11,8 +11,7 @@ npm run dev              # http://localhost:3000
 npm run build            # static site in out/
 npm run build:versions   # the published layout: every version in out/, see below
 npm run check-links      # every link and anchor in out/ must resolve
-npm run generate:api     # regenerate content/reference from the server docstrings
-npm run generate:settings  # regenerate content/settings.md from server/app/settings.py
+npm run generate:settings  # regenerate content/settings.md from the server's settings table
 ```
 
 Everything is prerendered: GitHub Pages serves files, so the export carries

@@ -4,22 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node scripts/sync-assets.mjs && node scripts/generate-python-docs.mjs",
+    "predev": "node scripts/sync-assets.mjs",
     "dev": "next dev",
-    "prebuild": "node scripts/sync-assets.mjs && node scripts/generate-python-docs.mjs",
+    "prebuild": "node scripts/sync-assets.mjs",
     "build": "next build",
     "postbuild": "node scripts/mirror-page-urls.mjs",
     "build:versions": "node scripts/build-versions.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "check-links": "node scripts/check-links.mjs",
-    "generate:api": "node scripts/generate-python-docs.mjs",
-    "generate:settings": "python3 scripts/generate-settings-doc.py"
+    "generate:settings": "cd .. && SEALSKIN_WRITE_SETTINGS_REFERENCE=1 cargo test -p sealskin --lib settings::tests::the_settings_reference_is_the_tables"
   },
   "dependencies": {
     "@mdx-js/mdx": "^3.1.1",
     "fumadocs-core": "16.17.9",
     "fumadocs-mdx": "15.4.10",
-    "fumadocs-python": "^1.0.7",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.17.9",
     "lucide-react": "^1.91.0",
     "next": "16.5.1",
