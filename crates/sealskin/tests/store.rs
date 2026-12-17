@@ -669,6 +669,15 @@ async fn a_node_of_a_bucket_is_a_member_as_it_registers() {
         "node_address" => Some("east:8444".into()),
         "node_gpus" => Some("/dev/dri/none".into()),
         "server_private_key_path" => Some(key.to_string_lossy().into_owned()),
+        // Laid out as the container lays it out: the first start writes `admin.json` three levels
+        // above the keys.
+        "keys_base_path" => Some(
+            state
+                .path()
+                .join("config/.config/sealskin/keys")
+                .to_string_lossy()
+                .into_owned(),
+        ),
         other if other.ends_with("_path") || other == "upload_dir" => {
             Some(state.path().join(other).to_string_lossy().into_owned())
         }
