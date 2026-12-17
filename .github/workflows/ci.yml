@@ -98,16 +98,27 @@ jobs:
           persist-credentials: false
 
       # The runner's OpenSSL predates the hybrid post-quantum group, so the handshake tests run on
-      # the base of the LinuxServer.io image, with its Caddy, Python and OpenSSL, and may not skip.
+      # the base of the LinuxServer.io image, with its Caddy and OpenSSL, and may not skip. They are
+      # built static where the release is built (server-binaries.yml's image), and run there.
+      - name: Build the server's tests
+        env:
+          RUST_IMAGE: rust@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383
+        run: |
+          docker run --rm -v "${PWD}:/src" -w /src "${RUST_IMAGE}" sh -euc '
+            apk add --no-cache musl-dev cmake make nasm > /dev/null
+            mkdir -p target
+            cargo test --locked -p sealskin --lib --no-run 2> target/tests.log || { cat target/tests.log; exit 1; }
+            cp "$(sed -n "s|.*Executable unittests src/lib.rs (\(.*\))|\1|p" target/tests.log)" target/tls-tests
+            chown -R "$(stat -c %u:%g /src)" target
+          '
+
       - name: Handshake tests on Alpine ${{ matrix.alpine }}
         run: |
-          docker run --rm -v "${PWD}:/src:ro" -w /src/server \
+          docker run --rm -v "${PWD}:/src:ro" -w /src \
             -e SEALSKIN_TLS_TESTS=required -e SEALSKIN_EXPECT_PQ_CERT=${{ matrix.ml_dsa }} \
-            -e PYTHONDONTWRITEBYTECODE=1 alpine:${{ matrix.alpine }} sh -euc '
-              apk add --no-cache caddy openssl python3 py3-pip > /dev/null
-              python3 -m venv /tmp/venv
-              /tmp/venv/bin/pip install --require-hashes --only-binary :all: -q -r requirements-ci.txt
-              /tmp/venv/bin/pytest -p no:cacheprovider -rs tests/test_tls_groups.py
+            alpine:${{ matrix.alpine }} sh -euc '
+              apk add --no-cache caddy openssl > /dev/null
+              target/tls-tests cluster::peer::tls_tests
             '
 
   client:

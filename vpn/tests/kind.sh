@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs the server's own Kubernetes code for VPN hubs and spokes (server/tests/test_vpn_kind.py)
-# against a kind cluster, on a host with Docker, kind, kubectl, the kernel's WireGuard and the
-# server's Python requirements; the VPN gateway image workflow runs it before the image is published.
+# Runs the server's own Kubernetes code for VPN hubs and spokes (the kind tests of
+# crates/sealskin/src/vpn/hubs/tests.rs) against a kind cluster, on a host with Docker, kind,
+# kubectl, jq, the kernel's WireGuard and the Rust toolchain the server builds with (cargo, CMake,
+# NASM); the VPN gateway image workflow runs it before the image is published.
 #
 # The cluster runs the image under test, loaded into it, and pulls the previous release's by
 # digest. Its hubs leave through an OpenVPN 2.7 server on the cluster's Docker network (lib.sh).
@@ -16,8 +17,7 @@
 # profile is unloaded before its test; elsewhere that test fails on such a host. A cluster's own
 # runtime confines its pods by a profile of its own, which no host profile reaches.
 #
-# Usage: kind.sh <image> <previous image>; PYTHON names the interpreter with the server's
-# requirements (python3).
+# Usage: kind.sh <image> <previous image>
 set -euo pipefail
 
 IMAGE=${1:?usage: kind.sh <image> <previous image>}
@@ -82,15 +82,11 @@ start_server 2.7 "$ALPINE_324" kind
 
 say "The server's service account and Role"
 kubectl create namespace "$NAMESPACE"
-"${PYTHON:-python3}" - "$ROOT/kubernetes/sealskin.yml" << 'PY' | kubectl -n "$NAMESPACE" apply -f -
-import sys
-
-import yaml
-
-with open(sys.argv[1], encoding="utf-8") as handle:
-    documents = [d for d in yaml.safe_load_all(handle) if d and d.get("kind") in ("ServiceAccount", "Role", "RoleBinding")]
-print(yaml.safe_dump_all(documents))
-PY
+# kubectl writes the file's objects one after another, or as one List
+kubectl -n "$NAMESPACE" create --dry-run=client -o json -f "$ROOT/kubernetes/sealskin.yml" \
+  | jq 'if .kind == "List" then .items[] else . end
+    | select(.kind == "ServiceAccount" or .kind == "Role" or .kind == "RoleBinding")' \
+  | kubectl -n "$NAMESPACE" apply -f -
 kubectl -n "$NAMESPACE" create token sealskin --duration 1h > "$WORK/token"
 kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$WORK/ca.crt"
 
@@ -100,15 +96,20 @@ export SEALSKIN_KIND_TESTS=required \
   SEALSKIN_KIND_NAMESPACE="$NAMESPACE" SEALSKIN_KIND_IMAGE="$IMAGE" SEALSKIN_KIND_PREVIOUS_IMAGE="$PREVIOUS" \
   SEALSKIN_KIND_PROFILE="$WORK/provider.ovpn" SEALSKIN_KIND_PASSWORD="$WORK/pki/password" \
   SEALSKIN_KIND_LOCAL_CIDRS="$LOCAL_CIDRS" SEALSKIN_KIND_SERVER_TUN_IP="$SERVER_TUN_IP"
-cd "$ROOT/server"
+cd "$ROOT"
+TESTS=vpn::hubs::tests
+say "The server's tests, built"
+cargo test --locked -p sealskin --lib --no-run
 
 say "The server's code against it, with the image under test"
-"${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py -k "not previous"
+cargo test --locked -p sealskin --lib -- --exact \
+  "$TESTS::a_spoke_and_its_hub_hold_its_key_and_a_hub_reconcile_starts_again_takes_it_back"
 
 say "The server's code against it, with the previous release"
 if [[ "${SEALSKIN_KIND_UNLOAD_WG_PROFILE:-}" = 1 ]] && [[ -f /etc/apparmor.d/wg ]]; then
   sudo apparmor_parser -R /etc/apparmor.d/wg
   say "unloaded the host's AppArmor profile for /usr/bin/wg"
 fi
-"${PYTHON:-python3}" -m pytest -p no:cacheprovider -rs -v tests/test_vpn_kind.py -k previous
+cargo test --locked -p sealskin --lib -- --exact \
+  "$TESTS::a_hub_of_the_previous_image_gives_its_spoke_no_key_and_carries_it_all_the_same"
 say "All passed"

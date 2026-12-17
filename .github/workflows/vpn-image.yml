@@ -15,19 +15,19 @@ on:
       - VERSION
       - .github/workflows/vpn-image.yml
       - kubernetes/sealskin.yml
-      - server/app/vpn.py
-      - server/app/vpn_kube.py
-      - server/app/providers/kubernetes_provider.py
-      - server/tests/test_vpn_kind.py
+      - crates/sealskin/src/vpn.rs
+      - "crates/sealskin/src/vpn/**"
+      - crates/sealskin/src/kubernetes.rs
+      - "crates/sealskin/src/kubernetes/**"
   pull_request:
     paths:
       - "vpn/**"
       - .github/workflows/vpn-image.yml
       - kubernetes/sealskin.yml
-      - server/app/vpn.py
-      - server/app/vpn_kube.py
-      - server/app/providers/kubernetes_provider.py
-      - server/tests/test_vpn_kind.py
+      - crates/sealskin/src/vpn.rs
+      - "crates/sealskin/src/vpn/**"
+      - crates/sealskin/src/kubernetes.rs
+      - "crates/sealskin/src/kubernetes/**"
 
 permissions:
   contents: read
@@ -68,13 +68,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
-      - name: Install server dependencies
-        run: |
-          pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
+      # The assembler of libjpeg-turbo's SIMD code, which the server's tests build from its source
+      - name: Install NASM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
