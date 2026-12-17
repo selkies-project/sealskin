@@ -22,19 +22,26 @@
 //! and the rest read on; an end tag closes the open element whatever it names; an attribute without
 //! its value is dropped, and a start tag whose attributes then break off is an empty element and
 //! the rest of it text; whatever is open at the end is closed, and the document ends where a 257th
-//! element would open. A reference to an entity other than XML's own five, declared or not, is kept
-//! as lxml keeps it, a node of its own: here an element of [`ENTITY`]'s namespace, bound once on
-//! the root, holding the reference's text, which `.text` stops before and `itertext()` reads. A
-//! character libxml2 keeps where XML does not allow it (a control character an attribute holds is a
-//! U+FFFD, one a character reference names is itself, a surrogate included) is written behind
-//! [`ESCAPE`], which [`unmasked`] reads back. The walk is linear in the text (an element's
-//! attribute names are kept in a set). Once the document has broken in any of these ways libxml2
-//! drops every later reference to one of the five in text (character references and attribute
-//! values keep theirs), and so does this.
+//! element would open. The document type declaration is read as libxml2 reads it without loading a
+//! DTD (`dtd`): what it declares decides whether an undeclared entity breaks the document, an
+//! internal entity's text is parsed at its first reference, an attribute value reads an entity's
+//! text in, an attribute list's namespace defaults and token types apply, and an expansion past
+//! libxml2's amplification limit ends the document. A reference to an entity other than XML's own
+//! five is kept as lxml keeps it, a node of its own: here an element of [`ENTITY`]'s namespace,
+//! bound once on the root, holding the reference's text, which `.text` stops before and
+//! `itertext()` reads. A character libxml2 keeps where XML does not allow it (a control character
+//! an attribute holds is a U+FFFD, one a character reference names is itself, a surrogate included)
+//! is written behind [`ESCAPE`], which [`unmasked`] reads back. The walk is linear in the text and
+//! in what entities expand to, which libxml2 bounds (an element's attribute names are kept in a
+//! set). Once the document has broken in any of these ways libxml2 drops every later reference to
+//! one of the five in text, and to a declared entity (character references and attribute values
+//! keep theirs), and so does this.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
+
+mod dtd;
 
 /// The namespace of the element that stands for an entity reference lxml keeps as a node.
 pub const ENTITY: &str = "urn:sealskin:entity-reference";
@@ -49,6 +56,40 @@ const INVALID_ELEMENT: &str = "sealskin-entity-reference:invalid";
 const RESERVED_TARGET: &str = "sealskin-reserved-xml";
 /// The most elements libxml2 holds open without `XML_PARSE_HUGE`.
 const DEPTH: usize = 256;
+/// An attribute's value, written escaped, normalized as an attribute declared of a type other
+/// than CDATA is (`xmlAttrNormalizeSpace`): spaces at either end dropped and runs of them made
+/// one, but within the text of the entities at `expanded`, which lxml reads in afterwards.
+fn normalized(value: &str, expanded: &[(usize, usize)]) -> String {
+    let mut out = String::with_capacity(value.len());
+    let (mut started, mut space) = (false, false);
+    let mut entities = expanded.iter().peekable();
+    let mut at = 0;
+    while at <= value.len() {
+        // A reference counts as text, however little its entity's text is.
+        if let Some((start, end)) = entities.next_if(|(start, _)| *start == at) {
+            out.push_str(&value[*start..*end]);
+            (started, space) = (true, false);
+            at = *end;
+            continue;
+        }
+        let Some(ch) = value[at..].chars().next() else {
+            break;
+        };
+        at += ch.len_utf8();
+        if ch != ' ' {
+            out.push(ch);
+            (started, space) = (true, false);
+        } else if started && !space {
+            out.push(' ');
+            space = true;
+        }
+    }
+    if space {
+        out.pop();
+    }
+    out
+}
+
 /// The character that opens an escape in the rewritten text: followed by a character of plane 16
 /// it is that character, followed by U+F0000 plus a code point it is that code point, one XML
 /// does not allow.
@@ -235,6 +276,8 @@ struct Declaration<'a> {
     clean: bool,
     /// The encoding name it read, quoted as it should be.
     encoding: Option<&'a [u8]>,
+    /// Whether it declared the document standalone.
+    standalone: bool,
 }
 
 /// XML's blanks.
@@ -298,16 +341,18 @@ fn declaration_at_start(text: &[u8]) -> Option<Declaration<'_>> {
         Some(version) if version == b"1.0" || version.starts_with(b"1.") => {}
         _ => clean = false,
     }
-    let end = |at: usize, clean: bool, encoding| {
+    let mut standalone = false;
+    let end = |at: usize, clean: bool, encoding, standalone| {
         Some(Declaration {
             end: at,
             clean,
             encoding,
+            standalone,
         })
     };
     if !blank(char::from(byte(at))) {
         if rest(at).starts_with(b"?>") {
-            return end(at + 2, clean, None);
+            return end(at + 2, clean, None, false);
         }
         clean = false;
     }
@@ -351,7 +396,7 @@ fn declaration_at_start(text: &[u8]) -> Option<Declaration<'_>> {
     if encoding.is_some_and(known_encoding) {
         if !blank(char::from(byte(at))) {
             if rest(at).starts_with(b"?>") {
-                return end(at + 2, clean, encoding);
+                return end(at + 2, clean, encoding, false);
             }
             clean = false;
         }
@@ -373,6 +418,7 @@ fn declaration_at_start(text: &[u8]) -> Option<Declaration<'_>> {
                     at += 2;
                 } else if rest(at).starts_with(b"yes") {
                     at += 3;
+                    standalone = true;
                 } else {
                     clean = false;
                 }
@@ -390,16 +436,16 @@ fn declaration_at_start(text: &[u8]) -> Option<Declaration<'_>> {
     }
     skip_blanks(&mut at);
     if rest(at).starts_with(b"?>") {
-        return end(at + 2, clean, encoding);
+        return end(at + 2, clean, encoding, standalone);
     }
     if byte(at) == b'>' {
-        return end(at + 1, false, encoding);
+        return end(at + 1, false, encoding, standalone);
     }
     let after = rest(at)
         .iter()
         .position(|byte| *byte == b'>')
         .map_or(text.len(), |found| at + found + 1);
-    end(after, false, encoding)
+    end(after, false, encoding, standalone)
 }
 
 /// Whether libxml2 decodes the encoding a declaration names.
@@ -427,12 +473,53 @@ fn known_encoding(label: &[u8]) -> bool {
     ) || encoding_rs::Encoding::for_label(label.as_bytes()).is_some()
 }
 
+/// What each ASCII character may be in a name: 1 its start, 2 within it.
+const ASCII_NAME: [u8; 128] = {
+    let mut table = [0; 128];
+    let mut ch = 0;
+    while ch < 128 {
+        let byte = ch as u8;
+        table[ch] = if byte.is_ascii_alphabetic() || byte == b'_' || byte == b':' {
+            3
+        } else if byte.is_ascii_digit() || byte == b'-' || byte == b'.' {
+            2
+        } else {
+            0
+        };
+        ch += 1;
+    }
+    table
+};
+
+/// Whether `ch` may start a name (XML 1.0 fifth edition, as libxml2 reads it).
+#[inline]
 fn name_start(ch: char) -> bool {
-    ch.is_alphabetic() || ch == '_' || ch == ':'
+    match ASCII_NAME.get(ch as usize) {
+        Some(kind) => kind & 1 != 0,
+        None => wide_name_start(ch),
+    }
 }
 
+/// [`name_start`] past ASCII.
+#[inline(never)]
+fn wide_name_start(ch: char) -> bool {
+    matches!(ch,
+        '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}' | '\u{370}'..='\u{37d}'
+        | '\u{37f}'..='\u{1fff}' | '\u{200c}'..='\u{200d}' | '\u{2070}'..='\u{218f}'
+        | '\u{2c00}'..='\u{2fef}' | '\u{3001}'..='\u{d7ff}' | '\u{f900}'..='\u{fdcf}'
+        | '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}')
+}
+
+/// Whether `ch` may stand in a name.
+#[inline]
 fn name_char(ch: char) -> bool {
-    name_start(ch) || ch.is_alphanumeric() || matches!(ch, '-' | '.' | '\u{b7}')
+    match ASCII_NAME.get(ch as usize) {
+        Some(kind) => *kind != 0,
+        None => {
+            wide_name_start(ch)
+                || matches!(ch, '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
+        }
+    }
 }
 
 /// Whether `name` is a name without a colon, as `xmlParseNCName` reads one; a qualified name
@@ -456,20 +543,6 @@ fn take_while(text: &str, at: usize, keep: impl Fn(char) -> bool) -> &str {
 /// Where in `text` from `at` the first character XML does not allow stands, if before `end`.
 fn first_disallowed(text: &str, end: usize) -> Option<usize> {
     text[..end].find(|ch: char| !allowed(ch))
-}
-
-/// The names a document type declares general entities under.
-fn declared_entities(doctype: &str) -> HashSet<&str> {
-    doctype
-        .split("<!ENTITY")
-        .skip(1)
-        .filter_map(|declaration| {
-            let declaration = declaration.trim_start_matches(blank);
-            (!declaration.starts_with('%'))
-                .then(|| take_while(declaration, 0, name_char))
-                .filter(|name| !name.is_empty())
-        })
-        .collect()
 }
 
 /// `text` with what [`ESCAPE`] stands for read back; none where it stands for a surrogate,
@@ -516,7 +589,18 @@ struct Walk<'a> {
     out: String,
     open: Vec<Open<'a>>,
     well_formed: bool,
-    entities: HashSet<&'a str>,
+    /// What the document type declaration declared.
+    declared: dtd::Declared,
+    /// The entities whose text the walk is reading, outermost first; none for the document.
+    expanding: Vec<String>,
+    /// Whether libxml2 halted.
+    halted: bool,
+    /// Whether no entity is declared, and whether a reference to an undeclared one is an
+    /// error: what [`dtd::Declared`] says, kept at hand for every reference.
+    plain: bool,
+    undeclared_fatal: bool,
+    /// How many bytes of the document were read before this text, where it is an entity's.
+    base: usize,
     /// [`Decoded::blocks`].
     blocks: &'a [usize],
 }
@@ -528,7 +612,7 @@ struct Open<'a> {
     /// Its name as written: [`INVALID`] for a name lxml keeps and cannot name.
     written: &'a str,
     /// The prefixes it binds.
-    prefixes: Vec<&'a str>,
+    prefixes: Vec<Cow<'a, str>>,
 }
 
 /// The local name, in [`ENTITY`]'s namespace, of the element that stands for one whose name has
@@ -665,10 +749,38 @@ impl<'a> Walk<'a> {
         if let Some(written) = predefined(name) {
             return Reference::Predefined(written);
         }
-        if !self.entities.contains(name) {
-            self.broken();
+        // `xmlHandleUndeclaredEntity`: an error in a standalone document or one without an
+        // external subset or references to parameter entities, else a warning; a reference to
+        // an unparsed entity is an error.
+        if self.plain {
+            if self.undeclared_fatal {
+                self.broken();
+            }
+        } else {
+            self.check_declared(name);
         }
         Reference::Named(name)
+    }
+
+    /// [`Walk::plain`] and [`Walk::undeclared_fatal`] from what is declared now.
+    fn refresh(&mut self) {
+        self.plain = self.declared.entities.is_empty();
+        self.undeclared_fatal = self.declared.standalone
+            || !self.declared.external && !self.declared.parameter_referenced;
+    }
+
+    /// [`Walk::reference`]'s check of `name` against the entities declared.
+    #[inline(never)]
+    fn check_declared(&mut self, name: &str) {
+        match self.declared.entities.get(name) {
+            None if self.declared.standalone
+                || !self.declared.external && !self.declared.parameter_referenced =>
+            {
+                self.broken();
+            }
+            Some(entity) if entity.unparsed => self.broken(),
+            _ => {}
+        }
     }
 
     /// Text up to the next `<` or `&`, as `xmlParseCharDataInternal` reads it: an ASCII run
@@ -678,6 +790,7 @@ impl<'a> Walk<'a> {
     /// return, the rest kept whole (`xmlParseCharDataComplex`). A character XML does not allow is
     /// dropped and a new run begins after it; a carriage return before a line feed is dropped and
     /// another one is a line feed.
+    #[inline(always)]
     fn text_run(&mut self) {
         let mut pending = self.out.len();
         let mut complex = false;
@@ -754,10 +867,13 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether `prefix` is bound in the open elements or by `own`.
-    fn bound(&self, prefix: &str, own: &[&str]) -> bool {
+    fn bound(&self, prefix: &str, own: &[Cow<'_, str>]) -> bool {
         prefix == "xml"
-            || own.contains(&prefix)
-            || self.open.iter().any(|open| open.prefixes.contains(&prefix))
+            || own.iter().any(|known| known == prefix)
+            || self
+                .open
+                .iter()
+                .any(|open| open.prefixes.iter().any(|known| known == prefix))
     }
 
     /// The reference at `&` in text, written as lxml keeps it.
@@ -767,9 +883,36 @@ impl<'a> Walk<'a> {
             Reference::Predefined(written) if self.well_formed => self.out.push_str(written),
             Reference::Predefined(_) | Reference::Dropped | Reference::Unreadable => {}
             Reference::Named(name) => {
+                // `xmlParseReference`: a declared entity is dropped once the document is
+                // broken; an internal one's text is parsed at its first reference; what it
+                // expands to counts against libxml2's amplification limit.
+                if !self.plain && !self.declared_reference(name) {
+                    return;
+                }
                 let _ = write!(self.out, "<{PREFIX}:e>&amp;{name};</{PREFIX}:e>");
             }
         }
+    }
+
+    /// What [`Walk::text_reference`] does first with a reference to `name` where entities are
+    /// declared: false where it is dropped.
+    #[inline(never)]
+    fn declared_reference(&mut self, name: &str) -> bool {
+        if self
+            .declared
+            .entities
+            .get(name)
+            .is_some_and(|entity| !entity.unparsed)
+        {
+            if !self.well_formed {
+                return false;
+            }
+            self.entity_content(name);
+            if self.halted || !self.afford(name) {
+                return false;
+            }
+        }
+        true
     }
 
     /// A comment, a CDATA section, or the body of a processing instruction from `start` bytes on:
@@ -864,7 +1007,7 @@ impl<'a> Walk<'a> {
         self.at += 1;
         let name = take_while(self.text, self.at, name_char);
         self.at += name.len();
-        let mut attributes: Vec<(&str, String)> = Vec::new();
+        let mut attributes: Vec<(Cow<'a, str>, String)> = Vec::new();
         let mut named = HashSet::new();
         self.skip_blanks();
         let ended = loop {
@@ -891,7 +1034,11 @@ impl<'a> Walk<'a> {
                 match self.rest().chars().next() {
                     Some(quote @ ('"' | '\'')) => {
                         self.at += 1;
-                        self.attribute_value(quote)
+                        let tokens = !self.declared.tokens.is_empty()
+                            && self.declared.tokens.get(name).is_some_and(|tokens| {
+                                tokens.iter().any(|token| token == attribute)
+                            });
+                        self.attribute_value(quote, tokens)
                     }
                     _ => {
                         self.broken();
@@ -904,7 +1051,7 @@ impl<'a> Walk<'a> {
             };
             if let Some(value) = value {
                 if named.insert(attribute) {
-                    attributes.push((attribute, value));
+                    attributes.push((Cow::Borrowed(attribute), value));
                 } else {
                     self.broken();
                 }
@@ -917,12 +1064,24 @@ impl<'a> Walk<'a> {
                 break None;
             }
         };
-        let prefixes: Vec<&'a str> = attributes
+        // `xmlParseStartTag2`: the namespace declarations an attribute list gives by default.
+        if let Some(defaults) = self.declared.namespaces.get(name) {
+            for (attribute, value) in defaults {
+                if !named.contains(attribute.as_str()) {
+                    attributes.push((Cow::Owned(attribute.clone()), value.clone()));
+                }
+            }
+        }
+        let prefixes: Vec<Cow<'a, str>> = attributes
             .iter()
             .filter_map(|(attribute, value)| {
-                attribute
+                let prefix = attribute
                     .strip_prefix("xmlns:")
-                    .filter(|prefix| !value.is_empty() && ncname(prefix))
+                    .filter(|prefix| !value.is_empty() && ncname(prefix))?;
+                Some(match attribute {
+                    Cow::Borrowed(attribute) => Cow::Borrowed(&attribute[6..]),
+                    Cow::Owned(_) => Cow::Owned(prefix.to_owned()),
+                })
             })
             .collect();
         let qualified = |name: &str| match name.split_once(':') {
@@ -991,10 +1150,153 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// What a reference to the entity `name` in an attribute's value comes to, written into
+    /// `value` as lxml reads the value back (`xmlNodeParseAttValue`): an internal entity's text
+    /// as it stands, its own references read in turn, a `<` in it an error but kept; nothing,
+    /// with an error, for an external or unparsed one, or one whose text holds a `&` that opens
+    /// no reference. What it expands to counts against the amplification limit.
+    #[inline(never)]
+    fn entity_in_attribute(&mut self, name: &str, value: &mut String, depth: usize) {
+        let Some(entity) = self.declared.entities.get(name) else {
+            return;
+        };
+        if entity.external {
+            self.broken();
+            return;
+        }
+        let Some(text) = entity.value.clone() else {
+            return;
+        };
+        if depth == 0 && !self.afford(name) {
+            return;
+        }
+        if depth >= 20 || self.expanding.iter().any(|known| known == name) {
+            self.broken();
+            return;
+        }
+        let readable = text
+            .split('&')
+            .skip(1)
+            .all(|after| match after.strip_prefix('#') {
+                Some(number) => dtd::char_reference(number).is_some(),
+                None => {
+                    let length = dtd::name_length(after);
+                    length > 0 && after[length..].starts_with(';')
+                }
+            });
+        if !readable {
+            self.broken();
+            return;
+        }
+        let mut rest = text.as_str();
+        while let Some(ch) = rest.chars().next() {
+            rest = &rest[ch.len_utf8()..];
+            if ch != '&' {
+                if ch == '<' {
+                    self.broken();
+                }
+                escape_into(value, ch);
+                continue;
+            }
+            let end = rest.find(';').unwrap_or(rest.len());
+            let reference = &rest[..end];
+            rest = rest.get(end + 1..).unwrap_or_default();
+            if let Some(number) = reference.strip_prefix('#') {
+                if let Some((ch, _)) = dtd::char_reference(&format!("{number};")) {
+                    escape_into(value, ch);
+                }
+            } else if let Some(written) = predefined(reference) {
+                value.push_str(written);
+            } else {
+                match self.declared.entities.get(reference) {
+                    None if self.declared.standalone
+                        || !self.declared.external && !self.declared.parameter_referenced =>
+                    {
+                        self.broken();
+                    }
+                    Some(entity) if entity.unparsed => self.broken(),
+                    _ => {}
+                }
+                self.expanding.push(name.to_owned());
+                self.entity_in_attribute(reference, value, depth + 1);
+                self.expanding.pop();
+            }
+        }
+    }
+
+    /// An entity's text read as content (`xmlParseContentInternal`): an end tag that closes
+    /// nothing opened in it, or an element left open, is an error.
+    #[inline(never)]
+    fn content(&mut self) {
+        while self.at < self.text.len() && !self.halted {
+            let rest = self.rest();
+            if rest.starts_with("<?") {
+                self.instruction();
+            } else if rest.starts_with("<!--") {
+                self.comment();
+            } else if rest.starts_with("<![CDATA[") {
+                self.until(9, "]]>");
+            } else if rest.starts_with("</") {
+                let Some(top) = self.open.pop() else {
+                    self.broken();
+                    return;
+                };
+                self.at += 2;
+                let name = take_while(self.text, self.at, name_char);
+                self.at += name.len();
+                self.skip_blanks();
+                if self.rest().starts_with('>') {
+                    self.at += 1;
+                } else {
+                    self.broken();
+                }
+                if top.name != name {
+                    self.broken();
+                }
+            } else if rest.starts_with('<') && rest[1..].starts_with(name_start) {
+                self.start_tag();
+            } else if rest.starts_with('<') {
+                self.broken();
+                self.at += 1;
+            } else if rest.starts_with('&') {
+                self.text_reference();
+            } else {
+                self.text_run();
+            }
+        }
+        if !self.open.is_empty() {
+            self.broken();
+        }
+    }
+
+    /// A walk over `text`, an entity's, with what `parent` has declared, which it takes until
+    /// the walk gives it back.
+    #[inline(never)]
+    fn nested<'b>(parent: &mut Walk<'_>, text: &'b str) -> Walk<'b> {
+        let mut walk = Walk {
+            text,
+            at: 0,
+            out: String::new(),
+            open: Vec::new(),
+            well_formed: parent.well_formed,
+            declared: std::mem::take(&mut parent.declared),
+            expanding: parent.expanding.clone(),
+            halted: false,
+            plain: true,
+            undeclared_fatal: true,
+            base: parent.base + parent.at,
+            blocks: &[],
+        };
+        walk.refresh();
+        walk
+    }
+
     /// An attribute's value up to `quote`, its references resolved, as `xmlParseAttValueInternal`
     /// reads it, written escaped; none where it breaks off.
-    fn attribute_value(&mut self, quote: char) -> Option<String> {
+    fn attribute_value(&mut self, quote: char, tokens: bool) -> Option<String> {
         let mut value = String::new();
+        // Where entities' text stands in the value, which normalizing leaves as it is.
+        let mut expanded: Vec<(usize, usize)> = Vec::new();
         loop {
             let run = take_while(self.text, self.at, |ch| ch != quote && ch != '&');
             self.at += run.len();
@@ -1014,12 +1316,23 @@ impl<'a> Walk<'a> {
             };
             if next == quote {
                 self.at += 1;
+                if tokens {
+                    value = normalized(&value, &expanded);
+                }
                 return Some(value);
             }
             match self.reference() {
                 Reference::Char(value_of) => code_point_into(&mut value, value_of),
                 Reference::Predefined(written) => value.push_str(written),
-                Reference::Named(_) | Reference::Dropped => {}
+                Reference::Named(name) => {
+                    let start = value.len();
+                    self.entity_in_attribute(name, &mut value, 0);
+                    if self.halted {
+                        return None;
+                    }
+                    expanded.push((start, value.len()));
+                }
+                Reference::Dropped => {}
                 Reference::Unreadable => return None,
             }
         }
@@ -1038,17 +1351,25 @@ pub fn recovered(decoded: &Decoded) -> Option<String> {
         out: String::with_capacity(text.len() + 64),
         open: Vec::new(),
         well_formed: !decoded.broken,
-        entities: HashSet::new(),
+        declared: dtd::Declared::default(),
+        expanding: Vec::new(),
+        halted: false,
+        plain: true,
+        undeclared_fatal: true,
+        base: 0,
         blocks: &decoded.blocks,
     };
     if let Some(declaration) = declaration_at_start(text.as_bytes()) {
         walk.at = declaration.end;
+        walk.declared.standalone = declaration.standalone;
+        walk.refresh();
         if !declaration.clean {
             walk.broken();
         }
     }
     let mut rooted = false;
-    while walk.at < text.len() {
+    let mut doctype = false;
+    while walk.at < text.len() && !walk.halted {
         let rest = walk.rest();
         if rest.starts_with("<?") {
             walk.instruction();
@@ -1065,9 +1386,12 @@ pub fn recovered(decoded: &Decoded) -> Option<String> {
                 }
             }
         } else if !rooted && rest.starts_with("<!DOCTYPE") {
-            let doctype = doctype_of(rest);
-            walk.entities = declared_entities(doctype);
-            walk.at += doctype.len();
+            // libxml2 reads one document type declaration; a second is no root element.
+            if doctype || !walk.doctype() {
+                return None;
+            }
+            walk.refresh();
+            doctype = true;
         } else if rest.starts_with("</") {
             if !rooted {
                 return None;
@@ -1122,22 +1446,4 @@ pub fn recovered(decoded: &Decoded) -> Option<String> {
         let _ = write!(walk.out, "</{}>", open.written);
     }
     Some(walk.out)
-}
-
-/// The document type declaration at the start of `rest`, its internal subset included.
-fn doctype_of(rest: &str) -> &str {
-    let mut depth = 0_u32;
-    let mut quote = None;
-    for (index, ch) in rest.char_indices() {
-        match (quote, ch) {
-            (Some(open), _) if ch == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, '[') => depth += 1,
-            (None, ']') => depth = depth.saturating_sub(1),
-            (None, '>') if depth == 0 => return &rest[..=index],
-            _ => {}
-        }
-    }
-    rest
 }

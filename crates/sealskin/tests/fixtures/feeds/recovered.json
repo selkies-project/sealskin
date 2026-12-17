@@ -202,6 +202,117 @@
   ]
  },
  {
+  "name": "an rss 0.91 public identifier",
+  "content": "PCFET0NUWVBFIHJzcyBQVUJMSUMgIi0vL05ldHNjYXBlIENvbW11bmljYXRpb25zLy9EVEQgUlNTIDAuOTEvL0VOIiAiaHR0cDovL215Lm5ldHNjYXBlLmNvbS9wdWJsaXNoL2Zvcm1hdHMvcnNzLTAuOTEuZHRkIj48cnNzPjxjaGFubmVsPjx0aXRsZT5jYWYmZWFjdXRlOyAmYW1wOyBtb3JlPC90aXRsZT48aXRlbT48dGl0bGU+YSAmYW1wOyBiPC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS8/YT0xJmFtcDtiPTI8L2xpbms+PC9pdGVtPjwvY2hhbm5lbD48L3Jzcz4=",
+  "entries": [
+   {
+    "title": "a & b",
+    "link": "https://x.example/?a=1&b=2",
+    "published": null,
+    "source": "caf"
+   }
+  ]
+ },
+ {
+  "name": "an undeclared entity in a standalone document",
+  "content": "PD94bWwgdmVyc2lvbj0iMS4wIiBzdGFuZGFsb25lPSJ5ZXMiPz48IURPQ1RZUEUgcnNzIFNZU1RFTSAici5kdGQiPjxyc3M+PGNoYW5uZWw+PHRpdGxlPlQmbmJzcDtVICZhbXA7IFY8L3RpdGxlPjxpdGVtPjx0aXRsZT5hICZhbXA7IGI8L3RpdGxlPjxsaW5rPmh0dHBzOi8veC5leGFtcGxlLzwvbGluaz48L2l0ZW0+PC9jaGFubmVsPjwvcnNzPg==",
+  "entries": [
+   {
+    "title": "a b",
+    "link": "https://x.example/",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
+  "name": "a parameter entity declaring an entity",
+  "content": "PCFET0NUWVBFIHJzcyBbPCFFTlRJVFkgJSBwICI8IUVOVElUWSBxICdRJz4iPiAlcDtdPjxyc3M+PGNoYW5uZWw+PHRpdGxlPlQgJnE7ICZhbXA7IFU8L3RpdGxlPjxpdGVtPjx0aXRsZT5hICZhbXA7IGI8L3RpdGxlPjxsaW5rPmh0dHBzOi8veC5leGFtcGxlLzwvbGluaz48L2l0ZW0+PC9jaGFubmVsPjwvcnNzPg==",
+  "entries": [
+   {
+    "title": "a & b",
+    "link": "https://x.example/",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
+  "name": "an entity of markup",
+  "content": "PCFET0NUWVBFIHJzcyBbPCFFTlRJVFkgYSAieCI+PCFFTlRJVFkgYiAiPGk+JmE7PC9pPiI+XT48cnNzPjxjaGFubmVsPjx0aXRsZT5UICZiOyAmYW1wOyBVPC90aXRsZT48aXRlbT48dGl0bGU+YSAmYW1wOyBiPC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS88L2xpbms+PC9pdGVtPjwvY2hhbm5lbD48L3Jzcz4=",
+  "entries": [
+   {
+    "title": "a & b",
+    "link": "https://x.example/",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
+  "name": "an entity of broken markup",
+  "content": "PCFET0NUWVBFIHJzcyBbPCFFTlRJVFkgYiAiYTxiIj5dPjxyc3M+PGNoYW5uZWw+PHRpdGxlPlQgJmI7ICZhbXA7IFU8L3RpdGxlPjxpdGVtPjx0aXRsZT5hICZhbXA7IGI8L3RpdGxlPjxsaW5rPmh0dHBzOi8veC5leGFtcGxlLzwvbGluaz48L2l0ZW0+PC9jaGFubmVsPjwvcnNzPg==",
+  "entries": [
+   {
+    "title": "a b",
+    "link": "https://x.example/",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
+  "name": "entities in a link",
+  "content": "PCFET0NUWVBFIGZlZWQgWzwhRU5USVRZIGggInguZXhhbXBsZSI+PCFFTlRJVFkgcSAiP2E9MSZhbXA7Yj0yIj48IUVOVElUWSB4IFNZU1RFTSAieCI+XT48ZmVlZCB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwNS9BdG9tIj48dGl0bGU+VDwvdGl0bGU+PGVudHJ5Pjx0aXRsZT5lPC90aXRsZT48bGluayBocmVmPSJodHRwczovLyZoOy8mcTsmeDsiLz48L2VudHJ5PjwvZmVlZD4=",
+  "entries": [
+   {
+    "title": "e",
+    "link": "https://x.example/?a=1&b=2",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
+  "name": "an attribute list's namespace",
+  "content": "PCFET0NUWVBFIGZlZWQgWzwhQVRUTElTVCBmZWVkIHhtbG5zIENEQVRBICJodHRwOi8vd3d3LnczLm9yZy8yMDA1L0F0b20iPl0+PGZlZWQ+PHRpdGxlPlQ8L3RpdGxlPjxlbnRyeT48dGl0bGU+ZTwvdGl0bGU+PGxpbmsgaHJlZj0iaHR0cHM6Ly94LmV4YW1wbGUvIi8+PC9lbnRyeT48L2ZlZWQ+",
+  "entries": [
+   {
+    "title": "e",
+    "link": "https://x.example/",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
+  "name": "an internal subset that breaks off",
+  "content": "PCFET0NUWVBFIHJzcyBbPCFFTlRJVFkgZSAieCI+PCFOT1RBVElPTiBuIFNZICJuIj5dPjxyc3M+PGNoYW5uZWw+PHRpdGxlPlQ8L3RpdGxlPjxpdGVtPjx0aXRsZT5hPC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS88L2xpbms+PC9pdGVtPjwvY2hhbm5lbD48L3Jzcz4=",
+  "refused": "The feed is not RSS, Atom, or JSON Feed."
+ },
+ {
+  "name": "an entity that never ends",
+  "content": "PCFET0NUWVBFIHJzcyBbPCFFTlRJVFkgZSAieCIganVuaz5dPjxyc3M+PGNoYW5uZWw+PHRpdGxlPlQ8L3RpdGxlPjxpdGVtPjx0aXRsZT5hPC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS88L2xpbms+PC9pdGVtPjwvY2hhbm5lbD48L3Jzcz4=",
+  "refused": "The feed is not RSS, Atom, or JSON Feed."
+ },
+ {
+  "name": "a second doctype",
+  "content": "PCFET0NUWVBFIHJzcz48IURPQ1RZUEUgcnNzPjxyc3M+PGNoYW5uZWw+PHRpdGxlPlQ8L3RpdGxlPjxpdGVtPjx0aXRsZT5hPC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS88L2xpbms+PC9pdGVtPjwvY2hhbm5lbD48L3Jzcz4=",
+  "refused": "The feed is not RSS, Atom, or JSON Feed."
+ },
+ {
+  "name": "an entity past the amplification limit",
+  "content": "PCFET0NUWVBFIHJzcyBbPCFFTlRJVFkgYiAieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgiPl0+PHJzcz48Y2hhbm5lbD48dGl0bGU+VDwvdGl0bGU+PGl0ZW0+PHRpdGxlPmEmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjsmYjs8L3RpdGxlPjxsaW5rPmh0dHBzOi8veC5leGFtcGxlLzE8L2xpbms+PC9pdGVtPjxpdGVtPjx0aXRsZT5iPC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS8yPC9saW5rPjwvaXRlbT48L2NoYW5uZWw+PC9yc3M+",
+  "entries": [
+   {
+    "title": "a&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b",
+    "link": "",
+    "published": null,
+    "source": "T"
+   }
+  ]
+ },
+ {
   "name": "a section ']]>' in text",
   "content": "PHJzcz48Y2hhbm5lbD48dGl0bGU+YV1dPmI8L3RpdGxlPjxpdGVtPjx0aXRsZT54PC90aXRsZT48bGluaz5odHRwczovL3guZXhhbXBsZS88L2xpbms+PC9pdGVtPjwvY2hhbm5lbD48L3Jzcz4=",
   "entries": [

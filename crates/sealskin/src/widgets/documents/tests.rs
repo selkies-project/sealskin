@@ -189,6 +189,38 @@ fn a_hostile_feed_is_read_in_near_linear_time() {
         .collect();
     let feed = format!("<rss><channel{attributes}><title>T</title></channel></rss>");
     assert_eq!(parse_feed(feed.as_bytes()).expect("read").len(), 0);
+    // Entities expanding to a billion laughs, in text, in an attribute, and as parameter
+    // entities; and a 2 KB entity referenced 3,000 times, which libxml2 halts at the 485th.
+    let laughs: String = (1..10)
+        .map(|level| {
+            let previous = format!("&l{};", level - 1).repeat(10);
+            format!("<!ENTITY l{level} \"{previous}\">")
+        })
+        .collect();
+    let laughs = format!("<!DOCTYPE rss [<!ENTITY l0 \"lol\">{laughs}]>");
+    let items = "<item><title>i</title><link>https://x.example/</link></item>";
+    let feed = format!("{laughs}<rss><channel><title>T &l9;</title>{items}</channel></rss>");
+    assert_eq!(parse_feed(feed.as_bytes()).expect("read").len(), 0);
+    let feed = format!("{laughs}<rss v=\"&l9;\"><channel><title>T</title>{items}</channel></rss>");
+    assert!(parse_feed(feed.as_bytes()).is_err());
+    let parameters: String = (1..8)
+        .map(|level| {
+            let previous = format!("&#37;p{};", level - 1).repeat(10);
+            format!("<!ENTITY % p{level} \"{previous}\">")
+        })
+        .collect();
+    let feed = format!(
+        "<!DOCTYPE rss [<!ENTITY % p0 \"&#60;!ENTITY d 'x'>\">{parameters} %p7;]><rss><channel><title>T</title>{items}</channel></rss>"
+    );
+    assert!(parse_feed(feed.as_bytes()).is_err());
+    let big = "x".repeat(2048);
+    let titles: String = (0..3000)
+        .map(|index| format!("<item><title>&b;{index}</title></item>"))
+        .collect();
+    let feed = format!(
+        "<!DOCTYPE rss [<!ENTITY b \"{big}\">]><rss><channel><title>T</title>{titles}</channel></rss>"
+    );
+    assert_eq!(parse_feed(feed.as_bytes()).expect("read").len(), 484);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",

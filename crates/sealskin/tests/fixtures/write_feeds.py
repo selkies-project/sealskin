@@ -64,6 +64,25 @@ def broken():
         "text before the feed": "hello" + rss("T", [("x", "https://x.example/")]),
         "an end tag before the feed": "</x>" + rss("T", [("x", "https://x.example/")]),
         "a doctype inside the feed": rss("T", [("<!DOCTYPE x>&amp;", "https://x.example/")]),
+        "an rss 0.91 public identifier": '<!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd">'
+        + rss("caf&eacute; &amp; more", [("a &amp; b", "https://x.example/?a=1&amp;b=2")]),
+        "an undeclared entity in a standalone document": '<?xml version="1.0" standalone="yes"?><!DOCTYPE rss SYSTEM "r.dtd">'
+        + rss("T&nbsp;U &amp; V", [("a &amp; b", "https://x.example/")]),
+        "a parameter entity declaring an entity": "<!DOCTYPE rss [<!ENTITY % p \"<!ENTITY q 'Q'>\"> %p;]>"
+        + rss("T &q; &amp; U", [("a &amp; b", "https://x.example/")]),
+        "an entity of markup": '<!DOCTYPE rss [<!ENTITY a "x"><!ENTITY b "<i>&a;</i>">]>'
+        + rss("T &b; &amp; U", [("a &amp; b", "https://x.example/")]),
+        "an entity of broken markup": '<!DOCTYPE rss [<!ENTITY b "a<b">]>' + rss("T &b; &amp; U", [("a &amp; b", "https://x.example/")]),
+        "entities in a link": '<!DOCTYPE feed [<!ENTITY h "x.example"><!ENTITY q "?a=1&amp;b=2"><!ENTITY x SYSTEM "x">]>'
+        '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><entry><title>e</title>'
+        '<link href="https://&h;/&q;&x;"/></entry></feed>',
+        "an attribute list's namespace": '<!DOCTYPE feed [<!ATTLIST feed xmlns CDATA "http://www.w3.org/2005/Atom">]>'
+        '<feed><title>T</title><entry><title>e</title><link href="https://x.example/"/></entry></feed>',
+        "an internal subset that breaks off": '<!DOCTYPE rss [<!ENTITY e "x"><!NOTATION n SY "n">]>' + rss("T", [("a", "https://x.example/")]),
+        "an entity that never ends": '<!DOCTYPE rss [<!ENTITY e "x" junk>]>' + rss("T", [("a", "https://x.example/")]),
+        "a second doctype": '<!DOCTYPE rss><!DOCTYPE rss>' + rss("T", [("a", "https://x.example/")]),
+        "an entity past the amplification limit": '<!DOCTYPE rss [<!ENTITY b "' + "x" * 2048 + '">]>'
+        + rss("T", [("a" + "&b;" * 600, "https://x.example/1"), ("b", "https://x.example/2")]),
         "a section ']]>' in text": rss("a]]>b", [("x", "https://x.example/")]),
         "a cut comment": rss("T", [("x", "https://x.example/")])[:-30] + "<!-- c",
         "a cut CDATA section": rss("T", [("x", "https://x.example/")])[:-30] + "<![CDATA[y",
