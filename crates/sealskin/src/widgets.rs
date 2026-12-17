@@ -49,9 +49,13 @@ const SECRET_ENV: &str = "SEALSKIN_WIDGET_SECRET_";
 const FORMATS: &str = "^(text|number|float|percent|bytes|bitrate|size|date|relativeDate|duration)$";
 const NOT_WEB: &str = "An address is http or https.";
 
-static SECRET: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{\{\s*secret\.([A-Za-z0-9_]{1,64})\s*\}\}").expect("a pattern"));
-static WEB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://\S+$").expect("a pattern"));
+// Python's `\s` takes the separators U+001C to U+001F for blanks too.
+static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{\{[\s\x1c-\x1f]*secret\.([A-Za-z0-9_]{1,64})[\s\x1c-\x1f]*\}\}")
+        .expect("a pattern")
+});
+static WEB: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^https?://[^\s\x1c-\x1f]+$").expect("a pattern"));
 static WEBCAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^webcals?://").expect("a pattern"));
 static SYMBOL: LazyLock<Regex> =
@@ -74,8 +78,7 @@ pub fn one_line(value: Option<&Value>, limit: usize) -> String {
         .filter(|value| crate::users::truthy(Some(value)))
         .map(python_str)
         .unwrap_or_default();
-    text.split_whitespace()
-        .collect::<Vec<_>>()
+    crate::config_store::split(&text)
         .join(" ")
         .chars()
         .take(limit)
@@ -89,7 +92,7 @@ pub fn web_link(value: Option<&Value>) -> String {
         .filter(|value| crate::users::truthy(Some(value)))
         .map(python_str)
         .unwrap_or_default();
-    let text = text.trim();
+    let text = crate::config_store::strip(&text);
     if WEB.is_match(text) && text.chars().count() <= 2000 {
         text.to_owned()
     } else {
@@ -101,7 +104,9 @@ pub fn web_link(value: Option<&Value>) -> String {
 
 /// An `http` or `https` address trimmed; a calendar's `webcal` address is its `https` one.
 fn web(value: &str) -> Result<String, String> {
-    let value = WEBCAL.replace(value.trim(), "https://").into_owned();
+    let value = WEBCAL
+        .replace(crate::config_store::strip(value), "https://")
+        .into_owned();
     if !WEB.is_match(&value) || value.chars().count() > 2000 {
         return Err(NOT_WEB.into());
     }
@@ -145,7 +150,7 @@ fn stocks(body: &Map<String, Value>) -> Checked<Map<String, Value>> {
     let given = check::list(body, "symbols", None, 1, 12, check::as_text)?;
     let mut symbols: Vec<String> = Vec::new();
     for symbol in given {
-        let symbol = symbol.trim().to_uppercase();
+        let symbol = crate::config_store::strip(&symbol).to_uppercase();
         if !symbol.is_empty() && !symbols.contains(&symbol) {
             symbols.push(symbol);
         }
@@ -223,8 +228,8 @@ fn list_mapping(value: &Value) -> Checked<Map<String, Value>> {
 
 fn api(body: &Map<String, Value>) -> Checked<Map<String, Value>> {
     let url = check::text(body, "url", None, 0, 2000, None)?;
-    let url = url.trim().to_owned();
-    if !Regex::new(r"^https?://\S+$")
+    let url = crate::config_store::strip(&url).to_owned();
+    if !Regex::new(r"^https?://[^\s\x1c-\x1f]+$")
         .is_ok_and(|pattern| pattern.is_match(&SECRET.replace_all(&url, "x")))
     {
         return Err(Fault::value(NOT_WEB).under("url"));
@@ -326,7 +331,7 @@ fn notice(body: &Map<String, Value>) -> Checked<Map<String, Value>> {
     )?;
     let time = |name: &str| -> Checked<String> {
         let given = check::text(body, name, Some(""), 0, 40, None)?;
-        let given = given.trim();
+        let given = crate::config_store::strip(&given);
         if given.is_empty() {
             return Ok(String::new());
         }
@@ -543,7 +548,7 @@ impl Sources {
         std::fs::read(std::path::Path::new(&self.secrets).join(name))
             .ok()
             .and_then(|data| String::from_utf8(data).ok())
-            .map(|text| text.trim().to_owned())
+            .map(|text| crate::config_store::strip(&text).to_owned())
             .ok_or_else(|| widget_error(format!("This node holds no secret named {name}.")))
     }
 
@@ -953,7 +958,7 @@ async fn read_stocks(sources: &Sources, config: &Map<String, Value>) -> Value {
 ///
 /// The API could not be read, or answered no list of places.
 pub async fn places(sources: &Sources, name: &str) -> Result<Vec<Value>, Failure> {
-    let name: String = name.trim().chars().take(80).collect();
+    let name: String = crate::config_store::strip(name).chars().take(80).collect();
     if name.chars().count() < 2 {
         return Ok(Vec::new());
     }

@@ -25,6 +25,7 @@ use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
+use crate::config_store::{is_space, split, strip};
 use crate::{filecrypt, fsutil, persistence};
 
 pub mod gateways;
@@ -124,23 +125,6 @@ pub struct Refused(pub String);
 
 fn refused<T>(why: impl Into<String>) -> Result<T, Refused> {
     Err(Refused(why.into()))
-}
-
-/// Python's `str.isspace` for one character.
-fn is_space(ch: char) -> bool {
-    ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
-}
-
-/// Python's `str.strip()`.
-fn strip(text: &str) -> &str {
-    text.trim_matches(is_space)
-}
-
-/// Python's `str.split()`.
-fn split(text: &str) -> Vec<&str> {
-    text.split(is_space)
-        .filter(|part| !part.is_empty())
-        .collect()
 }
 
 /// The first `count` characters, as Python's `text[:count]`.

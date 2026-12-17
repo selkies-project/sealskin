@@ -103,6 +103,26 @@ pub fn store_env_allowed(name: &str) -> bool {
             .any(|prefix| name.starts_with(prefix))
 }
 
+/// Python's `str.isspace` for one character.
+#[must_use]
+pub fn is_space(ch: char) -> bool {
+    ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
+}
+
+/// Python's `str.strip()`.
+#[must_use]
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
+/// Python's `str.split()`.
+#[must_use]
+pub fn split(text: &str) -> Vec<&str> {
+    text.split(is_space)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
 /// A value as Python's `str()` writes it.
 #[must_use]
 pub fn python_str(value: &Value) -> String {

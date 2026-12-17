@@ -451,7 +451,10 @@ const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// `email.utils._parsedate_tz`: the date and time of an RFC 2822 date, and its offset in seconds
 /// (none for `-0000`).
 fn parsedate_tz(data: &str) -> Option<([i64; 6], Option<i64>)> {
-    let mut data: Vec<String> = data.split_whitespace().map(str::to_owned).collect();
+    let mut data: Vec<String> = crate::config_store::split(data)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     if data.is_empty() {
         return None;
     }
@@ -577,7 +580,7 @@ fn stamp(value: Option<&Value>) -> Option<f64> {
         .filter(|value| crate::users::truthy(Some(value)))
         .map(crate::config_store::python_str)
         .unwrap_or_default();
-    let text = text.trim();
+    let text = crate::config_store::strip(&text);
     if text.is_empty() {
         return None;
     }
@@ -612,11 +615,14 @@ fn stamp(value: Option<&Value>) -> Option<f64> {
 ///
 /// # Errors
 ///
-/// An element whose name has an unbound prefix ([`recover::INVALID`]), whose name Python's
-/// `etree.QName` refuses with `ValueError`.
+/// An element whose name has an unbound prefix ([`recover::INVALID`]) or whose namespace holds
+/// a character XML does not allow, whose name Python's `etree.QName` refuses.
 fn local_name(node: roxmltree::Node<'_, '_>) -> Result<String, Failure> {
     if !node.is_element() {
         return Ok(String::new());
+    }
+    if !node.tag_name().namespace().is_none_or(recover::compatible) {
+        return Err(Failure::Broken("Invalid namespace".into()));
     }
     match node.tag_name().namespace() {
         Some(recover::ENTITY) if node.tag_name().name() == recover::INVALID => {
@@ -654,27 +660,40 @@ fn children_named<'a, 'input>(
     Ok(found)
 }
 
+/// A text lxml gives Python: what [`recover::ESCAPE`] stands for read back, an error where lxml
+/// cannot make a string of it.
+fn python_text(text: &str) -> Result<String, Failure> {
+    recover::unmasked(text)
+        .map(std::borrow::Cow::into_owned)
+        .ok_or_else(|| Failure::Broken("The text is not UTF-8.".into()))
+}
+
 /// The text of an element before its first child, as lxml's `.text`.
-fn own_text(node: Option<roxmltree::Node<'_, '_>>) -> Value {
-    json!(
-        node.and_then(|node| node.first_child())
-            .filter(roxmltree::Node::is_text)
-            .and_then(|text| text.text())
-            .unwrap_or_default()
-    )
+fn own_text(node: Option<roxmltree::Node<'_, '_>>) -> Result<Value, Failure> {
+    let text = node
+        .and_then(|node| node.first_child())
+        .filter(roxmltree::Node::is_text)
+        .and_then(|text| text.text())
+        .unwrap_or_default();
+    Ok(json!(python_text(text)?))
 }
 
 /// Every text of an element and its descendants, as lxml's `itertext()`.
-fn all_text(node: Option<roxmltree::Node<'_, '_>>) -> Value {
-    json!(
-        node.map(|node| {
+fn all_text(node: Option<roxmltree::Node<'_, '_>>) -> Result<Value, Failure> {
+    let text: String = node
+        .map(|node| {
             node.descendants()
                 .filter(roxmltree::Node::is_text)
                 .filter_map(|text| text.text())
-                .collect::<String>()
+                .collect()
         })
-        .unwrap_or_default()
-    )
+        .unwrap_or_default();
+    Ok(json!(python_text(&text)?))
+}
+
+/// An attribute of an element, as lxml's `.get`.
+fn attribute(node: roxmltree::Node<'_, '_>, name: &str) -> Result<Option<String>, Failure> {
+    node.attribute(name).map(python_text).transpose()
 }
 
 fn entry(title: &Value, link: &Value, published: Option<f64>, source: &str) -> Map<String, Value> {
@@ -734,41 +753,51 @@ pub fn parse_feed(content: &[u8]) -> Result<Vec<Map<String, Value>>, Failure> {
             })
             .collect());
     }
-    let (text, broken) = recover::decoded(content);
-    let text = recover::recovered(&text, broken).ok_or_else(refused)?;
+    let text = recover::recovered(&recover::decoded(content)).ok_or_else(refused)?;
     let document = roxmltree::Document::parse_with_options(&text, crate::xml::options(false))
         .map_err(|_| refused())?;
     let root = document.root_element();
     let mut entries = Vec::new();
     if local_name(root)? == "feed" {
-        let source = one_line(Some(&own_text(child(root, &["title"])?)), 80);
+        let source = one_line(Some(&own_text(child(root, &["title"])?)?), 80);
         for item in children_named(&[root], "entry")? {
             let links = children_named(&[item], "link")?;
-            let chosen = links
-                .iter()
-                .find(|link| link.attribute("rel").unwrap_or("alternate") == "alternate")
-                .or_else(|| links.first());
-            let href = chosen
-                .and_then(|link| link.attribute("href"))
-                .unwrap_or_default();
+            let mut chosen = None;
+            for link in &links {
+                if attribute(*link, "rel")?.as_deref().unwrap_or("alternate") == "alternate" {
+                    chosen = Some(*link);
+                    break;
+                }
+            }
+            let chosen = chosen.or_else(|| links.first().copied());
+            let (title, when) = (
+                child(item, &["title"])?,
+                child(item, &["published", "updated"])?,
+            );
+            let title = all_text(title)?;
+            let href = match chosen {
+                Some(link) => attribute(link, "href")?.unwrap_or_default(),
+                None => String::new(),
+            };
             entries.push(entry(
-                &all_text(child(item, &["title"])?),
+                &title,
                 &json!(href),
-                stamp(Some(&own_text(child(item, &["published", "updated"])?))),
+                stamp(Some(&own_text(when)?)),
                 &source,
             ));
         }
         return Ok(entries);
     }
     let channel = child(root, &["channel"])?.ok_or_else(refused)?;
-    let source = one_line(Some(&own_text(child(channel, &["title"])?)), 80);
+    let source = one_line(Some(&own_text(child(channel, &["title"])?)?), 80);
     // RSS 1.0 keeps its items beside the channel, RSS 2.0 inside it.
     for item in children_named(&[channel, root], "item")? {
         let (title, link) = (child(item, &["title"])?, child(item, &["link"])?);
+        let when = child(item, &["pubdate", "date"])?;
         entries.push(entry(
-            &all_text(title),
-            &own_text(link),
-            stamp(Some(&own_text(child(item, &["pubdate", "date"])?))),
+            &all_text(title)?,
+            &own_text(link)?,
+            stamp(Some(&own_text(when)?)),
             &source,
         ));
     }
@@ -812,7 +841,7 @@ pub fn split_lines(text: &str) -> Vec<&str> {
 
 /// The time an iCalendar value names, in its own zone, and whether it is a whole day.
 fn moment(value: &str, tzid: Option<&str>) -> Option<(Moment, bool)> {
-    let value = value.trim();
+    let value = crate::config_store::strip(value);
     if value.chars().count() == 8 {
         let wall = DateTime::new(
             i16::try_from(digits(value.get(..4)?, 4)?).ok()?,

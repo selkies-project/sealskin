@@ -6,22 +6,33 @@
 //! (`XMLParser(recover=True, resolve_entities=False, load_dtd=False)`), rewritten as well-formed
 //! XML that roxmltree reads into the same tree.
 //!
-//! The bytes are decoded as libxml2 decodes them ([`decoded`]): a byte order mark, else the XML
-//! declaration's encoding (Latin-1 by hand, US-ASCII up to its first byte past it, any other
-//! label encoding_rs knows), else UTF-8, each byte that is not UTF-8 a U+FFFD.
+//! The bytes are decoded as libxml2 decodes them ([`decoded`]): a byte order mark, else the
+//! encoding the XML declaration names (Latin-1 by hand, US-ASCII up to its first byte past it,
+//! any other label encoding_rs knows; a label neither knows is an error, read as UTF-8), else
+//! UTF-8, each byte that is not UTF-8 a U+FFFD.
 //!
-//! The text is then walked once ([`recovered`]) with libxml2's recoveries: a stray `&` or `<` is
-//! dropped, and so is `&name` without its `;`, an invalid character reference, a character XML
-//! does not allow, and everything after the root element; an end tag closes the open element
-//! whatever it names; a start tag whose attributes break off is an empty element and the rest of
-//! it text; whatever is open at the end is closed. A reference to an entity other than XML's own
-//! five, declared or not, is kept as lxml keeps it, a node of its own: here an element of
-//! [`ENTITY`]'s namespace, bound once on the root, holding the reference's text, which `.text`
-//! stops before and `itertext()` reads. The walk is linear in the text (an element's attribute
-//! names are kept in a set). Once the document has broken in any of these ways libxml2 drops every
-//! later reference to one of the five in text (character references and attribute values keep
-//! theirs), and so does this.
+//! The text is then walked once ([`recovered`]) as libxml2 2.14's parser walks it, with its
+//! recoveries: the XML declaration and processing instructions read as `xmlParseXMLDecl` and
+//! `xmlParsePI` read them; a stray `&` or `<` is dropped, and so is `&name` without its `;`, a
+//! character reference to 0, a character XML does not allow in text, and everything after the
+//! root element; `]]>` in text drops the ASCII run before it and its first `]` (a run after a
+//! character past ASCII keeps it, and a run is cut where libxml2's reading of its input in blocks
+//! of 4,000 bytes left it); a comment over ASCII takes its hyphens two at a time, so that
+//! `--->` ends none; a comment, section, or instruction that meets a character XML does not allow
+//! is dropped there and the rest read on; an end tag closes the open element
+//! whatever it names; an attribute without its value is dropped, and a start tag whose
+//! attributes then break off is an empty element and the rest of it text; whatever is open at the
+//! end is closed. A reference to an entity other than XML's own five, declared or not, is kept
+//! as lxml keeps it, a node of its own: here an element of [`ENTITY`]'s namespace, bound once on
+//! the root, holding the reference's text, which `.text` stops before and `itertext()` reads. A
+//! character libxml2 keeps where XML does not allow it (a control character an attribute holds is
+//! a U+FFFD, one a character reference names is itself, a surrogate included) is written behind
+//! [`ESCAPE`], which [`unmasked`] reads back. The walk is linear in the text (an element's
+//! attribute names are kept in a set). Once the document has broken in any of these ways
+//! libxml2 drops every later reference to one of the five in text (character references and
+//! attribute values keep theirs), and so does this.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -33,83 +44,385 @@ pub const ENTITY: &str = "urn:sealskin:entity-reference";
 const PREFIX: &str = "sealskin-entity-reference";
 /// The element, of [`PREFIX`], that stands for one named with an unbound prefix ([`INVALID`]).
 const INVALID_ELEMENT: &str = "sealskin-entity-reference:invalid";
+/// The target a processing instruction named `xml` in any case is written under, which XML
+/// reserves and libxml2 keeps.
+const RESERVED_TARGET: &str = "sealskin-reserved-xml";
+/// The character that opens an escape in the rewritten text: followed by a character of plane 16
+/// it is that character, followed by U+F0000 plus a code point it is that code point, one XML
+/// does not allow.
+pub const ESCAPE: char = '\u{10fffd}';
 
-/// The text of `content` as libxml2 decodes it, and whether a byte did not decode.
-pub fn decoded(content: &[u8]) -> (String, bool) {
-    if let Some(rest) = content.strip_prefix(b"\xef\xbb\xbf") {
-        return utf8(rest);
+/// The bytes libxml2 reads its input in at a time.
+const BLOCK: usize = 4000;
+/// How near the end of what it has read libxml2 lets the parser come before it reads the next
+/// block (`INPUT_CHUNK`, which `GROW` checks).
+const LOOKAHEAD: usize = 250;
+
+/// A document as libxml2 decodes it.
+pub struct Decoded {
+    /// The text.
+    pub text: String,
+    /// Whether decoding raised an error.
+    pub broken: bool,
+    /// Where in the text each block of [`BLOCK`] bytes of the input ends but the last.
+    pub blocks: Vec<usize>,
+}
+
+/// The text of `content` as libxml2 decodes it.
+#[must_use]
+pub fn decoded(content: &[u8]) -> Decoded {
+    if content.starts_with(b"\xef\xbb\xbf") {
+        return utf8(content, 3);
     }
     for (mark, encoding) in [
         (b"\xff\xfe", encoding_rs::UTF_16LE),
         (b"\xfe\xff", encoding_rs::UTF_16BE),
     ] {
-        if let Some(rest) = content.strip_prefix(mark) {
-            let (text, broken) = encoding.decode_without_bom_handling(rest);
-            return (text.into_owned(), broken);
+        if content.starts_with(mark) {
+            return switched(streamed(encoding, content, 2), 0);
         }
     }
-    let label = declared_encoding(content).map(str::to_ascii_lowercase);
-    match label.as_deref() {
-        None | Some("utf-8" | "utf8") => utf8(content),
+    let declared = declaration_at_start(content).and_then(|declaration| declaration.encoding);
+    // libxml2 takes up the declared encoding just past the name's closing quote.
+    let at = declared.map_or(0, |name| {
+        name.as_ptr() as usize - content.as_ptr() as usize + name.len() + 1
+    });
+    let label = declared.map(|label| String::from_utf8_lossy(label).to_ascii_lowercase());
+    let decoded = match label.as_deref() {
+        None | Some("utf-8" | "utf8") => utf8(content, 0),
         Some(
             "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "latin1" | "latin-1" | "l1" | "cp819"
             | "ibm819" | "iso-ir-100" | "csisolatin1",
-        ) => (
-            content.iter().map(|byte| char::from(*byte)).collect(),
-            false,
-        ),
+        ) => {
+            let mut text = String::with_capacity(content.len());
+            let mut blocks = Vec::new();
+            for (index, byte) in content.iter().enumerate() {
+                if index > 0 && index.is_multiple_of(BLOCK) {
+                    blocks.push(text.len());
+                }
+                text.push(char::from(*byte));
+            }
+            Decoded {
+                text,
+                broken: false,
+                blocks,
+            }
+        }
         Some("us-ascii" | "ascii" | "ansi_x3.4-1968" | "iso646-us" | "us") => {
             let end = content
                 .iter()
                 .position(|byte| !byte.is_ascii())
                 .unwrap_or(content.len());
-            let text = String::from_utf8_lossy(&content[..end]).into_owned();
-            (text, end < content.len())
+            Decoded {
+                text: String::from_utf8_lossy(&content[..end]).into_owned(),
+                broken: end < content.len(),
+                blocks: (BLOCK..end).step_by(BLOCK).collect(),
+            }
         }
         Some(label) => match encoding_rs::Encoding::for_label(label.as_bytes()) {
-            Some(encoding) if encoding != encoding_rs::UTF_8 => {
-                let (text, broken) = encoding.decode_without_bom_handling(content);
-                (text.into_owned(), broken)
+            Some(encoding) if encoding != encoding_rs::UTF_8 => streamed(encoding, content, 0),
+            Some(_) => return utf8(content, 0),
+            None => {
+                return Decoded {
+                    broken: true,
+                    ..utf8(content, 0)
+                };
             }
-            _ => utf8(content),
         },
-    }
+    };
+    // The declaration is ASCII, so `at` is where it stands in the text too.
+    switched(decoded, at)
 }
 
-/// UTF-8 with each byte that does not decode a U+FFFD of its own, as libxml2 replaces them.
-fn utf8(mut bytes: &[u8]) -> (String, bool) {
+/// `decoded` as libxml2 reads it once it takes up an encoding at `at` in the text: the first
+/// block it converts then ends no more than [`BLOCK`] bytes of text on, at a whole character.
+fn switched(mut decoded: Decoded, at: usize) -> Decoded {
+    if let Some(first) = decoded.blocks.first_mut() {
+        let mut end = (*first).min(at + BLOCK);
+        while !decoded.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        *first = end;
+    }
+    decoded
+}
+
+/// UTF-8 from byte `skip` on, each byte that does not decode a U+FFFD of its own, as libxml2
+/// replaces them.
+fn utf8(content: &[u8], skip: usize) -> Decoded {
+    let mut bytes = &content[skip..];
+    let mut read = skip;
     let mut text = String::with_capacity(bytes.len());
+    let mut blocks = Vec::new();
+    let mut next = BLOCK;
     let mut broken = false;
     loop {
-        match std::str::from_utf8(bytes) {
-            Ok(valid) => {
-                text.push_str(valid);
-                return (text, broken);
-            }
+        let (valid, rest) = match std::str::from_utf8(bytes) {
+            Ok(valid) => (valid, None),
             Err(error) => {
                 let (valid, rest) = bytes.split_at(error.valid_up_to());
-                text.push_str(std::str::from_utf8(valid).unwrap_or_default());
-                text.push('\u{fffd}');
-                broken = true;
-                bytes = rest.get(1..).unwrap_or_default();
+                (std::str::from_utf8(valid).unwrap_or_default(), Some(rest))
             }
+        };
+        while next <= read + valid.len() && next < content.len() {
+            blocks.push(text.len() + next - read);
+            next += BLOCK;
         }
+        text.push_str(valid);
+        read += valid.len();
+        let Some(rest) = rest else {
+            return Decoded {
+                text,
+                broken,
+                blocks,
+            };
+        };
+        text.push('\u{fffd}');
+        broken = true;
+        read += 1;
+        if next == read && next < content.len() {
+            blocks.push(text.len());
+            next += BLOCK;
+        }
+        bytes = rest.get(1..).unwrap_or_default();
     }
 }
 
-/// The `encoding` of an XML declaration at the very start.
-fn declared_encoding(content: &[u8]) -> Option<&str> {
-    let declaration = content.strip_prefix(b"<?xml")?;
-    let end = declaration.windows(2).position(|pair| pair == b"?>")?;
-    let declaration = std::str::from_utf8(&declaration[..end]).ok()?;
-    let (_, after) = declaration.split_once("encoding")?;
-    let after = after.trim_start().strip_prefix('=')?.trim_start();
-    let quote = after
-        .chars()
-        .next()
-        .filter(|quote| matches!(quote, '"' | '\''))?;
-    let rest = &after[1..];
-    rest.find(quote).map(|end| &rest[..end])
+/// `content` from byte `skip` on in `encoding`, decoded a block at a time.
+fn streamed(encoding: &'static encoding_rs::Encoding, content: &[u8], skip: usize) -> Decoded {
+    let mut decoder = encoding.new_decoder_without_bom_handling();
+    let mut text = String::with_capacity(content.len() * 2);
+    let mut blocks = Vec::new();
+    let mut broken = false;
+    let mut from = skip;
+    while from < content.len() {
+        let to = ((from / BLOCK + 1) * BLOCK).min(content.len());
+        let last = to == content.len();
+        let mut piece = &content[from..to];
+        loop {
+            let (result, read, replaced) = decoder.decode_to_string(piece, &mut text, last);
+            broken |= replaced;
+            piece = &piece[read..];
+            if result == encoding_rs::CoderResult::InputEmpty {
+                break;
+            }
+            text.reserve(
+                decoder
+                    .max_utf8_buffer_length(piece.len())
+                    .unwrap_or(BLOCK)
+                    .max(16),
+            );
+        }
+        if !last {
+            blocks.push(text.len());
+        }
+        from = to;
+    }
+    Decoded {
+        text,
+        broken,
+        blocks,
+    }
+}
+
+/// What `xmlParseXMLDecl` reads of the declaration at the start of a document.
+struct Declaration<'a> {
+    /// Where the parse ends.
+    end: usize,
+    /// Whether it raised no error.
+    clean: bool,
+    /// The encoding name it read, quoted as it should be.
+    encoding: Option<&'a [u8]>,
+}
+
+/// XML's blanks.
+fn blank(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r')
+}
+
+/// The XML declaration at the start of `text` as `xmlParseXMLDecl` reads it, where `<?xml` and
+/// a blank open the text.
+fn declaration_at_start(text: &[u8]) -> Option<Declaration<'_>> {
+    if !(text.starts_with(b"<?xml") && text.get(5).is_some_and(|byte| blank(char::from(*byte)))) {
+        return None;
+    }
+    let byte = |at: usize| text.get(at).copied().unwrap_or(0);
+    let skip_blanks = |at: &mut usize| {
+        let start = *at;
+        while blank(char::from(byte(*at))) {
+            *at += 1;
+        }
+        *at - start
+    };
+    let rest = |at: usize| text.get(at..).unwrap_or_default();
+    let mut at = 5;
+    let mut clean = true;
+    skip_blanks(&mut at);
+    // `xmlParseVersionInfo` and `xmlParseVersionNum`: a digit, a dot, digits.
+    let mut version = None;
+    if rest(at).starts_with(b"version") {
+        at += 7;
+        skip_blanks(&mut at);
+        if byte(at) == b'=' {
+            at += 1;
+            skip_blanks(&mut at);
+            let quote = byte(at);
+            if matches!(quote, b'"' | b'\'') {
+                at += 1;
+                let start = at;
+                if byte(at).is_ascii_digit() {
+                    at += 1;
+                    if byte(at) == b'.' {
+                        at += 1;
+                        while byte(at).is_ascii_digit() {
+                            at += 1;
+                        }
+                        version = Some(&text[start..at]);
+                    }
+                }
+                if byte(at) == quote {
+                    at += 1;
+                } else {
+                    clean = false;
+                }
+            } else {
+                clean = false;
+            }
+        } else {
+            clean = false;
+        }
+    }
+    match version {
+        Some(version) if version == b"1.0" || version.starts_with(b"1.") => {}
+        _ => clean = false,
+    }
+    let end = |at: usize, clean: bool, encoding| {
+        Some(Declaration {
+            end: at,
+            clean,
+            encoding,
+        })
+    };
+    if !blank(char::from(byte(at))) {
+        if rest(at).starts_with(b"?>") {
+            return end(at + 2, clean, None);
+        }
+        clean = false;
+    }
+    // `xmlParseEncodingDecl` and `xmlParseEncName`: a letter, then letters, digits, `.`, `_`, `-`.
+    skip_blanks(&mut at);
+    let mut encoding = None;
+    if rest(at).starts_with(b"encoding") {
+        at += 8;
+        skip_blanks(&mut at);
+        if byte(at) == b'=' {
+            at += 1;
+            skip_blanks(&mut at);
+            let quote = byte(at);
+            if matches!(quote, b'"' | b'\'') {
+                at += 1;
+                let start = at;
+                if byte(at).is_ascii_alphabetic() {
+                    while byte(at).is_ascii_alphanumeric() || matches!(byte(at), b'.' | b'_' | b'-')
+                    {
+                        at += 1;
+                    }
+                } else {
+                    clean = false;
+                }
+                if byte(at) == quote {
+                    if at > start {
+                        encoding = Some(&text[start..at]);
+                    }
+                    at += 1;
+                } else {
+                    clean = false;
+                }
+            } else {
+                clean = false;
+            }
+        } else {
+            clean = false;
+        }
+    }
+    // An encoding libxml2 does not know is an error, after which it checks no blank.
+    if encoding.is_some_and(known_encoding) {
+        if !blank(char::from(byte(at))) {
+            if rest(at).starts_with(b"?>") {
+                return end(at + 2, clean, encoding);
+            }
+            clean = false;
+        }
+    } else if encoding.is_some() {
+        clean = false;
+    }
+    // `xmlParseSDDecl`.
+    skip_blanks(&mut at);
+    if rest(at).starts_with(b"standalone") {
+        at += 10;
+        skip_blanks(&mut at);
+        if byte(at) == b'=' {
+            at += 1;
+            skip_blanks(&mut at);
+            let quote = byte(at);
+            if matches!(quote, b'"' | b'\'') {
+                at += 1;
+                if rest(at).starts_with(b"no") {
+                    at += 2;
+                } else if rest(at).starts_with(b"yes") {
+                    at += 3;
+                } else {
+                    clean = false;
+                }
+                if byte(at) == quote {
+                    at += 1;
+                } else {
+                    clean = false;
+                }
+            } else {
+                clean = false;
+            }
+        } else {
+            clean = false;
+        }
+    }
+    skip_blanks(&mut at);
+    if rest(at).starts_with(b"?>") {
+        return end(at + 2, clean, encoding);
+    }
+    if byte(at) == b'>' {
+        return end(at + 1, false, encoding);
+    }
+    let after = rest(at)
+        .iter()
+        .position(|byte| *byte == b'>')
+        .map_or(text.len(), |found| at + found + 1);
+    end(after, false, encoding)
+}
+
+/// Whether libxml2 decodes the encoding a declaration names.
+fn known_encoding(label: &[u8]) -> bool {
+    let label = String::from_utf8_lossy(label).to_ascii_lowercase();
+    matches!(
+        label.as_str(),
+        "utf-8"
+            | "utf8"
+            | "iso-8859-1"
+            | "iso8859-1"
+            | "iso_8859-1"
+            | "latin1"
+            | "latin-1"
+            | "l1"
+            | "cp819"
+            | "ibm819"
+            | "iso-ir-100"
+            | "csisolatin1"
+            | "us-ascii"
+            | "ascii"
+            | "ansi_x3.4-1968"
+            | "iso646-us"
+            | "us"
+    ) || encoding_rs::Encoding::for_label(label.as_bytes()).is_some()
 }
 
 fn name_start(ch: char) -> bool {
@@ -118,6 +431,12 @@ fn name_start(ch: char) -> bool {
 
 fn name_char(ch: char) -> bool {
     name_start(ch) || ch.is_alphanumeric() || matches!(ch, '-' | '.' | '\u{b7}')
+}
+
+/// Whether `name` is a name without a colon, as `xmlParseNCName` reads one; a qualified name
+/// whose parts are not is read whole, without a prefix (`Failed to parse QName`).
+fn ncname(name: &str) -> bool {
+    name.starts_with(|ch: char| name_start(ch) && ch != ':') && !name.contains(':')
 }
 
 /// Whether XML 1.0 allows `ch` in a document.
@@ -132,18 +451,60 @@ fn take_while(text: &str, at: usize, keep: impl Fn(char) -> bool) -> &str {
     &rest[..end]
 }
 
+/// Where in `text` from `at` the first character XML does not allow stands, if before `end`.
+fn first_disallowed(text: &str, end: usize) -> Option<usize> {
+    text[..end].find(|ch: char| !allowed(ch))
+}
+
 /// The names a document type declares general entities under.
 fn declared_entities(doctype: &str) -> HashSet<&str> {
     doctype
         .split("<!ENTITY")
         .skip(1)
         .filter_map(|declaration| {
-            let declaration = declaration.trim_start();
+            let declaration = declaration.trim_start_matches(blank);
             (!declaration.starts_with('%'))
                 .then(|| take_while(declaration, 0, name_char))
                 .filter(|name| !name.is_empty())
         })
         .collect()
+}
+
+/// `text` with what [`ESCAPE`] stands for read back; none where it stands for a surrogate,
+/// which lxml cannot make a string of (`UnicodeDecodeError`).
+#[must_use]
+pub fn unmasked(text: &str) -> Option<Cow<'_, str>> {
+    if !text.contains(ESCAPE) {
+        return Some(Cow::Borrowed(text));
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != ESCAPE {
+            out.push(ch);
+            continue;
+        }
+        let escaped = chars.next()?;
+        if escaped >= '\u{100000}' {
+            out.push(escaped);
+        } else {
+            out.push(char::from_u32(u32::from(escaped).checked_sub(0xf_0000)?)?);
+        }
+    }
+    Some(Cow::Owned(out))
+}
+
+/// Whether lxml takes `text` for a name's part: no character [`ESCAPE`] stands for, which
+/// `etree.QName` refuses (`ValueError`, or `UnicodeDecodeError` for a surrogate).
+#[must_use]
+pub fn compatible(text: &str) -> bool {
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch == ESCAPE && chars.next().is_none_or(|escaped| escaped < '\u{100000}') {
+            return false;
+        }
+    }
+    true
 }
 
 /// The walk over a document, writing what lxml's tree holds as well-formed XML.
@@ -154,6 +515,8 @@ struct Walk<'a> {
     open: Vec<Open<'a>>,
     well_formed: bool,
     entities: HashSet<&'a str>,
+    /// [`Decoded::blocks`].
+    blocks: &'a [usize],
 }
 
 /// An element the walk has open.
@@ -185,16 +548,46 @@ fn predefined(name: &str) -> Option<&'static str> {
 
 /// What a reference at the walk's `&` comes to.
 enum Reference<'a> {
-    /// A character, written escaped.
-    Char(char),
+    /// A code point, as `xmlParseCharRef` returns it: XML may not allow it.
+    Char(u32),
     /// One of the five, written as its reference.
     Predefined(&'static str),
     /// Another entity by name.
     Named(&'a str),
     /// Nothing: libxml2 drops it as an error.
     Dropped,
-    /// A character reference to no character, dropped, which also ends an attribute's value.
+    /// A character reference to 0, dropped, which also ends an attribute's value.
     Unreadable,
+}
+
+/// `ch` written into text or an attribute value, so that reading it back gives `ch` itself.
+fn escape_into(out: &mut String, ch: char) {
+    match ch {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\t' => out.push_str("&#9;"),
+        '\n' => out.push_str("&#10;"),
+        '\r' => out.push_str("&#13;"),
+        _ if ch >= '\u{100000}' => {
+            out.push(ESCAPE);
+            out.push(ch);
+        }
+        _ => out.push(ch),
+    }
+}
+
+/// A code point a character reference names, written into text or an attribute value: itself
+/// where XML allows it, else behind [`ESCAPE`].
+fn code_point_into(out: &mut String, value: u32) {
+    match char::from_u32(value).filter(|ch| allowed(*ch)) {
+        Some(ch) => escape_into(out, ch),
+        None => {
+            out.push(ESCAPE);
+            out.push(char::from_u32(0xf_0000 + value).unwrap_or('\u{fffd}'));
+        }
+    }
 }
 
 impl<'a> Walk<'a> {
@@ -206,7 +599,21 @@ impl<'a> Walk<'a> {
         self.well_formed = false;
     }
 
-    /// Read the reference at `&`, past it.
+    /// Where the text libxml2 has read ends once `GROW` has checked it at `at`: the first block
+    /// end at least [`LOOKAHEAD`] bytes on; none where the input ends first.
+    fn read_to(&self, at: usize) -> Option<usize> {
+        let index = self.blocks.partition_point(|end| *end < at + LOOKAHEAD);
+        self.blocks.get(index).copied()
+    }
+
+    /// Skip XML blanks; how many.
+    fn skip_blanks(&mut self) -> usize {
+        let blanks = take_while(self.text, self.at, blank).len();
+        self.at += blanks;
+        blanks
+    }
+
+    /// Read the reference at `&`, past it, as `xmlParseCharRef` and `xmlParseEntityRef` read it.
     fn reference(&mut self) -> Reference<'a> {
         let rest = &self.rest()[1..];
         if let Some(number) = rest.strip_prefix('#') {
@@ -230,15 +637,16 @@ impl<'a> Walk<'a> {
             let value = u32::from_str_radix(digits, if hex { 16 } else { 10 }).unwrap_or(u32::MAX);
             if value > 0x10_ffff {
                 self.broken();
-                return Reference::Char('\u{fffd}');
+                return Reference::Char(0xfffd);
             }
-            return match char::from_u32(value).filter(|ch| allowed(*ch)) {
-                Some(ch) => Reference::Char(ch),
-                None => {
-                    self.broken();
-                    Reference::Unreadable
-                }
-            };
+            if value == 0 {
+                self.broken();
+                return Reference::Unreadable;
+            }
+            if !char::from_u32(value).is_some_and(allowed) {
+                self.broken();
+            }
+            return Reference::Char(value);
         }
         let name = take_while(rest, 0, name_char);
         if name.is_empty() || !name.starts_with(name_start) {
@@ -261,24 +669,84 @@ impl<'a> Walk<'a> {
         Reference::Named(name)
     }
 
-    /// Text up to the next `<` or `&`.
-    /// Text up to the next `<` or `&`; libxml2 drops the run before a `]]>` in it and that
-    /// sequence's first `]`.
+    /// Text up to the next `<` or `&`, as `xmlParseCharDataInternal` reads it: an ASCII run
+    /// first, where `]]>` drops what the run gathered since it began, met a carriage return, or
+    /// reached the end of what libxml2 had read, and the first `]`, and a new run begins (a `]]>`
+    /// that runs past that end goes unseen); past a character beyond ASCII or a lone carriage
+    /// return, the rest kept whole (`xmlParseCharDataComplex`). A character XML does not allow is
+    /// dropped and a new run begins after it; a carriage return before a line feed is dropped and
+    /// another one is a line feed.
     fn text_run(&mut self) {
-        let mut run = take_while(self.text, self.at, |ch| ch != '<' && ch != '&');
-        self.at += run.len();
-        while let Some(at) = run.find("]]>") {
-            self.broken();
-            run = &run[at + 1..];
-        }
-        for ch in run.chars() {
-            if !allowed(ch) {
-                self.broken();
+        let mut pending = self.out.len();
+        let mut complex = false;
+        let mut read_to = self.read_to(self.at);
+        while let Some(ch) = self.rest().chars().next() {
+            if !complex && read_to == Some(self.at) {
+                pending = self.out.len();
+                read_to = self.read_to(self.at);
+            }
+            // ASCII that needs nothing done, up to the end of what libxml2 has read, at once.
+            let rest = self.rest().as_bytes();
+            let limit = match read_to {
+                Some(end) if !complex => (end - self.at).min(rest.len()),
+                _ => rest.len(),
+            };
+            let plain = rest[..limit]
+                .iter()
+                .position(|byte| {
+                    !matches!(byte, b'\t' | b'\n' | 0x20..=0x7f)
+                        || matches!(byte, b'<' | b'&' | b']' | b'>')
+                })
+                .unwrap_or(limit);
+            if plain > 0 {
+                self.out.push_str(&self.text[self.at..self.at + plain]);
+                self.at += plain;
                 continue;
             }
             match ch {
-                '>' => self.out.push_str("&gt;"),
-                _ => self.out.push(ch),
+                '<' | '&' => return,
+                ']' if self.rest().starts_with("]]>")
+                    && (complex || read_to.is_none_or(|end| end >= self.at + 3)) =>
+                {
+                    self.broken();
+                    self.at += 1;
+                    if complex {
+                        self.out.push(']');
+                    } else {
+                        self.out.truncate(pending);
+                        pending = self.out.len();
+                        read_to = self.read_to(self.at);
+                    }
+                }
+                '\r' => {
+                    self.at += 1;
+                    if !complex {
+                        pending = self.out.len();
+                    }
+                    if !self.rest().starts_with('\n') {
+                        complex = true;
+                        self.out.push('\n');
+                    }
+                }
+                _ if !allowed(ch) => {
+                    self.broken();
+                    self.at += ch.len_utf8();
+                    pending = self.out.len();
+                    complex = false;
+                    read_to = self.read_to(self.at);
+                }
+                _ => {
+                    complex |= !ch.is_ascii();
+                    match ch {
+                        '>' => self.out.push_str("&gt;"),
+                        _ if ch >= '\u{100000}' => {
+                            self.out.push(ESCAPE);
+                            self.out.push(ch);
+                        }
+                        _ => self.out.push(ch),
+                    }
+                    self.at += ch.len_utf8();
+                }
             }
         }
     }
@@ -293,7 +761,7 @@ impl<'a> Walk<'a> {
     /// The reference at `&` in text, written as lxml keeps it.
     fn text_reference(&mut self) {
         match self.reference() {
-            Reference::Char(ch) => escape_into(&mut self.out, ch),
+            Reference::Char(value) => code_point_into(&mut self.out, value),
             Reference::Predefined(written) if self.well_formed => self.out.push_str(written),
             Reference::Predefined(_) | Reference::Dropped | Reference::Unreadable => {}
             Reference::Named(name) => {
@@ -302,25 +770,102 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Skip past `end`, writing what came before it with `write`; the rest of the document where
-    /// it never comes.
+    /// A comment, a CDATA section, or the body of a processing instruction from `start` bytes on:
+    /// what comes before `end`, the walk past it; none where the document ends first or a
+    /// character XML does not allow comes first, the walk left at that character.
     fn until(&mut self, start: usize, end: &str) -> Option<&'a str> {
         let rest = &self.text[self.at + start..];
-        let found = rest.find(end)?;
+        let found = rest.find(end).unwrap_or(rest.len());
+        if let Some(bad) = first_disallowed(rest, found) {
+            self.broken();
+            self.at += start + bad;
+            return None;
+        }
+        if found == rest.len() {
+            self.broken();
+            self.at = self.text.len();
+            return None;
+        }
         self.at += start + found + end.len();
         Some(&rest[..found])
     }
 
-    /// A start tag at `<` followed by a name.
+    /// A comment at `<!--`, as `xmlParseComment` reads it: false where it is dropped. Over
+    /// ASCII it takes hyphens two at a time, so that only an even run of them ends it before
+    /// `>`; from the first character past ASCII, a lone carriage return, or a control
+    /// character on, the first `-->` ends it, and a character XML does not allow drops it there.
+    fn comment(&mut self) -> bool {
+        let bytes = self.text.as_bytes();
+        let mut at = self.at + 4;
+        loop {
+            match bytes.get(at) {
+                Some(b'-') if bytes.get(at + 1) == Some(&b'-') => {
+                    if bytes.get(at + 2) == Some(&b'>') {
+                        self.at = at + 3;
+                        return true;
+                    }
+                    self.broken();
+                    at += 2;
+                }
+                Some(b'\r') if bytes.get(at + 1) == Some(&b'\n') => at += 2,
+                Some(b'\t' | b'\n' | 0x20..=0x7f) => at += 1,
+                _ => break,
+            }
+        }
+        self.at = at;
+        match self.until(0, "-->") {
+            Some(body) => {
+                if body.contains("--") || body.ends_with('-') {
+                    self.broken();
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A processing instruction at `<?`, as `xmlParsePI` reads it: where it names no target,
+    /// only the `<?` is passed.
+    fn instruction(&mut self) {
+        self.at += 2;
+        let target = take_while(self.text, self.at, name_char);
+        if target.is_empty() || !target.starts_with(name_start) {
+            self.broken();
+            return;
+        }
+        self.at += target.len();
+        // `xml` itself, or in another case, is an error; a longer name starting so is a warning.
+        if target.len() == 3 && target.eq_ignore_ascii_case("xml") {
+            self.broken();
+        }
+        let written = if target.eq_ignore_ascii_case("xml") {
+            RESERVED_TARGET
+        } else {
+            target
+        };
+        if self.rest().starts_with("?>") {
+            self.at += 2;
+            let _ = write!(self.out, "<?{written}?>");
+            return;
+        }
+        if self.skip_blanks() == 0 {
+            self.broken();
+        }
+        if let Some(body) = self.until(0, "?>") {
+            let body = body.replace("\r\n", "\n").replace('\r', "\n");
+            let _ = write!(self.out, "<?{written} {body}?>");
+        }
+    }
+
+    /// A start tag at `<` followed by a name, as `xmlParseStartTag2` reads it.
     fn start_tag(&mut self) {
         self.at += 1;
         let name = take_while(self.text, self.at, name_char);
         self.at += name.len();
         let mut attributes: Vec<(&str, String)> = Vec::new();
         let mut named = HashSet::new();
+        self.skip_blanks();
         let ended = loop {
-            let spaces = take_while(self.text, self.at, |ch| ch.is_ascii_whitespace());
-            self.at += spaces.len();
             let rest = self.rest();
             if rest.starts_with("/>") {
                 self.at += 2;
@@ -331,34 +876,43 @@ impl<'a> Walk<'a> {
                 break Some(false);
             }
             let attribute = take_while(self.text, self.at, name_char);
-            if spaces.is_empty() || attribute.is_empty() || !attribute.starts_with(name_start) {
+            if attribute.is_empty() || !attribute.starts_with(name_start) {
                 break None;
             }
             self.at += attribute.len();
-            let spaces = take_while(self.text, self.at, |ch| ch.is_ascii_whitespace());
-            self.at += spaces.len();
-            if !self.rest().starts_with('=') {
-                break None;
-            }
-            self.at += 1;
-            let spaces = take_while(self.text, self.at, |ch| ch.is_ascii_whitespace());
-            self.at += spaces.len();
-            let Some(quote) = self
-                .rest()
-                .chars()
-                .next()
-                .filter(|ch| matches!(ch, '"' | '\''))
-            else {
-                break None;
-            };
-            self.at += 1;
-            let Some(value) = self.attribute_value(quote) else {
-                break None;
-            };
-            if named.insert(attribute) {
-                attributes.push((attribute, value));
+            self.skip_blanks();
+            // An attribute without a value, or whose value is not quoted or breaks off, is an
+            // error and left out; the tag goes on where it stands.
+            let value = if self.rest().starts_with('=') {
+                self.at += 1;
+                self.skip_blanks();
+                match self.rest().chars().next() {
+                    Some(quote @ ('"' | '\'')) => {
+                        self.at += 1;
+                        self.attribute_value(quote)
+                    }
+                    _ => {
+                        self.broken();
+                        None
+                    }
+                }
             } else {
                 self.broken();
+                None
+            };
+            if let Some(value) = value {
+                if named.insert(attribute) {
+                    attributes.push((attribute, value));
+                } else {
+                    self.broken();
+                }
+            }
+            let rest = self.rest();
+            if rest.starts_with('>') || rest.starts_with("/>") {
+                continue;
+            }
+            if self.skip_blanks() == 0 {
+                break None;
             }
         };
         let prefixes: Vec<&'a str> = attributes
@@ -366,15 +920,14 @@ impl<'a> Walk<'a> {
             .filter_map(|(attribute, value)| {
                 attribute
                     .strip_prefix("xmlns:")
-                    .filter(|_| !value.is_empty())
+                    .filter(|prefix| !value.is_empty() && ncname(prefix))
             })
             .collect();
         let qualified = |name: &str| match name.split_once(':') {
             None => true,
             Some((prefix, local)) => {
-                !prefix.is_empty()
-                    && !local.is_empty()
-                    && !local.contains(':')
+                ncname(prefix)
+                    && ncname(local)
                     && (prefix == "xmlns" || self.bound(prefix, &prefixes))
             }
         };
@@ -383,9 +936,6 @@ impl<'a> Walk<'a> {
             qualified(attribute) && !(attribute.starts_with("xmlns:") && value.is_empty())
         });
         let written = if name_kept { name } else { INVALID_ELEMENT };
-        if !name_kept {
-            self.broken();
-        }
         self.out.push('<');
         self.out.push_str(written);
         if self.open.is_empty() {
@@ -393,9 +943,7 @@ impl<'a> Walk<'a> {
         }
         for (attribute, value) in &attributes {
             let _ = write!(self.out, " {attribute}=\"");
-            for ch in value.chars() {
-                escape_into(&mut self.out, ch);
-            }
+            self.out.push_str(value);
             self.out.push('"');
         }
         match ended {
@@ -415,37 +963,60 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// An attribute's value up to `quote`, its references resolved; none where it breaks off.
+    /// A run of an attribute's value without references, written escaped into `value`: a
+    /// blank is a space, a carriage return before a line feed nothing, and a character XML does
+    /// not allow U+FFFD (but U+FFFE and U+FFFF, which libxml2 keeps).
+    fn value_run(&mut self, run: &str, value: &mut String) {
+        let mut chars = run.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\r' if chars.peek() == Some(&'\n') => {}
+                '\t' | '\n' | '\r' => value.push(' '),
+                '<' => {
+                    self.broken();
+                    escape_into(value, ch);
+                }
+                '\u{fffe}' | '\u{ffff}' => {
+                    self.broken();
+                    code_point_into(value, u32::from(ch));
+                }
+                _ if allowed(ch) => escape_into(value, ch),
+                _ => {
+                    self.broken();
+                    value.push('\u{fffd}');
+                }
+            }
+        }
+    }
+
+    /// An attribute's value up to `quote`, its references resolved, as `xmlParseAttValueInternal`
+    /// reads it, written escaped; none where it breaks off.
     fn attribute_value(&mut self, quote: char) -> Option<String> {
         let mut value = String::new();
         loop {
             let run = take_while(self.text, self.at, |ch| ch != quote && ch != '&');
             self.at += run.len();
-            for ch in run.chars() {
-                match ch {
-                    '\t' | '\n' => value.push(' '),
-                    '<' => {
-                        self.broken();
-                        value.push(ch);
-                    }
-                    _ if allowed(ch) => value.push(ch),
-                    _ => self.broken(),
-                }
+            // Printable ASCII but for what is escaped is written as it stands.
+            if run
+                .bytes()
+                .all(|byte| (b' '..=b'~').contains(&byte) && !matches!(byte, b'<' | b'>' | b'"'))
+            {
+                value.push_str(run);
+            } else {
+                self.value_run(run, &mut value);
             }
-            let next = self.rest().chars().next()?;
+            let next = self.rest().chars().next();
+            let Some(next) = next else {
+                self.broken();
+                return None;
+            };
             if next == quote {
                 self.at += 1;
                 return Some(value);
             }
             match self.reference() {
-                Reference::Char(ch) => value.push(ch),
-                Reference::Predefined(written) => value.push_str(match written {
-                    "&amp;" => "&",
-                    "&lt;" => "<",
-                    "&gt;" => ">",
-                    "&apos;" => "'",
-                    _ => "\"",
-                }),
+                Reference::Char(value_of) => code_point_into(&mut value, value_of),
+                Reference::Predefined(written) => value.push_str(written),
                 Reference::Named(_) | Reference::Dropped => {}
                 Reference::Unreadable => return None,
             }
@@ -453,36 +1024,24 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// `ch` written into text or an attribute value, so that reading it back gives `ch` itself.
-fn escape_into(out: &mut String, ch: char) {
-    match ch {
-        '&' => out.push_str("&amp;"),
-        '<' => out.push_str("&lt;"),
-        '>' => out.push_str("&gt;"),
-        '"' => out.push_str("&quot;"),
-        '\t' => out.push_str("&#9;"),
-        '\n' => out.push_str("&#10;"),
-        '\r' => out.push_str("&#13;"),
-        _ => out.push(ch),
-    }
-}
-
-/// `text` as the well-formed XML of the tree lxml's recovering parser reads from it; none where
-/// libxml2 gives no document (no element, or text or an end tag before the first one).
-pub fn recovered(text: &str, broken: bool) -> Option<String> {
-    let text = &text.replace("\r\n", "\n").replace('\r', "\n");
+/// The text of `decoded` as the well-formed XML of the tree lxml's recovering parser reads from
+/// it; none where libxml2 gives no document (no element, or text or an end tag before the first
+/// one).
+#[must_use]
+pub fn recovered(decoded: &Decoded) -> Option<String> {
+    let text = decoded.text.as_str();
     let mut walk = Walk {
         text,
         at: 0,
         out: String::with_capacity(text.len() + 64),
         open: Vec::new(),
-        well_formed: !broken,
+        well_formed: !decoded.broken,
         entities: HashSet::new(),
+        blocks: &decoded.blocks,
     };
-    if let Some(after) = text.strip_prefix("<?xml") {
-        let (length, clean) = declaration(after);
-        walk.at = if length == 0 { 0 } else { 5 + length };
-        if !clean {
+    if let Some(declaration) = declaration_at_start(text.as_bytes()) {
+        walk.at = declaration.end;
+        if !declaration.clean {
             walk.broken();
         }
     }
@@ -490,41 +1049,18 @@ pub fn recovered(text: &str, broken: bool) -> Option<String> {
     while walk.at < text.len() {
         let rest = walk.rest();
         if rest.starts_with("<?") {
-            let Some(body) = walk.until(2, "?>") else {
-                walk.broken();
-                break;
-            };
-            // A target that is no name, or is `xml` (a declaration past the start), or runs into
-            // its text is an error libxml2 recovers from; such an instruction is left out.
-            let target = take_while(body, 0, name_char);
-            let rest = &body[target.len()..];
-            if target.is_empty()
-                || !target.starts_with(name_start)
-                || target.eq_ignore_ascii_case("xml")
-                || !(rest.is_empty() || rest.starts_with(blank))
-            {
-                if !rooted && !target.starts_with(name_start) {
-                    return None;
-                }
-                walk.broken();
-            } else {
-                let _ = write!(walk.out, "<?{body}?>");
-            }
+            walk.instruction();
         } else if rest.starts_with("<!--") {
-            let Some(body) = walk.until(4, "-->") else {
-                walk.broken();
-                break;
-            };
-            let body = body.replace("--", "- -");
-            let end = if body.ends_with('-') { " " } else { "" };
-            let _ = write!(walk.out, "<!--{body}{end}-->");
+            // What a comment says is not read, only where it stands.
+            if walk.comment() {
+                walk.out.push_str("<!---->");
+            }
         } else if rooted && rest.starts_with("<![CDATA[") {
-            let Some(body) = walk.until(9, "]]>") else {
-                walk.broken();
-                break;
-            };
-            for ch in body.chars().filter(|ch| allowed(*ch)) {
-                escape_into(&mut walk.out, ch);
+            if let Some(body) = walk.until(9, "]]>") {
+                let body = body.replace("\r\n", "\n").replace('\r', "\n");
+                for ch in body.chars() {
+                    escape_into(&mut walk.out, ch);
+                }
             }
         } else if !rooted && rest.starts_with("<!DOCTYPE") {
             let doctype = doctype_of(rest);
@@ -537,8 +1073,7 @@ pub fn recovered(text: &str, broken: bool) -> Option<String> {
             walk.at += 2;
             let name = take_while(text, walk.at, name_char);
             walk.at += name.len();
-            let spaces = take_while(text, walk.at, |ch| ch.is_ascii_whitespace());
-            walk.at += spaces.len();
+            walk.skip_blanks();
             if walk.rest().starts_with('>') {
                 walk.at += 1;
             } else {
@@ -561,11 +1096,9 @@ pub fn recovered(text: &str, broken: bool) -> Option<String> {
                 break;
             }
         } else if !rooted {
-            let spaces = take_while(text, walk.at, |ch| ch.is_ascii_whitespace());
-            if spaces.is_empty() {
+            if walk.skip_blanks() == 0 {
                 return None;
             }
-            walk.at += spaces.len();
         } else if rest.starts_with('<') {
             walk.broken();
             walk.at += 1;
@@ -582,75 +1115,6 @@ pub fn recovered(text: &str, broken: bool) -> Option<String> {
         let _ = write!(walk.out, "</{}>", open.written);
     }
     Some(walk.out)
-}
-
-fn blank(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '\n' | '\r')
-}
-
-/// The XML declaration after its `<?xml`: how much of `after` it takes, up to its `?>` or, where
-/// it breaks off, the next `>` from there as libxml2 skips to (none where no blank follows
-/// `<?xml`, which makes it a processing instruction), and whether it was well formed.
-fn declaration(after: &str) -> (usize, bool) {
-    if !after.starts_with(blank) {
-        return (0, true);
-    }
-    let skip = |from: usize| {
-        let end = after[from..]
-            .find('>')
-            .map_or(after.len(), |end| from + end + 1);
-        (end, false)
-    };
-    // One `name="value"` from `at`, its value of the characters `keep` takes: where it ends, or
-    // where it breaks off.
-    let pair = |at: usize, name: &str, keep: fn(char) -> bool| -> Result<usize, usize> {
-        let spaced = after[at..].trim_start_matches(blank);
-        let mut cursor = after.len() - spaced.len();
-        if cursor == at {
-            return Err(at);
-        }
-        let named = spaced.strip_prefix(name).ok_or(cursor)?;
-        let equals = named.trim_start_matches(blank);
-        cursor = after.len() - equals.len();
-        let value = equals
-            .strip_prefix('=')
-            .ok_or(cursor)?
-            .trim_start_matches(blank);
-        cursor = after.len() - value.len();
-        let quote = value
-            .chars()
-            .next()
-            .filter(|ch| matches!(ch, '"' | '\''))
-            .ok_or(cursor)?;
-        cursor += 1;
-        let body = take_while(after, cursor, keep);
-        cursor += body.len();
-        if body.is_empty() || !after[cursor..].starts_with(quote) {
-            return Err(cursor);
-        }
-        Ok(cursor + 1)
-    };
-    let version: fn(char) -> bool =
-        |ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-');
-    let label: fn(char) -> bool = |ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-');
-    let mut at = match pair(0, "version", version) {
-        Ok(at) => at,
-        Err(at) => return skip(at),
-    };
-    for name in ["encoding", "standalone"] {
-        if after[at..].trim_start_matches(blank).starts_with(name) {
-            at = match pair(at, name, label) {
-                Ok(at) => at,
-                Err(at) => return skip(at),
-            };
-        }
-    }
-    let end = after.len() - after[at..].trim_start_matches(blank).len();
-    if after[end..].starts_with("?>") {
-        (end + 2, true)
-    } else {
-        skip(end)
-    }
 }
 
 /// The document type declaration at the start of `rest`, its internal subset included.

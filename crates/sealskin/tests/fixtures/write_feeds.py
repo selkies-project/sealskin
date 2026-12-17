@@ -77,6 +77,33 @@ def broken():
         "a bad character reference in an attribute": '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><entry><title>e</title><link href="https://x.example/&#0;"/><updated>2026-12-16T10:00:00Z</updated></entry></feed>',
         "an unbound prefix inside a title": rss("T", [("a<x:b>c</x:b>d", "https://x.example/")]),
         "an end tag without its >": rss("T", [("x", "https://x.example/")]).replace("</title>", "</title &amp; ", 1),
+        "a version other than 1.x": '<?xml version="2.0"?>' + rss("T &amp; U", [("x", "https://x.example/")]),
+        "an encoding name not starting with a letter": '<?xml version="1.0" encoding="-utf8"?>' + rss("T &amp; U", [("x", "https://x.example/")]),
+        "a standalone of another value": '<?xml version="1.0" standalone="maybe"?>' + rss("T &amp; U", [("x", "https://x.example/")]),
+        "a declaration ended by > alone": '<?xml version="1.0">' + rss("T &amp; U", [("x", "https://x.example/")]),
+        "an attribute without its value before >": '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><entry><title>e</title><link rel href="https://x.example/"/></entry></feed>',
+        "an attribute without its value, then another": '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><entry><title>e</title><link href x="1">https://x.example/</link></entry></feed>',
+        "a control character in an attribute": '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><entry><title>e</title><link href="https://x.example/\x01"/></entry></feed>',
+        "character references XML does not allow": rss("T", [("a&#20;b &#xFFFE; &amp;", "https://x.example/"), ("c", "https://x.example/&#x1c;")]),
+        "a character reference to a surrogate": rss("T", [("a&#xD800;b", "https://x.example/")]),
+        "a character reference XML does not allow in an attribute": '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><entry><title>e</title><link href="https://x.example/&#x1c;"/></entry></feed>',
+        "a section ']]>' after a character past ASCII": rss("T", [("é]]>x", "https://x.example/"), ("a\x01]]>b", "https://x.example/")]),
+        "carriage returns": '<feed xmlns="http://www.w3.org/2005/Atom"><title>a\rb\r\nc</title><entry><title>e\r</title><link href="https://x.example/\r"/></entry></feed>',
+        "a comment with a double hyphen": rss("T", [("a<!-- x -- y -->b", "https://x.example/")]),
+        "a comment ended by an odd run of hyphens": rss("T", [("a<!-- x --->b", "https://x.example/"), ("c", "https://x.example/c")]),
+        "a comment past ASCII ended by an odd run of hyphens": rss("T", [("a<!-- é --->b", "https://x.example/"), ("c", "https://x.example/c")]),
+        "a control character in a comment and a section": rss("T", [("a<!-- \x02 -->b", "https://x.example/"), ("c<![CDATA[\x02]]>d", "https://x.example/")]),
+        "an instruction named xml in a title": rss("T", [("a<?XML x?>b", "https://x.example/")]),
+        "an instruction without a blank after its name": rss("T", [("a<?pi?x?>b", "https://x.example/")]),
+        "an instruction with a control character": rss("T", [("a<?pi \x02?>b", "https://x.example/")]),
+        "an instruction with no name, then a blank, before the feed": "<?\n" + rss("T", [("x", "https://x.example/")]),
+        "a form feed before the feed": "\x0c" + rss("T", [("x", "https://x.example/")]),
+        "an unbound prefix on an attribute": '<feed xmlns="http://www.w3.org/2005/Atom"><title>T &amp; U</title><entry><title>e</title><link x:rel="y" href="https://x.example/"/></entry></feed>',
+        "a namespace holding a character reference XML does not allow": '<feed xmlns="http://w&#x1c;/A"><title>T</title></feed>',
+        "a namespace declaration whose prefix is no name": '<rss xmlns:--dc="u"><channel><title>T &amp; U</title><item><title>x</title></item></channel></rss>',
+        "separators U+001C to U+001F": rss("A\x1cB &#x1f;C", [("x&#x1d;y", "https://x.example/&#x1e;")]).replace("</item>", "<pubDate>Wed,&#x1c; 16 Dec 2026 10:00:00 +0000</pubDate></item>"),
+        "a section ']]>' past the first 4,000 bytes": rss("T", [("a" * 4100 + "]]>b", "https://x.example/"), ("c" * 3990 + "]]>d", "https://x.example/")]),
+        "a section ']]>' across the end of a block": rss("T", [("a" * 3956 + "]]>b", "https://x.example/"), ("c" * 3997 + "]]>d", "https://x.example/")]),
         "an html page": "<html><body><p>not a feed</p></body></html>",
         "nothing": "",
         "words": "hello world",
@@ -105,6 +132,10 @@ def encodings():
     ):
         cases[f"declared {label}"] = rss(sample, [(sample, "https://x.example/")], f'<?xml version="1.0" encoding="{label}"?>').encode(codec)
     cases["declared US-ASCII, a byte past it"] = b'<?xml version="1.0" encoding="US-ASCII"?><rss><channel><title>Caf\xe9 x</title><item><title>y</title></item></channel></rss>'
+    cases["declared ISO-8859-1, a section ']]>' past its first converted block"] = (
+        '<?xml version="1.0" encoding="ISO-8859-1"?><rss><channel><title>T</title><!--' + "é" * 1000 + "-->"
+        "<item><title>" + "a" * 4000 + "]]>b</title></item></channel></rss>"
+    ).encode("latin-1")
     cases["declared an unknown encoding"] = rss("T", [("x", "https://x.example/")], '<?xml version="1.0" encoding="bogus"?>').encode()
     cases["UTF-8 with a byte order mark"] = b"\xef\xbb\xbf" + text.encode()
     cases["UTF-16 with a byte order mark"] = text.replace("<rss>", '<?xml version="1.0" encoding="UTF-16"?><rss>').encode("utf-16")

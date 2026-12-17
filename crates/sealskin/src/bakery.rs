@@ -773,10 +773,7 @@ impl Recipes {
     ///
     /// A name no build context can hold, a file too large, or one that could not be written.
     pub fn save_file(&self, name: &str, data: &[u8]) -> Result<Value, RecipeError> {
-        let name =
-            crate::fsutil::basename(name.trim_matches(|ch: char| {
-                ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
-            }));
+        let name = crate::fsutil::basename(crate::config_store::strip(name));
         if !file_name_pattern().is_match(name) || name == "." || name == ".." {
             return Err(RecipeError(
                 "A file's name is at most 128 characters, with no slash.".into(),
