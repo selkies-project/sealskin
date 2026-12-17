@@ -41,7 +41,7 @@ unsafe extern "C" {
 }
 
 /// What Pillow's open of a JPEG file reads of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     /// Pixels across, from the last frame header.
     pub width: u32,
@@ -51,6 +51,9 @@ pub struct Header {
     pub components: u8,
     /// Whether the walk reached a scan, without which Pillow has nothing to load.
     pub scan: bool,
+    /// The ICC profile of the `APP2` chunks before the last frame header that held any, joined
+    /// in their order as Pillow joins them; none where their count is off.
+    pub icc: Option<Vec<u8>>,
 }
 
 /// The bytes of a file, read as a Python file object reads them.
@@ -136,8 +139,10 @@ fn application<'a>(marker: u8, body: &'a [u8], icc: &mut Vec<&'a [u8]>) -> Optio
     Some(())
 }
 
-/// A frame header as Pillow's `SOF` reads it: its size and components; `None` where it raises.
-fn frame(body: &[u8], icc: &mut Vec<&[u8]>) -> Option<(u32, u32, u8)> {
+/// A frame header as Pillow's `SOF` reads it: its size and components, and the profile of the
+/// ICC chunks gathered before it where there were any; `None` where it raises.
+#[expect(clippy::type_complexity, reason = "the fields of one frame header")]
+fn frame(body: &[u8], icc: &mut Vec<&[u8]>) -> Option<(u32, u32, u8, Option<Option<Vec<u8>>>)> {
     let (height, width) = (big16(body, 1)?, big16(body, 3)?);
     if body[0] != 8 {
         return None;
@@ -146,15 +151,19 @@ fn frame(body: &[u8], icc: &mut Vec<&[u8]>) -> Option<(u32, u32, u8)> {
     if !matches!(components, 1 | 3 | 4) {
         return None;
     }
+    let mut profile = None;
     if !icc.is_empty() {
         icc.sort_unstable();
-        icc[0].get(13)?;
+        profile = Some(
+            (usize::from(*icc[0].get(13)?) == icc.len())
+                .then(|| icc.iter().flat_map(|chunk| &chunk[14..]).copied().collect()),
+        );
         icc.clear();
     }
     if body.len() > 6 && !(body.len() - 6).is_multiple_of(3) {
         return None;
     }
-    Some((u32::from(width), u32::from(height), components))
+    Some((u32::from(width), u32::from(height), components, profile))
 }
 
 /// Quantization tables as Pillow's `DQT` reads them; `None` for one cut short.
@@ -176,6 +185,7 @@ pub fn open(data: &[u8]) -> Option<Header> {
     let mut size = None;
     let mut scan = false;
     let mut icc = Vec::new();
+    let mut profile = None;
     let mut next = Some(0xff_u8);
     while let Some(byte) = next {
         if byte != 0xff {
@@ -190,7 +200,11 @@ pub fn open(data: &[u8]) -> Option<Header> {
                 match marker {
                     0xc8 | 0xd0..=0xd9 | 0xf0..=0xfd => {}
                     0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf | 0xde => {
-                        size = Some(frame(file.segment()?, &mut icc)?);
+                        let (width, height, components, read) = frame(file.segment()?, &mut icc)?;
+                        size = Some((width, height, components));
+                        if let Some(read) = read {
+                            profile = read;
+                        }
                     }
                     0xdb => tables(file.segment()?)?,
                     0xe0..=0xef => application(marker, file.segment()?, &mut icc)?,
@@ -215,6 +229,7 @@ pub fn open(data: &[u8]) -> Option<Header> {
         height,
         components,
         scan,
+        icc: profile,
     })
 }
 

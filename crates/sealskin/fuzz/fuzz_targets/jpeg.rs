@@ -45,7 +45,7 @@ fuzz_target!(|data: &[u8]| {
         None => (pixels, width, height),
     };
     assert_eq!(pixels.len(), width as usize * height as usize * 4);
-    pillow::png(&pixels, width, height).expect("a PNG");
+    pillow::png(&pixels, width, height, header.icc.as_deref()).expect("a PNG");
     let rgb: Vec<u8> = pixels
         .as_chunks::<4>()
         .0

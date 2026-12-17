@@ -290,7 +290,7 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
     } else {
         None
     };
-    let (width, height) = match jpeg {
+    let (width, height) = match &jpeg {
         Some(header) => (header.width, header.height),
         None => reader().into_dimensions().map_err(|_| UNKNOWN.to_owned())?,
     };
@@ -303,18 +303,27 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
                 .into(),
         );
     }
-    let pixels = match jpeg {
-        Some(header) => {
-            crate::pillow::jpeg::rgba(data, &header).ok_or_else(|| UNKNOWN.to_owned())?
-        }
+    let (pixels, icc) = match jpeg {
+        Some(header) => (
+            crate::pillow::jpeg::rgba(data, &header).ok_or_else(|| UNKNOWN.to_owned())?,
+            header.icc,
+        ),
         None => {
+            use image::ImageDecoder as _;
             let mut limits = image::Limits::default();
             limits.max_image_width = Some(UPLOAD_EDGE);
             limits.max_image_height = Some(UPLOAD_EDGE);
-            let mut reader = reader();
-            reader.limits(limits);
-            let picture = reader.decode().map_err(|_| UNKNOWN.to_owned())?;
-            picture.to_rgba8().into_raw()
+            let mut decoder = reader().into_decoder().map_err(|_| UNKNOWN.to_owned())?;
+            decoder.set_limits(limits).map_err(|_| UNKNOWN.to_owned())?;
+            // Pillow keeps the profile of a PNG's `iCCP` and a WebP's `ICCP` chunk.
+            let icc = if matches!(format, ImageFormat::Png | ImageFormat::WebP) {
+                decoder.icc_profile().map_err(|_| UNKNOWN.to_owned())?
+            } else {
+                None
+            };
+            let picture =
+                image::DynamicImage::from_decoder(decoder).map_err(|_| UNKNOWN.to_owned())?;
+            (picture.to_rgba8().into_raw(), icc)
         }
     };
     let (pixels, width, height) = match crate::pillow::thumbnail_size(width, height, (edge, edge)) {
@@ -330,7 +339,7 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
         ),
         None => (pixels, width, height),
     };
-    crate::pillow::png(&pixels, width, height).map_err(|_| UNKNOWN.to_owned())
+    crate::pillow::png(&pixels, width, height, icc.as_deref()).map_err(|_| UNKNOWN.to_owned())
 }
 
 /// Answer a client's request for a picture by name: 404 for one never handed out, 304 for one

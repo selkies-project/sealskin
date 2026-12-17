@@ -3,6 +3,18 @@
     "length": 22437,
     "sha256": "cfa3dece7fd7999e44e1dc31aa8b47beb954b2a981371c6833660ad04f41acb6"
   },
+  "icc.jpg": {
+    "length": 39324,
+    "sha256": "1ab5c73d03173b0299cdc14ca3dd9b158b1822f7a80760248a47a97c5d1a4286"
+  },
+  "icc.png": {
+    "length": 20246,
+    "sha256": "a7e780ca84b978e67a067ba5f76a5588fb06b08ef90fbdc9228c8778fc4d66f5"
+  },
+  "icc.webp": {
+    "length": 39537,
+    "sha256": "9e6ebeb32f5973ae4f5c73a3f709553a86f39f7ab61f38854ddea3ed1d6463fb"
+  },
   "palette.png": {
     "length": 26782,
     "sha256": "c6a334f8cd05118532b55f5dc2133972cdb12d2703c09052bd675999804b206b"

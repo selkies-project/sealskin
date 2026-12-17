@@ -1,8 +1,9 @@
 """Write uploaded pictures and the PNG the Python server keeps of each, for the Rust server's tests.
 
 Each picture under `pictures/` is drawn here in a format an upload may be;
-`pngs.json` names, per picture, the length and SHA-256 of what
-`logos.to_png(data, 192)` returns for it with this Python's Pillow and zlib;
+`pngs.json` names, per picture (three of them carrying an ICC profile), the
+length and SHA-256 of what `logos.to_png(data, 192)` returns for it with this
+Python's Pillow and zlib;
 `shrunk.json` the same for pictures more than twice the box they are shrunk
 to, wide and tall, at a small box; `checks.json` holds PNG files broken in the
 ways Pillow's `verify` notices or passes over (a chunk's checksum, its type,
@@ -56,10 +57,19 @@ def main() -> None:
         "rgb.bmp": (base.convert("RGB"), "BMP"),
         "thin.png": (Image.new("RGBA", (1000, 37), (1, 2, 3, 4)), "PNG"),
     }
+    # An ICC profile Pillow keeps from a PNG, JPEG, or WebP and writes into the PNG it makes.
+    profile = bytes(range(256)) * 2 + b"a profile Pillow carries but does not read"
+    made.update(
+        {
+            "icc.png": (base.convert("RGB"), "PNG"),
+            "icc.jpg": (base.convert("RGB"), "JPEG"),
+            "icc.webp": (base.convert("RGB"), "WEBP"),
+        }
+    )
     kept = {}
     for name, (picture, kind) in made.items():
         buffer = io.BytesIO()
-        picture.save(buffer, format=kind)
+        picture.save(buffer, format=kind, **({"icc_profile": profile} if name.startswith("icc.") else {}))
         with open(os.path.join(HERE, name), "wb") as handle:
             handle.write(buffer.getvalue())
         png = logos.to_png(buffer.getvalue(), 192)

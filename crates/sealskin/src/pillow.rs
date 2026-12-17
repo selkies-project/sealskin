@@ -516,6 +516,15 @@ unsafe extern "C" fn release(_: libz_sys::voidpf, address: libz_sys::voidpf) {
 ///
 /// zlib refused the stream, or the data is past what one call takes.
 pub fn deflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    deflate_with(data, 9, libz_sys::Z_FILTERED)
+}
+
+/// Data deflated by zlib at level 6 with `mem_level` and `strategy`.
+fn deflate_with(
+    data: &[u8],
+    mem_level: libc::c_int,
+    strategy: libc::c_int,
+) -> Result<Vec<u8>, String> {
     let length =
         libz_sys::uInt::try_from(data.len()).map_err(|_| "The picture is too large.".to_owned())?;
     let mut stream = MaybeUninit::<libz_sys::z_stream>::zeroed();
@@ -532,8 +541,8 @@ pub fn deflate(data: &[u8]) -> Result<Vec<u8>, String> {
             6,
             libz_sys::Z_DEFLATED,
             15,
-            9,
-            libz_sys::Z_FILTERED,
+            mem_level,
+            strategy,
             libz_sys::zlibVersion(),
             size,
         ) != libz_sys::Z_OK
@@ -661,12 +670,13 @@ fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-/// RGBA pixels as the PNG Pillow saves of them.
+/// RGBA pixels as the PNG Pillow saves of them, with the ICC profile a picture carries in an
+/// `iCCP` chunk named `ICC Profile` and deflated as Python's `zlib.compress` deflates it.
 ///
 /// # Errors
 ///
 /// zlib could not deflate them.
-pub fn png(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+pub fn png(pixels: &[u8], width: u32, height: u32, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let compressed = deflate(&filtered(pixels, width as usize))?;
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut header = Vec::with_capacity(13);
@@ -674,6 +684,11 @@ pub fn png(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     header.extend_from_slice(&height.to_be_bytes());
     header.extend_from_slice(&[8, 6, 0, 0, 0]);
     chunk(&mut out, *b"IHDR", &header);
+    if let Some(icc) = icc.filter(|icc| !icc.is_empty()) {
+        let mut profile = b"ICC Profile\0\0".to_vec();
+        profile.extend(deflate_with(icc, 8, libz_sys::Z_DEFAULT_STRATEGY)?);
+        chunk(&mut out, *b"iCCP", &profile);
+    }
     let block = (width as usize * 4).max(65_536);
     for part in compressed.chunks(block) {
         chunk(&mut out, *b"IDAT", part);
@@ -728,7 +743,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(folder.join("pngs.json")).expect("the fixture"))
                 .expect("JSON");
         let expected = expected.as_object().expect("an object");
-        assert_eq!(expected.len(), 7);
+        assert_eq!(expected.len(), 10);
         for (name, kept) in expected {
             let data = std::fs::read(folder.join(name)).expect("a picture");
             let png = crate::logos::to_png(&data, 192).expect("a PNG");
