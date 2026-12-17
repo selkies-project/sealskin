@@ -3,12 +3,14 @@
 Each picture under `pictures/` is drawn here in a format an upload may be;
 `pngs.json` names, per picture, the length and SHA-256 of what
 `logos.to_png(data, 192)` returns for it with this Python's Pillow and zlib;
-`checks.json` holds PNG files broken in the
+`shrunk.json` the same for pictures more than twice the box they are shrunk
+to, wide and tall, at a small box; `checks.json` holds PNG files broken in the
 ways Pillow's `verify` notices or passes over (a chunk's checksum, its type,
 truncation, what follows `IEND`) and what `branding._inspect` and
 `logos.to_png` answer for each; `jpegs.json` JPEG files of every layout an
 upload comes in and broken ones, with what `logos.to_png` keeps of each (or its
-refusal) and `branding._inspect`'s answer.
+refusal) and `branding._inspect`'s answer; `thumbnails.json` what
+`screenshots._shrink` makes of desktop screenshots of three shapes.
 Run from the repository root with the server's Python:
 `python crates/sealskin/tests/fixtures/write_pictures.py`.
 """
@@ -27,7 +29,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "..", "..", "..", "..", "
 
 from PIL import Image  # noqa: E402
 
-from app import branding, logos  # noqa: E402
+from app import branding, logos, screenshots  # noqa: E402
 
 
 def drawn(width: int, height: int) -> Image.Image:
@@ -65,11 +67,42 @@ def main() -> None:
     with open(os.path.join(HERE, "pngs.json"), "w", encoding="utf-8") as handle:
         json.dump(kept, handle, indent=2, sort_keys=True)
         handle.write("\n")
+    shrunk = {}
+    for name, (picture, kind, edge) in {
+        "wide.png": (drawn(200, 30), "PNG", 48),
+        "tall.png": (drawn(25, 300), "PNG", 48),
+        "square.gif": (drawn(150, 150).convert("RGB"), "GIF", 32),
+    }.items():
+        buffer = io.BytesIO()
+        picture.save(buffer, format=kind)
+        with open(os.path.join(HERE, name), "wb") as handle:
+            handle.write(buffer.getvalue())
+        png = logos.to_png(buffer.getvalue(), edge)
+        shrunk[name] = {"edge": edge, "length": len(png), "sha256": hashlib.sha256(png).hexdigest()}
+    with open(os.path.join(HERE, "shrunk.json"), "w", encoding="utf-8") as handle:
+        json.dump(shrunk, handle, indent=2, sort_keys=True)
+        handle.write("\n")
     with open(os.path.join(HERE, "checks.json"), "w", encoding="utf-8") as handle:
         json.dump(checks(), handle, indent=1)
         handle.write("\n")
     with open(os.path.join(HERE, "jpegs.json"), "w", encoding="utf-8") as handle:
         json.dump(jpegs(), handle, indent=1)
+        handle.write("\n")
+    thumbnails = {}
+    for name, picture in {
+        "screen-wide.png": drawn(1300, 24).convert("RGB"),
+        "screen-alpha.png": drawn(700, 60),
+        "screen-tall.png": drawn(20, 2700).convert("RGB"),
+    }.items():
+        buffer = io.BytesIO()
+        picture.save(buffer, format="PNG")
+        with open(os.path.join(HERE, name), "wb") as handle:
+            handle.write(buffer.getvalue())
+        shrunk = screenshots._shrink(buffer.getvalue())
+        jpeg = base64.b64decode(shrunk["image"].split(",", 1)[1])
+        thumbnails[name] = {"width": shrunk["width"], "height": shrunk["height"], "sha256": hashlib.sha256(jpeg).hexdigest()}
+    with open(os.path.join(HERE, "thumbnails.json"), "w", encoding="utf-8") as handle:
+        json.dump(thumbnails, handle, indent=2, sort_keys=True)
         handle.write("\n")
 
 

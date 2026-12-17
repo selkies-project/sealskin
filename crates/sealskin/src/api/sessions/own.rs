@@ -110,22 +110,41 @@ pub(super) fn credentials(session: &Map<String, Value>) -> (Vec<(&'static str, S
     (headers, query)
 }
 
-/// A PNG scaled to [`WIDTH`] across as a JPEG data URI, with its size.
+/// A PNG scaled to [`WIDTH`] across as a JPEG data URI, with its size, as Pillow's
+/// `thumbnail((WIDTH, WIDTH * 4), LANCZOS)` and `save(..., "JPEG", quality=QUALITY,
+/// optimize=True)` make it of an RGB or RGBA picture.
 fn shrink(png: &[u8]) -> Result<Value, String> {
+    use crate::pillow::{Filter, resize, resize_rgb, thumbnail_size};
     let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|error| error.to_string())?;
     let (width, height) = (picture.width(), picture.height());
-    let picture = if width > WIDTH || height > WIDTH * 4 {
-        picture.resize(WIDTH, WIDTH * 4, image::imageops::FilterType::Lanczos3)
+    let size = thumbnail_size(width, height, (WIDTH, WIDTH * 4));
+    let (rgb, (width, height)) = if picture.color().has_alpha() {
+        let pixels = picture.into_rgba8().into_raw();
+        let pixels = match size {
+            Some(size) => resize(&pixels, (width, height), size, Filter::Lanczos),
+            None => pixels,
+        };
+        let rgb: Vec<u8> = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .collect();
+        (rgb, size.unwrap_or((width, height)))
     } else {
-        picture
+        let pixels = picture.into_rgb8().into_raw();
+        let pixels = match size {
+            Some(size) => resize_rgb(pixels, (width, height), size, Filter::Lanczos),
+            None => pixels,
+        };
+        (pixels, size.unwrap_or((width, height)))
     };
-    let rgb = picture.to_rgb8();
-    let out = crate::pillow::jpeg::encode(rgb.as_raw(), rgb.width(), rgb.height(), QUALITY)?;
+    let out = crate::pillow::jpeg::encode(&rgb, width, height, QUALITY)?;
     Ok(json!({
         "image": format!("data:image/jpeg;base64,{}", STANDARD.encode(out)),
-        "width": rgb.width(),
-        "height": rgb.height(),
+        "width": width,
+        "height": height,
     }))
 }
 
@@ -430,4 +449,47 @@ pub(in crate::api) async fn send_file(
         StatusCode::OK,
         &json!({ "status": "success", "message": format!("File '{safe}' sent to session.") }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_screenshot_is_shrunk_to_the_jpeg_pillow_makes_of_it() {
+        use base64::Engine as _;
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pictures");
+        let expected: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(folder.join("thumbnails.json")).expect("the fixture"),
+        )
+        .expect("JSON");
+        let expected = expected.as_object().expect("an object");
+        assert_eq!(expected.len(), 3);
+        for (name, kept) in expected {
+            let png = std::fs::read(folder.join(name)).expect("a screenshot");
+            let shrunk = super::shrink(&png).expect("a thumbnail");
+            let image = shrunk["image"].as_str().expect("a data URI");
+            let jpeg = base64::engine::general_purpose::STANDARD
+                .decode(
+                    image
+                        .strip_prefix("data:image/jpeg;base64,")
+                        .expect("a JPEG"),
+                )
+                .expect("base64");
+            let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &jpeg);
+            let hex: String = hash
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(
+                (&shrunk["width"], &shrunk["height"], hex.as_str()),
+                (
+                    &kept["width"],
+                    &kept["height"],
+                    kept["sha256"].as_str().expect("a hash")
+                ),
+                "{name}"
+            );
+        }
+    }
 }

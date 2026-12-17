@@ -31,9 +31,14 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     assert_eq!(pixels.len(), width as usize * height as usize * 4);
-    let (pixels, width, height) = match pillow::thumbnail_size(width, height, 64) {
+    let filter = if data.len().is_multiple_of(2) {
+        pillow::Filter::Bicubic
+    } else {
+        pillow::Filter::Lanczos
+    };
+    let (pixels, width, height) = match pillow::thumbnail_size(width, height, (64, 256)) {
         Some(size) => (
-            pillow::resize(&pixels, (width, height), size),
+            pillow::resize(&pixels, (width, height), size, filter),
             size.0,
             size.1,
         ),

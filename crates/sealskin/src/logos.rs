@@ -317,9 +317,14 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
             picture.to_rgba8().into_raw()
         }
     };
-    let (pixels, width, height) = match crate::pillow::thumbnail_size(width, height, edge) {
+    let (pixels, width, height) = match crate::pillow::thumbnail_size(width, height, (edge, edge)) {
         Some(size) => (
-            crate::pillow::resize(&pixels, (width, height), size),
+            crate::pillow::resize(
+                &pixels,
+                (width, height),
+                size,
+                crate::pillow::Filter::Bicubic,
+            ),
             size.0,
             size.1,
         ),

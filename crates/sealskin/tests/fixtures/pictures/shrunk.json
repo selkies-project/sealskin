@@ -1,0 +1,17 @@
+{
+  "square.gif": {
+    "edge": 32,
+    "length": 2546,
+    "sha256": "3ee9ebe8d4b117d18890d38b9d3cf386c8f24a5e453a8c53e41017e67060cf8d"
+  },
+  "tall.png": {
+    "edge": 48,
+    "length": 601,
+    "sha256": "f57fa029e21b5b81b3ea2aea17d713466b3eb80f458a68b0f84d909b70761399"
+  },
+  "wide.png": {
+    "edge": 48,
+    "length": 909,
+    "sha256": "776fa5a1ccb800950bdde191f67b599ab7306958efd593416ccc98df55f216f4"
+  }
+}

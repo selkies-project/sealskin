@@ -1,0 +1,17 @@
+{
+  "screen-alpha.png": {
+    "height": 55,
+    "sha256": "41cbe18ecbc07189620a256c4beb3dab2493fa555cba7621be46de12517aa620",
+    "width": 640
+  },
+  "screen-tall.png": {
+    "height": 2560,
+    "sha256": "68bd82e87bb162b5d8f3328c73cad90d6d25c82a086b77f243a38a4e518cdd81",
+    "width": 19
+  },
+  "screen-wide.png": {
+    "height": 12,
+    "sha256": "602ec218f3edb91e99456b71f72219c58a082266623da5d0982103fbe4cae1c6",
+    "width": 640
+  }
+}
