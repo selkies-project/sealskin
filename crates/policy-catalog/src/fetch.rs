@@ -208,3 +208,104 @@ fn describe(error: &dyn std::error::Error) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// A server on a port of its own that answers its connections with `answers` in turn, one
+    /// each, and counts the requests it read.
+    fn serve(answers: &[&str]) -> (String, std::thread::JoinHandle<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!(
+            "http://{}/policies.json",
+            listener.local_addr().expect("its address")
+        );
+        let answers: Vec<String> = answers.iter().map(|&answer| answer.to_owned()).collect();
+        let server = std::thread::spawn(move || {
+            let mut served = 0;
+            for answer in answers {
+                let (stream, _) = listener.accept().expect("a connection");
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).expect("the request") > 2 {
+                    line.clear();
+                }
+                served += 1;
+                reader
+                    .get_mut()
+                    .write_all(answer.as_bytes())
+                    .expect("the answer");
+            }
+            served
+        });
+        (url, server)
+    }
+
+    fn answer(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn a_rate_limit_waits_the_seconds_it_asks_for_and_tries_again() {
+        let limited = answer("429 Too Many Requests", "Retry-After: 1\r\n", "");
+        let served = answer("200 OK", "", "{}");
+        let (url, server) = serve(&[&limited, &served]);
+        let fetcher = Fetcher::new().expect("a fetcher");
+        let started = Instant::now();
+        let body = fetcher.fetch(&url);
+        let waited = started.elapsed();
+        assert_eq!(body.as_deref(), Ok(&b"{}"[..]));
+        assert_eq!(server.join().expect("the server"), 2);
+        assert!(
+            waited >= Duration::from_secs(1) && waited < FIRST_WAIT,
+            "waited {waited:?}"
+        );
+    }
+
+    #[test]
+    fn a_server_error_with_a_date_to_wait_for_waits_the_first_wait() {
+        let busy = answer(
+            "503 Service Unavailable",
+            "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT\r\n",
+            "",
+        );
+        let served = answer("200 OK", "", "[]");
+        let (url, server) = serve(&[&busy, &served]);
+        let fetcher = Fetcher::new().expect("a fetcher");
+        let started = Instant::now();
+        let body = fetcher.fetch(&url);
+        let waited = started.elapsed();
+        assert_eq!(body.as_deref(), Ok(&b"[]"[..]));
+        assert_eq!(server.join().expect("the server"), 2);
+        assert!(
+            waited >= FIRST_WAIT && waited < FIRST_WAIT * 2,
+            "waited {waited:?}"
+        );
+    }
+
+    #[test]
+    fn the_last_attempt_raises_its_error() {
+        let busy = answer("502 Bad Gateway", "Retry-After: 0\r\n", "");
+        let answers = vec![busy.as_str(); ATTEMPTS as usize];
+        let (url, server) = serve(&answers);
+        let error = Fetcher::new().expect("a fetcher").fetch(&url);
+        assert_eq!(error, Err(format!("{url}: HTTP Error 502")));
+        assert_eq!(server.join().expect("the server"), ATTEMPTS as usize);
+    }
+
+    #[test]
+    fn a_client_error_is_not_tried_again() {
+        let missing = answer("404 Not Found", "Retry-After: 0\r\n", "");
+        let (url, server) = serve(&[&missing]);
+        let error = Fetcher::new().expect("a fetcher").fetch(&url);
+        assert_eq!(error, Err(format!("{url}: HTTP Error 404")));
+        assert_eq!(server.join().expect("the server"), 1);
+    }
+}
