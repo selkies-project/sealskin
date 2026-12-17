@@ -14,23 +14,23 @@
 //! The text is then walked once ([`recovered`]) as libxml2 2.14's parser walks it, with its
 //! recoveries: the XML declaration and processing instructions read as `xmlParseXMLDecl` and
 //! `xmlParsePI` read them; a stray `&` or `<` is dropped, and so is `&name` without its `;`, a
-//! character reference to 0, a character XML does not allow in text, and everything after the
-//! root element; `]]>` in text drops the ASCII run before it and its first `]` (a run after a
-//! character past ASCII keeps it, and a run is cut where libxml2's reading of its input in blocks
-//! of 4,000 bytes left it); a comment over ASCII takes its hyphens two at a time, so that
-//! `--->` ends none; a comment, section, or instruction that meets a character XML does not allow
-//! is dropped there and the rest read on; an end tag closes the open element
-//! whatever it names; an attribute without its value is dropped, and a start tag whose
-//! attributes then break off is an empty element and the rest of it text; whatever is open at the
-//! end is closed. A reference to an entity other than XML's own five, declared or not, is kept
+//! character reference to 0, a character XML does not allow in text, and everything after the root
+//! element; `]]>` in text drops the ASCII run before it and its first `]` (a run after a character
+//! past ASCII keeps it, and a run is cut where libxml2's reading of its input in blocks of 4,000
+//! bytes left it); a comment over ASCII takes its hyphens two at a time, so that `--->` ends none;
+//! a comment, section, or instruction that meets a character XML does not allow is dropped there
+//! and the rest read on; an end tag closes the open element whatever it names; an attribute without
+//! its value is dropped, and a start tag whose attributes then break off is an empty element and
+//! the rest of it text; whatever is open at the end is closed, and the document ends where a 257th
+//! element would open. A reference to an entity other than XML's own five, declared or not, is kept
 //! as lxml keeps it, a node of its own: here an element of [`ENTITY`]'s namespace, bound once on
 //! the root, holding the reference's text, which `.text` stops before and `itertext()` reads. A
-//! character libxml2 keeps where XML does not allow it (a control character an attribute holds is
-//! a U+FFFD, one a character reference names is itself, a surrogate included) is written behind
+//! character libxml2 keeps where XML does not allow it (a control character an attribute holds is a
+//! U+FFFD, one a character reference names is itself, a surrogate included) is written behind
 //! [`ESCAPE`], which [`unmasked`] reads back. The walk is linear in the text (an element's
-//! attribute names are kept in a set). Once the document has broken in any of these ways
-//! libxml2 drops every later reference to one of the five in text (character references and
-//! attribute values keep theirs), and so does this.
+//! attribute names are kept in a set). Once the document has broken in any of these ways libxml2
+//! drops every later reference to one of the five in text (character references and attribute
+//! values keep theirs), and so does this.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -47,6 +47,8 @@ const INVALID_ELEMENT: &str = "sealskin-entity-reference:invalid";
 /// The target a processing instruction named `xml` in any case is written under, which XML
 /// reserves and libxml2 keeps.
 const RESERVED_TARGET: &str = "sealskin-reserved-xml";
+/// The most elements libxml2 holds open without `XML_PARSE_HUGE`.
+const DEPTH: usize = 256;
 /// The character that opens an escape in the rewritten text: followed by a character of plane 16
 /// it is that character, followed by U+F0000 plus a code point it is that code point, one XML
 /// does not allow.
@@ -1090,6 +1092,11 @@ pub fn recovered(decoded: &Decoded) -> Option<String> {
                 break;
             }
         } else if rest.starts_with('<') && rest[1..].starts_with(name_start) {
+            // libxml2 halts at an element past its node stack's limit (`nodePush`), the
+            // element left out.
+            if walk.open.len() >= DEPTH {
+                break;
+            }
             rooted = true;
             walk.start_tag();
             if walk.open.is_empty() {

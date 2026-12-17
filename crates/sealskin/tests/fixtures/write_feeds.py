@@ -104,6 +104,8 @@ def broken():
         "separators U+001C to U+001F": rss("A\x1cB &#x1f;C", [("x&#x1d;y", "https://x.example/&#x1e;")]).replace("</item>", "<pubDate>Wed,&#x1c; 16 Dec 2026 10:00:00 +0000</pubDate></item>"),
         "a section ']]>' past the first 4,000 bytes": rss("T", [("a" * 4100 + "]]>b", "https://x.example/"), ("c" * 3990 + "]]>d", "https://x.example/")]),
         "a section ']]>' across the end of a block": rss("T", [("a" * 3956 + "]]>b", "https://x.example/"), ("c" * 3997 + "]]>d", "https://x.example/")]),
+        "elements nested to 256": rss("T", [("a" + "<br>" * 252 + "b", "https://x.example/"), ("second", "https://x.example/2")]),
+        "elements nested past 256": rss("T", [("a" + "<br>" * 253 + "b", "https://x.example/"), ("second", "https://x.example/2")]),
         "an html page": "<html><body><p>not a feed</p></body></html>",
         "nothing": "",
         "words": "hello world",
