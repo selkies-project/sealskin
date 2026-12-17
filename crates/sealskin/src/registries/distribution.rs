@@ -24,22 +24,34 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-/// A request whose answer has not been read: its head, and its body as it arrives.
-async fn open(
-    method: &Method,
-    url: &str,
-    headers: &[(&str, String)],
-    timeout: Duration,
-) -> Result<hyper::Response<Incoming>, String> {
+/// The connections of one registry client: the requests sent with the same pool reuse them, as
+/// those of one httpx client do.
+pub type Pool = hyper_util::client::legacy::Client<
+    hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
+    Empty<Bytes>,
+>;
+
+/// A pool whose connections are given `timeout` to open.
+#[must_use]
+pub fn pool(timeout: Duration) -> Pool {
     // httpx's connect timeout of the Python server's clients: 30 s for the PRoot sync's, the
     // whole request's where that is shorter (the Kubernetes digest lookup's 15 s).
     let connector = crate::fetch::connector_within(
         hyper_util::client::legacy::connect::dns::GaiResolver::new(),
         timeout.min(Duration::from_secs(30)),
     );
-    let client: hyper_util::client::legacy::Client<_, Empty<Bytes>> =
-        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
-            .build(connector);
+    hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+        .build(connector)
+}
+
+/// A request whose answer has not been read: its head, and its body as it arrives.
+async fn open(
+    client: &Pool,
+    method: &Method,
+    url: &str,
+    headers: &[(&str, String)],
+    timeout: Duration,
+) -> Result<hyper::Response<Incoming>, String> {
     let mut current = url::Url::parse(url).map_err(|error| error.to_string())?;
     let mut sent = headers.to_vec();
     for _ in 0..20 {
@@ -52,7 +64,7 @@ async fn open(
         let request = request
             .body(Empty::new())
             .map_err(|error| error.to_string())?;
-        let response = tokio::time::timeout(timeout, crate::fetch::send_pooled(&client, request))
+        let response = tokio::time::timeout(timeout, crate::fetch::send_pooled(client, request))
             .await
             .map_err(|_| "ReadTimeout".to_owned())??;
         if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
@@ -79,12 +91,13 @@ async fn open(
 ///
 /// No answer, in httpx's words where it has them.
 pub async fn ask(
+    client: &Pool,
     method: &Method,
     url: &str,
     headers: &[(&str, String)],
     timeout: Duration,
 ) -> Result<Answer, String> {
-    let response = open(method, url, headers, timeout).await?;
+    let response = open(client, method, url, headers, timeout).await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let body = tokio::time::timeout(timeout, response.into_body().collect())
@@ -140,11 +153,12 @@ impl Streamed {
 ///
 /// No answer.
 pub async fn stream(
+    client: &Pool,
     url: &str,
     headers: &[(&str, String)],
     timeout: Duration,
 ) -> Result<Streamed, String> {
-    let response = open(&Method::GET, url, headers, timeout).await?;
+    let response = open(client, &Method::GET, url, headers, timeout).await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let body = (status < 400).then(|| response.into_body());
@@ -196,6 +210,7 @@ pub fn basic((username, password): &(String, String)) -> String {
 ///
 /// The token could not be had.
 pub async fn authorize(
+    client: &Pool,
     headers: &hyper::HeaderMap,
     credential: Option<&(String, String)>,
     timeout: Duration,
@@ -221,7 +236,7 @@ pub async fn authorize(
                 .iter()
                 .map(|found| ("Authorization", basic(found)))
                 .collect();
-            let token = ask(&Method::GET, &token_url, &sent, timeout).await?;
+            let token = ask(client, &Method::GET, &token_url, &sent, timeout).await?;
             crate::fetch::error_for_status(token.status, &token_url)?;
             let body: Value =
                 serde_json::from_slice(&token.body).map_err(|error| error.to_string())?;

@@ -1546,6 +1546,7 @@ async fn a_registry_credential_is_not_sent_on_to_another_origin() {
     .await;
     let headers = [("Authorization", "Basic dTpw".to_owned())];
     let answer = crate::registries::distribution::ask(
+        &crate::registries::distribution::pool(std::time::Duration::from_secs(15)),
         &hyper::Method::GET,
         &format!("{}/v2/manifest", near.base),
         &headers,

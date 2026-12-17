@@ -290,6 +290,8 @@ async fn get_unchecked(
         rustls_pki_types::ServerName::try_from(name.clone()).map_err(|error| error.to_string())?;
     let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
     http.enforce_http(false);
+    // As asyncio's transports under httpx.
+    http.set_nodelay(true);
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls)
         .https_only()

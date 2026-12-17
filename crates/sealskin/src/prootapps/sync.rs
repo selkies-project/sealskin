@@ -64,6 +64,7 @@ pub struct Registry {
     tag: String,
     credential: Option<(String, String)>,
     headers: Vec<(&'static str, String)>,
+    client: distribution::Pool,
 }
 
 impl Registry {
@@ -78,6 +79,7 @@ impl Registry {
             repository,
             tag,
             headers: vec![("Accept", MANIFEST_TYPES.join(", "))],
+            client: distribution::pool(READ_TIMEOUT),
         }
     }
 
@@ -93,8 +95,13 @@ impl Registry {
 
     /// Answer a `401` with what its challenge asks for: whether anything serves.
     async fn authorize(&mut self, headers: &hyper::HeaderMap) -> Result<bool, String> {
-        let Some(authorization) =
-            distribution::authorize(headers, self.credential.as_ref(), READ_TIMEOUT).await?
+        let Some(authorization) = distribution::authorize(
+            &self.client,
+            headers,
+            self.credential.as_ref(),
+            READ_TIMEOUT,
+        )
+        .await?
         else {
             return Ok(false);
         };
@@ -106,9 +113,23 @@ impl Registry {
     /// A manifest or index by tag or digest.
     async fn manifest(&mut self, reference: &str) -> Result<Value, String> {
         let url = self.url("manifests", reference);
-        let mut answer = distribution::ask(&Method::GET, &url, &self.headers, READ_TIMEOUT).await?;
+        let mut answer = distribution::ask(
+            &self.client,
+            &Method::GET,
+            &url,
+            &self.headers,
+            READ_TIMEOUT,
+        )
+        .await?;
         if answer.status == 401 && !self.authorized() && self.authorize(&answer.headers).await? {
-            answer = distribution::ask(&Method::GET, &url, &self.headers, READ_TIMEOUT).await?;
+            answer = distribution::ask(
+                &self.client,
+                &Method::GET,
+                &url,
+                &self.headers,
+                READ_TIMEOUT,
+            )
+            .await?;
         }
         if answer.status == 404 {
             return Err(format!(
@@ -175,7 +196,8 @@ impl Registry {
         let part = std::path::PathBuf::from(part);
         let mut attempt = 0;
         let (hasher, size) = loop {
-            let mut answer = distribution::stream(&url, &self.headers, READ_TIMEOUT).await?;
+            let mut answer =
+                distribution::stream(&self.client, &url, &self.headers, READ_TIMEOUT).await?;
             if answer.status == 401 && attempt == 0 && self.authorize(&answer.headers).await? {
                 attempt += 1;
                 continue;

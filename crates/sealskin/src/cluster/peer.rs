@@ -422,6 +422,8 @@ impl Client {
         let mut http = HttpConnector::new();
         http.enforce_http(false);
         http.set_connect_timeout(Some(Duration::from_secs(4)));
+        // As asyncio's transports under httpx.
+        http.set_nodelay(true);
         let name = ServerName::try_from(PEER_NAME)
             .unwrap_or_else(|error| unreachable!("a DNS name: {error}"));
         let connector = hyper_rustls::HttpsConnectorBuilder::new()

@@ -192,17 +192,19 @@ pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<Stri
     let auths = registry_auths(app, kube).await;
     let found = crate::registries::credential(&registry, &auths);
     let url = format!("https://{registry}/v2/{repository}/manifests/{tag}");
+    let client = distribution::pool(REGISTRY_TIMEOUT);
     let asked = async {
         let mut headers = vec![("Accept", MANIFEST_TYPES.join(", "))];
-        let mut answer = ask(&Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
+        let mut answer = ask(&client, &Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
         if answer.status == 401 {
             let Some(authorization) =
-                distribution::authorize(&answer.headers, found.as_ref(), REGISTRY_TIMEOUT).await?
+                distribution::authorize(&client, &answer.headers, found.as_ref(), REGISTRY_TIMEOUT)
+                    .await?
             else {
                 return Ok(None);
             };
             headers.push(("Authorization", authorization));
-            answer = ask(&Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
+            answer = ask(&client, &Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
         }
         if answer.status != 200 {
             log::warn!("Registry answered {} for image '{image}'.", answer.status);
@@ -216,7 +218,7 @@ pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<Stri
         {
             return Ok(Some(digest.to_owned()));
         }
-        let manifest = ask(&Method::GET, &url, &headers, REGISTRY_TIMEOUT).await?;
+        let manifest = ask(&client, &Method::GET, &url, &headers, REGISTRY_TIMEOUT).await?;
         crate::fetch::error_for_status(manifest.status, &url)?;
         Ok::<_, String>(Some(
             manifest

@@ -927,6 +927,8 @@ pub(crate) fn connector_within<R>(
     let mut http = HttpConnector::new_with_resolver(resolver);
     http.enforce_http(false);
     http.set_connect_timeout(Some(connect));
+    // As asyncio's transports under httpx: a write is not held back for the last one's ACK.
+    http.set_nodelay(true);
     hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls())
         .https_or_http()
