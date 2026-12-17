@@ -10,7 +10,8 @@ implements it and in the [development page](docs/content/development.md), never 
 `VERSION` at the root is the one version of the server, the served UI, the browser extension, and
 the mobile shells. `server/` is the FastAPI application with its tests, Caddy template, and wheel
 packaging; `crates/sealskin` its Rust port, the `sealskin` binary, held to the same parity scenarios
-and built in the Cargo workspace at the root; `client/` the UI (`client/src`), the esbuild pipeline that also
+and built in the Cargo workspace at the root, beside `crates/yaml`, the YAML both read and write,
+and `crates/policy-catalog`, the tool that writes the browser policy catalogs; `client/` the UI (`client/src`), the esbuild pipeline that also
 packages the extension and mobile shells (`client/build.ts`), and their tests, TypeScript throughout;
 `tests/parity/` the recorded
 scenarios a server is held to over its sockets, and their runner; `browser_extension/` the manifests and zip script; `mobile/` the
@@ -51,9 +52,9 @@ they are. ESLint refuses the rest and takes no inline configuration.
 - Settings are declared once, in `SETTING_DEFINITIONS`; a new setting is an entry there and a
   regenerated `docs/content/settings.md` (`npm run generate:settings` in `docs/`), which CI checks.
 - The browser policy catalogs under `server/app/browser_policy_catalog` are written by
-  `server/scripts/ingest_browser_policies.py` from the engines' definitions at the revisions it pins,
-  never by hand; their translations are fetched by the same script when the server is packaged and
-  are not committed.
+  `cargo run -p policy-catalog` (`crates/policy-catalog`) from the engines' definitions at the
+  revisions it pins, never by hand; their translations are fetched by the same tool with
+  `--translations` when the server is packaged and are not committed.
 - All backend access goes through the provider `get_provider` returns (Docker's also through
   `docker_utils`), all YAML through `persistence`, and every launch through `build_launch_spec`.
 - What the nodes of a cluster share is an object of `store.MOUNTS`, read and written through

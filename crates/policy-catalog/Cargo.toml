@@ -1,0 +1,35 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "policy-catalog"
+description = "Builds the browser policy catalogs and their translations from the engines' definitions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sealskin-yaml = { path = "../yaml" }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+base64 = "0.23"
+md5 = "0.8"
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+tar = { version = "0.4", default-features = false }
+# HTML5's named character references, as `html.entities.html5` holds them
+markup5ever = "0.40"
+clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"] }
+tokio = { version = "1", features = ["rt", "time"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "aws-lc-rs"] }
+http-body-util = "0.1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+url = "2"

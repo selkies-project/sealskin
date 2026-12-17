@@ -264,7 +264,7 @@ jobs:
       - name: Fetch the browser policy translations
         run: |
           pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
-          python server/scripts/ingest_browser_policies.py --translations
+          cargo run --locked -p policy-catalog -- --translations
 
       - name: Build wheel
         run: |

@@ -6,7 +6,7 @@
 # scenarios under tests/parity.
 [workspace]
 resolver = "3"
-members = ["crates/sealskin"]
+members = ["crates/sealskin", "crates/yaml", "crates/policy-catalog"]
 
 [workspace.package]
 version = "0.0.0"

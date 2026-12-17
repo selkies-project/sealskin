@@ -57,7 +57,7 @@ jobs:
           cp -r client/dist/ui server/app/ui
           cp VERSION server/app/VERSION
           pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
-          python server/scripts/ingest_browser_policies.py --translations
+          cargo run --locked -p policy-catalog -- --translations
           python -m build --wheel server/
           VERSION=$(cat VERSION)
           mv "server/dist/sealskin_server-${VERSION}-py3-none-any.whl" "sealskin_server-${VERSION}-py3-none-any.whl"

@@ -54,4 +54,10 @@ pub mod vpn;
 pub mod webclient;
 pub mod widgets;
 pub mod xml;
-pub mod yaml;
+/// YAML as the Python server reads and writes it (`sealskin-yaml`).
+pub mod yaml {
+    pub use sealskin_yaml::*;
+
+    #[cfg(test)]
+    mod tests;
+}

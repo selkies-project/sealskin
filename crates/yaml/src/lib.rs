@@ -43,7 +43,8 @@ impl std::error::Error for Error {}
 
 impl Error {
     /// An error of the server's own reading of a document.
-    pub(crate) fn new(why: &str) -> Self {
+    #[must_use]
+    pub fn new(why: &str) -> Self {
         Self(why.to_owned())
     }
 }
@@ -918,7 +919,8 @@ fn represent(value: &Value) -> Scalar {
 
 /// A float as PyYAML writes it: Python's `repr`, lower-cased, with `.0` before an exponent of a
 /// mantissa that has no point.
-fn float_text(value: f64) -> String {
+#[must_use]
+pub fn float_text(value: f64) -> String {
     if value.is_nan() {
         return ".nan".into();
     }
@@ -1063,6 +1065,3 @@ pub fn python_repr(value: f64) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests;
