@@ -261,7 +261,9 @@ pub async fn prefetch(directory: &Path, netrc: &str) {
 ///
 /// Anything but a PNG, JPEG, WebP, GIF, BMP, or ICO picture at most [`UPLOAD_EDGE`] pixels wide;
 /// a PNG whose chunks do not hold together as Pillow's `open` and `load` read them
-/// ([`crate::pillow::png_opens`], [`crate::pillow::png_tail_holds`]).
+/// ([`crate::pillow::png_opens`], [`crate::pillow::png_tail_holds`]); a JPEG Pillow cannot open
+/// or load ([`crate::pillow::jpeg`]); one of more than twice `Image.MAX_IMAGE_PIXELS` pixels,
+/// which `Image.open` refuses as a decompression bomb.
 pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
     const UNKNOWN: &str = "An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture.";
     use image::ImageFormat;
@@ -283,27 +285,45 @@ pub fn to_png(data: &[u8], edge: u32) -> Result<Vec<u8>, String> {
         return Err(UNKNOWN.into());
     }
     let reader = || image::ImageReader::with_format(std::io::Cursor::new(data), format);
-    let (width, height) = reader().into_dimensions().map_err(|_| UNKNOWN.to_owned())?;
+    let jpeg = if format == ImageFormat::Jpeg {
+        Some(crate::pillow::jpeg::open(data).ok_or_else(|| UNKNOWN.to_owned())?)
+    } else {
+        None
+    };
+    let (width, height) = match jpeg {
+        Some(header) => (header.width, header.height),
+        None => reader().into_dimensions().map_err(|_| UNKNOWN.to_owned())?,
+    };
+    if crate::pillow::bomb(width, height) {
+        return Err(UNKNOWN.into());
+    }
     if width.max(height) > UPLOAD_EDGE {
         return Err(
             "An icon is a PNG, JPEG, WebP, GIF, BMP, or ICO picture, at most 4096 pixels wide."
                 .into(),
         );
     }
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(UPLOAD_EDGE);
-    limits.max_image_height = Some(UPLOAD_EDGE);
-    let mut reader = reader();
-    reader.limits(limits);
-    let picture = reader.decode().map_err(|_| UNKNOWN.to_owned())?;
-    let picture = picture.to_rgba8();
+    let pixels = match jpeg {
+        Some(header) => {
+            crate::pillow::jpeg::rgba(data, &header).ok_or_else(|| UNKNOWN.to_owned())?
+        }
+        None => {
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(UPLOAD_EDGE);
+            limits.max_image_height = Some(UPLOAD_EDGE);
+            let mut reader = reader();
+            reader.limits(limits);
+            let picture = reader.decode().map_err(|_| UNKNOWN.to_owned())?;
+            picture.to_rgba8().into_raw()
+        }
+    };
     let (pixels, width, height) = match crate::pillow::thumbnail_size(width, height, edge) {
         Some(size) => (
-            crate::pillow::resize(picture.as_raw(), (width, height), size),
+            crate::pillow::resize(&pixels, (width, height), size),
             size.0,
             size.1,
         ),
-        None => (picture.into_raw(), width, height),
+        None => (pixels, width, height),
     };
     crate::pillow::png(&pixels, width, height).map_err(|_| UNKNOWN.to_owned())
 }

@@ -112,11 +112,15 @@ mod tests {
     use super::*;
 
     fn picture(width: u32, height: u32, format: image::ImageFormat) -> String {
-        let mut data = std::io::Cursor::new(Vec::new());
-        image::RgbImage::from_pixel(width, height, image::Rgb([255, 0, 0]))
-            .write_to(&mut data, format)
-            .expect("encoded");
-        base64::engine::general_purpose::STANDARD.encode(data.into_inner())
+        let pixels = image::RgbImage::from_pixel(width, height, image::Rgb([255, 0, 0]));
+        let data = if format == image::ImageFormat::Jpeg {
+            crate::pillow::jpeg::encode(pixels.as_raw(), width, height, 75).expect("encoded")
+        } else {
+            let mut data = std::io::Cursor::new(Vec::new());
+            pixels.write_to(&mut data, format).expect("encoded");
+            data.into_inner()
+        };
+        base64::engine::general_purpose::STANDARD.encode(data)
     }
 
     /// `test_an_uploaded_icon_is_kept_as_a_png_and_copied_by_its_route` and

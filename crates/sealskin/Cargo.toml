@@ -38,7 +38,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 granit-parser = "3"
 regex = "1"
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "gif", "bmp", "ico"] }
+# libjpeg-turbo, the JPEG codec of Pillow's wheels, built from its source with the SIMD code
+turbojpeg-sys = { version = "1.2", default-features = false, features = ["cmake", "require-simd"] }
 md5 = "0.8"
 percent-encoding = "2"
 hyper = { version = "1", features = ["client", "http1"] }
@@ -77,6 +79,10 @@ bzip2-rs = "0.1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 # Feeds in the encoding their XML declaration names, as libxml2 decodes them
 encoding_rs = "0.8"
+
+[build-dependencies]
+# The C half of `pillow::jpeg`, built against the libjpeg turbojpeg-sys builds
+cc = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }

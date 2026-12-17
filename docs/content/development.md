@@ -29,6 +29,8 @@ packaged for Chrome, Firefox, and Capacitor.
 * Node.js 22.18 or newer, which runs the client's build and tests as the TypeScript they are
 * Caddy on the `PATH` (the server starts it as a child process)
 * Docker, with your user able to reach `/var/run/docker.sock`
+* For the Rust server: a Rust toolchain, a C compiler, CMake, and NASM (libjpeg-turbo, the JPEG
+  codec Pillow decodes with, is built from its source with its SIMD code)
 * For the mobile shells: Android Studio with a JDK 21, or Xcode
 
 ## The server
@@ -200,7 +202,7 @@ does.) That replaces the Python server, which the image runs with
 `SEALSKIN_SERVER=python`; the Rust server it runs by default is
 `/app/sealskin/sealskin`, which a static build from the checkout replaces
 (`docker run --rm -v "$PWD:/src" -w /src rust:alpine sh -c 'apk add musl-dev
-&& cargo build --release -p sealskin'`, as `server-binaries.yml` builds it,
+cmake make nasm && cargo build --release -p sealskin'`, as `server-binaries.yml` builds it,
 then `COPY target/release/sealskin /app/sealskin/sealskin` over the image). A change to what nodes say to each other is tried as a
 [cluster](cluster.md#a-lab-on-one-machine), with two nodes at least.
 

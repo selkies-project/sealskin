@@ -17,11 +17,15 @@ fn fixture(name: &str) -> Value {
 
 /// A picture of a format, base64 encoded.
 fn picture(width: u32, height: u32, format: image::ImageFormat) -> String {
-    let mut data = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(width, height, image::Rgb([10, 20, 30]))
-        .write_to(&mut data, format)
-        .expect("encoded");
-    base64::engine::general_purpose::STANDARD.encode(data.into_inner())
+    let pixels = image::RgbImage::from_pixel(width, height, image::Rgb([10, 20, 30]));
+    let data = if format == image::ImageFormat::Jpeg {
+        crate::pillow::jpeg::encode(pixels.as_raw(), width, height, 75).expect("encoded")
+    } else {
+        let mut data = std::io::Cursor::new(Vec::new());
+        pixels.write_to(&mut data, format).expect("encoded");
+        data.into_inner()
+    };
+    base64::engine::general_purpose::STANDARD.encode(data)
 }
 
 fn object(value: Value) -> Map<String, Value> {
@@ -306,6 +310,29 @@ const ICON_GAPS: [&str; 3] = [
     "checksum of the second image data chunk off",
     "no IEND",
 ];
+
+#[test]
+fn a_jpeg_is_measured_as_pillows_open_measures_it() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pictures/jpegs.json");
+    let cases: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("a fixture")).expect("JSON");
+    for case in cases.as_array().expect("cases") {
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(case["data"].as_str().expect("data"))
+            .expect("base64");
+        let ours = inspect(&data)
+            .map(|(extension, media_type, width, height)| {
+                json!([extension, media_type, width, height])
+            })
+            .unwrap_or_else(|refusal| json!(refusal.1));
+        // Pillow refuses a decompression bomb with an exception Python's handler lets through.
+        let python = match &case["inspect"] {
+            Value::String(answer) if answer == "a 500" => json!(NOT_A_PICTURE),
+            answer => answer.clone(),
+        };
+        assert_eq!(ours, python, "{}", case["name"]);
+    }
+}
 
 #[test]
 fn a_broken_png_is_refused_where_pillows_verify_refuses_it() {

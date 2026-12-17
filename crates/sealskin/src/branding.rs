@@ -297,7 +297,8 @@ struct Picture {
 }
 
 /// The extension, media type, width, and height of a PNG, JPEG, or WebP picture, a PNG checked
-/// through as Pillow's `verify` checks it ([`crate::pillow::png_verifies`]).
+/// through as Pillow's `verify` checks it ([`crate::pillow::png_verifies`]) and a JPEG's
+/// markers walked as Pillow's `open` walks them ([`crate::pillow::jpeg::open`]).
 fn inspect(data: &[u8]) -> Result<(&'static str, &'static str, u32, u32), Refused> {
     let not_one = || refused(400, NOT_A_PICTURE);
     let format = image::guess_format(data).map_err(|_| not_one())?;
@@ -308,9 +309,18 @@ fn inspect(data: &[u8]) -> Result<(&'static str, &'static str, u32, u32), Refuse
     if format == image::ImageFormat::Png && !crate::pillow::png_verifies(data) {
         return Err(not_one());
     }
-    let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(data), format)
-        .into_dimensions()
-        .map_err(|_| not_one())?;
+    let (width, height) = if format == image::ImageFormat::Jpeg {
+        let header = crate::pillow::jpeg::open(data).ok_or_else(not_one)?;
+        (header.width, header.height)
+    } else {
+        image::ImageReader::with_format(std::io::Cursor::new(data), format)
+            .into_dimensions()
+            .map_err(|_| not_one())?
+    };
+    // Where `Image.open` refuses a decompression bomb, Python's own answer is a 500.
+    if crate::pillow::bomb(width, height) {
+        return Err(not_one());
+    }
     Ok((extension, media_type, width, height))
 }
 

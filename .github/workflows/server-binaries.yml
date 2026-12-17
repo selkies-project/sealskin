@@ -5,6 +5,7 @@ name: Server executables
 # Alpine's musl toolchain, so it runs on any Linux without a C library beside it. The Pre-release
 # and Release workflows call this and package each executable with the served UI, the template
 # schema, and the browser policy translations beside it (the layout the server reads them from).
+# libjpeg-turbo is built from its source with its SIMD code, which takes CMake and NASM.
 
 on:
   workflow_dispatch:
@@ -36,7 +37,7 @@ jobs:
       - name: Build the static executable
         run: |
           docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TERM_COLOR=always "${RUST_IMAGE}" \
-            sh -c 'apk add --no-cache musl-dev && cargo build --locked --release -p sealskin && chown -R "$(stat -c %u:%g /src)" target'
+            sh -c 'apk add --no-cache musl-dev cmake make nasm && cargo build --locked --release -p sealskin && chown -R "$(stat -c %u:%g /src)" target'
           file target/release/sealskin
           mkdir -p out
           cp target/release/sealskin out/sealskin

@@ -3,9 +3,12 @@
 Each picture under `pictures/` is drawn here in a format an upload may be;
 `pngs.json` names, per picture, the length and SHA-256 of what
 `logos.to_png(data, 192)` returns for it with this Python's Pillow and zlib;
-`checks.json` holds PNG files broken in the ways Pillow's `verify` notices or
-passes over (a chunk's checksum, its type, truncation, what follows `IEND`) and
-what `branding._inspect` and `logos.to_png` answer for each.
+`checks.json` holds PNG files broken in the
+ways Pillow's `verify` notices or passes over (a chunk's checksum, its type,
+truncation, what follows `IEND`) and what `branding._inspect` and
+`logos.to_png` answer for each; `jpegs.json` JPEG files of every layout an
+upload comes in and broken ones, with what `logos.to_png` keeps of each (or its
+refusal) and `branding._inspect`'s answer.
 Run from the repository root with the server's Python:
 `python crates/sealskin/tests/fixtures/write_pictures.py`.
 """
@@ -64,6 +67,9 @@ def main() -> None:
         handle.write("\n")
     with open(os.path.join(HERE, "checks.json"), "w", encoding="utf-8") as handle:
         json.dump(checks(), handle, indent=1)
+        handle.write("\n")
+    with open(os.path.join(HERE, "jpegs.json"), "w", encoding="utf-8") as handle:
+        json.dump(jpegs(), handle, indent=1)
         handle.write("\n")
 
 
@@ -128,6 +134,60 @@ def checks() -> list[dict[str, object]]:
         except ValueError:
             icon = "refused"
         answers.append({"name": name, "data": base64.b64encode(picture).decode(), **answer, "icon": icon})
+    return answers
+
+
+def jpegs() -> list[dict[str, object]]:
+    """JPEG files as uploads come, broken ones, and what `logos.to_png` and `branding._inspect` answer for each."""
+    picture = drawn(97, 61).convert("RGB")
+
+    def saved(image: Image.Image, **options: object) -> bytes:
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", **options)
+        return buffer.getvalue()
+
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    plain = saved(picture, quality=85, subsampling=2)
+    progressive = saved(picture, quality=85, progressive=True)
+    scan = plain.index(b"\xff\xda")
+    flipped = bytearray(plain)
+    for at in range(scan + 40, len(plain) - 40, 97):
+        flipped[at] ^= 0x10
+    cases = {
+        "4:4:4": saved(picture, quality=85, subsampling=0),
+        "4:2:2": saved(picture, quality=85, subsampling=1),
+        "4:2:0": plain,
+        "progressive": progressive,
+        "optimized": saved(picture, quality=60, optimize=True),
+        "grayscale": saved(picture.convert("L"), quality=85),
+        "CMYK, Adobe's inverted": saved(picture.convert("CMYK"), quality=85),
+        "restart markers": saved(picture, quality=85, restart_marker_blocks=2),
+        "EXIF orientation 6, not applied": saved(picture, quality=85, exif=exif),
+        "no end of image": plain[:-2],
+        "cut in the scan": plain[: scan + 300],
+        "progressive, cut before its last scan": progressive[: progressive.rindex(b"\xff\xda")],
+        "scan data with flipped bits": bytes(flipped),
+        "markers and no scan": plain[:scan],
+        "a frame of two components": plain.replace(b"\xff\xc0\x00\x11\x08\x00\x3d\x00\x61\x03", b"\xff\xc0\x00\x11\x08\x00\x3d\x00\x61\x02", 1),
+        "a JFIF segment too short": plain[:2] + b"\xff\xe0\x00\x06JFIF" + plain[2:],
+        "a header of 65535 by 65535": plain.replace(b"\x00\x3d\x00\x61\x03", b"\xff\xff\xff\xff\x03", 1),
+    }
+    answers = []
+    for name, data in cases.items():
+        try:
+            extension, media_type, width, height = branding._inspect(data)
+            inspected: object = [extension, media_type, width, height]
+        except ValueError as exc:
+            inspected = str(exc)
+        except Image.DecompressionBombError:
+            inspected = "a 500"
+        try:
+            png = logos.to_png(data, 192)
+            icon: dict[str, object] = {"length": len(png), "sha256": hashlib.sha256(png).hexdigest()}
+        except ValueError as exc:
+            icon = {"refused": str(exc)}
+        answers.append({"name": name, "data": base64.b64encode(data).decode(), "inspect": inspected, "icon": icon})
     return answers
 
 

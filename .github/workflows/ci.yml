@@ -189,6 +189,10 @@ jobs:
           pip install --require-hashes --only-binary :all: -r server/requirements-ci.txt
           npm ci --ignore-scripts --prefix client
 
+      # The assembler of libjpeg-turbo's SIMD code, which the Rust server builds from its source
+      - name: Install NASM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
+
       # The server of this tree held to the answers recorded from it (tests/parity), with no container engine
       - name: Parity scenarios
         working-directory: client
@@ -206,6 +210,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The assembler of libjpeg-turbo's SIMD code, which the server builds from its source
+      - name: Install NASM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm
 
       # The runner's rustup toolchain, as Selkies' jobs build with
       - name: Format

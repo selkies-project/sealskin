@@ -121,10 +121,7 @@ fn shrink(png: &[u8]) -> Result<Value, String> {
         picture
     };
     let rgb = picture.to_rgb8();
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY)
-        .encode_image(&rgb)
-        .map_err(|error| error.to_string())?;
+    let out = crate::pillow::jpeg::encode(rgb.as_raw(), rgb.width(), rgb.height(), QUALITY)?;
     Ok(json!({
         "image": format!("data:image/jpeg;base64,{}", STANDARD.encode(out)),
         "width": rgb.width(),

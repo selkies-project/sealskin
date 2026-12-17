@@ -2,9 +2,9 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Fuzz targets for what an identity provider's side of a sign-in posts, built with `cargo fuzz`
-# (nightly). Each target compiles the module it fuzzes from `src` on its own, with the crates
-# that module uses, so the server's other dependencies are not built.
+# Fuzz targets for what an identity provider's side of a sign-in posts and for uploaded pictures,
+# built with `cargo fuzz` (nightly). Each target compiles the module it fuzzes from `src` on its
+# own, with the crates that module uses, so the server's other dependencies are not built.
 [package]
 name = "sealskin-fuzz"
 version = "0.0.0"
@@ -20,10 +20,23 @@ aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sy
 base64 = "0.23"
 roxmltree = "0.21"
 x509-parser = "0.18"
+libc = "0.2"
+libz-sys = { version = "1.1", default-features = false, features = ["libc", "static"] }
+turbojpeg-sys = { version = "1.2", default-features = false, features = ["cmake", "require-simd"] }
+
+[build-dependencies]
+cc = "1"
 
 [[bin]]
 name = "xmldsig"
 path = "fuzz_targets/xmldsig.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpeg"
+path = "fuzz_targets/jpeg.rs"
 test = false
 doc = false
 bench = false

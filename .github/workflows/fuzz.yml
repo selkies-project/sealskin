@@ -3,7 +3,8 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Fuzzes the Rust server's check of what an identity provider posts (the XML parser, the
-# canonicalizer, and the signature verifier: crates/sealskin/fuzz) with ClusterFuzzLite, as
+# canonicalizer, and the signature verifier) and its reading of uploaded JPEG pictures (Pillow's
+# marker walk, libjpeg-turbo's decode, the thumbnail: crates/sealskin/fuzz) with ClusterFuzzLite, as
 # Selkies fuzzes its parsers: changed code for five minutes on a pull request, and every target
 # for an hour a day, whose corpus is then pruned. Corpora and crashes are kept as artifacts.
 name: Fuzz
@@ -15,6 +16,8 @@ on:
       - "crates/sealskin/src/sso/xmldsig/**"
       - "crates/sealskin/src/xml.rs"
       - "crates/sealskin/vendor/roxmltree/**"
+      - "crates/sealskin/src/pillow.rs"
+      - "crates/sealskin/src/pillow/**"
       - "crates/sealskin/fuzz/**"
       - ".clusterfuzzlite/**"
       - ".github/workflows/fuzz.yml"

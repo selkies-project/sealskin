@@ -327,11 +327,9 @@ fn icons_are_classes_pack_names_uploads_or_https_and_come_from_this_server() {
     assert_eq!(pack_images(&names), json!({ "di-plex": plex }));
     let folder = tempfile::tempdir().expect("a directory");
     let dashboards = Dashboards::new(folder.path(), "");
-    let mut picture = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(800, 400, image::Rgb([200, 30, 30]))
-        .write_to(&mut picture, image::ImageFormat::Jpeg)
-        .expect("a JPEG");
-    let encoded = base64::engine::general_purpose::STANDARD.encode(picture.into_inner());
+    let pixels = image::RgbImage::from_pixel(800, 400, image::Rgb([200, 30, 30]));
+    let picture = crate::pillow::jpeg::encode(pixels.as_raw(), 800, 400, 75).expect("a JPEG");
+    let encoded = base64::engine::general_purpose::STANDARD.encode(picture);
     let saved = dashboards
         .save_icon(&format!("data:image/jpeg;base64,{encoded}"))
         .expect("kept");

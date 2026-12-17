@@ -11,9 +11,22 @@
 //! over the rows the vertical one reads, then the vertical pass), and unpremultiplied. The PNG is
 //! Pillow's: `IHDR`, the rows each under the filter of the least sum of distances from zero
 //! (none, up, sub, Paeth, in that order, a tie keeping the earlier), deflated by zlib itself at
-//! level 6 with `memLevel` 9 and `Z_FILTERED` into `IDAT` chunks of 64 KiB, and `IEND`.
+//! level 6 with `memLevel` 9 and `Z_FILTERED` into `IDAT` chunks of 64 KiB, and `IEND`. JPEG
+//! files are read and written as Pillow reads and writes them ([`jpeg`]).
 
 use std::mem::MaybeUninit;
+
+// Named by its path so that the fuzz target, which compiles this file on its own, finds it too.
+#[path = "pillow/jpeg.rs"]
+pub mod jpeg;
+
+/// Whether `Image.open` refuses a picture of this size as a decompression bomb: more than twice
+/// `Image.MAX_IMAGE_PIXELS`, a quarter of a GiB of 24-bit pixels.
+#[must_use]
+pub fn bomb(width: u32, height: u32) -> bool {
+    const MAX_IMAGE_PIXELS: u64 = 1024 * 1024 * 1024 / 4 / 3;
+    u64::from(width.max(1)) * u64::from(height.max(1)) > 2 * MAX_IMAGE_PIXELS
+}
 
 /// Fractional bits of Pillow's resampling coefficients.
 const PRECISION_BITS: u32 = 22;
