@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Fetching: the cases of `server/tests/test_netguard.py` and `test_registries.py`'s netrc case,
-//! `is_public` against Python's own over the edges of every range its tables name, and the
+//! Fetching: the cases of the Python server's `test_netguard.py` and `test_registries.py`'s netrc
+//! case, `is_public` against Python's own over the edges of every range its tables name, and the
 //! node's own fetch against a listener of the test's.
 
 use super::*;

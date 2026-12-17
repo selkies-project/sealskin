@@ -167,8 +167,8 @@ jobs:
             mkdir -p "${dir}/browser_policy_catalog"
             install -m 755 "server-bin/server-bin-${arch}/sealskin" "${dir}/sealskin"
             cp -r client/dist/ui "${dir}/ui"
-            cp server/app/template_schema.yml "${dir}/"
-            cp -r server/app/browser_policy_catalog/l10n "${dir}/browser_policy_catalog/l10n"
+            cp crates/sealskin/assets/template_schema.yml "${dir}/"
+            cp -r crates/sealskin/assets/browser_policy_catalog/l10n "${dir}/browser_policy_catalog/l10n"
             tar --owner=0 --group=0 --numeric-owner -czf "${dir}.tar.gz" "${dir}"
           done
 

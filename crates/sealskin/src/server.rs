@@ -7,7 +7,7 @@
 //!
 //! A start reads the server's key (and ends where there is none, so a broken volume mount is
 //! noticed), makes the directories the server keeps its state in, writes the Caddyfile from
-//! `server/app/Caddyfile.tpl` with a proxy secret made anew, starts `caddy run` in a process group
+//! `assets/Caddyfile.tpl` with a proxy secret made anew, starts `caddy run` in a process group
 //! of its own, reads the users and the recorded sessions, writes the key file of the built-in
 //! administrator where no administrator has one (`admin.json`, three levels above the keys
 //! directory), and makes the root key where there is none. The server listens for the API on
@@ -35,7 +35,7 @@ use crate::storage_usage::StorageUsage;
 use crate::users::{self, Directory};
 
 /// The Caddyfile template the Python server writes its Caddyfile from.
-pub(crate) const CADDYFILE_TEMPLATE: &str = include_str!("../../../server/app/Caddyfile.tpl");
+pub(crate) const CADDYFILE_TEMPLATE: &str = include_str!("../assets/Caddyfile.tpl");
 
 /// The plain HTTP listener of `http_port`, for a reverse proxy that terminates TLS; the Python
 /// server's `HTTP_SITE`.

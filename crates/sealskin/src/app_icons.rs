@@ -124,7 +124,7 @@ mod tests {
     }
 
     /// `test_an_uploaded_icon_is_kept_as_a_png_and_copied_by_its_route` and
-    /// `test_data_that_is_no_picture_is_refused` of `server/tests/test_app_icons.py`.
+    /// `test_data_that_is_no_picture_is_refused` of the Python server's `test_app_icons.py`.
     #[test]
     fn an_uploaded_icon_is_kept_as_a_png_and_copied_by_its_route() {
         let directory = tempfile::tempdir().expect("a directory");

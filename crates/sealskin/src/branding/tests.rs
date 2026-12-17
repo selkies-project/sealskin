@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The brand: the cases of `server/tests/test_branding.py`, and the pages and palettes the Python
-//! server wrote (`tests/fixtures/write_branding.py`).
+//! The brand: the cases of the Python server's `test_branding.py`, and the pages and palettes the
+//! Python server wrote (`tests/fixtures/write_branding.py`).
 
 use super::*;
 use base64::Engine as _;

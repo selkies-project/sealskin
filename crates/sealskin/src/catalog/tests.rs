@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Reference and overrides: the cases of `server/tests/test_config_store.py` that resolve,
+//! Reference and overrides: the cases of the Python server's `test_config_store.py` that resolve,
 //! record, migrate, and read stores.
 
 use super::*;

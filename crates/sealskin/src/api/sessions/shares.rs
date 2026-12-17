@@ -38,7 +38,7 @@ pub(super) const PASSWORD_ATTEMPTS: usize = 5;
 /// The window, in seconds.
 pub(super) const PASSWORD_WINDOW: u64 = 60;
 /// The page that asks for a share's password.
-const PASSWORD_PAGE: &str = include_str!("../../../../../server/app/static/public_password.html");
+const PASSWORD_PAGE: &str = include_str!("../../../assets/public_password.html");
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()

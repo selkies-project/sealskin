@@ -79,7 +79,7 @@ paths refer to.
 | `SEALSKIN_SESSIONS_DB_PATH` | `str` | `/config/.config/sealskin/sessions.yml` | Path to the YAML file for session persistence. |
 | `SEALSKIN_CADDYFILE_PATH` | `str` | `/config/.config/sealskin/Caddyfile` | Path to the generated Caddyfile for the proxy. |
 | `SEALSKIN_UI_PATH` | `str` | `ui` beside the executable, else `<repo>/client/dist/ui` | Directory holding the built web UI served under /ui. |
-| `SEALSKIN_TEMPLATE_SCHEMA_PATH` | `str` | `template_schema.yml` beside the executable, else `<repo>/server/app/template_schema.yml` | YAML file describing the environment variables editable in app templates. |
+| `SEALSKIN_TEMPLATE_SCHEMA_PATH` | `str` | `template_schema.yml` beside the executable, else `<repo>/crates/sealskin/assets/template_schema.yml` | YAML file describing the environment variables editable in app templates. |
 | `SEALSKIN_CRYPTO_SESSION_TTL_SECONDS` | `int` | `86400` | Idle lifetime of an E2EE session key before it is discarded. |
 | `SEALSKIN_SSO_KEYS_PATH` | `str` | `/config/.config/sealskin/sso_keys.yml` | Path to the YAML file of browser keys registered by signing in through an identity provider. |
 | `SEALSKIN_OIDC_ISSUER` | `str` | _(empty)_ | Issuer URL of an OpenID Connect provider the web app offers sign-in with; empty offers none. |

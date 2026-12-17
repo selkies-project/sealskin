@@ -413,9 +413,9 @@ pub(crate) mod tests {
         .await
     }
 
-    /// The cases of `server/tests/test_logos.py`: names, one fetch, what is served, and a store's
-    /// picture on the node's own network left alone; the trusted path stands in for the public
-    /// one, which a test's listener on the loopback address cannot be.
+    /// The cases of the Python server's `test_logos.py`: names, one fetch, what is served, and a
+    /// store's picture on the node's own network left alone; the trusted path stands in for the
+    /// public one, which a test's listener on the loopback address cannot be.
     #[test]
     fn a_web_address_becomes_a_name_and_other_values_stay() {
         let served = local("https://example.invalid/firefox.png", false);

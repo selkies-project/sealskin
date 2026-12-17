@@ -1,7 +1,7 @@
 codeto*
 client/node_modules/
 client/dist/
-server/app/browser_policy_catalog/l10n/
+crates/sealskin/assets/browser_policy_catalog/l10n/
 */node_modules/
 .DS_Store
 /target/

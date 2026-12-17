@@ -194,4 +194,4 @@ jobs:
       - name: Fetch the browser policy translations
         run: |
           cargo run --locked -p policy-catalog -- --translations
-          ls server/app/browser_policy_catalog/l10n/chromium.de.json server/app/browser_policy_catalog/l10n/firefox.de.json
+          ls crates/sealskin/assets/browser_policy_catalog/l10n/chromium.de.json crates/sealskin/assets/browser_policy_catalog/l10n/firefox.de.json

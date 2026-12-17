@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The web client taken out of an image: `server/tests/test_webclient.py`'s unpacking and
+//! The web client taken out of an image: the Python server's `test_webclient.py`'s unpacking and
 //! dashboard cases, on archives as the engine's copy API and a pod write them.
 
 use std::io::Write as _;

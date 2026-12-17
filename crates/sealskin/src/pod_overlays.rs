@@ -288,7 +288,7 @@ mod tests {
 
     const PLACED: &str = "\nmetadata:\n  labels: {team: a}\n  annotations: {note: x}\nspec:\n  runtimeClassName: gvisor\n  priorityClassName: opportunistic\n  nodeSelector: {pool: desktops}\n  tolerations: [{key: desktops, operator: Exists}]\n  affinity: {nodeAffinity: {}}\n  topologySpreadConstraints: []\n  securityContext: {fsGroup: 1000}\n  dnsPolicy: ClusterFirst\n  hostAliases: [{ip: 10.0.0.1, hostnames: [db]}]\n  imagePullSecrets: [{name: regcred}]\n  resourceClaims: [{name: gpu, resourceClaimTemplateName: l40}]\n  containers:\n  - name: app\n    resources:\n      requests: {cpu: \"1\", memory: 2Gi, ephemeral-storage: 4Gi}\n      limits: {cpu: 1200m, memory: 2Gi, ephemeral-storage: 4800Mi}\n    securityContext: {allowPrivilegeEscalation: false}\n";
 
-    /// The cases of `server/tests/test_pod_overlays.py` that check an overlay.
+    /// The cases of the Python server's `test_pod_overlays.py` that check an overlay.
     #[test]
     fn an_overlay_takes_the_fields_it_lists_alone() {
         let placed = parse_overlay(PLACED, "overlay").expect("an overlay");

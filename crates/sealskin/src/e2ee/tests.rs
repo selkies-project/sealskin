@@ -2,16 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The handshake against its peers: the vector `server/tests/e2ee_v2_vector.json` the Python
-//! server and the client share, what the Python server made of an exchange
-//! (`tests/fixtures/e2ee/python.json`), and what this server makes of one
-//! (`tests/fixtures/e2ee/rust.json`), which `server/tests/test_e2ee_rust_peer.py` opens in Python.
+//! The handshake against its peers: the vector `tests/fixtures/e2ee/e2ee_v2_vector.json` the
+//! client's tests share, what the Python server made of an exchange
+//! (`tests/fixtures/e2ee/python.json`), and what this server made of one that the Python server
+//! opened (`tests/fixtures/e2ee/rust.json`).
 
 use super::*;
 use aws_lc_rs::kem::EncapsulationKey;
 use aws_lc_rs::rsa::{OaepPublicEncryptingKey, PublicEncryptingKey};
 use aws_lc_rs::signature::{RSA_PSS_2048_8192_SHA256, UnparsedPublicKey};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/e2ee");
 
@@ -37,7 +37,7 @@ fn envelope(value: &Value) -> Envelope {
 fn the_shared_vector_derives_the_same_nonce_and_keys() {
     let vector = read_json(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../server/tests/e2ee_v2_vector.json"
+        "/tests/fixtures/e2ee/e2ee_v2_vector.json"
     ));
     for (case, kem_key, kem_ciphertext, secret) in [
         (
@@ -265,44 +265,6 @@ fn sessions_are_dropped_idle_and_past_their_number() {
     assert_eq!(sessions.touch(&id), None);
     let sealed = seal(&[9; 16], b"{}").expect("sealed");
     assert_eq!(open(&[9; 16], &sealed).expect("opened"), b"{}");
-}
-
-/// Write what this server makes of an exchange, for `server/tests/test_e2ee_rust_peer.py`:
-/// `cargo test -p sealskin -- --ignored writes_the_rust_vector`.
-#[test]
-#[ignore = "writes the fixture the Python tests read"]
-fn writes_the_rust_vector() {
-    let key = server_key();
-    let handshakes = Handshakes::default();
-    let opening = handshakes
-        .begin(&key, Some(&[5; 32]), &[])
-        .expect("an opening");
-    let (wrapped, _, _, _) = client(&key, &opening);
-    let secret = key.unwrap(&wrapped).expect("the secret");
-    let (session_key, confirmation) = handshakes
-        .complete(
-            &key,
-            opening.handshake_id.as_deref().expect("an id"),
-            &wrapped,
-            None,
-        )
-        .expect("completed");
-    let body = br#"{"sealed":"by Rust","sessions":[]}"#;
-    let vector = json!({
-        "nonce": opening.nonce,
-        "signature": opening.signature,
-        "secret": STANDARD.encode(secret),
-        "encrypted_session_key": STANDARD.encode(&wrapped),
-        "key": STANDARD.encode(session_key),
-        "confirm": STANDARD.encode(confirmation),
-        "body": String::from_utf8_lossy(body),
-        "envelope": seal(&session_key, body).expect("sealed"),
-    });
-    std::fs::write(
-        format!("{FIXTURES}/rust.json"),
-        format!("{}\n", serde_json::to_string_pretty(&vector).expect("JSON")),
-    )
-    .expect("written");
 }
 
 #[test]

@@ -27,7 +27,7 @@ export interface Route {
   method: string;
   /** The path template, parameters in braces. */
   path: string;
-  /** The module under `server/app/routers` that holds it. */
+  /** The router of the Python server that held it, as the list was made. */
   router: string;
 }
 

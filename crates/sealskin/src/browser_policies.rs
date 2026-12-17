@@ -7,7 +7,7 @@
 //!
 //! A policy holds a Chromium-family part, the Chromium defaults a user may change, and a
 //! Firefox-family part, each a map of the engine's own policy names to values. The names and the
-//! shape of their values come from the catalogs under `server/app/browser_policy_catalog`, built
+//! shape of their values come from the catalogs under `assets/browser_policy_catalog`, built
 //! into the binary; a name the catalog lacks (a policy only one fork reads, or one newer than the
 //! catalog) is kept as it was given. A catalog asked for in a language is the engine's own
 //! translation where one is packaged under `browser_policy_catalog/l10n` beside the executable,
@@ -69,13 +69,13 @@ const MODEL: &str = "BrowserPolicy";
 
 static CHROMIUM: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../server/app/browser_policy_catalog/chromium.json"
+        "../assets/browser_policy_catalog/chromium.json"
     ))
     .unwrap_or(Value::Null)
 });
 static FIREFOX: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../server/app/browser_policy_catalog/firefox.json"
+        "../assets/browser_policy_catalog/firefox.json"
     ))
     .unwrap_or(Value::Null)
 });

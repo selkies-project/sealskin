@@ -34,7 +34,7 @@
 #
 # Renamed upstream variables (SELKIES_H264_* -> SELKIES_VIDEO_*, the clipboard
 # trio -> SELKIES_ENABLE_CLIPBOARD, ...) are translated from older templates by
-# migrate_legacy_template_settings in server/app/config_store.py.
+# migrate_legacy_template_settings in crates/sealskin/src/config_store.rs.
 # The editor's cards in order, each with its Font Awesome icon.
 sections:
   - id: appearance

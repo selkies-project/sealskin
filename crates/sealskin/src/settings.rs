@@ -388,7 +388,7 @@ settings_table! {
     /// Directory holding the built web UI served under /ui.
     ui_path: Here = "client/dist/ui";
     /// YAML file describing the environment variables editable in app templates.
-    template_schema_path: Here = "server/app/template_schema.yml";
+    template_schema_path: Here = "crates/sealskin/assets/template_schema.yml";
     /// Idle lifetime of an E2EE session key before it is discarded.
     crypto_session_ttl_seconds: Int = 86400;
     /// Path to the YAML file of browser keys registered by signing in through an identity provider.
@@ -983,12 +983,15 @@ paths refer to.
             folder.path().join("ui")
         );
         assert_eq!(
-            Path::new(&here(Some(folder.path()), "server/app/template_schema.yml")),
+            Path::new(&here(
+                Some(folder.path()),
+                "crates/sealskin/assets/template_schema.yml"
+            )),
             folder.path().join("template_schema.yml")
         );
         assert!(
-            here(None, "server/app/template_schema.yml")
-                .ends_with("server/app/template_schema.yml")
+            here(None, "crates/sealskin/assets/template_schema.yml")
+                .ends_with("crates/sealskin/assets/template_schema.yml")
         );
     }
 }

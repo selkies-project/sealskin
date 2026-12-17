@@ -2,10 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The served UI through the router: the cases of `server/tests/test_web_app.py`, Starlette's
-//! `StaticFiles` and `FileResponse` answers the parity scenarios cannot see (conditional requests,
-//! `If-Range`, suffix and multiple ranges, `404.html`, a directory's index), and the template
-//! schema as the Python server reads it.
+//! The served UI through the router: the cases of the Python server's `test_web_app.py`,
+//! Starlette's `StaticFiles` and `FileResponse` answers the parity scenarios cannot see
+//! (conditional requests, `If-Range`, suffix and multiple ranges, `404.html`, a directory's index),
+//! and the template schema as the Python server reads it.
 
 use super::*;
 use crate::api::router;
@@ -475,10 +475,7 @@ fn http_dates_are_read_as_parsedate_reads_them() {
 /// `load_template_schema().model_dump()`, recorded).
 #[test]
 fn the_template_schema_is_the_one_python_read() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../server/app/template_schema.yml"
-    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/template_schema.yml");
     let ours = template_schema(path).expect("the schema");
     let python: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/ui/template_schema.json"
@@ -510,7 +507,7 @@ const WEBRTC_GROUPS: [&str; 7] = [
 fn served_schema() -> Value {
     template_schema(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../server/app/template_schema.yml"
+        "/assets/template_schema.yml"
     ))
     .expect("the schema")
 }

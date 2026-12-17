@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Syncing a catalog: `server/tests/test_prootapps.py`'s registry and sync cases, against a
+//! Syncing a catalog: the Python server's `test_prootapps.py`'s registry and sync cases, against a
 //! stand-in remote and registry on a loopback port.
 
 use std::sync::Mutex;

@@ -16,7 +16,7 @@ on:
       - client/src/lib/narrow.ts
       - client/test/e2ee.test.ts
       - client/test/browserstack/**
-      - server/tests/e2ee_v2_vector.json
+      - crates/sealskin/tests/fixtures/e2ee/e2ee_v2_vector.json
       - .github/workflows/browserstack.yml
 
 permissions:

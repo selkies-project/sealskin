@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A room starting another application of its session: `server/tests/test_launch.py`'s room
+//! A room starting another application of its session: the Python server's `test_launch.py`'s room
 //! cases, on the Kubernetes stand-in.
 
 use std::sync::{Arc, OnceLock};

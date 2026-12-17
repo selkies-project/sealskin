@@ -3,7 +3,7 @@
  * inlined into the bundle.
  * @module
  */
-import vector from '../../../../server/tests/e2ee_v2_vector.json';
+import vector from '../../../../crates/sealskin/tests/fixtures/e2ee/e2ee_v2_vector.json';
 
 export default {
   /**

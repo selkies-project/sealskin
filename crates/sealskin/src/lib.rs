@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The `sealskin` server: the API a key-file client, the web app, and the proxy reach, answered as
-//! the Python server in `server/` answers it, which the parity scenarios under `tests/parity` hold
-//! it to.
+//! the Python server it replaces answered it, which the parity scenarios under `tests/parity`,
+//! recorded from that server, hold it to.
 
 pub mod api;
 pub mod app_icons;

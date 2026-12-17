@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The templates: the cases of `server/tests/test_config_store.py` and
+//! The templates: the cases of the Python server's `test_config_store.py` and
 //! `test_template_limits.py` that keep and check them.
 
 use super::*;

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! What the server does on every API call and every file it names, on the inputs of the Python
-//! server's `server/benchmarks/test_hot_paths.py`: a request envelope opened, an answer sealed,
+//! server's `test_hot_paths.py` benchmarks: a request envelope opened, an answer sealed,
 //! a credential compared in constant time, a home's path joined under the storage, a user
 //! record read from its file, and a legacy app template brought to the current settings. Each
 //! path is checked to succeed once before it is timed.

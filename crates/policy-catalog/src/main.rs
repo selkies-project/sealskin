@@ -43,7 +43,7 @@ const FIREFOX_REVISION: &str = "d7161e35da7704cff60e48ee86fb7747ffcc93c7";
 const FIREFOX_L10N_REVISION: &str = "fd150ccad0a5326cae85d8ad1febc2d0e10d85a5";
 
 /// Where the catalogs are written, from the repository's root.
-const OUTPUT: &str = "server/app/browser_policy_catalog";
+const OUTPUT: &str = "crates/sealskin/assets/browser_policy_catalog";
 
 /// The locale each engine publishes for a language of the web UI.
 const CHROMIUM_LOCALES: [(&str, &str); 13] = [

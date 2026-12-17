@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The identity providers' routes against a stand-in OpenID Connect provider on the loopback
-//! address: `server/tests/test_sso.py`'s sign-in, grant, refresh, and token request cases.
+//! address: the Python server's `test_sso.py`'s sign-in, grant, refresh, and token request cases.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

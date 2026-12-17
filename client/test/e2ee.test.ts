@@ -2,7 +2,7 @@
  * The E2EE handshake (`src/lib/e2ee.ts`) against a server written here with
  * WebCrypto, which answers as the server's `app.e2ee` does and lets a test
  * change what goes between them; and the derivation against the vector the
- * server's tests share (`server/tests/e2ee_v2_vector.json`).
+ * server's tests share (`crates/sealskin/tests/fixtures/e2ee/e2ee_v2_vector.json`).
  *
  * The ML-KEM-768 cases need a Node whose WebCrypto has it (26 and later) and
  * are skipped elsewhere; CI runs this file on Node 22 and on Node 26, and
@@ -22,7 +22,7 @@ import {
 import { fields, listOf, messageOf, stringOr, type Fields } from '../src/lib/narrow.ts';
 
 const subtle = globalThis.crypto.subtle;
-const VECTOR = fields(JSON.parse(fs.readFileSync(new URL('../../server/tests/e2ee_v2_vector.json', import.meta.url), 'utf8')));
+const VECTOR = fields(JSON.parse(fs.readFileSync(new URL('../../crates/sealskin/tests/fixtures/e2ee/e2ee_v2_vector.json', import.meta.url), 'utf8')));
 const HAS_ML_KEM = await mlKemAvailable(subtle);
 const needsMlKem = { skip: HAS_ML_KEM ? false : 'this runtime has no ML-KEM-768 in WebCrypto' };
 const BASE = 'https://sealskin.test';
