@@ -25,6 +25,7 @@ import type { FetchOptions } from '../lib/bridge.ts';
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
 import { probeSessionOrigin } from '../lib/session-origin.ts';
+import { sessionAddress, webAddress } from '../lib/tab-address.ts';
 import { detectPlatform } from '../lib/platform.ts';
 import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
 // Context menu titles per language. The build generates this module from
@@ -417,11 +418,6 @@ async function secureFetchInBackground(url: string, options: FetchOptions = {}):
   }
 }
 
-function getSessionUrlBase(config: Config): string | null {
-  if (!config.serverIp || !config.sessionPort) return null;
-  return `https://${config.serverIp}:${config.sessionPort}`;
-}
-
 const SESSION_PATH = /^\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\//i;
 const ROOM_PATH = /^\/room\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:[/?]|$)/i;
 // A web sign-in's collaboration room is served on its session's own origin too.
@@ -483,8 +479,7 @@ function isPort(value: unknown): value is string | number {
 }
 
 function sessionHref(config: Config, sessionId: unknown, sessionUrl: unknown, suffix: unknown): string {
-  if (!suffix) return `${getSessionUrlBase(config)}${sessionUrl}`;
-  return `https://${sessionId}.${suffix}:${config.sessionPort}${sessionUrl}`;
+  return sessionAddress(config.serverIp, config.sessionPort, sessionId, sessionUrl, suffix);
 }
 
 // --- Pending launch context ---------------------------------------------------
@@ -713,7 +708,7 @@ const handlers: Record<string, Handler | undefined> = {
   },
 
   async openExternal({ url }) {
-    await chrome.tabs.create({ url: String(url) });
+    await chrome.tabs.create({ url: webAddress(url) });
     return {};
   },
 };
