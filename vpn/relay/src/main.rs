@@ -147,11 +147,13 @@ impl Link {
 /// The IPv4 links of this namespace but loopback: index, name, address, broadcast.
 fn links() -> Vec<(i32, String, Ipv4Addr, Ipv4Addr)> {
     let mut found = Vec::new();
-    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    let mut list = std::mem::MaybeUninit::<*mut libc::ifaddrs>::uninit();
     // SAFETY: getifaddrs fills list, which freeifaddrs releases below.
-    if unsafe { libc::getifaddrs(&raw mut list) } != 0 {
+    if unsafe { libc::getifaddrs(list.as_mut_ptr()) } != 0 {
         return found;
     }
+    // SAFETY: getifaddrs returned 0, so it wrote list.
+    let list = unsafe { list.assume_init() };
     let mut entry = list;
     // SAFETY: entry is null or a node of the list getifaddrs returned, live until freeifaddrs.
     while let Some(item) = unsafe { entry.as_ref() } {
