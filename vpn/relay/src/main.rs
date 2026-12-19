@@ -153,9 +153,8 @@ fn links() -> Vec<(i32, String, Ipv4Addr, Ipv4Addr)> {
         return found;
     }
     let mut entry = list;
-    while !entry.is_null() {
-        // SAFETY: entry is a node of the list getifaddrs returned, live until freeifaddrs.
-        let item = unsafe { &*entry };
+    // SAFETY: entry is null or a node of the list getifaddrs returned, live until freeifaddrs.
+    while let Some(item) = unsafe { entry.as_ref() } {
         entry = item.ifa_next;
         if item.ifa_addr.is_null() || item.ifa_netmask.is_null() {
             continue;
