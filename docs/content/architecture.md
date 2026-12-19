@@ -32,9 +32,19 @@ A SealSkin installation is one server container and any number of clients.
   server, and reverse-proxies every session path to the right container
   after asking the API server whether the request may pass.
 * **Session containers** are Selkies-based application images started
-  through the Docker socket on the same network as the server, or as pods in
-  the server's namespace on [Kubernetes](kubernetes.md). They are never
-  published on a host port; only Caddy reaches them.
+  through the Docker socket, each session on an internal network of its own
+  that the server's container joins, or as pods in the server's namespace on
+  [Kubernetes](kubernetes.md). They are never published on a host port; only
+  Caddy reaches them, and no session shares a network segment with another
+  (but for the sessions of one VPN profile, on its gateway's network), so
+  none can read or spoof another's traffic. What a session reached on the
+  server's Docker network (its containers by name and address, over any IP
+  protocol, and their UDP broadcast and multicast, mDNS and SSDP among it)
+  it reaches through the node's **router**, the VPN gateway image run as
+  `router` on the server's network and on every session's, and the server's
+  network reaches it back the same way: its containers find a session's
+  services by mDNS and SSDP and connect to them, through a route the host
+  holds to the sessions' range by the router.
 * **Clients** hold the user's private key and the server's public key,
   perform the handshake, sign tokens, and frame the web UI the server
   serves.
@@ -191,7 +201,45 @@ guessing and the scrypt work it costs the server.
    `KUBERNETES_POD_OVERLAY` holds on Kubernetes. If the app has an autostart script, it is
    written into the home directory as the `openbox` or `labwc` autostart.
 4. The provider starts the instance: the Docker provider pulls the image if
-   needed and runs the container (removed on exit) on the server's network;
+   needed, makes the session's own internal network (a `/27` of
+   `session_subnets`: a macvlan one on a dummy link, so the session's routed
+   packets cross no host bridge whose `br_netfilter` would drop them, and the
+   host holds no address on it), which the node's router joins
+   at `.2` and the server's container joins with forwarding off there, and
+   runs the container (removed on exit) on it with the router as its default
+   route. The router, the gateway image run as `router` on the server's
+   network and every session's, forwards a session's traffic out to the
+   server's network and beyond, masqueraded, never from one session's network
+   to another's, and answers the session's names as Docker does on the
+   server's network, refusing another session's address; its relay
+   (`sealskin-relay`) carries UDP broadcast and multicast between each
+   session's network and the server's, following the groups IGMP reports
+   join: a session's datagrams, its answers and announcements included, out to
+   the server's network alone from the router's address, with their replies
+   proxied back; the server network's into every session, with the unicast
+   answers of a session's mDNS and LLMNR responders proxied back to the
+   querier, and none coming in that names a session's address, so no session
+   hears another's. The host holds a route to `session_subnets` through the
+   router (set by the image run once as `hostroute` on the host's network,
+   and removed with the router, after a crash on the next start), and the
+   router lets the server network's containers open connections to the
+   sessions, never one session's network another's. A session whose template names DNS servers
+   (`DOCKER_DNS`) asks a resolver of its own instead, the same image run as
+   `resolver` on the server's network with those servers, which answers the
+   server network's names and asks them the rest, as Docker's resolver did
+   for the session there. A session on a VPN profile stays on its gateway's
+   network instead. A template's
+   own network mode and the host's network are kept as they are, and a server
+   on the host (not a container) keeps its sessions on its network, since it
+   holds no address on an internal network to reach them; so do Podman and an
+   engine that refuses a macvlan network, whose session networks would be
+   bridges the host routes to itself, cutting the server network's other
+   containers off the sessions. Sessions are isolated only where all of it
+   holds, and the log warns at startup where they are not. The networks go
+   with the session's last container, and the reconcile pass joins the server
+   and the router to the networks of running sessions again after a restart
+   (the router also after its image changes), removes those no running
+   container uses, and the router with the last of them;
    the Kubernetes provider creates a pod and waits for it to be scheduled and
    pull its image. Either then polls it over HTTP with the session
    credentials until it answers, up to a minute.

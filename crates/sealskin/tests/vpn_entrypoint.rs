@@ -2,15 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The VPN gateway image's entrypoint (`vpn/entrypoint.sh`): the spokes' preshared keys, and the
-//! OpenVPN it starts.
+//! The VPN gateway image's entrypoint (`vpn/entrypoint.sh`): the spokes' preshared keys, the
+//! OpenVPN it starts, and the router.
 //!
 //! `wg`, `ip`, `nft`, `ping`, `getent` and `openvpn` are stand-ins on PATH that log what they
 //! were asked, so the commands the hub, the spoke and the gateway run are checked here: a
 //! preshared key reaches `wg` on its stdin, never on a command line; OpenVPN takes a profile with
 //! a static key, which OpenVPN 2.7 refuses unless told, and runs without its kernel data channel
-//! (DCO); and a gateway Docker starts again waits for a tunnel of its own rather than the last
-//! run's.
+//! (DCO); a gateway Docker starts again waits for a tunnel of its own rather than the last
+//! run's; and the router forwards the sessions to the server's network alone.
 
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -37,7 +37,9 @@ const FAKES: [(&str, &str); 6] = [
         "#!/bin/sh\ncase \"$*\" in\n  \"-4 route show default\") echo \"default via 10.0.0.1 dev eth0\" ;;\n  \"link show\"*) exit 1 ;;\n\
          \x20 \"-o link show\") printf \"1: lo: <LOOPBACK>\\n2: tunl0@NONE: <NOARP>\\n3: eth0@if9: <UP>\\n4: eth1@if10: <UP>\\n\" ;;\n\
          \x20 \"-4 -o addr show scope global\") printf \"3: eth0    inet 10.0.0.2/24 scope global eth0\\n4: eth1    inet 172.30.0.2/24 scope global eth1\\n\" ;;\n\
-         \x20 \"-4 -o addr show dev eth1\") echo \"3: eth1    inet 172.30.0.2/24 brd 172.30.0.255 scope global eth1\" ;;\nesac\nexit 0\n",
+         \x20 \"-4 -o addr show dev eth1\") echo \"3: eth1    inet 172.30.0.2/24 brd 172.30.0.255 scope global eth1\" ;;\n\
+         \x20 \"-4 route show table main scope link dev eth0\") echo \"10.0.0.0/24 proto kernel scope link src 10.0.0.2\" ;;\n\
+         \x20 \"route replace\"*) [ \"$#\" -ne 5 ] || [ \"$4\" != via ] || echo \"ip $*\" >> \"$LOG\" ;;\nesac\nexit 0\n",
     ),
     // Started as a daemon that is already gone: the gateway stops once it has the arguments.
     (
@@ -45,7 +47,7 @@ const FAKES: [(&str, &str); 6] = [
         "#!/bin/sh\necho \"openvpn $*\" >> \"$LOG\"\nwhile [ \"$#\" -gt 0 ]; do [ \"$1\" = --writepid ] && echo $$ > \"$2\"; shift; done\n",
     ),
     ("getent", "#!/bin/sh\necho \"$2 STREAM $2\"\n"),
-    ("nft", "#!/bin/sh\ncat > /dev/null\n"),
+    ("nft", "#!/bin/sh\ncat > \"${NFT:-/dev/null}\"\n"),
     ("ping", "#!/bin/sh\nexit 0\n"),
 ];
 
@@ -141,7 +143,23 @@ impl Gateway {
     fn write(&self, name: &str, text: &str) {
         std::fs::write(self.conf().join(name), text).expect("written");
     }
+
+    /// Another stand-in on PATH.
+    fn fake(&self, name: &str, body: &str) {
+        let path = self.root.path().join("bin").join(name);
+        std::fs::write(&path, body).expect("written");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+
+    /// Where the stand-in `nft` writes the ruleset it is given.
+    fn ruleset(&self) -> PathBuf {
+        self.root.path().join("ruleset")
+    }
 }
+
+/// A dnsmasq that logs its arguments, the state directory as `STATE`.
+const DNSMASQ: &str =
+    "#!/bin/sh\necho \"dnsmasq $*\" | sed \"s|$SEALSKIN_VPN_STATE|STATE|\" >> \"$LOG\"\n";
 
 #[test]
 fn a_spoke_added_to_a_running_hub_gets_its_preshared_key_from_stdin() {
@@ -344,6 +362,139 @@ fn a_gateway_serves_the_sessions_on_its_addressed_interface_beside_a_fallback_tu
         "{}",
         done.output
     );
+}
+
+#[test]
+fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_answers() {
+    let router = Gateway::new();
+    router.fake("dnsmasq", DNSMASQ);
+    // The relay stays up while the resolver is gone, so the router stops on the resolver alone.
+    router.fake(
+        "sealskin-relay",
+        "#!/bin/sh\necho \"sealskin-relay $*\" >> \"$LOG\"\n",
+    );
+    let ruleset = router.ruleset();
+    let nft = ruleset.to_string_lossy();
+    let done = router.run(
+        &["router"],
+        "",
+        &[("SESSIONS_NET", "10.232.0.0/16"), ("NFT", &nft)],
+    );
+    assert!(
+        done.output.contains(
+            "routing the sessions in 10.232.0.0/16 out through 10.0.0.0/24 on eth0, relaying their broadcast and multicast"
+        ),
+        "{}",
+        done.output
+    );
+    let rules = std::fs::read_to_string(&ruleset).expect("a ruleset");
+    for rule in [
+        r#"iifname != "eth0" oifname "eth0" ip saddr 10.232.0.0/16 accept"#,
+        r#"iifname "eth0" oifname != "eth0" ct state established,related accept"#,
+        r#"oifname "eth0" ip saddr 10.232.0.0/16 masquerade"#,
+        r#"iifname "eth0" meta l4proto udp accept"#,
+        r#"meta nfproto ipv4 iifname != { "eth0", "lo" } fib saddr . iif oif missing drop"#,
+        r#"iifname != "eth0" meta l4proto udp fib daddr . iif type local accept"#,
+        r#"iifname "eth0" oifname != "eth0" ip daddr 10.232.0.0/16 ct state new accept"#,
+        "type filter hook forward priority 0; policy drop;",
+    ] {
+        assert!(rules.contains(rule), "{rule}\n{rules}");
+    }
+    assert!(
+        !rules.contains("flush ruleset"),
+        "Docker's resolver keeps its rules"
+    );
+    let mut calls = done.calls;
+    // The relay starts in the background, and may write after the router stopped.
+    for _ in 0..50 {
+        if calls.iter().any(|call| call.starts_with("sealskin-relay")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        calls.extend(
+            std::fs::read_to_string(router.root.path().join("log"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned),
+        );
+    }
+    for call in [
+        "dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-dynamic --except-interface=eth0 --server=127.0.0.11 --bogus-nxdomain=10.232.0.0/16 --pid-file=STATE/dnsmasq.pid",
+        "sealskin-relay eth0 10.232.0.0/16",
+    ] {
+        assert!(calls.iter().any(|made| made == call), "{call}: {calls:?}");
+    }
+}
+
+#[test]
+fn a_sessions_resolver_answers_through_dockers_and_refuses_the_sessions_addresses() {
+    let resolver = Gateway::new();
+    resolver.fake("dnsmasq", DNSMASQ);
+    let done = resolver.run(&["resolver"], "", &[("SESSIONS_NET", "10.232.0.0/16")]);
+    assert!(
+        done.output
+            .contains("answering a session's names through Docker's resolver on eth0"),
+        "{}",
+        done.output
+    );
+    assert_eq!(
+        done.calls,
+        [
+            "dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-dynamic --except-interface=eth0 --server=127.0.0.11 --bogus-nxdomain=10.232.0.0/16 --pid-file=STATE/dnsmasq.pid"
+        ]
+    );
+}
+
+#[test]
+fn hostroute_sets_and_removes_its_own_route_alone() {
+    // `ip` answers `show` with what $ROUTES holds (`ours`, `other` or nothing), and a `del` once.
+    let ip = "#!/bin/sh\ncase \"$*\" in\n\
+              \x20 *\"show exact\"*proto*) [ \"$ROUTES\" = ours ] && echo \"10.232.0.0/16 via 172.18.0.9\" ;;\n\
+              \x20 *\"show exact\"*) [ -n \"$ROUTES\" ] && echo \"10.232.0.0/16 via 192.0.2.1\" ;;\n\
+              \x20 \"route del\"*) [ -e \"$LOG.gone\" ] && exit 2; : > \"$LOG.gone\"; echo \"ip $*\" >> \"$LOG\" ;;\n\
+              \x20 *) echo \"ip $*\" >> \"$LOG\" ;;\nesac\nexit 0\n";
+    let add = ["hostroute", "add", "10.232.0.0/16", "172.18.0.10"];
+    for (routes, ok, calls) in [
+        (
+            "",
+            true,
+            vec!["ip route add 10.232.0.0/16 via 172.18.0.10 proto 246"],
+        ),
+        (
+            "ours",
+            true,
+            vec!["ip route replace 10.232.0.0/16 via 172.18.0.10 proto 246"],
+        ),
+        ("other", false, vec![]),
+    ] {
+        let host = Gateway::new();
+        host.fake("ip", ip);
+        let done = host.run(&add, "", &[("ROUTES", routes)]);
+        assert_eq!(done.ok, ok, "{routes}: {}", done.output);
+        assert_eq!(done.calls, calls, "{routes}");
+        if !ok {
+            assert!(
+                done.output
+                    .contains("already routes 10.232.0.0/16 otherwise")
+            );
+        }
+    }
+    let host = Gateway::new();
+    host.fake("ip", ip);
+    let done = host.run(
+        &["hostroute", "del", "10.232.0.0/16"],
+        "",
+        &[("ROUTES", "ours")],
+    );
+    assert!(done.ok, "{}", done.output);
+    assert_eq!(done.calls, ["ip route del 10.232.0.0/16 proto 246"]);
+}
+
+#[test]
+fn route_replaces_the_default_route() {
+    let done = Gateway::new().run(&["route", "10.232.0.2"], "", &[]);
+    assert!(done.ok, "{}", done.output);
+    assert_eq!(done.calls, ["ip route replace default via 10.232.0.2"]);
 }
 
 #[test]

@@ -52,7 +52,14 @@ kubectl -n <namespace> exec deployment/sealskin -- rm /config/admin.json
 The file creates a ServiceAccount, the Role and RoleBinding, the two claims,
 the Deployment of the [linuxserver/sealskin](https://github.com/linuxserver/docker-sealskin)
 image, its Service, and a NetworkPolicy that lets only the server reach
-session pods where the network plugin enforces policies. Import `admin.json`
+session pods where the network plugin enforces policies. Each pod has a
+network namespace of its own; whether pods on one node share a segment is the
+network plugin's choice (a routed plugin such as Calico gives each a `/32`
+link of its own, a bridge plugin such as flannel's puts them on one bridge,
+where root in a session could spoof its neighbours). On a bridge plugin,
+`DOCKER_CAP_DROP` of `NET_RAW` in a template takes the raw sockets that needs
+away from its sessions, and with them `ping` in an image whose `ping` holds
+that capability itself. Import `admin.json`
 into a client as described in [Getting Started](start.md#connect).
 
 Node placement, runtime class, resources, and GPU options of the session

@@ -16,7 +16,7 @@
   the session's identity variables, nor their session limits); session collaborators (controller, viewer and read-only invite tokens); an
   admin (who also lays out the dashboards and defines their widgets, any address the node reaches included);
   another node of the cluster (a signed peer request, acting for a user it signed in); the session
-  container workload; a VPN gateway; the page inside the shell's iframe (no key material, a postMessage bridge
+  container workload; a VPN gateway; the node's router on Docker (`provider::networks`); the page inside the shell's iframe (no key material, a postMessage bridge
   only); an administrator's frame widget and the site an embed widget shows (a sandboxed frame inside the home
   page, an origin of its own, one message channel that carries the widget's data in); the documents widgets read
   (feeds, calendars, API answers: a stranger's text).
@@ -31,7 +31,10 @@
   `kubernetes_gpu_options` in the cluster's settings), the file manager, uploads, and public shares, the object store a cluster shares
   (`store.py`, S3 or a file emulation, with users' files under `filesync.py`/`filecrypt.py`), the peer routes
   (`routers/peer.py`, `cluster.py`), VPN profiles an administrator uploads, and the coordination plane
-  and join key of a mesh profile they enter instead (`vpn.py`, `vpn_kube.py`, `vpn/entrypoint.sh`), the web client exported from an image (`webclient.py`), the credential files a node
+  and join key of a mesh profile they enter instead (`vpn.py`, `vpn_kube.py`, `vpn/entrypoint.sh`), the node's router a session
+  sends its names, its traffic for the server's network, and its broadcast and multicast to (`vpn/entrypoint.sh`'s
+  `router`, `vpn/relay`), the one-shot `hostroute` helper the server runs on the host's network with `NET_ADMIN` to
+  route `session_subnets` through the router (it replaces or removes its own route alone, protocol 246), a session's resolver (`resolver`), the web client exported from an image (`webclient.py`), the credential files a node
   reads and the pull secrets it reads on Kubernetes (`registries.py`: a Docker `config.json` and a netrc under
   `/config`, sent to the registries and hosts they name and nowhere else, never to the store or a client),
   the Bakery (`bakery.py`, `bakekits.py`, `routers/bakery.py`: an administrator's recipe and its kept versions, steps or a Dockerfile of their own,
@@ -89,7 +92,18 @@
   web app's origin (a key-file client's, of an image with no client to export) answers no request that
   carries a web sign-in; a session of a web sign-in opens on an origin of its own (`session_isolation`, on unless an
   administrator turns it off, which trusts every installed image's publisher with its viewers' sign-ins), so the web
-  client an image carries never runs on the web app's origin by default; a node that only runs sessions rewrites its own record but not its roles, pool, or
+  client an image carries never runs on the web app's origin by default; on Docker every session's containers
+  but a VPN session's start on a network of their own (`provider::networks`) that the server's container joins with forwarding off and its default route kept, so a session, even as root with raw
+  sockets, shares no segment with another and cannot read, spoof, or redirect another session's traffic, the
+  server's credentials to it included; the node's router, on every session's network, forwards from a session
+  only out through the server's network, masqueraded and from the session's own addresses alone, never to another session's network, the server network's containers reach a session as they did on the network they shared, through the host's route
+  and the router, the router's relay carries broadcast and multicast between a session's network and the server's alone (a session's answers out, none naming a session's address in)
+  and none that names an address of the sessions' range, and neither the router nor a session's resolver (a
+  template's `DOCKER_DNS`) answers a name with another session's address; that holds unless a template names a
+  network of its own (`DOCKER_NETWORK_MODE`), the session runs on the host's network, `session_subnets` is empty,
+  the server runs on the host rather than in a container, or the engine is Podman or refuses a macvlan network,
+  where sessions share the server's network as they used to, not isolated from one another (the log warns at
+  startup), and the sessions of one VPN profile and endpoint still share their gateway's network; a node that only runs sessions rewrites its own record but not its roles, pool, or
   approval in it (`routers/peer.py`), so it never makes itself a frontend, which acts for users, hands a user's
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts

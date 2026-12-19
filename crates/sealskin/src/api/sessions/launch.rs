@@ -1196,7 +1196,7 @@ async fn container_spec(
 }
 
 /// Start a container of `built` on the backend: a pod on Kubernetes, else a container of the
-/// engine on the server's network, or the gateway's where it leaves through one.
+/// engine on the session's own network, or the gateway's where it leaves through one.
 async fn start_instance(
     app: &Shared,
     session_id: &str,
@@ -1225,6 +1225,8 @@ async fn start_instance(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
+    let router_image =
+        crate::registries::mirror(&app.settings.vpn_image, &app.settings.image_mirrors);
     provider::launch(provider::Launch {
         session_id,
         spec: built,
@@ -1239,8 +1241,13 @@ async fn start_instance(
         vpn: gateway.map(|info| provider::Gateway {
             resolv_conf: info["resolv_conf"].as_str().unwrap_or_default(),
             gateway_ip: info["gateway_ip"].as_str().unwrap_or_default(),
-            image: crate::registries::mirror(&app.settings.vpn_image, &app.settings.image_mirrors),
+            image: router_image.clone(),
         }),
+        router: provider::networks::Router {
+            image: &router_image,
+            registry_auth_path: &app.settings.registry_auth_path,
+            pool: &app.settings.session_subnets,
+        },
     })
     .await
 }

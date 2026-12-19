@@ -8,7 +8,10 @@
 //! A container is labelled as this server's (`app.kubernetes.io/managed-by: sealskin`, the
 //! instance's name, the session's id), so the reconcile pass finds those no session references.
 //! Every operation first takes the shared client, which fails with [`docker::UNREACHABLE`]
-//! where no engine answers, as docker-py's does.
+//! where no engine answers, as docker-py's does. A session's containers start on a network of
+//! their own ([`networks`]).
+
+pub mod networks;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -480,6 +483,8 @@ mod tests {
         created: Vec<(String, Value)>,
         removed: Vec<String>,
         refuse_create: Option<String>,
+        /// Refuse a container a link on a macvlan network, as an engine without macvlan does.
+        no_macvlan: bool,
         named: Option<(String, String)>,
         stop_fails: bool,
         remove_fails: bool,
@@ -489,6 +494,101 @@ mod tests {
         /// The port a created container answers HTTP on, where the stand-in serves it.
         serve_port: Option<u16>,
         served: Vec<tokio::task::JoinHandle<()>>,
+        /// The engine's networks by name, as an inspection shows them.
+        networks: Map<String, Value>,
+        /// The bodies of the networks made, the joins and the leaves, in order.
+        made: Vec<Value>,
+        joins: Vec<(String, Value)>,
+        leaves: Vec<(String, Value)>,
+        /// The node's router by name, as an inspection shows it, where one runs.
+        routers: Map<String, Value>,
+        /// The session the container `c1` was made for.
+        session_of: String,
+    }
+
+    /// The stand-in's answer to a call on its networks, none for a call elsewhere.
+    fn network_answer(engine: &mut Engine, call: &stand_in::Call) -> Option<Reply> {
+        let route = call.path.strip_prefix("/networks")?;
+        let name = route.trim_start_matches('/');
+        let (name, action) = name.split_once('/').unwrap_or((name, ""));
+        let name = name.replace("%2F", "/");
+        let body = call.body.clone().unwrap_or_default();
+        Some(match (call.method.as_str(), name.as_str(), action) {
+            ("GET", "", _) => Reply::Json(
+                200,
+                Value::Array(engine.networks.values().cloned().collect()),
+            ),
+            ("POST", "create", _) => {
+                let made = body["Name"].as_str().unwrap_or_default().to_owned();
+                if engine.networks.contains_key(&made) {
+                    return Some(Reply::Json(
+                        409,
+                        json!({ "message": "network already exists" }),
+                    ));
+                }
+                engine.made.push(body.clone());
+                let mut network = body.clone();
+                network["Id"] = json!(format!("{made}-id"));
+                network["Containers"] = json!({});
+                network["Created"] = json!("2026-01-01T00:00:00Z");
+                engine.networks.insert(made, network);
+                Reply::Json(
+                    201,
+                    json!({ "Id": format!("{}-id", body["Name"].as_str().unwrap_or_default()) }),
+                )
+            }
+            ("GET", name, "") => match engine.networks.get(name) {
+                Some(network) => Reply::Json(200, network.clone()),
+                None => Reply::Json(404, json!({ "message": "network not found" })),
+            },
+            ("POST", name, "connect") => {
+                engine.joins.push((name.to_owned(), body.clone()));
+                let member = body["Container"].as_str().unwrap_or_default().to_owned();
+                match engine.networks.get_mut(name) {
+                    Some(network) if network["Containers"].get(&member).is_some() => Reply::Json(
+                        403,
+                        json!({ "message": format!("endpoint with name {member} already exists in network {name}") }),
+                    ),
+                    Some(network) if engine.no_macvlan && network["Driver"] == "macvlan" => {
+                        Reply::Json(
+                            500,
+                            json!({ "message": "failed to create the macvlan port: operation not supported" }),
+                        )
+                    }
+                    Some(network) => {
+                        let mut endpoint = json!({ "Name": member });
+                        if let Some(address) =
+                            body["EndpointConfig"]["IPAMConfig"]["IPv4Address"].as_str()
+                        {
+                            endpoint["IPv4Address"] = json!(format!("{address}/27"));
+                        }
+                        network["Containers"][&member] = endpoint;
+                        Reply::Text(200, String::new())
+                    }
+                    None => Reply::Json(404, json!({ "message": "network not found" })),
+                }
+            }
+            ("POST", name, "disconnect") => {
+                engine.leaves.push((name.to_owned(), body.clone()));
+                let member = body["Container"].as_str().unwrap_or_default();
+                if let Some(Value::Object(members)) = engine
+                    .networks
+                    .get_mut(name)
+                    .and_then(|network| network.get_mut("Containers"))
+                {
+                    members.shift_remove(member);
+                }
+                Reply::Text(200, String::new())
+            }
+            ("DELETE", name, "") => {
+                engine.removed.push(format!("/networks/{name}"));
+                match engine.networks.shift_remove(name) {
+                    Some(_) => Reply::Text(204, String::new()),
+                    None => Reply::Json(404, json!({ "message": "network not found" })),
+                }
+            }
+            _ => return None,
+        })
     }
 
     type Shared = Arc<Mutex<Engine>>;
@@ -515,6 +615,9 @@ mod tests {
 
     fn engine_answer(engine: &Shared, call: &stand_in::Call) -> Option<Reply> {
         let mut engine = engine.lock().expect("not poisoned");
+        if let Some(reply) = network_answer(&mut engine, call) {
+            return Some(reply);
+        }
         let path = format!("{}?{}", call.path, call.query);
         let (route, query) = (call.path.as_str(), call.query.as_str());
         let mode = if engine.host_network {
@@ -524,7 +627,7 @@ mod tests {
         };
         let container = |id: &str, status: &str, session: &str| {
             json!({
-                "Id": format!("{id}0000000000"), "State": { "Status": status },
+                "Id": format!("{id}0000000000"), "State": { "Status": status, "Running": status == "running" },
                 "Config": { "Labels": { SESSION_LABEL: session }, "Tty": false },
                 "HostConfig": { "NetworkMode": mode },
                 "NetworkSettings": { "Networks": { "sealskin": { "IPAddress": "127.0.0.1" } } },
@@ -539,11 +642,37 @@ mod tests {
                     .find_map(|pair| pair.strip_prefix("name="))
                     .unwrap_or_default()
                     .to_owned();
-                engine
-                    .created
-                    .push((name, call.body.clone().unwrap_or_default()));
+                let body = call.body.clone().unwrap_or_default();
+                let mode = body["HostConfig"]["NetworkMode"]
+                    .as_str()
+                    .map(str::to_owned);
+                engine.created.push((name.clone(), body.clone()));
+                if name.starts_with("sealskin-router-") || name.starts_with("sealskin-resolver-") {
+                    let served = mode.clone().unwrap_or_default();
+                    let router = json!({
+                        "Id": name, "Name": format!("/{name}"),
+                        "State": { "Status": "running", "Running": true, "Health": { "Status": "healthy" } },
+                        "Config": { "Image": body["Image"], "Labels": body["Labels"] },
+                        "NetworkSettings": { "Networks": { served: { "IPAddress": "172.18.0.9" } } },
+                    });
+                    engine.routers.insert(name.clone(), router);
+                    if let Some(network) = mode.and_then(|mode| engine.networks.get_mut(&mode)) {
+                        network["Containers"][&name] = json!({ "Name": name });
+                    }
+                    return Some(Reply::Json(201, json!({ "Id": name })));
+                }
                 if let Some(message) = engine.refuse_create.clone() {
                     return Some(Reply::Json(500, json!({ "message": message })));
+                }
+                if name.is_empty() {
+                    return Some(Reply::Json(201, json!({ "Id": "c1" })));
+                }
+                engine.session_of = body["Labels"][SESSION_LABEL]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(network) = mode.and_then(|mode| engine.networks.get_mut(&mode)) {
+                    network["Containers"]["c1"] = json!({ "Name": name });
                 }
                 if let Some(port) = engine.serve_port.take() {
                     let listener =
@@ -557,6 +686,9 @@ mod tests {
                 let id = route
                     .trim_start_matches("/containers/")
                     .trim_end_matches("/json");
+                if let Some(router) = engine.routers.get(id) {
+                    return Some(Reply::Json(200, router.clone()));
+                }
                 match &engine.named {
                     Some((status, session)) if id.starts_with("sealskin-") => {
                         Reply::Json(200, container("u1", status, session))
@@ -570,7 +702,7 @@ mod tests {
                         } else {
                             engine.status.clone()
                         };
-                        Reply::Json(200, container(id, &status, ""))
+                        Reply::Json(200, container(id, &status, &engine.session_of))
                     }
                 }
             }
@@ -599,8 +731,16 @@ mod tests {
                     Reply::Text(200, "tardata".to_owned())
                 }
             }
-            ("DELETE", _) => {
+            ("DELETE", route) => {
                 engine.removed.push(path);
+                let name = route.trim_start_matches("/containers/");
+                if engine.routers.shift_remove(name).is_some() {
+                    for network in engine.networks.values_mut() {
+                        if let Some(Value::Object(members)) = network.get_mut("Containers") {
+                            members.shift_remove(name);
+                        }
+                    }
+                }
                 if engine.remove_fails && query.contains("force=True") {
                     Reply::Json(500, json!({ "message": "cannot remove container" }))
                 } else {
@@ -675,11 +815,647 @@ mod tests {
             registry_auth_path: "",
             step: &quiet,
             vpn: None,
+            router: networks::Router {
+                image: "sealskin-vpn:test",
+                registry_auth_path: "",
+                pool: "",
+            },
         })
         .await
     }
 
     const SESSION: &str = "0123abcd-4567-89ef-0123-456789abcdef";
+
+    /// A server in a container on the network `sealskin`.
+    fn container_host() -> crate::running::Host {
+        crate::running::Host {
+            network: Some("sealskin".into()),
+            address: "172.18.0.1".into(),
+            ..host()
+        }
+    }
+
+    const ROUTER_IMAGE: &str = "sealskin-vpn:test";
+    const ROUTER: &str = "sealskin-router-sealskin";
+
+    fn router(pool: &str) -> networks::Router<'_> {
+        networks::Router {
+            image: ROUTER_IMAGE,
+            registry_auth_path: "",
+            pool,
+        }
+    }
+
+    /// Launch `spec` for `session_id` from `host`, with sessions' networks carved from `subnets`.
+    async fn launched_from(
+        session_id: &str,
+        spec: &crate::launch::LaunchSpec,
+        host: crate::running::Host,
+        subnets: &str,
+    ) -> Result<Instance, LaunchError> {
+        launch(Launch {
+            session_id,
+            spec,
+            network: host.network.clone(),
+            room: None,
+            host,
+            image_mirrors: "",
+            registry_auth_path: "",
+            step: &quiet,
+            vpn: None,
+            router: router(subnets),
+        })
+        .await
+    }
+
+    fn servers_network(engine: &Shared) {
+        engine.lock().expect("not poisoned").networks.insert(
+            "sealskin".into(),
+            json!({ "Name": "sealskin", "IPAM": { "Config": [{ "Subnet": "172.18.0.0/16" }] }, "Containers": {} }),
+        );
+    }
+
+    /// The bodies of the containers made of `kind`: the session's, the router, or helpers.
+    fn made_of(engine: &Engine, kind: &str) -> Vec<Value> {
+        engine
+            .created
+            .iter()
+            .filter(|(name, _)| match kind {
+                "router" => name.starts_with("sealskin-router-"),
+                "resolver" => name.starts_with("sealskin-resolver-"),
+                "helper" => name.is_empty(),
+                _ => {
+                    name.starts_with("sealskin-")
+                        && !name.starts_with("sealskin-router-")
+                        && !name.starts_with("sealskin-resolver-")
+                }
+            })
+            .map(|(_, body)| body.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_session_starts_on_a_network_of_its_own_routed_to_the_servers() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let _engine = engine_stand(&engine).await;
+        let own = networks::name_of(SESSION);
+        async {
+            for _ in 0..2 {
+                let port = free_port();
+                engine.lock().expect("not poisoned").serve_port = Some(port);
+                launched_from(
+                    SESSION,
+                    &spec(port, json!({}), None),
+                    container_host(),
+                    "10.232.0.0/16",
+                )
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+            }
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        assert_eq!(
+            engine.made.len(),
+            1,
+            "a room's second container takes the same network"
+        );
+        let made = &engine.made[0];
+        assert_eq!(made["Name"], own.as_str());
+        assert_eq!(
+            made["Internal"], true,
+            "no route out but through the router"
+        );
+        assert_eq!(
+            made["Driver"], "macvlan",
+            "a container server on Docker gets macvlan"
+        );
+        assert_eq!(
+            made["IPAM"]["Config"][0],
+            json!({ "Subnet": "10.232.0.0/27", "IPRange": "10.232.0.16/28" })
+        );
+        let routers = made_of(&engine, "router");
+        assert_eq!(routers.len(), 1, "one router for the node");
+        let router = &routers[0];
+        assert_eq!(router["Image"], ROUTER_IMAGE);
+        assert_eq!(router["Cmd"], json!(["router"]));
+        assert_eq!(router["HostConfig"]["NetworkMode"], "sealskin");
+        assert_eq!(
+            router["HostConfig"]["CapAdd"],
+            json!(["NET_ADMIN", "NET_RAW"])
+        );
+        assert_eq!(
+            router["HostConfig"]["Sysctls"],
+            json!({ "net.ipv4.ip_forward": "1" })
+        );
+        assert_eq!(
+            router["HostConfig"]["RestartPolicy"]["Name"],
+            "unless-stopped"
+        );
+        assert!(
+            router["Env"]
+                .as_array()
+                .expect("a list")
+                .contains(&json!("SESSIONS_NET=10.232.0.0/16"))
+        );
+        let joined: Vec<(&str, &Value)> = engine
+            .joins
+            .iter()
+            .map(|(network, body)| (network.as_str(), body))
+            .collect();
+        assert_eq!(joined[0].0, own.as_str());
+        assert_eq!(joined[0].1["Container"], ROUTER);
+        assert_eq!(
+            joined[0].1["EndpointConfig"]["IPAMConfig"]["IPv4Address"],
+            "10.232.0.2"
+        );
+        assert_eq!(joined[1].1["Container"], "sealskin");
+        assert!(
+            joined[1].1["EndpointConfig"].get("GwPriority").is_none(),
+            "an internal network hands out no gateway"
+        );
+        for session in made_of(&engine, "session") {
+            assert_eq!(session["HostConfig"]["NetworkMode"], own.as_str());
+            assert_eq!(session["HostConfig"]["Dns"], json!(["10.232.0.2"]));
+            assert!(
+                session["HostConfig"].get("CapDrop").is_none(),
+                "nothing is taken from it"
+            );
+        }
+        let helpers: Vec<Value> = made_of(&engine, "helper")
+            .into_iter()
+            .filter(|helper| helper["Cmd"][0] == "route")
+            .collect();
+        assert_eq!(helpers.len(), 2, "each container of the session is routed");
+        assert_eq!(
+            helpers[0]["Cmd"],
+            json!(["route", "10.232.0.2"]),
+            "the router is the session's default route"
+        );
+        assert_eq!(helpers[0]["HostConfig"]["NetworkMode"], "container:c1");
+        assert_eq!(helpers[0]["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
+        assert!(
+            engine.networks["sealskin"]["Containers"]
+                .get("c1")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_templates_dns_servers_answer_through_a_resolver_of_the_sessions_own() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let _engine = engine_stand(&engine).await;
+        let resolver = networks::resolver_name(SESSION, &["9.9.9.9".to_owned()]);
+        async {
+            for _ in 0..2 {
+                let port = free_port();
+                engine.lock().expect("not poisoned").serve_port = Some(port);
+                launched_from(
+                    SESSION,
+                    &spec(port, json!({ "dns": ["9.9.9.9"] }), None),
+                    container_host(),
+                    "10.232.0.0/16",
+                )
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+            }
+        }
+        .await;
+        {
+            let engine = engine.lock().expect("not poisoned");
+            let made = made_of(&engine, "resolver");
+            assert_eq!(made.len(), 1, "a room's second container asks the same one");
+            assert_eq!(made[0]["Cmd"], json!(["resolver"]));
+            assert_eq!(
+                made[0]["HostConfig"]["Dns"],
+                json!(["9.9.9.9"]),
+                "the template's servers answer the rest"
+            );
+            assert_eq!(
+                made[0]["HostConfig"]["NetworkMode"], "sealskin",
+                "on the server's network, for its names"
+            );
+            assert!(made[0]["HostConfig"].get("CapAdd").is_none());
+            let joined = engine
+                .joins
+                .iter()
+                .find(|(_, body)| body["Container"] == resolver.as_str())
+                .expect("joined");
+            assert_eq!(
+                joined.1["EndpointConfig"]["IPAMConfig"]["IPv4Address"],
+                "10.232.0.3"
+            );
+            for session in made_of(&engine, "session") {
+                assert_eq!(session["HostConfig"]["Dns"], json!(["10.232.0.3"]));
+            }
+        }
+        engine.lock().expect("not poisoned").status = "exited".into();
+        async {
+            let client = client().await.expect("the stand-in");
+            networks::release(&client, &container_host(), SESSION)
+                .await
+                .expect("released");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(
+            engine.routers.get(&resolver).is_none(),
+            "the resolver goes with the session's network"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_templates_network_the_hosts_and_an_empty_range_keep_their_network() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let _engine = engine_stand(&engine).await;
+        async {
+            for (overrides, subnets, host) in [
+                (
+                    json!({ "network": "custom" }),
+                    "10.232.0.0/16",
+                    container_host(),
+                ),
+                (json!({}), "", container_host()),
+            ] {
+                let port = free_port();
+                engine.lock().expect("not poisoned").serve_port = Some(port);
+                launched_from(SESSION, &spec(port, overrides, None), host, subnets)
+                    .await
+                    .map_err(|_| "refused")
+                    .expect("launched");
+            }
+            let port = free_port();
+            engine.lock().expect("not poisoned").serve_port = Some(port);
+            engine.lock().expect("not poisoned").host_network = true;
+            let on_host = crate::running::Host {
+                network: Some("host".into()),
+                ..host()
+            };
+            launched_from(
+                SESSION,
+                &spec(port, json!({}), None),
+                on_host,
+                "10.232.0.0/16",
+            )
+            .await
+            .map_err(|_| "refused")
+            .expect("launched");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(engine.made.is_empty());
+        assert!(made_of(&engine, "router").is_empty());
+        let modes: Vec<Value> = made_of(&engine, "session")
+            .iter()
+            .map(|body| body["HostConfig"]["NetworkMode"].clone())
+            .collect();
+        assert_eq!(modes, [json!("custom"), json!("sealskin"), json!("host")]);
+    }
+
+    #[tokio::test]
+    async fn a_server_on_the_host_keeps_its_sessions_on_its_network() {
+        let engine = Shared::default();
+        let _engine = engine_stand(&engine).await;
+        async {
+            let port = free_port();
+            engine.lock().expect("not poisoned").serve_port = Some(port);
+            // host(): the server runs on the host, not in a container.
+            launched_from(
+                SESSION,
+                &spec(port, json!({}), None),
+                host(),
+                "10.232.0.0/16",
+            )
+            .await
+            .map_err(|_| "refused")
+            .expect("launched");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(
+            engine.made.is_empty() && made_of(&engine, "router").is_empty(),
+            "a host server makes no session network and no router"
+        );
+        assert!(
+            made_of(&engine, "helper").is_empty(),
+            "nothing is routed; the session stays on the server's network"
+        );
+    }
+
+    /// Launch the session `SESSION` twice on `engine`, with `pool`.
+    async fn launched_twice(engine: &Shared, pool: &str) {
+        for _ in 0..2 {
+            let port = free_port();
+            engine.lock().expect("not poisoned").serve_port = Some(port);
+            launched_from(
+                SESSION,
+                &spec(port, json!({}), None),
+                container_host(),
+                pool,
+            )
+            .await
+            .map_err(|_| "refused")
+            .expect("launched");
+        }
+    }
+
+    #[tokio::test]
+    async fn on_podman_sessions_keep_the_servers_network_as_before() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        engine.lock().expect("not poisoned").podman = true;
+        let _engine = engine_stand(&engine).await;
+        launched_twice(&engine, "10.243.0.0/16").await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(
+            engine.made.is_empty() && made_of(&engine, "router").is_empty(),
+            "no session network and no router"
+        );
+        for session in made_of(&engine, "session") {
+            assert_eq!(session["HostConfig"]["NetworkMode"], "sealskin");
+        }
+        assert!(made_of(&engine, "helper").is_empty(), "nothing is routed");
+    }
+
+    #[tokio::test]
+    async fn an_engine_without_macvlan_keeps_sessions_on_the_servers_network() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        engine.lock().expect("not poisoned").no_macvlan = true;
+        let _engine = engine_stand(&engine).await;
+        launched_twice(&engine, "10.244.0.0/16").await;
+        let engine = engine.lock().expect("not poisoned");
+        assert_eq!(
+            engine.made.len(),
+            1,
+            "a macvlan network is tried once, never a bridge, and not again"
+        );
+        assert_eq!(engine.made[0]["Driver"], "macvlan");
+        assert!(
+            !engine.networks.contains_key(&networks::name_of(SESSION)),
+            "the refused network is removed"
+        );
+        for session in made_of(&engine, "session") {
+            assert_eq!(session["HostConfig"]["NetworkMode"], "sealskin");
+        }
+        assert!(
+            made_of(&engine, "helper")
+                .iter()
+                .all(|helper| helper["Cmd"][0] != "route"),
+            "the sessions are not routed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_launch_that_fails_removes_the_network_it_made() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        engine.lock().expect("not poisoned").refuse_create = Some("no".into());
+        let _engine = engine_stand(&engine).await;
+        let failed = async {
+            launched_from(
+                SESSION,
+                &spec(free_port(), json!({}), None),
+                container_host(),
+                "10.232.0.0/16",
+            )
+            .await
+        }
+        .await;
+        assert!(failed.is_err());
+        let engine = engine.lock().expect("not poisoned");
+        assert_eq!(engine.made.len(), 1);
+        assert!(!engine.networks.contains_key(&networks::name_of(SESSION)));
+    }
+
+    #[tokio::test]
+    async fn a_sessions_network_goes_with_its_last_running_container() {
+        let engine = Shared::default();
+        let own = networks::name_of(SESSION);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.session_of = SESSION.into();
+            engine.networks.insert(
+                own.clone(),
+                json!({ "Name": own, "Containers": { "c1": { "Name": "sealskin-0123abcd-aaaaaa" }, "sealskin": { "Name": "sealskin" } } }),
+            );
+            engine.networks.insert(
+                networks::name_of("someone-else"),
+                json!({ "Name": networks::name_of("someone-else"), "Containers": {} }),
+            );
+        }
+        let _engine = engine_stand(&engine).await;
+        async {
+            let client = client().await.expect("the stand-in");
+            networks::release(&client, &container_host(), SESSION)
+                .await
+                .expect("released");
+            assert_eq!(
+                engine.lock().expect("not poisoned").networks.len(),
+                2,
+                "a room's container still runs"
+            );
+            engine.lock().expect("not poisoned").status = "exited".into();
+            networks::release(&client, &container_host(), SESSION)
+                .await
+                .expect("released");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        let left: Vec<&String> = engine.networks.keys().collect();
+        assert_eq!(left, [&networks::name_of("someone-else")]);
+        assert!(
+            engine
+                .leaves
+                .iter()
+                .any(|(_, body)| body["Container"] == "c1")
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_joins_the_server_and_the_router_again_and_removes_what_nothing_uses() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let created = epoch("2026-01-01T00:00:00Z").expect("a time");
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.session_of = "live".into();
+            for (name, members, at) in [
+                (
+                    networks::name_of("live"),
+                    json!({ "c1": { "Name": "sealskin-live" } }),
+                    "2026-01-01T00:00:00Z",
+                ),
+                (networks::name_of("gone"), json!({}), "2026-01-01T00:00:00Z"),
+                (networks::name_of("new"), json!({}), "2026-01-01T00:03:10Z"),
+                ("other".to_owned(), json!({}), "2026-01-01T00:00:00Z"),
+            ] {
+                engine.networks.insert(
+                    name.clone(),
+                    json!({
+                        "Name": name, "Containers": members, "Created": at,
+                        "IPAM": { "Config": [{ "Subnet": "10.232.0.32/27" }] },
+                    }),
+                );
+            }
+        }
+        let _engine = engine_stand(&engine).await;
+        async {
+            let client = client().await.expect("the stand-in");
+            networks::reconcile(
+                &client,
+                &container_host(),
+                &router("10.232.0.0/16"),
+                created + 200.0,
+            )
+            .await
+            .expect("reconciled");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        let left: Vec<&String> = engine
+            .networks
+            .keys()
+            .filter(|name| *name != "sealskin")
+            .collect();
+        assert_eq!(
+            left,
+            [
+                &networks::name_of("live"),
+                &networks::name_of("new"),
+                &"other".to_owned()
+            ]
+        );
+        let joins: Vec<(&str, &Value)> = engine
+            .joins
+            .iter()
+            .map(|(network, body)| (network.as_str(), &body["Container"]))
+            .collect();
+        assert_eq!(
+            joins,
+            [
+                (networks::name_of("live").as_str(), &json!("sealskin")),
+                (networks::name_of("live").as_str(), &json!(ROUTER)),
+            ]
+        );
+        assert_eq!(
+            engine.joins[1].1["EndpointConfig"]["IPAMConfig"]["IPv4Address"],
+            "10.232.0.34"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_router_goes_with_the_last_network_and_is_made_anew_from_a_new_image() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.routers.insert(
+                ROUTER.into(),
+                json!({ "Id": ROUTER, "State": { "Running": true, "Health": { "Status": "healthy" } }, "Config": { "Image": "sealskin-vpn:old" } }),
+            );
+            engine.session_of = "live".into();
+            engine.networks.insert(
+                networks::name_of("live"),
+                json!({ "Name": networks::name_of("live"), "Containers": { "c1": { "Name": "sealskin-live" }, ROUTER: { "Name": ROUTER }, "sealskin": { "Name": "sealskin" } },
+                        "Created": "2026-01-01T00:00:00Z", "IPAM": { "Config": [{ "Subnet": "10.232.0.0/27" }] } }),
+            );
+        }
+        let _engine = engine_stand(&engine).await;
+        async {
+            let client = client().await.expect("the stand-in");
+            let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+            networks::reconcile(&client, &container_host(), &router("10.232.0.0/16"), now)
+                .await
+                .expect("reconciled");
+            {
+                let engine = engine.lock().expect("not poisoned");
+                assert_eq!(
+                    engine.routers[ROUTER]["Config"]["Image"], ROUTER_IMAGE,
+                    "made anew"
+                );
+                assert_eq!(engine.joins[0].1["Container"], ROUTER, "and joined again");
+            }
+            engine.lock().expect("not poisoned").status = "exited".into();
+            networks::reconcile(&client, &container_host(), &router("10.232.0.0/16"), now)
+                .await
+                .expect("reconciled");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(engine.routers.is_empty(), "no session is left to route");
+        assert!(!engine.networks.contains_key(&networks::name_of("live")));
+    }
+
+    /// The `hostroute` helpers run, by their command.
+    fn host_routes(engine: &Engine) -> Vec<Value> {
+        made_of(engine, "helper")
+            .into_iter()
+            .filter(|helper| helper["Cmd"][0] == "hostroute")
+            .inspect(|helper| {
+                assert_eq!(helper["HostConfig"]["NetworkMode"], "host");
+                assert_eq!(helper["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
+                assert_eq!(helper["Image"], ROUTER_IMAGE);
+            })
+            .map(|helper| helper["Cmd"].clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_host_routes_the_sessions_range_through_the_router_until_it_goes() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.session_of = "live".into();
+            engine.networks.insert(
+                networks::name_of("live"),
+                json!({ "Name": networks::name_of("live"), "Containers": { "c1": { "Name": "sealskin-live" }, "sealskin": { "Name": "sealskin" } },
+                        "Created": "2026-01-01T00:00:00Z", "IPAM": { "Config": [{ "Subnet": "10.240.0.0/27" }] } }),
+            );
+        }
+        let _engine = engine_stand(&engine).await;
+        async {
+            let client = client().await.expect("the stand-in");
+            let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+            let pool = router("10.240.0.0/16");
+            for _ in 0..2 {
+                networks::reconcile(&client, &container_host(), &pool, now)
+                    .await
+                    .expect("reconciled");
+            }
+            assert_eq!(
+                host_routes(&engine.lock().expect("not poisoned")),
+                [json!(["hostroute", "add", "10.240.0.0/16", "172.18.0.9"])],
+                "set once, through the router's address on the server's network"
+            );
+            engine.lock().expect("not poisoned").status = "exited".into();
+            networks::reconcile(&client, &container_host(), &pool, now)
+                .await
+                .expect("reconciled");
+            // A server that starts after a crash finds no router, and takes a route it left away.
+            networks::reconcile(&client, &container_host(), &router("10.241.0.0/16"), now)
+                .await
+                .expect("reconciled");
+        }
+        .await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(engine.routers.is_empty());
+        assert_eq!(
+            host_routes(&engine),
+            [
+                json!(["hostroute", "add", "10.240.0.0/16", "172.18.0.9"]),
+                json!(["hostroute", "del", "10.240.0.0/16"]),
+                json!(["hostroute", "del", "10.241.0.0/16"]),
+            ],
+            "the route goes with the router"
+        );
+    }
 
     #[tokio::test]
     async fn docker_session_containers_are_named_after_the_session() {
@@ -1652,6 +2428,9 @@ pub struct Launch<'a> {
     pub step: &'a Step,
     /// The VPN gateway the instance leaves through.
     pub vpn: Option<Gateway<'a>>,
+    /// What the session's own network and the node's router are made from; an empty pool keeps
+    /// sessions on the server's network.
+    pub router: networks::Router<'a>,
 }
 
 /// The VPN gateway an instance leaves through, as [`crate::vpn::gateways::acquire`] wires it.
@@ -1724,21 +2503,65 @@ static HOST_PORT_LOCKS: std::sync::LazyLock<
 ///
 /// 409 for a port taken on the host; the engine's refusals as `Docker error: ...` (500); 504 for
 /// an instance that never answers; no engine.
-pub async fn launch(launch: Launch<'_>) -> Result<Instance, LaunchError> {
+pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
     let config = &launch.spec.app_config["provider_config"];
     let overrides = config["docker_overrides"]
         .as_object()
         .cloned()
         .unwrap_or_default();
-    let network = overrides
+    let chosen = overrides
         .get("network_mode")
         .filter(|mode| crate::users::truthy(Some(mode)))
         .or_else(|| overrides.get("network"))
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| launch.network.clone());
+        .map(str::to_owned);
+    // A template's own network, a VPN gateway's, and the host's are kept as they are.
+    let mut routed = None;
+    if chosen.is_none() && launch.vpn.is_none() && launch.network.as_deref() != Some("host") {
+        let client = client().await?;
+        let servers: Vec<String> = overrides
+            .get("dns")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(crate::launch::python_str)
+            .collect();
+        if let Some(own) = networks::ensure(
+            &client,
+            &launch.host,
+            launch.session_id,
+            &servers,
+            &launch.router,
+        )
+        .await?
+        {
+            launch.network = Some(own.network.clone());
+            routed = Some(own);
+        }
+    }
+    if chosen.is_none()
+        && launch
+            .network
+            .as_deref()
+            .is_some_and(|network| network.starts_with(networks::NAME_PREFIX))
+    {
+        let (host, session_id) = (launch.host.clone(), launch.session_id.to_owned());
+        let launched = run(launch, routed).await;
+        if launched.is_err() {
+            let released = async {
+                networks::release(&client().await?, &host, &session_id)
+                    .await
+                    .map_err(Error::from)
+            };
+            if let Err(error) = released.await {
+                log::error!("[{session_id}] Could not remove the session's network: {error}");
+            }
+        }
+        return launched;
+    }
+    let network = chosen.or_else(|| launch.network.clone());
     if network.as_deref() != Some("host") {
-        return run(launch).await;
+        return run(launch, None).await;
     }
     let port = config["port"].clone();
     let lock = HOST_PORT_LOCKS
@@ -1757,7 +2580,7 @@ pub async fn launch(launch: Launch<'_>) -> Result<Instance, LaunchError> {
             ),
         ));
     }
-    run(launch).await
+    run(launch, None).await
 }
 
 /// Pull an image through its mirror with the node's credential for it.
@@ -1830,7 +2653,8 @@ fn container_ip(container: &Value, host_address: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
+/// [`launch`] once its network is settled, `routed` where it is the session's own.
+async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instance, LaunchError> {
     let Launch {
         session_id,
         spec,
@@ -1841,6 +2665,7 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
         registry_auth_path,
         step,
         vpn,
+        router,
     } = launch;
     let config = &spec.app_config["provider_config"];
     let image =
@@ -1891,6 +2716,11 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
     options.insert("network".into(), json!(network));
     for (key, value) in overrides {
         options.insert(key, value);
+    }
+    // The server network's names resolve at the router, or at the session's resolver, which asks
+    // the template's servers the rest.
+    if let Some(own) = &routed {
+        options.insert("dns".into(), json!([own.resolver]));
     }
     if options
         .get("network_mode")
@@ -2021,6 +2851,22 @@ async fn run(launch: Launch<'_>) -> Result<Instance, LaunchError> {
             "[{session_id}] Routed the container through the VPN gateway at {}.",
             vpn.gateway_ip
         );
+    }
+    if let Some(own) = routed.as_ref()
+        && let Err(failure) = route_to(&client, &container_id, router.image, &own.via).await
+    {
+        if let Err(error) = stop(&container_id).await {
+            log::error!(
+                "[{session_id}] Could not remove the instance left without a route: {error}"
+            );
+        }
+        log::error!(
+            "[{session_id}] Could not route the container through the node's router: {failure}"
+        );
+        return Err(LaunchError::Refused(
+            hyper::StatusCode::INTERNAL_SERVER_ERROR,
+            "The session could not be routed through the node's router.".into(),
+        ));
     }
     let port = config["port"].clone();
     let current_ip = || async {
@@ -2233,6 +3079,29 @@ async fn route_through(
     let mut options = Map::new();
     options.insert("image".into(), json!(vpn.image));
     options.insert("command".into(), json!(["route", vpn.gateway_ip]));
+    options.insert(
+        "network_mode".into(),
+        json!(format!("container:{container_id}")),
+    );
+    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    options.insert(
+        "labels".into(),
+        json!({ MANAGED_BY_LABEL: crate::vpn::gateways::HELPER_VALUE }),
+    );
+    run_once(client, &options).await
+}
+
+/// Point a session container's default route at the node's router, from the gateway image run in
+/// the container's namespace as [`route_through`] does for a VPN gateway.
+async fn route_to(
+    client: &Client,
+    container_id: &str,
+    image: &str,
+    via: &str,
+) -> Result<String, docker::Failure> {
+    let mut options = Map::new();
+    options.insert("image".into(), json!(image));
+    options.insert("command".into(), json!(["route", via]));
     options.insert(
         "network_mode".into(),
         json!(format!("container:{container_id}")),
@@ -3014,10 +3883,9 @@ async fn inspect_self_as(
         );
     }
     let networks = container["NetworkSettings"]["Networks"].as_object();
-    let first = networks
-        .into_iter()
-        .flatten()
-        .find(|(name, _)| !name.starts_with(VPN_NETWORK_PREFIX));
+    let first = networks.into_iter().flatten().find(|(name, _)| {
+        !name.starts_with(VPN_NETWORK_PREFIX) && !name.starts_with(networks::NAME_PREFIX)
+    });
     match first {
         Some((name, network)) => {
             host.network = Some(name.clone());

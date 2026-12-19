@@ -16,10 +16,12 @@ about it: no VPN client is installed in the application image, no
 capability is granted to the session container, and nothing in the home
 directory changes.
 
-All of it is optional. Nothing runs and nothing is pulled until an
-administrator imports a profile and a user picks it, and a deployment that
-never does needs none of what this page describes: no gateway image, no
-settings, and on Kubernetes none of the Role rules the hubs take. A node
+All of it is optional. No gateway runs until an administrator imports a
+profile and a user picks it, and a deployment that never does needs none of
+what this page describes: no settings, and on Kubernetes none of the Role
+rules the hubs take. On Docker the same image also runs as each node's
+router, which every session reaches the server's network through
+([Architecture](architecture.md)), so it is pulled with the first session. A node
 that cannot run a gateway refuses the launch with the reason and runs every
 other session as before.
 

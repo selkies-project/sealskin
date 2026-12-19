@@ -101,8 +101,11 @@ A few things about this file are not negotiable:
   among its records; `hostname: sealskin` or `SEALSKIN_NODE_NAME` pins it for
   a container run under another name.
 * **The Docker socket is required.** Every session is a container the server
-  starts through it, so the container's user must be allowed to use the
-  socket. If launches fail with a permission error from Docker, make the
+  starts through it, on a network of its own that the server's container
+  joins, with the node's router beside them, so the container's user must be
+  allowed to use the socket. A server run on the host rather than in a
+  container, or an engine without macvlan networks, keeps its sessions on its
+  network, not isolated from one another, and the log warns of it at startup. If launches fail with a permission error from Docker, make the
   socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).
 * **`PUID` and `PGID` own everything.** The server, its files, and every
   session container run as that user, so the `/config` and `/storage`

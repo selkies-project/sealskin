@@ -1,0 +1,27 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The relay the gateway image runs as part of a node's router: UDP broadcast and multicast between
+# the sessions' networks and the server's, built into the image (vpn/Dockerfile) on its own.
+[package]
+name = "sealskin-relay"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+publish = false
+
+[dependencies]
+libc = "0.2.191"
+
+# Not a member of the server's workspace: the image builds it from vpn/ alone.
+[workspace]
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+redundant_clone = "deny"
+
+[profile.release]
+strip = true
+lto = true

@@ -40,6 +40,20 @@
 # preshared keys, which an earlier image does not. `peers` sets the hub's spokes from `peers`
 # and `psks`, as the hub does when it starts.
 # `route <address>` replaces the default route of the current network namespace.
+# `hostroute add <range> <address>`, run on the host's network, routes the sessions' range through
+# the router at that address, and `hostroute del <range>` removes that route; only a route of its
+# own (protocol 246) is replaced or removed, and a range the host already routes otherwise is left.
+#
+# `router` runs once per node on Docker, on the server's network (its egress) and on each
+# session's own network: it forwards what the sessions in SESSIONS_NET send to the egress
+# network's subnets, masqueraded, and the replies, and nothing between two sessions' networks;
+# it answers their names through Docker's resolver on the egress network, an answer inside
+# SESSIONS_NET (another session's container) refused; and sealskin-relay carries UDP broadcast
+# and multicast between each session's network and the egress network.
+# `resolver` runs for a session whose template names DNS servers of its own, on the egress network
+# and the session's: it answers the session's names as Docker's resolver does for a container
+# with those servers (the egress network's containers, the rest asked of them), an answer inside
+# SESSIONS_NET refused.
 # `addresses` prints the addresses of the namespace it runs in, one per line, which is how the
 # server reads the node's own: a gateway cannot see them, and a session's packet to one of them
 # never leaves the node, so direct egress has to be told them to hold the sessions off them.
@@ -102,6 +116,25 @@ case "$MODE" in
   route)
     exec ip route replace default via "$2"
     ;;
+  hostroute)
+    case "${2:-}" in
+      add)
+        if [ -n "$(ip -4 route show exact "$3" proto 246)" ]; then
+          exec ip route replace "$3" via "$4" proto 246
+        fi
+        if [ -n "$(ip -4 route show exact "$3")" ]; then
+          log "the host already routes $3 otherwise; change session_subnets"
+          exit 1
+        fi
+        exec ip route add "$3" via "$4" proto 246
+        ;;
+      del)
+        while ip route del "$3" proto 246 2>/dev/null; do :; done
+        exit 0
+        ;;
+    esac
+    exit 2
+    ;;
   addresses)
     ip -4 -o addr show scope global | awk '{split($4, address, "/"); print address[1]}'
     exit 0
@@ -113,7 +146,7 @@ case "$MODE" in
     done
     exit 0
     ;;
-  gateway|hub|spoke)
+  gateway|hub|spoke|router|resolver)
     ;;
   *)
     exec "$@"
@@ -122,7 +155,7 @@ esac
 
 # Docker starts a stopped container again over its files: what the run before marked up and
 # healthy, and the DNS servers its tunnel was given, say nothing of this run's.
-rm -f "$STATE/healthy" "$STATE/tun-up" "$STATE/dns" "$STATE/openvpn.pid"
+rm -f "$STATE/healthy" "$STATE/tun-up" "$STATE/dns" "$STATE/openvpn.pid" "$STATE/dnsmasq.pid"
 
 # The egress network may be attached a moment after the container starts.
 waited=0
@@ -139,6 +172,74 @@ if [ -z "$EGRESS_IF" ]; then
   EGRESS_GW=$(ip -4 route show | awk '$2 == "via" && $5 != "wg0" && $5 != "hub0" {print $3; exit}')
 fi
 [ -n "$EGRESS_IF" ] || { log "no route to reach anything through"; exit 1; }
+
+# --- The router: the sessions' way to the server's network, and nowhere else -----------------
+if [ "$MODE" = router ]; then
+  : "${SESSIONS_NET:?}"
+  SERVED=$(ip -4 route show table main scope link dev "$EGRESS_IF" | awk '{print $1}' | tr '\n' ',' | sed 's/,$//')
+  [ -n "$SERVED" ] || { log "no network on $EGRESS_IF to route the sessions to"; exit 1; }
+  # Docker's resolver answers through rules of its own in this namespace, which stay.
+  nft -f - <<RULES
+table inet sealskin_router
+delete table inet sealskin_router
+table inet sealskin_router {
+  chain prerouting {
+    type filter hook prerouting priority -150; policy accept;
+    # A session sends from its own network alone: a packet that claims another session's address,
+    # whose replies would reach that session, is dropped, whatever rp_filter the host hands down.
+    meta nfproto ipv4 iifname != { "$EGRESS_IF", "lo" } fib saddr . iif oif missing drop
+  }
+  chain input {
+    type filter hook input priority 0; policy drop;
+    iif lo accept
+    ct state established,related accept
+    iifname != "$EGRESS_IF" udp dport 53 accept
+    iifname != "$EGRESS_IF" tcp dport 53 accept
+    iifname != "$EGRESS_IF" icmp type echo-request accept
+    # The unicast replies to what the relay sent for a session.
+    iifname "$EGRESS_IF" meta l4proto udp accept
+    # A session's unicast replies to what the relay carried into its network from the server's,
+    # to the router's address on that network alone, so none reaches what another session's asked.
+    iifname != "$EGRESS_IF" meta l4proto udp fib daddr . iif type local accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+    iifname != "$EGRESS_IF" oifname "$EGRESS_IF" ip saddr $SESSIONS_NET accept
+    iifname "$EGRESS_IF" oifname != "$EGRESS_IF" ct state established,related accept
+    # The server network's containers reach the sessions, as they did on the network they shared
+    # (the host routes the range here); never one session's network another's.
+    iifname "$EGRESS_IF" oifname != "$EGRESS_IF" ip daddr $SESSIONS_NET ct state new accept
+  }
+  chain postrouting {
+    type nat hook postrouting priority 100;
+    oifname "$EGRESS_IF" ip saddr $SESSIONS_NET masquerade
+  }
+}
+RULES
+  echo "$EGRESS_IF" > "$STATE/links"
+  dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-dynamic --except-interface="$EGRESS_IF" \
+    --server=127.0.0.11 --bogus-nxdomain="$SESSIONS_NET" --pid-file="$STATE/dnsmasq.pid"
+  sealskin-relay "$EGRESS_IF" "$SESSIONS_NET" &
+  relay=$!
+  log "routing the sessions in $SESSIONS_NET out through $SERVED on $EGRESS_IF, relaying their broadcast and multicast, and answering their names"
+  touch "$STATE/healthy"
+  while [ -s "$STATE/dnsmasq.pid" ] && kill -0 "$(cat "$STATE/dnsmasq.pid")" 2>/dev/null && kill -0 "$relay" 2>/dev/null; do sleep 5; done
+  log "the resolver or the relay exited"
+  exit 1
+fi
+
+# --- A session's resolver: Docker's answers for a container with its template's DNS servers ---
+if [ "$MODE" = resolver ]; then
+  : "${SESSIONS_NET:?}"
+  echo "$EGRESS_IF" > "$STATE/links"
+  dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-dynamic --except-interface="$EGRESS_IF" \
+    --server=127.0.0.11 --bogus-nxdomain="$SESSIONS_NET" --pid-file="$STATE/dnsmasq.pid"
+  log "answering a session's names through Docker's resolver on $EGRESS_IF"
+  touch "$STATE/healthy"
+  while [ -s "$STATE/dnsmasq.pid" ] && kill -0 "$(cat "$STATE/dnsmasq.pid")" 2>/dev/null; do sleep 5; done
+  log "the resolver exited"
+  exit 1
+fi
 
 # --- A spoke: the pod's traffic goes to the hub, the cluster stays direct -------------------
 if [ "$MODE" = spoke ]; then

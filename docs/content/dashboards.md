@@ -103,7 +103,11 @@ percent-encoded: `https://tickets.example.org/u/{username}` or
 A session's browser runs inside the server's network. A link set to open
 **In a session** therefore reaches an address that only that network can,
 from wherever the user is, with nothing exposed to the internet but
-SealSkin itself.
+SealSkin itself. On Docker each session sits on an internal network of its
+own and reaches the containers of the server's network, by name and by
+address, and their broadcast and multicast discovery (mDNS, SSDP), through
+the node's router, while no session reaches another. A server running on the
+host, rather than in a container, keeps its sessions on its network.
 
 * An address that looks internal (a private address, a bare host name, a
   name under `.lan`, `.local`, `.internal`, and the like) typed into a new

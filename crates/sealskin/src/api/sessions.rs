@@ -188,6 +188,7 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
             log::error!("[{session_id}] Failed to stop container for app {app_id}: {error}");
         }
     }
+    crate::backend::release_session_network(app, session_id).await;
     save_sessions(app).await;
     let own = session
         .get("vpn")
@@ -255,8 +256,8 @@ const RECONCILE_SECONDS: u64 = 30;
 /// `reconcile_sessions` does: an instance of another app in a room is dropped from its session
 /// when it ends, a backend that cannot be asked skips the pass, and an unreferenced instance is
 /// left alone for the backend's grace ([`crate::backend::orphan_grace`]), while a launch may still
-/// own it. The VPN gateways are kept in step with the sessions after
-/// ([`crate::vpn::gateways::reconcile`]). Sessions past their limits are ended first
+/// own it. The sessions' own networks and the VPN gateways are kept in step with the sessions
+/// after ([`crate::backend::reconcile_session_networks`], [`crate::vpn::gateways::reconcile`]). Sessions past their limits are ended first
 /// ([`crate::quota::overdue`]).
 pub(super) async fn reconcile_sessions(app: &Shared) {
     app.usage.tick(app);
@@ -339,6 +340,7 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
             }
         }
     }
+    crate::backend::reconcile_session_networks(app).await;
     crate::vpn::gateways::reconcile(app).await;
 }
 

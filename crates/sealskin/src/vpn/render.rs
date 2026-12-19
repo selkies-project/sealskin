@@ -5,7 +5,8 @@
 //! What a gateway of a profile and an endpoint is made of before it starts, as the Python server's
 //! `vpn` makes it: its key (which names its container and network), the files it reads (the
 //! sessions' `resolv.conf`, the tunnel's configuration, and an `env` file of shell assignments),
-//! the name it joins a mesh under, and the `/24` of `vpn_subnets` its network takes.
+//! the name it joins a mesh under, and the free block of an address range a network takes (a
+//! gateway's `/24` of `vpn_subnets`).
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -219,6 +220,16 @@ pub fn render(
 ///
 /// None is left, or the pool is no IPv4 network of `/24` or wider.
 pub fn free_subnet(pool: &str, used: &[String]) -> Result<String, String> {
+    free_block(pool, used, 24, "vpn_subnets")
+}
+
+/// The first `/bits` block of `pool` (the setting `name`, host bits allowed) that no subnet in
+/// `used` overlaps.
+///
+/// # Errors
+///
+/// None is left, or the pool is no IPv4 network a `/bits` block fits in.
+pub fn free_block(pool: &str, used: &[String], bits: u32, name: &str) -> Result<String, String> {
     let parse = |network: &str| -> Option<(u32, u32)> {
         let (address, prefix) = network
             .trim()
@@ -230,19 +241,20 @@ pub fn free_subnet(pool: &str, used: &[String]) -> Result<String, String> {
         Some((u32::from(address) & mask, prefix))
     };
     let (base, prefix) = parse(pool)
-        .filter(|(_, prefix)| *prefix <= 24)
-        .ok_or_else(|| format!("vpn_subnets ({pool}) is no IPv4 range a /24 fits in."))?;
+        .filter(|(_, prefix)| *prefix <= bits)
+        .ok_or_else(|| format!("{name} ({pool}) is no IPv4 range a /{bits} fits in."))?;
     let taken: Vec<(u32, u32)> = used.iter().filter_map(|network| parse(network)).collect();
     let size = |prefix: u32| 1u64 << (32 - prefix);
+    let block = size(bits);
     let overlaps = |start: u32, (other, other_prefix): (u32, u32)| {
         let (start, other) = (u64::from(start), u64::from(other));
-        start < other + size(other_prefix) && other < start + 256
+        start < other + size(other_prefix) && other < start + block
     };
-    (0..size(prefix) / 256)
-        .filter_map(|index| u32::try_from(u64::from(base) + index * 256).ok())
+    (0..size(prefix) / block)
+        .filter_map(|index| u32::try_from(u64::from(base) + index * block).ok())
         .find(|start| !taken.iter().any(|taken| overlaps(*start, *taken)))
-        .map(|start| format!("{}/24", std::net::Ipv4Addr::from(start)))
-        .ok_or_else(|| format!("No free /24 is left in vpn_subnets ({pool})."))
+        .map(|start| format!("{}/{bits}", std::net::Ipv4Addr::from(start)))
+        .ok_or_else(|| format!("No free /{bits} is left in {name} ({pool})."))
 }
 
 #[cfg(test)]
@@ -316,7 +328,12 @@ mod tests {
                 .map(python_str)
                 .collect();
             used.extend(["fd00:1::/64".to_owned(), "not a subnet".to_owned()]);
-            let picked = free_subnet(case["pool"].as_str().expect("a pool"), &used);
+            let picked = free_block(
+                case["pool"].as_str().expect("a pool"),
+                &used,
+                24,
+                "vpn_subnets",
+            );
             let expected = match &case["picked"] {
                 Value::String(subnet) => Ok(subnet.clone()),
                 error => Err(error["error"].as_str().expect("an error").to_owned()),

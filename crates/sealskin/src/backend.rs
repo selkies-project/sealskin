@@ -87,6 +87,53 @@ pub async fn stop(app: &App, instance_id: &str) -> Result<(), String> {
     }
 }
 
+/// Remove a session's own network once its containers are gone, on Docker.
+pub async fn release_session_network(app: &App, session_id: &str) {
+    if kube(app).is_some() {
+        return;
+    }
+    let Ok(client) = crate::docker::client().await else {
+        return;
+    };
+    let host = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Err(failure) = crate::provider::networks::release(&client, &host, session_id).await {
+        log::error!("[{session_id}] Could not remove the session's network: {failure}");
+    }
+}
+
+/// Keep the sessions' own networks in step with their containers, on Docker
+/// ([`crate::provider::networks::reconcile`]).
+pub async fn reconcile_session_networks(app: &App) {
+    if kube(app).is_some() {
+        return;
+    }
+    let Ok(client) = crate::docker::client().await else {
+        return;
+    };
+    let host = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let image = crate::registries::mirror(&app.settings.vpn_image, &app.settings.image_mirrors);
+    let router = crate::provider::networks::Router {
+        image: &image,
+        registry_auth_path: &app.settings.registry_auth_path,
+        pool: &app.settings.session_subnets,
+    };
+    if let Err(failure) =
+        crate::provider::networks::reconcile(&client, &host, &router, crate::running::now()).await
+    {
+        log::warn!("Could not reconcile the sessions' networks: {failure}");
+    }
+}
+
 /// Whether an instance runs.
 ///
 /// # Errors
