@@ -93,8 +93,8 @@ fn bench(criterion: &mut Criterion) {
         bencher.iter(|| matches(black_box(&token), black_box(&token)));
     });
 
-    let root = std::env::temp_dir().join(format!("sealskin-bench-{}", std::process::id()));
-    let storage = root.join("storage");
+    let root = tempfile::tempdir().expect("a directory");
+    let storage = root.path().join("storage");
     std::fs::create_dir_all(&storage).expect("a directory");
     let real = storage.canonicalize().expect("the storage");
     assert_eq!(
@@ -110,7 +110,7 @@ fn bench(criterion: &mut Criterion) {
         "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----",
         "A".repeat(64)
     );
-    let file = root.join("alice");
+    let file = root.path().join("alice");
     std::fs::write(
         &file,
         users::render_user_file(&pem, settings.as_object().expect("a map")),
@@ -151,7 +151,6 @@ fn bench(criterion: &mut Criterion) {
     criterion.bench_function("bring a template up to date", |bencher| {
         bencher.iter(|| config_store::migrate_legacy_template_settings(black_box(&legacy)));
     });
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 criterion_group!(benches, bench);
