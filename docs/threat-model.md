@@ -93,17 +93,19 @@
   carries a web sign-in; a session of a web sign-in opens on an origin of its own (`session_isolation`, on unless an
   administrator turns it off, which trusts every installed image's publisher with its viewers' sign-ins), so the web
   client an image carries never runs on the web app's origin by default; on Docker every session's containers
-  but a VPN session's start on a network of their own (`provider::networks`) that the server's container joins with forwarding off and its default route kept, so a session, even as root with raw
+  start on a network of their own (`provider::networks`), a VPN session's an internal one its gateway joins, that
+  the server's container joins with forwarding off and its default route kept, so a session, even as root with raw
   sockets, shares no segment with another and cannot read, spoof, or redirect another session's traffic, the
-  server's credentials to it included; the node's router, on every session's network, forwards from a session
-  only out through the server's network, masqueraded and from the session's own addresses alone, never to another session's network, the server network's containers reach a session as they did on the network they shared, through the host's route
+  server's credentials to it included; the node's router and a VPN gateway, each on every session network it
+  serves, forward from a session only out through the server's network or the tunnel, and from the session's own
+  addresses alone, never to another session's network, the server network's containers reach a session as they did on the network they shared, through the host's route
   and the router, the router's relay carries broadcast and multicast between a session's network and the server's alone (a session's answers out, none naming a session's address in)
   and none that names an address of the sessions' range, and neither the router nor a session's resolver (a
   template's `DOCKER_DNS`) answers a name with another session's address; that holds unless a template names a
   network of its own (`DOCKER_NETWORK_MODE`), the session runs on the host's network, `session_subnets` is empty,
   the server runs on the host rather than in a container, or the engine is Podman or refuses a macvlan network,
   where sessions share the server's network as they used to, not isolated from one another (the log warns at
-  startup), and the sessions of one VPN profile and endpoint still share their gateway's network; a node that only runs sessions rewrites its own record but not its roles, pool, or
+  startup); a node that only runs sessions rewrites its own record but not its roles, pool, or
   approval in it (`routers/peer.py`), so it never makes itself a frontend, which acts for users, hands a user's
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts

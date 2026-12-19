@@ -2,12 +2,13 @@
 # Runs the VPN gateway image as SealSkin runs it, against real servers, on a host with Docker,
 # /dev/net/tun and WireGuard; the VPN gateway image workflow runs it before the image is published.
 #
-# A Docker gateway, started as `vpn._start_sync` starts one, connects to an OpenVPN 2.6 server and
-# to an OpenVPN 2.7 server in `--mode server`, each of which signs its users in with a username and
-# a password, pushes a DNS server of its own, and forwards the tunnel to the internet. A session on
-# the gateway's internal network, routed by the image's `route` helper, pings the server through
-# the tunnel and resolves a name only the pushed DNS server knows, again after Docker starts the
-# gateway anew; the key exchange is X25519MLKEM768 with the 2.7 server and X25519 with the 2.6.
+# A Docker gateway, started on its egress network as SealSkin starts one, connects to an OpenVPN 2.6
+# server and to an OpenVPN 2.7 server in `--mode server`, each of which signs its users in with a
+# username and a password, pushes a DNS server of its own, and forwards the tunnel to the internet.
+# Two sessions, each on an internal network of its own that the gateway joins, routed by the
+# image's `route` helper, ping the server through the tunnel and resolve a name only the pushed DNS
+# server knows, again after Docker starts the gateway anew, and neither reaches the other; the key
+# exchange is X25519MLKEM768 with the 2.7 server and X25519 with the 2.6.
 #
 # A Kubernetes hub and its spokes run as containers on one network that stands for the pod network,
 # the hub leaving through the 2.7 server. A spoke with a preshared key, added to the running hub
@@ -29,9 +30,11 @@ NET=$TAG-net
 SUBNET=172.30.0.0/24
 SERVER_IP=172.30.0.10
 HUB_IP=172.30.0.20
-# A gateway's internal network, the sessions'.
-SESSIONS=$TAG-sessions
-GATEWAY_IP=172.31.0.2
+# The range the sessions' internal networks come from, a /27 each with the gateway at .2.
+SESSIONS_NET=172.31.0.0/16
+SESSION_SUBNETS=(172.31.0.0/27 172.31.0.32/27)
+SESSION_RANGES=(172.31.0.16/28 172.31.0.48/28)
+GATEWAY_IPS=(172.31.0.2 172.31.0.34)
 # `vpn_hub_subnet`'s default, the hub at .1; the cluster's networks stand in for `vpn_local_cidrs`.
 HUB_ADDRESS=10.231.0.1
 HUB_PREFIX=16
@@ -76,7 +79,7 @@ cleanup() {
   local rc=$?
   [[ "$rc" -eq 0 ]] || diagnose
   docker ps -aq --filter "label=$TAG" | xargs -r docker rm -f > /dev/null
-  docker network rm "$NET" "$SESSIONS" > /dev/null 2>&1 || true
+  docker network rm "$NET" "$TAG-sessions-0" "$TAG-sessions-1" > /dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$rc"
 }
@@ -97,26 +100,40 @@ WG_MTU=''
 ENV
   client_template > "$d/client.ovpn"
   printf 'sealskin\n%s\n' "$(cat "$WORK/pki/password")" > "$d/auth.txt"
-  echo "nameserver $GATEWAY_IP" > "$d/resolv.conf"
 }
 
 # --- A Docker gateway and a session behind it ------------------------------------------------
 
 start_gateway() {
-  docker create --name "$TAG-gateway" --label "$TAG" --cap-add NET_ADMIN --device /dev/net/tun \
-    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.disable_ipv6=1 \
-    -v "$WORK/gateway:/run/sealskin-vpn:ro" --network "$SESSIONS" --ip "$GATEWAY_IP" "$IMAGE" > /dev/null
-  docker network connect "$NET" "$TAG-gateway"
-  docker start "$TAG-gateway" > /dev/null
+  docker run -d --name "$TAG-gateway" --label "$TAG" --cap-add NET_ADMIN --device /dev/net/tun \
+    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
+    -e SESSIONS_NET="$SESSIONS_NET" \
+    -v "$WORK/gateway:/run/sealskin-vpn:ro" --network "$NET" "$IMAGE" > /dev/null
   healthy "$TAG-gateway"
 }
 
+# Session $1 on a network of its own, which the gateway joins at its .2, its names at the gateway.
+start_session() {
+  local n=$1
+  docker network connect --ip "${GATEWAY_IPS[$n]}" "$TAG-sessions-$n" "$TAG-gateway"
+  echo "nameserver ${GATEWAY_IPS[$n]}" > "$WORK/resolv-$n.conf"
+  docker run -d --name "$TAG-session-$n" --label "$TAG" --network "$TAG-sessions-$n" \
+    -v "$WORK/resolv-$n.conf:/etc/resolv.conf:ro" "$IMAGE" sleep 3600 > /dev/null
+  docker run --rm --label "$TAG" --network "container:$TAG-session-$n" --cap-add NET_ADMIN "$IMAGE" route "${GATEWAY_IPS[$n]}"
+}
+
 session_reaches_the_server() {
-  docker exec "$TAG-session" ping -c 2 -W 3 "$SERVER_TUN_IP" > /dev/null \
-    || fail "the session does not reach the server through the gateway"
-  local answer logs last
-  answer=$(docker exec "$TAG-session" nslookup "$CHECK_NAME" 2>&1 || true)
-  contains "$answer" "$CHECK_ANSWER" || fail "the session does not resolve through the DNS server the server pushed: $answer"
+  local n answer logs last other
+  for n in 0 1; do
+    docker exec "$TAG-session-$n" ping -c 2 -W 3 "$SERVER_TUN_IP" > /dev/null \
+      || fail "session $n does not reach the server through the gateway"
+    answer=$(docker exec "$TAG-session-$n" nslookup "$CHECK_NAME" 2>&1 || true)
+    contains "$answer" "$CHECK_ANSWER" || fail "session $n does not resolve through the DNS server the server pushed: $answer"
+  done
+  other=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$TAG-sessions-1\").IPAddress}}" "$TAG-session-1")
+  if docker exec "$TAG-session-0" ping -c 1 -W 2 "$other" > /dev/null 2>&1; then
+    fail "session 0 reaches session 1 at $other through the gateway"
+  fi
   # The gateway's last run says which servers it resolves through.
   logs=$(docker logs "$TAG-gateway" 2>&1)
   last=$(awk '/sessions resolve through/ {line = $0} END {print line}' <<< "$logs")
@@ -128,9 +145,8 @@ gateway_against() {
   say "A gateway against an OpenVPN $version server"
   start_server "$version" "$alpine" "$NET" "$SERVER_IP"
   start_gateway
-  docker run -d --name "$TAG-session" --label "$TAG" --network "$SESSIONS" \
-    -v "$WORK/gateway/resolv.conf:/etc/resolv.conf:ro" "$IMAGE" sleep 3600 > /dev/null
-  docker run --rm --label "$TAG" --network "container:$TAG-session" --cap-add NET_ADMIN "$IMAGE" route "$GATEWAY_IP"
+  start_session 0
+  start_session 1
   session_reaches_the_server
   log=$(docker exec "$TAG-gateway" cat /run/sealskin-vpn-state/openvpn.log)
   agreement=$(grep -o "key agreement: [A-Za-z0-9-]*" <<< "$log" | tail -n 1 || true)
@@ -142,7 +158,7 @@ gateway_against() {
     healthy "$TAG-gateway"
     session_reaches_the_server
   fi
-  docker rm -f "$TAG-gateway" "$TAG-session" > /dev/null
+  docker rm -f "$TAG-gateway" "$TAG-session-0" "$TAG-session-1" > /dev/null
   say "ok: OpenVPN $version"
 }
 
@@ -279,7 +295,14 @@ hub_and_spokes() {
 }
 
 docker network create --subnet "$SUBNET" --label "$TAG" "$NET" > /dev/null
-docker network create --internal --subnet 172.31.0.0/24 --label "$TAG" "$SESSIONS" > /dev/null
+# The sessions' networks are made as SealSkin makes them for a server in a container: internal
+# macvlan networks, each on a dummy link of its own, whose frames cross no host bridge. A bridge
+# would hand the session's packets for the tunnel to the host's br_netfilter, where a host that
+# loaded it drops them by Docker's rules for internal networks.
+for n in 0 1; do
+  docker network create -d macvlan --internal --subnet "${SESSION_SUBNETS[$n]}" --ip-range "${SESSION_RANGES[$n]}" \
+    --label "$TAG" "$TAG-sessions-$n" > /dev/null
+done
 pki
 server_files
 profile_files "$WORK/gateway"

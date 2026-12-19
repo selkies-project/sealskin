@@ -24,10 +24,12 @@
 #   psks         the preshared keys of the spokes that have one, one `<public key> <key>` per line; a
 #                spoke without a line has none, as every spoke an earlier server started
 # The container has an egress interface, the one with the default route, which reaches the
-# endpoint. A gateway has a second interface on the internal network the sessions sit on; a hub
-# has instead a WireGuard interface the sessions' spokes connect to. Only the sessions' traffic
-# bound for the tunnel is forwarded, so a tunnel that is down leaves the sessions with nothing,
-# and the gateway answers the sessions' DNS through the tunnel.
+# endpoint. A gateway starts on that network alone and is joined to each session's own internal
+# network as the session starts, under SESSIONS_NET (the range those networks are carved from):
+# every interface but the egress, the tunnel and loopback is a session's, and none forwards to
+# another. A hub has instead a WireGuard interface the sessions' spokes connect to. Only the
+# sessions' traffic bound for the tunnel is forwarded, so a tunnel that is down leaves the sessions
+# with nothing, and the gateway answers the sessions' DNS through the tunnel.
 #
 # `spoke` runs beside a session on Kubernetes, in its pod: it connects to the hub named by
 # HUB_ENDPOINT and HUB_PUBLIC_KEY with SPOKE_PRIVATE_KEY and SPOKE_ADDRESS, and the preshared key
@@ -73,6 +75,22 @@ mkdir -p "$STATE"
 MODE=${1:-gateway}
 
 log() { echo "[sealskin-vpn] $*"; }
+
+# A Docker gateway routes the sessions through the tunnel by a rule into a table of its own, so
+# the main table keeps its default on the egress network and docker can still join a session
+# network to the gateway after the tunnel is up (a catch-all default via the tunnel would make
+# that join fail). Only session-sourced traffic takes the tunnel; the gateway's own stays direct.
+SESSION_TABLE=100
+session_routing() {
+  ip route replace default dev "$TUN" table "$SESSION_TABLE"
+  # Traffic to the sessions (the gateway's own replies to them, reached on its session interfaces
+  # whose addresses are in the range) keeps the main table, so only traffic leaving the sessions
+  # for elsewhere takes the tunnel.
+  ip rule del to "$SESSIONS_NET" table main priority 99 2>/dev/null || true
+  ip rule add to "$SESSIONS_NET" table main priority 99
+  ip rule del from "$SESSIONS_NET" table "$SESSION_TABLE" priority 100 2>/dev/null || true
+  ip rule add from "$SESSIONS_NET" table "$SESSION_TABLE" priority 100
+}
 
 # Write stdin to a new file under WG_KEYS that root alone may read, named after $1, and print its path.
 key_file() {
@@ -324,26 +342,26 @@ if [ "$MODE" = hub ]; then
   ip -4 addr add "$HUB_ADDRESS" dev hub0
   ip link set hub0 mtu 1340 up
 else
-  # By its address: a host with ipip, gre or sit loaded gives every namespace a fallback tunnel link, which has none.
-  SESSIONS_IF=$(ip -4 -o addr show scope global | awk -v egress="$EGRESS_IF" '$2 != egress {print $2; exit}')
-  [ -n "$SESSIONS_IF" ] || { log "need an internal interface for the sessions"; exit 1; }
-  SESSIONS_IP=$(ip -4 -o addr show dev "$SESSIONS_IF" | awk '{print $4}' | cut -d/ -f1)
+  # The sessions' networks are joined as they start; SESSIONS_NET is the range they come from.
+  : "${SESSIONS_NET:?}"
 fi
 
 # The network the sessions are on. A mesh kind decides by it what it masquerades and what it holds
 # against the routes a coordination plane hands out, and a gateway that guessed at it would quietly
 # serve the sessions less than the profile says, so it stops instead. The other kinds send
 # everything down one tunnel and never need to name it.
-SESSIONS_NET=$(ip -4 route show table main scope link dev "$SESSIONS_IF" | awk '{print $1; exit}')
+if [ "$MODE" = hub ]; then
+  SESSIONS_NET=$(ip -4 route show table main scope link dev "$SESSIONS_IF" | awk '{print $1; exit}')
+fi
 if [ "$KIND" = tailscale ] && [ -z "$SESSIONS_NET" ]; then
-  log "no network on $SESSIONS_IF for the sessions to be held to"
+  log "no network for the sessions to be held to"
   exit 1
 fi
 
 # The endpoint is resolved once, before the firewall closes, and reached by address from then on.
 ENDPOINT_IP=$(getent ahostsv4 "$ENDPOINT_HOST" | awk '{print $1; exit}')
 [ -n "$ENDPOINT_IP" ] || { log "cannot resolve $ENDPOINT_HOST"; exit 1; }
-log "endpoint $ENDPOINT_HOST is $ENDPOINT_IP:$ENDPOINT_PORT/$ENDPOINT_PROTO via $EGRESS_IF, sessions on $SESSIONS_IF ($SESSIONS_IP${SESSIONS_NET:+ in $SESSIONS_NET})"
+log "endpoint $ENDPOINT_HOST is $ENDPOINT_IP:$ENDPOINT_PORT/$ENDPOINT_PROTO via $EGRESS_IF, sessions ${SESSIONS_IF:+on $SESSIONS_IF }in ${SESSIONS_NET:-their networks}"
 
 # The other kinds dial the address resolved here and never need the name again. A mesh client
 # resolves its control plane itself, for as long as it runs, and the ruleset below replaces the
@@ -360,9 +378,22 @@ case "$KIND" in
   *) log "unknown kind $KIND"; exit 1 ;;
 esac
 if [ "$MODE" = hub ]; then echo "$TUN hub0" > "$STATE/links"; else echo "$TUN" > "$STATE/links"; fi
+# What comes from and goes to the sessions: a hub's one interface, or every interface of a gateway
+# but its egress, its tunnel and loopback, one per session's network.
+if [ "$MODE" = hub ]; then
+  FROM_SESSIONS="iifname \"$SESSIONS_IF\""
+  TO_SESSIONS="oifname \"$SESSIONS_IF\""
+else
+  FROM_SESSIONS="iifname != { \"$EGRESS_IF\", \"$TUN\", \"lo\" }"
+  TO_SESSIONS="oifname != { \"$EGRESS_IF\", \"$TUN\", \"lo\" }"
+fi
 
 HUB_IN=""
 [ "$MODE" = hub ] && HUB_IN="iifname \"$EGRESS_IF\" udp dport $HUB_PORT accept"
+# A gateway's session sends from its own network alone: a packet that claims another session's
+# address, whose replies would reach that session, is dropped.
+SPOOFED=""
+[ "$MODE" = hub ] || SPOOFED="meta nfproto ipv4 $FROM_SESSIONS fib saddr . iif oif missing drop"
 
 # What a mesh does not answer for is looked up where that traffic goes, so the sessions' public
 # resolvers are settled here, before the firewall closes on what this gateway may reach. A mesh
@@ -426,8 +457,8 @@ if [ "$KIND" = tailscale ] && [ "$MESH_EGRESS" = direct ]; then
     NODE_HELD="${NODE_HELD:+$NODE_HELD }$address"
     HELD="$HELD, $address"
   done
-  SESSIONS_OUT="iifname \"$SESSIONS_IF\" oifname \"$EGRESS_IF\" ip daddr != { $HELD } accept
-    iifname \"$EGRESS_IF\" oifname \"$SESSIONS_IF\" ct state established,related accept"
+  SESSIONS_OUT="$FROM_SESSIONS oifname \"$EGRESS_IF\" ip daddr != { $HELD } accept
+    iifname \"$EGRESS_IF\" $TO_SESSIONS ct state established,related accept"
   NAT_OUT="oifname \"$EGRESS_IF\" ip saddr $SESSIONS_NET masquerade"
   if [ -n "$NODE_HELD" ]; then
     log "the sessions leave by this node, held off the private ranges and its own $NODE_HELD"
@@ -442,20 +473,24 @@ fi
 nft -f - <<RULES
 flush ruleset
 table inet sealskin {
+  chain prerouting {
+    type filter hook prerouting priority -150; policy accept;
+    $SPOOFED
+  }
   chain input {
     type filter hook input priority 0; policy drop;
     iif lo accept
     ct state established,related accept
     $HUB_IN
     $MESH_IN
-    iifname "$SESSIONS_IF" udp dport 53 accept
-    iifname "$SESSIONS_IF" tcp dport 53 accept
-    iifname "$SESSIONS_IF" icmp type echo-request accept
+    $FROM_SESSIONS udp dport 53 accept
+    $FROM_SESSIONS tcp dport 53 accept
+    $FROM_SESSIONS icmp type echo-request accept
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
-    iifname "$SESSIONS_IF" oifname "$TUN" accept
-    iifname "$TUN" oifname "$SESSIONS_IF" ct state established,related accept
+    $FROM_SESSIONS oifname "$TUN" accept
+    iifname "$TUN" $TO_SESSIONS ct state established,related accept
     $SESSIONS_OUT
   }
   chain output {
@@ -463,7 +498,7 @@ table inet sealskin {
     oif lo accept
     ct state established,related accept
     oifname "$TUN" accept
-    oifname "$SESSIONS_IF" accept
+    $TO_SESSIONS accept
     oifname "$EGRESS_IF" ip daddr $ENDPOINT_IP $ENDPOINT_PROTO dport $ENDPOINT_PORT accept
     $MESH_OUT
   }
@@ -494,7 +529,11 @@ if [ "$KIND" = wireguard ]; then
   done
   [ -n "${WG_MTU:-}" ] && ip link set "$TUN" mtu "$WG_MTU"
   ip link set "$TUN" up
-  ip route replace default dev "$TUN"
+  if [ "$MODE" = hub ]; then
+    ip route replace default dev "$TUN"
+  else
+    session_routing
+  fi
 elif [ "$KIND" = tailscale ]; then
   : "${CONTROL_URL:?}" "${MESH_RESOLVER:?}"
   [ -s "$CONF/join.key" ] || { log "no join key for $CONTROL_URL"; exit 1; }
@@ -581,7 +620,9 @@ else
   # Script security 2 is for this up script alone; the profile's own script directives were dropped at import.
   cat > "$STATE/up.sh" <<'UP'
 #!/bin/sh
-# OpenVPN's up script: keep the DNS servers the server pushed for dnsmasq.
+# OpenVPN's up script: keep the DNS servers the server pushed for dnsmasq, and on a gateway point
+# the sessions' table at the tunnel again each time OpenVPN opens it.
+[ -z "${SESSION_TABLE:-}" ] || ip route replace default dev "$dev" table "$SESSION_TABLE"
 i=1
 : > /run/sealskin-vpn-state/dns
 while eval "option=\${foreign_option_$i:-}"; [ -n "$option" ]; do
@@ -598,8 +639,13 @@ UP
   COMPAT="--disable-dco"
   grep -q -E '^(<secret>|secret)([[:space:]]|$)' "$CONF/client.ovpn" && COMPAT="$COMPAT --allow-deprecated-insecure-static-crypto"
   # shellcheck disable=SC2086
+  # A hub takes the tunnel as its own default; a gateway keeps the main table on egress and routes
+  # the sessions through the tunnel by a rule, so docker can still join a session network to it.
+  REDIRECT="--redirect-gateway def1"
+  [ "$MODE" = gateway ] && REDIRECT="--route-noexec --setenv SESSION_TABLE $SESSION_TABLE"
+  # shellcheck disable=SC2086
   openvpn --config "$CONF/client.ovpn" --remote "$ENDPOINT_IP" "$ENDPOINT_PORT" "$ENDPOINT_PROTO" \
-    --dev "$TUN" --dev-type tun $AUTH $COMPAT --auth-nocache --redirect-gateway def1 \
+    --dev "$TUN" --dev-type tun $AUTH $COMPAT --auth-nocache $REDIRECT \
     --pull-filter ignore "route-ipv6" --pull-filter ignore "ifconfig-ipv6" --pull-filter ignore "redirect-gateway ipv6" \
     --script-security 2 --up "$STATE/up.sh" --log "$STATE/openvpn.log" --daemon --writepid "$STATE/openvpn.pid"
   waited=0
@@ -612,6 +658,7 @@ UP
       exit 1
     fi
   done
+  [ "$MODE" = gateway ] && session_routing
 fi
 
 MESH_SERVERS=""
@@ -640,12 +687,22 @@ fi
 for server in $RESOLV; do
   echo "nameserver $server" >> /etc/resolv.conf
 done
+# A gateway's own traffic keeps the egress network; its queries for the sessions go through the
+# tunnel, bound to it, as theirs do, wherever the servers are.
+VIA=""
+[ "$MODE" = gateway ] && [ "$KIND" != tailscale ] && VIA="@$TUN"
 SERVERS=""
 for server in $UPSTREAM; do
-  SERVERS="$SERVERS --server=$server"
+  SERVERS="$SERVERS --server=$server$VIA"
 done
+if [ "$MODE" = hub ]; then
+  LISTEN="--bind-interfaces --listen-address=$SESSIONS_IP --listen-address=127.0.0.1"
+else
+  # The sessions' networks come and go while it runs.
+  LISTEN="--bind-dynamic --except-interface=$EGRESS_IF --except-interface=$TUN"
+fi
 # shellcheck disable=SC2086
-dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-interfaces --listen-address="$SESSIONS_IP" --listen-address=127.0.0.1 $MESH_SERVERS $SERVERS
+dnsmasq --no-resolv --no-hosts --cache-size=1000 $LISTEN $MESH_SERVERS $SERVERS
 if [ -n "$MESH_SERVERS" ]; then
   log "tunnel $TUN is up; sessions resolve ${SUFFIX:-the mesh} at $MESH_RESOLVER and the rest ${UPSTREAM:+through }${UPSTREAM:-nowhere}"
 else
@@ -662,8 +719,13 @@ if [ "$KIND" = tailscale ] && [ "$MESH_EGRESS" != exit ]; then
     log "sessions reach the mesh through $TUN as $MESH_IP, and the rest by $EGRESS_IF"
   fi
 else
+  # A gateway's own traffic stays on the egress network; only the sessions take the tunnel, so the
+  # health check leaves by the tunnel interface to prove it, as a session's traffic does.
+  VIA_TUNNEL=""
+  [ "$MODE" = gateway ] && VIA_TUNNEL="--interface $TUN"
   waited=0
-  until exit_ip=$(curl -4 -s --max-time 10 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}') && [ -n "$exit_ip" ]; do
+  # shellcheck disable=SC2086
+  until exit_ip=$(curl -4 -s $VIA_TUNNEL --max-time 10 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}') && [ -n "$exit_ip" ]; do
     waited=$((waited + 1))
     [ "$waited" -lt 6 ] || { log "nothing answers through the tunnel"; exit 1; }
     sleep 5

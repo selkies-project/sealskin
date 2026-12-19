@@ -5,8 +5,7 @@
 //! What a gateway of a profile and an endpoint is made of before it starts, as the Python server's
 //! `vpn` makes it: its key (which names its container and network), the files it reads (the
 //! sessions' `resolv.conf`, the tunnel's configuration, and an `env` file of shell assignments),
-//! the name it joins a mesh under, and the free block of an address range a network takes (a
-//! gateway's `/24` of `vpn_subnets`).
+//! the name it joins a mesh under; and the free block of an address range a network takes.
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -16,8 +15,6 @@ use crate::config_store::python_str;
 
 /// The resolver a mesh gateway hands its sessions.
 pub const MESH_RESOLVER: &str = "100.100.100.100";
-/// The host of a gateway's `/24` the gateway holds.
-pub const GATEWAY_HOST: u32 = 2;
 
 /// The key of the gateway of a profile and an endpoint, which names its container and network.
 #[must_use]
@@ -212,15 +209,6 @@ pub fn render(
             .collect(),
     );
     Ok(files)
-}
-
-/// The first `/24` of `pool` (`vpn_subnets`, host bits allowed) that no subnet in `used` overlaps.
-///
-/// # Errors
-///
-/// None is left, or the pool is no IPv4 network of `/24` or wider.
-pub fn free_subnet(pool: &str, used: &[String]) -> Result<String, String> {
-    free_block(pool, used, 24, "vpn_subnets")
 }
 
 /// The first `/bits` block of `pool` (the setting `name`, host bits allowed) that no subnet in

@@ -25,25 +25,27 @@ fn capped(cap: i64) -> (Map<String, Value>, Map<String, Value>, Map<String, Valu
 }
 
 #[test]
-fn the_requests_of_a_gateways_network_are_docker_pys() {
+fn the_requests_of_a_sessions_network_behind_a_gateway() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../../tests/fixtures/docker/networks.json")).unwrap();
-    let labels = json!({ "sealskin.managed-by": "sealskin-vpn", "app.kubernetes.io/instance": "node", "sealskin.vpn": "5290d3bca48e" });
-    for (index, driver) in ["macvlan", "bridge"].into_iter().enumerate() {
+    let labels = json!({ "app.kubernetes.io/instance": "node", "sealskin.app/session": "s", "sealskin.vpn": "5290d3bca48e" });
+    for driver in ["macvlan", "bridge"] {
         assert_eq!(
             network_body(
-                "sealskin-vpn-5290d3bca48e",
+                "sealskin-session-s-vpn-5290d3bca48e",
                 driver,
-                "10.230.0.0/24",
+                "10.230.0.32/27",
                 &labels
             ),
-            fixture[index]["body"]
+            json!({
+                "Name": "sealskin-session-s-vpn-5290d3bca48e",
+                "Driver": driver,
+                "IPAM": { "Driver": "default", "Config": [{ "Subnet": "10.230.0.32/27", "IPRange": "10.230.0.48/28" }] },
+                "Labels": labels,
+                "Internal": true,
+            })
         );
     }
-    assert_eq!(
-        json!({ "Container": "0123abcd", "EndpointConfig": {} }),
-        fixture[2]["body"]
-    );
     assert_eq!(server_join("sealskin"), fixture[3]["body"]);
     assert_eq!(
         json!({ "Container": "sealskin", "Force": true }),
@@ -547,19 +549,12 @@ async fn a_launch_in_progress_holds_the_gateway_against_a_release() {
     assert_eq!((app.gateways.in_flight(&key), in_use(&app, &key)), (1, 1));
     // Another session of the endpoint ends while the launch has not registered its session yet.
     release(&app, &json!({ "key": key })).await;
-    let there = |running: &Docker| {
-        fleet(running, |fleet| {
-            (
-                fleet.containers.contains_key(&name),
-                fleet.networks.contains_key(&name),
-            )
-        })
-    };
-    assert_eq!(there(&running), (true, true));
+    let there = |running: &Docker| fleet(running, |fleet| fleet.containers.contains_key(&name));
+    assert!(there(&running));
     drop(hold);
     assert_eq!(app.gateways.in_flight(&key), 0);
     release(&app, &json!({ "key": key })).await;
-    assert_eq!(there(&running), (false, false));
+    assert!(!there(&running));
 }
 
 #[tokio::test]
@@ -611,11 +606,11 @@ async fn a_gateway_with_sessions_is_brought_back_in_place() {
     fleet(&running, |fleet| {
         assert_eq!(fleet.containers[&name].actions, ["start"]);
         assert_eq!(fleet.containers[&name].id, id);
-        assert!(fleet.networks.contains_key(&name));
     });
+    let own = crate::provider::networks::vpn_name("another", &key);
     assert_eq!(
         (got["gateway_ip"].as_str(), got["network"].as_str()),
-        (Some("10.230.0.2"), Some(name.as_str()))
+        (Some("10.230.1.2"), Some(own.as_str()))
     );
     drop(hold);
 
@@ -681,7 +676,24 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
             .await
             .unwrap();
         let network_name = got["network"].as_str().unwrap().to_owned();
+        let gateway = name_of(got["key"].as_str().unwrap());
         let network = fleet(&running, |fleet| fleet.networks[&network_name].clone());
+        assert_eq!(
+            network.joined[&gateway],
+            json!({ "IPAMConfig": { "IPv4Address": got["gateway_ip"] } }),
+            "{case}"
+        );
+        // Its own traffic leaves by the tunnel while its main table's default stays on the egress
+        // network, which a strict reverse-path check a host hands down would refuse the replies of.
+        assert_eq!(
+            fleet(&running, |fleet| {
+                fleet.containers[&gateway].made["HostConfig"]["Sysctls"]
+                ["net.ipv4.conf.all.rp_filter"]
+                .clone()
+            }),
+            "2",
+            "{case}"
+        );
         // Docker hangs an internal macvlan network off a dummy link of its own only when it is given no parent.
         assert_eq!(network.made["Driver"], driver, "{case}");
         assert_eq!(network.made["Internal"], true, "{case}");
@@ -696,8 +708,8 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
             assert!(
                 fleet(&running, |fleet| fleet.networks["sealskin"]
                     .joined
-                    .contains_key(&network_name)),
-                "{case}"
+                    .contains_key(&gateway)),
+                "the gateway leaves by the server's network: {case}"
             );
             assert_eq!(
                 held_now,
@@ -737,15 +749,134 @@ async fn a_gateway_falls_back_to_a_bridge_where_macvlan_is_refused() {
     let (got, _hold) = acquire(&app, &record, &endpoint(&record, 0), "first", &no_step)
         .await
         .unwrap();
-    let name = got["network"].as_str().unwrap();
+    let network = got["network"].as_str().unwrap();
+    let gateway = name_of(got["key"].as_str().unwrap());
     fleet(&running, |fleet| {
-        assert_eq!(fleet.networks[name].made["Driver"], "bridge");
-        assert_eq!(fleet.containers[name].status, "running");
+        assert_eq!(fleet.networks[network].made["Driver"], "bridge");
+        assert_eq!(fleet.containers[&gateway].status, "running");
+        assert_eq!(
+            fleet.containers[&gateway].networks[network],
+            got["gateway_ip"].as_str().unwrap()
+        );
     });
     assert!(
-        !crate::logging::captured::containing(&format!("{name} could not join a macvlan network"))
-            .is_empty()
+        !crate::logging::captured::containing(&format!(
+            "{gateway} could not join a macvlan network"
+        ))
+        .is_empty()
     );
+}
+
+#[tokio::test]
+async fn the_sessions_of_one_gateway_share_no_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    server_on(&app, &running, Some("sealskin"), false);
+    let record = wireguard("mullvad", 0);
+    let first_endpoint = endpoint(&record, 0);
+    let (first, _a) = acquire(&app, &record, &first_endpoint, "alice", &no_step)
+        .await
+        .unwrap();
+    let (second, _b) = acquire(&app, &record, &first_endpoint, "bob:app-2", &no_step)
+        .await
+        .unwrap();
+    let key = first["key"].as_str().unwrap();
+    assert_eq!(second["key"], key, "one gateway");
+    let gateway = name_of(key);
+    fleet(&running, |fleet| {
+        assert_eq!(fleet.gateways(), std::slice::from_ref(&gateway));
+        let made = fleet.containers[&gateway].clone();
+        assert_eq!(made.labels[LAYOUT_LABEL.0], LAYOUT_LABEL.1);
+        assert!(
+            made.networks.contains_key("sealskin"),
+            "it leaves by the server's network alone"
+        );
+    });
+    let networks = [
+        first["network"].as_str().unwrap(),
+        second["network"].as_str().unwrap(),
+    ];
+    assert_eq!(
+        networks,
+        [
+            crate::provider::networks::vpn_name("alice", key).as_str(),
+            crate::provider::networks::vpn_name("bob", key).as_str(),
+        ]
+    );
+    assert_eq!(
+        (first["gateway_ip"].as_str(), second["gateway_ip"].as_str()),
+        (Some("10.230.1.2"), Some("10.230.1.34")),
+        "a /27 each"
+    );
+    for (session, got) in [("alice", &first), ("bob", &second)] {
+        assert_eq!(
+            std::fs::read_to_string(resolv_path(&app, key, session)).unwrap(),
+            format!("nameserver {}\n", got["gateway_ip"].as_str().unwrap())
+        );
+    }
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("alice".into(), json!({ "vpn": { "key": key } }));
+    reconcile(&app).await;
+    assert!(
+        resolv_path(&app, key, "bob").exists(),
+        "a launch in progress keeps its file"
+    );
+    let old = std::time::SystemTime::now() - Duration::from_secs(600);
+    for session in ["alice", "bob"] {
+        std::fs::File::options()
+            .write(true)
+            .open(resolv_path(&app, key, session))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    reconcile(&app).await;
+    assert!(resolv_path(&app, key, "alice").exists());
+    assert!(
+        !resolv_path(&app, key, "bob").exists(),
+        "an ended session's file goes"
+    );
+}
+
+#[tokio::test]
+async fn a_gateway_an_earlier_server_started_takes_no_new_session_while_it_has_any() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let endpoint = endpoint(&record, 0);
+    let key = render::key_for(&text(&record, "id"), &text(&endpoint, "id"));
+    let name = name_of(&key);
+    fleet(&running, |fleet| {
+        fleet.earlier_gateway(&name, "2026-10-14T00:00:00Z")
+    });
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("s".into(), json!({ "vpn": { "key": key } }));
+    let refused = acquire(&app, &record, &endpoint, "new", &no_step).await;
+    assert!(
+        matches!(refused, Err(LaunchError::Refused(status, _)) if status == StatusCode::CONFLICT)
+    );
+    app.sessions.write().unwrap().clear();
+    let (got, _hold) = acquire(&app, &record, &endpoint, "new", &no_step)
+        .await
+        .unwrap();
+    assert_eq!(
+        got["network"],
+        crate::provider::networks::vpn_name("new", &key).as_str()
+    );
+    fleet(&running, |fleet| {
+        assert!(
+            !fleet.networks.contains_key(&name),
+            "the shared network is gone"
+        );
+        assert_eq!(
+            fleet.containers[&name].labels[LAYOUT_LABEL.0],
+            LAYOUT_LABEL.1
+        );
+    });
 }
 
 #[tokio::test]

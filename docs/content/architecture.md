@@ -35,9 +35,8 @@ A SealSkin installation is one server container and any number of clients.
   through the Docker socket, each session on an internal network of its own
   that the server's container joins, or as pods in the server's namespace on
   [Kubernetes](kubernetes.md). They are never published on a host port; only
-  Caddy reaches them, and no session shares a network segment with another
-  (but for the sessions of one VPN profile, on its gateway's network), so
-  none can read or spoof another's traffic. What a session reached on the
+  Caddy reaches them, and no session shares a network segment with another,
+  so none can read or spoof another's traffic. What a session reached on the
   server's Docker network (its containers by name and address, over any IP
   protocol, and their UDP broadcast and multicast, mDNS and SSDP among it)
   it reaches through the node's **router**, the VPN gateway image run as
@@ -227,8 +226,8 @@ guessing and the scrypt work it costs the server.
    (`DOCKER_DNS`) asks a resolver of its own instead, the same image run as
    `resolver` on the server's network with those servers, which answers the
    server network's names and asks them the rest, as Docker's resolver did
-   for the session there. A session on a VPN profile stays on its gateway's
-   network instead. A template's
+   for the session there. A session on a VPN profile gets an internal network
+   of its own in `vpn_subnets` that its gateway joins instead. A template's
    own network mode and the host's network are kept as they are, and a server
    on the host (not a container) keeps its sessions on its network, since it
    holds no address on an internal network to reach them; so do Podman and an

@@ -1234,16 +1234,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sessions_network_goes_with_its_last_running_container() {
+    async fn a_sessions_networks_go_with_its_last_running_container() {
         let engine = Shared::default();
         let own = networks::name_of(SESSION);
+        let vpn = networks::vpn_name(SESSION, "5290d3bca48e");
         {
             let mut engine = engine.lock().expect("not poisoned");
             engine.session_of = SESSION.into();
-            engine.networks.insert(
-                own.clone(),
-                json!({ "Name": own, "Containers": { "c1": { "Name": "sealskin-0123abcd-aaaaaa" }, "sealskin": { "Name": "sealskin" } } }),
-            );
+            for name in [&own, &vpn] {
+                engine.networks.insert(
+                    name.clone(),
+                    json!({ "Name": name, "Containers": { "c1": { "Name": "sealskin-0123abcd-aaaaaa" }, "sealskin": { "Name": "sealskin" } } }),
+                );
+            }
             engine.networks.insert(
                 networks::name_of("someone-else"),
                 json!({ "Name": networks::name_of("someone-else"), "Containers": {} }),
@@ -1257,7 +1260,7 @@ mod tests {
                 .expect("released");
             assert_eq!(
                 engine.lock().expect("not poisoned").networks.len(),
-                2,
+                3,
                 "a room's container still runs"
             );
             engine.lock().expect("not poisoned").status = "exited".into();
@@ -1288,6 +1291,11 @@ mod tests {
             for (name, members, at) in [
                 (
                     networks::name_of("live"),
+                    json!({ "c1": { "Name": "sealskin-live" } }),
+                    "2026-01-01T00:00:00Z",
+                ),
+                (
+                    networks::vpn_name("live", "k"),
                     json!({ "c1": { "Name": "sealskin-live" } }),
                     "2026-01-01T00:00:00Z",
                 ),
@@ -1327,6 +1335,7 @@ mod tests {
             left,
             [
                 &networks::name_of("live"),
+                &networks::vpn_name("live", "k"),
                 &networks::name_of("new"),
                 &"other".to_owned()
             ]
@@ -1341,7 +1350,9 @@ mod tests {
             [
                 (networks::name_of("live").as_str(), &json!("sealskin")),
                 (networks::name_of("live").as_str(), &json!(ROUTER)),
-            ]
+                (networks::vpn_name("live", "k").as_str(), &json!("sealskin")),
+            ],
+            "a VPN session's network gets no router"
         );
         assert_eq!(
             engine.joins[1].1["EndpointConfig"]["IPAMConfig"]["IPv4Address"],

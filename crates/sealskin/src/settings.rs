@@ -310,8 +310,9 @@ settings_table! {
     /// tunnel: the cluster's pod and Service ranges, and whatever else on the private ranges a
     /// session must reach without the VPN. Comma separated.
     vpn_local_cidrs: Str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
-    /// Address range the internal networks of the VPN gateways are carved from, one `/24` per
-    /// gateway; change it when it collides with a network the host reaches.
+    /// Address range the internal networks of the sessions on a VPN profile are carved from, one
+    /// `/27` per session behind its gateway; change it when it collides with a network the host
+    /// reaches.
     vpn_subnets: Str = "10.230.0.0/16";
     /// On Docker, address range each session's own internal network is carved from, one `/27` per
     /// session, so no two sessions share a network and each reaches the server's network through

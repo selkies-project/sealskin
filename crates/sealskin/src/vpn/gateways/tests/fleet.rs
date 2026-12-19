@@ -42,6 +42,8 @@ pub(crate) struct Container {
     pub networks: BTreeMap<String, String>,
     /// What was done to it: `start`, `restart`, `remove`, or `remove, keeping its volumes`.
     pub actions: Vec<String>,
+    /// The body that made it.
+    pub made: Value,
 }
 
 /// A network as the stand-in holds it.
@@ -103,15 +105,32 @@ impl Fleet {
         self.containers.insert(name.into(), container);
     }
 
-    /// A gateway of `name` on a network of its own at `10.230.0.2`, `status` and `health`, made
-    /// at `created`, labelled with its key.
+    /// A gateway of `name` on the engine's default bridge, `status` and `health`, made at
+    /// `created`, labelled with its key and as serving each session on a network of its own.
     pub fn gateway(&mut self, name: &str, status: &str, health: &str, created: &str) {
-        self.network(name, "10.230.0.0/24");
         let key = name.trim_start_matches("sealskin-vpn-");
         let container = Container {
             id: self.next("c"),
             status: status.into(),
             health: health.into(),
+            created: created.into(),
+            labels: json!({ "sealskin.vpn": key, "sealskin.vpn.layout": "session-networks" }),
+            networks: BTreeMap::from([("bridge".to_owned(), "10.230.0.5".to_owned())]),
+            ..Container::default()
+        };
+        self.join("bridge", name, json!({}));
+        self.containers.insert(name.into(), container);
+    }
+
+    /// A gateway of `name` as an earlier server started it: on a network of its own that its
+    /// sessions share, without the label of the layout.
+    pub fn earlier_gateway(&mut self, name: &str, created: &str) {
+        self.network(name, "10.230.0.0/24");
+        let key = name.trim_start_matches("sealskin-vpn-");
+        let container = Container {
+            id: self.next("c"),
+            status: "running".into(),
+            health: "healthy".into(),
             created: created.into(),
             labels: json!({ "sealskin.vpn": key }),
             networks: BTreeMap::from([(name.to_owned(), "10.230.0.2".to_owned())]),
@@ -159,7 +178,7 @@ impl Fleet {
             .collect();
         json!({
             "Id": container.id, "Name": format!("/{name}"), "Created": container.created,
-            "State": { "Status": container.status, "Health": { "Status": container.health } },
+            "State": { "Status": container.status, "Running": container.status == "running", "Health": { "Status": container.health } },
             "Config": { "Labels": container.labels },
             "NetworkSettings": { "Networks": networks },
             "HostConfig": { "LogConfig": { "Type": "json-file" } },
@@ -186,8 +205,12 @@ impl Fleet {
             self.ran.push(body);
             return Some(Reply::Json(201, json!({ "Id": id })));
         }
+        let network = body["HostConfig"]["NetworkMode"]
+            .as_str()
+            .unwrap_or(&name)
+            .to_owned();
         let address =
-            body["NetworkingConfig"]["EndpointsConfig"][&name]["IPAMConfig"]["IPv4Address"]
+            body["NetworkingConfig"]["EndpointsConfig"][&network]["IPAMConfig"]["IPv4Address"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
@@ -196,11 +219,12 @@ impl Fleet {
             status: "created".into(),
             created: "2026-10-14T00:00:00Z".into(),
             labels: body["Labels"].clone(),
-            networks: BTreeMap::from([(name.clone(), address)]),
+            networks: BTreeMap::from([(network.clone(), address)]),
+            made: body.clone(),
             ..Container::default()
         };
         let id = container.id.clone();
-        self.join(&name, &name, json!({}));
+        self.join(&network, &name, json!({}));
         self.containers.insert(name, container);
         Some(Reply::Json(201, json!({ "Id": id })))
     }
@@ -289,11 +313,15 @@ impl Fleet {
                 let members: Map<String, Value> = network
                     .joined
                     .keys()
-                    .map(|joined| (joined.clone(), json!({})))
+                    .map(|joined| (joined.clone(), json!({ "Name": joined })))
                     .collect();
                 Reply::Json(
                     200,
-                    json!({ "Id": network.id, "Name": name, "Containers": members }),
+                    json!({
+                        "Id": network.id, "Name": name, "Containers": members,
+                        "IPAM": { "Config": [{ "Subnet": network.subnet }] },
+                        "Labels": network.made["Labels"], "Created": "2026-10-14T00:00:00Z",
+                    }),
                 )
             }
             ("DELETE", []) => {
@@ -304,8 +332,17 @@ impl Fleet {
                 let Some(container) = self.container_named(member) else {
                     return Some(no_such("container"));
                 };
+                if self.macvlan_refused && self.networks[&name].made["Driver"] == "macvlan" {
+                    return Some(refused(
+                        "failed to create the macvlan port: operation not supported",
+                    ));
+                }
+                let address = body["EndpointConfig"]["IPAMConfig"]["IPv4Address"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 if let Some(joining) = self.containers.get_mut(&container) {
-                    joining.networks.insert(name.clone(), String::new());
+                    joining.networks.insert(name.clone(), address);
                 }
                 self.join(&name, &container, body["EndpointConfig"].clone());
                 Reply::Text(200, String::new())

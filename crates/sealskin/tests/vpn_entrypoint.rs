@@ -3,14 +3,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The VPN gateway image's entrypoint (`vpn/entrypoint.sh`): the spokes' preshared keys, the
-//! OpenVPN it starts, and the router.
+//! OpenVPN it starts, the rules that keep each session's network to itself, and the router.
 //!
 //! `wg`, `ip`, `nft`, `ping`, `getent` and `openvpn` are stand-ins on PATH that log what they
 //! were asked, so the commands the hub, the spoke and the gateway run are checked here: a
 //! preshared key reaches `wg` on its stdin, never on a command line; OpenVPN takes a profile with
 //! a static key, which OpenVPN 2.7 refuses unless told, and runs without its kernel data channel
 //! (DCO); a gateway Docker starts again waits for a tunnel of its own rather than the last
-//! run's; and the router forwards the sessions to the server's network alone.
+//! run's; a gateway forwards from every session's network into its tunnel and from none to
+//! another; and the router forwards the sessions to the server's network alone.
 
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -39,6 +40,7 @@ const FAKES: [(&str, &str); 6] = [
          \x20 \"-4 -o addr show scope global\") printf \"3: eth0    inet 10.0.0.2/24 scope global eth0\\n4: eth1    inet 172.30.0.2/24 scope global eth1\\n\" ;;\n\
          \x20 \"-4 -o addr show dev eth1\") echo \"3: eth1    inet 172.30.0.2/24 brd 172.30.0.255 scope global eth1\" ;;\n\
          \x20 \"-4 route show table main scope link dev eth0\") echo \"10.0.0.0/24 proto kernel scope link src 10.0.0.2\" ;;\n\
+         \x20 \"route replace default dev \"*\" table \"*|\"rule add \"*) echo \"ip $*\" >> \"$LOG\" ;;\n\
          \x20 \"route replace\"*) [ \"$#\" -ne 5 ] || [ \"$4\" != via ] || echo \"ip $*\" >> \"$LOG\" ;;\nesac\nexit 0\n",
     ),
     // Started as a daemon that is already gone: the gateway stops once it has the arguments.
@@ -161,6 +163,9 @@ impl Gateway {
 const DNSMASQ: &str =
     "#!/bin/sh\necho \"dnsmasq $*\" | sed \"s|$SEALSKIN_VPN_STATE|STATE|\" >> \"$LOG\"\n";
 
+/// What a Docker gateway is started with: the range its sessions' networks come from.
+const SESSIONS: [(&str, &str); 1] = [("SESSIONS_NET", "10.230.0.0/16")];
+
 #[test]
 fn a_spoke_added_to_a_running_hub_gets_its_preshared_key_from_stdin() {
     let gateway = Gateway::new();
@@ -279,7 +284,7 @@ fn a_wireguard_profile_reaches_wg_in_a_file_of_its_own_removed_after() {
             "[Interface]\nPrivateKey = {OLD}\n\n[Peer]\nPublicKey = {NEW}\nEndpoint = vpn.example:51820\n"
         ),
     );
-    let done = gateway.run(&["gateway"], "", &[]);
+    let done = gateway.run(&["gateway"], "", &SESSIONS);
     let at = done
         .calls
         .iter()
@@ -324,7 +329,7 @@ fn openvpn_lets_a_static_key_through_and_keeps_dco_off() {
     ] {
         let gateway = Gateway::new();
         openvpn_profile(&gateway, template);
-        let done = gateway.run(&["gateway"], "", &[]);
+        let done = gateway.run(&["gateway"], "", &SESSIONS);
         assert!(
             done.output.contains("OpenVPN did not come up"),
             "{}",
@@ -347,18 +352,75 @@ fn openvpn_lets_a_static_key_through_and_keeps_dco_off() {
             .position(|arg| *arg == "--remote")
             .expect("--remote");
         assert_eq!(args[remote + 1..remote + 4], ["192.0.2.10", "1194", "udp"]);
+        // The sessions take the tunnel by their table, which OpenVPN's up script points at the
+        // tunnel each time it opens it; the main table keeps the egress.
+        assert!(
+            line.contains("--route-noexec --setenv SESSION_TABLE 100")
+                && !line.contains("--redirect-gateway"),
+            "{line}"
+        );
+        let up = std::fs::read_to_string(gateway.state().join("up.sh")).expect("an up script");
+        assert!(
+            up.contains(r#"ip route replace default dev "$dev" table "$SESSION_TABLE""#),
+            "{up}"
+        );
     }
 }
 
 #[test]
-fn a_gateway_serves_the_sessions_on_its_addressed_interface_beside_a_fallback_tunnel() {
-    // A host with ipip loaded puts `tunl0` in every namespace, listed before the container's own links.
+fn a_gateway_forwards_each_sessions_network_into_its_tunnel_and_none_to_another() {
     let gateway = Gateway::new();
-    openvpn_profile(&gateway, "client\ndev tun\n");
-    let done = gateway.run(&["gateway"], "", &[]);
+    gateway.write(
+        "env",
+        "KIND=wireguard\nENDPOINT_HOST=192.0.2.10\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\nDNS_UPSTREAM=\nWG_ADDRESS=10.2.0.2/32\nWG_MTU=\n",
+    );
+    gateway.write("wg0.conf", "[Interface]\n");
+    let ruleset = gateway.ruleset();
+    let nft = ruleset.to_string_lossy();
+    let mut env = SESSIONS.to_vec();
+    env.push(("NFT", &nft));
+    let done = gateway.run(&["gateway"], "", &env);
     assert!(
+        done.output.contains("via eth0, sessions in 10.230.0.0/16"),
+        "{}",
         done.output
-            .contains("via eth0, sessions on eth1 (172.30.0.2)"),
+    );
+    let rules = std::fs::read_to_string(&ruleset).expect("a ruleset");
+    let sessions = r#"{ "eth0", "wg0", "lo" }"#;
+    for rule in [
+        format!(r#"iifname != {sessions} udp dport 53 accept"#),
+        format!(r#"iifname != {sessions} oifname "wg0" accept"#),
+        format!(r#"iifname "wg0" oifname != {sessions} ct state established,related accept"#),
+        format!(r#"oifname != {sessions} accept"#),
+        format!(r#"meta nfproto ipv4 iifname != {sessions} fib saddr . iif oif missing drop"#),
+    ] {
+        assert!(rules.contains(&rule), "{rule}\n{rules}");
+    }
+    assert!(
+        !rules.contains("eth1"),
+        "no session's interface is singled out: {rules}"
+    );
+    // Only what comes from the sessions takes the tunnel, by a table of its own; replies to the
+    // sessions keep the main table.
+    for call in [
+        "ip route replace default dev wg0 table 100",
+        "ip rule add to 10.230.0.0/16 table main priority 99",
+        "ip rule add from 10.230.0.0/16 table 100 priority 100",
+    ] {
+        assert!(
+            done.calls.iter().any(|made| made == call),
+            "{call}: {:?}",
+            done.calls
+        );
+    }
+    let started_alone = Gateway::new();
+    started_alone.write(
+        "env",
+        "KIND=wireguard\nENDPOINT_HOST=192.0.2.10\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\n",
+    );
+    let done = started_alone.run(&["gateway"], "", &[]);
+    assert!(
+        !done.ok && done.output.contains("SESSIONS_NET"),
         "{}",
         done.output
     );
@@ -508,7 +570,7 @@ fn a_gateway_docker_starts_again_waits_for_a_tunnel_of_its_own() {
         std::fs::write(state.join(name), "").expect("written");
     }
     std::fs::write(state.join("dns"), "10.8.0.1\n").expect("written");
-    let done = gateway.run(&["gateway"], "", &[]);
+    let done = gateway.run(&["gateway"], "", &SESSIONS);
     assert!(
         done.output.contains("OpenVPN did not come up"),
         "{}",

@@ -31,7 +31,8 @@
 //! session whose template names DNS servers of its own asks a resolver of its own instead
 //! ([`resolver_name`]), the gateway image run as `resolver` with those servers on the server's
 //! network and the session's, which answers as Docker's resolver answers a container with them
-//! there. A session on a VPN profile stays on its gateway's network ([`crate::vpn::gateways`]).
+//! there. A session on a VPN profile has an internal network of its own in `vpn_subnets` instead,
+//! which its gateway joins at the same host.
 //!
 //! The networks go with the session's last running container; [`reconcile`] joins the server and
 //! the router again after either was made anew, and removes the networks no running session
@@ -50,6 +51,8 @@ use crate::running::Host;
 
 /// The start of the name of every session's network.
 pub const NAME_PREFIX: &str = "sealskin-session-";
+/// What follows the session in the name of its network for a VPN profile.
+const VPN_MARK: &str = "-vpn-";
 /// The start of the name of a node's router.
 const ROUTER_PREFIX: &str = "sealskin-router-";
 /// The label that marks a node's router.
@@ -60,7 +63,7 @@ const RESOLVER_PREFIX: &str = "sealskin-resolver-";
 const RESOLVER_LABEL: &str = "sealskin.resolver";
 /// The size of a session's network.
 pub const BITS: u32 = 27;
-/// The host of a session's network the router takes; the engine hands out the
+/// The host of a session's network the router or the VPN gateway takes; the engine hands out the
 /// upper half alone, so it stays free for one made anew.
 pub const INFRA_HOST: u32 = 2;
 /// Seconds a network with no running container may still belong to a launch in progress.
@@ -90,6 +93,12 @@ static HOST_ROUTE: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String,
 #[must_use]
 pub fn name_of(session_id: &str) -> String {
     format!("{NAME_PREFIX}{session_id}")
+}
+
+/// The name of a session's network for the VPN gateway of `key`.
+#[must_use]
+pub fn vpn_name(session_id: &str, key: &str) -> String {
+    format!("{NAME_PREFIX}{session_id}{VPN_MARK}{key}")
 }
 
 /// The name of a node's router.
@@ -680,8 +689,11 @@ async fn listed(
         .filter_map(|network| network["Name"].as_str())
         .filter(|name| {
             name.starts_with(NAME_PREFIX)
-                && session_id
-                    .is_none_or(|session_id| name.strip_prefix(NAME_PREFIX) == Some(session_id))
+                && session_id.is_none_or(|session_id| {
+                    name.strip_prefix(NAME_PREFIX).is_some_and(|rest| {
+                        rest == session_id || rest.starts_with(&format!("{session_id}{VPN_MARK}"))
+                    })
+                })
         })
         .map(str::to_owned)
         .collect())
@@ -739,7 +751,7 @@ pub async fn reconcile(
                 join_server(client, host, &network_name).await?;
                 log::info!("Joined {network_name} again, whose session still runs.");
             }
-            if !members.contains(&name.as_str()) {
+            if !network_name.contains(VPN_MARK) && !members.contains(&name.as_str()) {
                 ensure_router(client, host, router).await?;
                 let via = subnets(&network)
                     .first()
@@ -936,6 +948,10 @@ mod tests {
             "a room's other servers get their own"
         );
         assert_eq!(resolver_session(&resolver), Some("s-1"));
+        assert_eq!(
+            vpn_name("s-1", "5290d3bca48e"),
+            "sealskin-session-s-1-vpn-5290d3bca48e"
+        );
     }
 
     #[test]

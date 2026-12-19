@@ -28,12 +28,15 @@ other session as before.
 ## How a session is routed
 
 On a node running Docker, a session that chose a profile and an endpoint is
-started on an internal Docker network of its own. An internal network has no
-route out, so the session reaches nothing on its own. Beside it, the node
-runs a **gateway** container from the image `SEALSKIN_VPN_IMAGE`
-(`ghcr.io/selkies-project/sealskin-vpn`) that holds the one tunnel to the
-endpoint, forwards the sessions' traffic into the tunnel and nowhere else, and
-answers their DNS through it. The session's `/etc/resolv.conf` names the
+started on an internal Docker network of its own, a `/27` of
+`SEALSKIN_VPN_SUBNETS`. An internal network has no route out, so the session
+reaches nothing on its own. The node runs a **gateway** container from the
+image `SEALSKIN_VPN_IMAGE` (`ghcr.io/selkies-project/sealskin-vpn`) on the
+server's network that holds the one tunnel to the endpoint and joins each
+session's network at its `.2` as the session starts: it forwards every
+session's traffic into the tunnel and nowhere else, never from one session's
+network to another's, and answers their DNS through it, so the sessions of one
+profile share no network segment. The session's `/etc/resolv.conf` names the
 gateway, and a one-shot helper from the same image, run in the session's
 network namespace right after it starts, points the session's default route
 at the gateway. The server's own container joins the network to reach the
@@ -375,7 +378,7 @@ deployment with its node and the sessions on it.
 | Setting | Meaning |
 | --- | --- |
 | `SEALSKIN_VPN_IMAGE` | The gateway image, and the helper that sets a session's route. A node pulls it on first use; pin it to the server's version (`sealskin-vpn:<version>`) rather than `latest`, so that a pull on a new node brings the image the server was tested with. A server built from `main` takes `sealskin-vpn:main`. |
-| `SEALSKIN_VPN_SUBNETS` | The range the gateways' internal networks are carved from, one `/24` each (`10.230.0.0/16`). Change it when it collides with a network the host reaches. |
+| `SEALSKIN_VPN_SUBNETS` | The range the internal networks of the sessions on a profile are carved from, one `/27` each (`10.230.0.0/16`). Change it when it collides with a network the host reaches. |
 | `SEALSKIN_VPN_HUB_SUBNET` | On Kubernetes, the network a hub and its spokes take their addresses from (`10.231.0.0/16`), the hub at `.1`. |
 | `SEALSKIN_VPN_LOCAL_CIDRS` | On Kubernetes, the networks a session pod and a hub keep reaching directly beside the tunnel: the private ranges by default. |
 | `SEALSKIN_VPN_PROFILES_PATH` | The shared record of the profiles. |

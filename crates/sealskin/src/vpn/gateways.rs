@@ -5,10 +5,13 @@
 //! The gateways that carry sessions' traffic through a VPN profile on Docker, as the Python
 //! server's `vpn` keeps them.
 //!
-//! A session that chose a profile and an endpoint starts on an internal network of its own, which
-//! has no route out, beside a gateway container (`vpn_image`) that holds the one tunnel to the
-//! endpoint, forwards the sessions' traffic into it and nowhere else, and answers their DNS through
-//! it. The server's own container joins the network to reach the session, the session's
+//! A session that chose a profile and an endpoint starts on an internal network of its own (a
+//! `/27` of `vpn_subnets`, [`attach`]), which has no route out, and which the gateway container
+//! (`vpn_image`) of that profile and endpoint joins at
+//! [`crate::provider::networks::INFRA_HOST`]: the gateway holds the one tunnel to the endpoint,
+//! forwards each session's traffic into it and nowhere else, never from one session's network to
+//! another's, and answers their DNS through it, so the sessions of one profile share no segment.
+//! The server's own container joins the network to reach the session, the session's
 //! `/etc/resolv.conf` names the gateway, and a one-shot helper from the same image, run in the
 //! session's network namespace, points its default route at the gateway
 //! ([`crate::provider::launch`]). Where the server joins it as a container on Docker, the network
@@ -17,7 +20,9 @@
 //! Docker's rules for internal networks, which drop them before they reach the gateway; a kernel
 //! without macvlan refuses the link, and the network is made again as a bridge. The server's
 //! container, which inherits the host's `ip_forward`, is held to forwarding nothing
-//! ([`SERVER_ENDPOINT`], [`SERVER_RULES`]), so it is no way out past the gateway.
+//! ([`SERVER_ENDPOINT`], [`SERVER_RULES`]), so it is no way out past the gateway. A gateway runs
+//! on the server's network alone until sessions join it; one an earlier server started, on a
+//! network shared by its sessions, is not given new ones.
 //!
 //! One gateway per profile and endpoint on a node carries every session that picked them, so a
 //! provider's device limit is spent once per endpoint in use, and `max_tunnels` caps the gateways
@@ -35,7 +40,7 @@ use std::time::{Duration, Instant};
 use hyper::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 
-use super::render::{self, GATEWAY_HOST};
+use super::render;
 use super::{MESH_KINDS, mesh_egress, truthy};
 use crate::docker::{self, Client, Failure, escaped, query};
 use crate::provider::{INSTANCE_LABEL, LaunchError, MANAGED_BY_LABEL, Step};
@@ -53,6 +58,8 @@ pub const PROFILE_LABEL: &str = "sealskin.vpn.profile";
 pub const ENDPOINT_LABEL: &str = "sealskin.vpn.endpoint";
 /// The start of the name of every gateway's container and network.
 pub const NAME_PREFIX: &str = "sealskin-vpn-";
+/// The label of a gateway that serves each session on a network of its own, and its value.
+const LAYOUT_LABEL: (&str, &str) = ("sealskin.vpn.layout", "session-networks");
 /// What the one-shot helpers run from the gateway image are labelled.
 pub const HELPER_VALUE: &str = "sealskin-vpn-helper";
 /// Seconds a gateway gets to bring its tunnel up.
@@ -284,7 +291,7 @@ fn refused(status: StatusCode, detail: impl Into<String>) -> LaunchError {
     LaunchError::Refused(status, detail.into())
 }
 
-/// The labels of a gateway and its network.
+/// The labels of a gateway.
 fn labels(app: &App, key: &str, profile_id: &str, endpoint_id: &str) -> Value {
     json!({
         MANAGED_LABEL: MANAGED_VALUE,
@@ -292,6 +299,7 @@ fn labels(app: &App, key: &str, profile_id: &str, endpoint_id: &str) -> Value {
         KEY_LABEL: key,
         PROFILE_LABEL: profile_id,
         ENDPOINT_LABEL: endpoint_id,
+        LAYOUT_LABEL.0: LAYOUT_LABEL.1,
     })
 }
 
@@ -380,26 +388,6 @@ async fn own_addresses(client: &Client, app: &App, step: &Step) -> Vec<String> {
     found.into_iter().filter(|address| ipv4(address)).collect()
 }
 
-/// The first `/24` of `vpn_subnets` no network of the engine overlaps.
-async fn free_subnet(client: &Client, app: &App) -> Result<String, LaunchError> {
-    let path = format!("/networks?{}", query(&[("filters", "{}")]));
-    let networks = client.call(Method::GET, &path, None).await?;
-    let used: Vec<String> = networks
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|network| {
-            network["IPAM"]["Config"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|config| config["Subnet"].as_str().map(str::to_owned))
-        })
-        .collect();
-    render::free_subnet(&app.settings.vpn_subnets, &used)
-        .map_err(|why| refused(StatusCode::INTERNAL_SERVER_ERROR, why))
-}
-
 /// Write a gateway's rendered files under the node's state; the folder.
 fn write_files(
     app: &App,
@@ -426,23 +414,34 @@ fn write_files(
     Ok(folder)
 }
 
-/// What a launch wires the session with: the gateway's key, network, address, and the engine
-/// host's path of the file the session mounts as its `/etc/resolv.conf`.
-fn info(app: &App, key: &str, network: &str, gateway_ip: &str) -> Value {
-    let resolv_conf = files_dir(app, key).join("resolv.conf");
-    json!({
-        "key": key,
-        "network": network,
-        "gateway_ip": gateway_ip,
-        "resolv_conf": host(app).translate(&resolv_conf.to_string_lossy()),
-    })
+/// Remove the resolver files of the sessions behind the gateway of `key` that ended; one a launch
+/// in progress wrote is left for [`ORPHAN_GRACE`].
+fn prune_resolvers(app: &App, key: &str) {
+    let sessions = app.sessions.read().unwrap_or_else(PoisonError::into_inner);
+    let folder = files_dir(app, key).join("sessions");
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let young = entry
+            .metadata()
+            .and_then(|found| found.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age.as_secs_f64() < ORPHAN_GRACE);
+        let ended = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|session| !sessions.contains_key(session));
+        if ended && !young {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
-fn gateway_ip(container: &Value, network: &str) -> String {
-    container["NetworkSettings"]["Networks"][network]["IPAddress"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
+/// The file a session mounts as its `/etc/resolv.conf`, naming its gateway.
+fn resolv_path(app: &App, key: &str, session_id: &str) -> PathBuf {
+    files_dir(app, key)
+        .join("sessions")
+        .join(format!("{session_id}.conf"))
 }
 
 fn status_of(container: &Value) -> &str {
@@ -510,12 +509,12 @@ fn server_join(instance: &str) -> Value {
     })
 }
 
-/// What docker-py posts to make a gateway's internal network of `driver` on `subnet`.
+/// What makes a session's internal network of `driver` on `subnet` for its gateway.
 fn network_body(name: &str, driver: &str, subnet: &str, labels: &Value) -> Value {
     json!({
         "Name": name,
         "Driver": driver,
-        "IPAM": { "Driver": "default", "Config": [{ "Subnet": subnet, "IPRange": null, "Gateway": null, "AuxiliaryAddresses": null }] },
+        "IPAM": crate::provider::networks::ipam(subnet),
         "Labels": labels,
         "Internal": true,
     })
@@ -684,19 +683,25 @@ async fn wait_healthy(
     ))
 }
 
-/// The gateway of a profile and an endpoint once its tunnel is up, none where one is to be
-/// started: a running one is waited for, one that stopped is brought back in place while
-/// sessions sit on its network, and torn down otherwise.
+/// Whether the gateway of a profile and an endpoint is up: a running one is waited for, one that
+/// stopped is brought back in place while sessions use it, and torn down otherwise. One an
+/// earlier server started, whose sessions share its network, takes no new session while it has
+/// any, and is torn down once it has none.
+///
+/// # Errors
+///
+/// 409 for a gateway of an earlier server with sessions; 502 when its tunnel does not come back;
+/// the engine's refusals.
 async fn running(
     client: &Client,
     app: &App,
     record: &Map<String, Value>,
     endpoint: &Map<String, Value>,
     key: &str,
-) -> Result<Option<Value>, LaunchError> {
-    let network = name_of(key);
-    let Some(existing) = inspect(client, "containers", &network).await? else {
-        return Ok(None);
+) -> Result<bool, LaunchError> {
+    let name = name_of(key);
+    let Some(existing) = inspect(client, "containers", &name).await? else {
+        return Ok(false);
     };
     let id = existing["Id"].as_str().unwrap_or_default().to_owned();
     let existing = client
@@ -706,24 +711,34 @@ async fn running(
             None,
         )
         .await?;
+    if existing["Config"]["Labels"][LAYOUT_LABEL.0] != LAYOUT_LABEL.1 {
+        if in_use(app, key) > 0 {
+            return Err(refused(
+                StatusCode::CONFLICT,
+                format!(
+                    "The VPN '{}' ({}) still carries sessions started before this server was updated; it takes new ones once they end.",
+                    text(record, "name"),
+                    text(endpoint, "label")
+                ),
+            ));
+        }
+        log::info!("The VPN gateway {name} predates this server; starting it again.");
+        teardown(client, app, key).await?;
+        return Ok(false);
+    }
     let status = status_of(&existing);
     let health = health_of(&existing);
     if status == "running" && matches!(health, Some("healthy" | "starting")) {
         if health == Some("starting") {
             wait_healthy(client, &id, record, endpoint, key).await?;
         }
-        return Ok(Some(info(
-            app,
-            key,
-            &network,
-            &gateway_ip(&existing, &network),
-        )));
+        return Ok(true);
     }
     if in_use(app, key) > 0 {
-        // Sessions sit on its network; rebuilding it would cut them off, so it is brought back in place.
+        // Sessions sit behind it; rebuilding it would cut them off, so it is brought back in place.
         let path = if status == "running" {
             log::info!(
-                "The VPN gateway {network} is {}; restarting it for the sessions on it.",
+                "The VPN gateway {name} is {}; restarting it for the sessions on it.",
                 health.unwrap_or("unhealthy")
             );
             format!(
@@ -733,79 +748,52 @@ async fn running(
             )
         } else {
             log::info!(
-                "The VPN gateway {network} is {status}; starting it again for the sessions on it."
+                "The VPN gateway {name} is {status}; starting it again for the sessions on it."
             );
             format!("/containers/{}/start", escaped(&id))
         };
         client.call(Method::POST, &path, None).await?;
         wait_healthy(client, &id, record, endpoint, key).await?;
-        let existing = client
-            .call(
-                Method::GET,
-                &format!("/containers/{}/json", escaped(&id)),
-                None,
-            )
-            .await?;
-        return Ok(Some(info(
-            app,
-            key,
-            &network,
-            &gateway_ip(&existing, &network),
-        )));
+        return Ok(true);
     }
-    log::info!("The VPN gateway {network} is {status}; starting it again.");
+    log::info!("The VPN gateway {name} is {status}; starting it again.");
     teardown(client, app, key).await?;
-    Ok(None)
+    Ok(false)
 }
 
-/// What a gateway's network is made of: the gateway's key, the `/24`, the gateway's address on
-/// it, and the labels of both.
-struct Plan<'a> {
-    key: &'a str,
-    subnet: &'a str,
-    gateway_ip: &'a str,
-    labels: &'a Value,
-}
-
-/// Make a gateway's network and its container on it, joined to the server's network and
-/// started, and join the server to it; whether the server joined, and the container.
+/// Make a gateway on the server's network (the engine's default bridge for a server on the host)
+/// and start it; its container.
 async fn make(
     client: &Client,
     app: &App,
-    driver: &str,
     image: &str,
-    plan: &Plan<'_>,
-) -> Result<(bool, String), Failure> {
-    let Plan {
-        key,
-        subnet,
-        gateway_ip,
-        labels,
-    } = *plan;
-    let network_name = name_of(key);
-    let body = network_body(&network_name, driver, subnet, labels);
-    let created = client
-        .call(Method::POST, "/networks/create", Some(&body))
-        .await?;
-    let network_id = created["Id"].as_str().unwrap_or_default().to_owned();
-    client
-        .call(
-            Method::GET,
-            &format!("/networks/{}", escaped(&network_id)),
-            None,
-        )
-        .await?;
+    key: &str,
+    labels: &Value,
+) -> Result<String, Failure> {
+    let name = name_of(key);
     let folder = files_dir(app, key);
     let mut options = Map::new();
     options.insert("image".into(), json!(image));
-    options.insert("name".into(), json!(network_name));
+    options.insert("name".into(), json!(name));
     options.insert("labels".into(), labels.clone());
     options.insert("cap_add".into(), json!(["NET_ADMIN"]));
     options.insert("devices".into(), json!(["/dev/net/tun:/dev/net/tun"]));
     options.insert("healthcheck".into(), healthcheck());
+    // Loose reverse-path filtering, whatever the host hands down: the gateway's own queries and
+    // health check leave by the tunnel while its main table's default stays on the egress network,
+    // so their replies fail a strict check. Its rules hold each session to its own network's
+    // addresses instead.
     options.insert(
         "sysctls".into(),
-        json!({ "net.ipv4.ip_forward": "1", "net.ipv6.conf.all.disable_ipv6": "1" }),
+        json!({
+            "net.ipv4.ip_forward": "1",
+            "net.ipv6.conf.all.disable_ipv6": "1",
+            "net.ipv4.conf.all.rp_filter": "2",
+        }),
+    );
+    options.insert(
+        "environment".into(),
+        json!({ "SESSIONS_NET": app.settings.vpn_subnets }),
     );
     options.insert(
         "volumes".into(),
@@ -815,10 +803,9 @@ async fn make(
         "restart_policy".into(),
         json!({ "Name": "on-failure", "MaximumRetryCount": 5 }),
     );
-    options.insert("network".into(), json!(network_name));
     options.insert(
-        "networking_config".into(),
-        json!({ network_name.clone(): { "IPAMConfig": { "IPv4Address": gateway_ip } } }),
+        "network".into(),
+        json!(host(app).network.unwrap_or_else(|| "bridge".into())),
     );
     let (_, body) = crate::provider::create_body(&options).map_err(|why| Failure {
         status: None,
@@ -827,7 +814,7 @@ async fn make(
     let created = client
         .call(
             Method::POST,
-            &format!("/containers/create?{}", query(&[("name", &network_name)])),
+            &format!("/containers/create?{}", query(&[("name", &name)])),
             Some(&body),
         )
         .await?;
@@ -839,24 +826,6 @@ async fn make(
             None,
         )
         .await?;
-    let egress = host(app).network.unwrap_or_else(|| "bridge".into());
-    let egress = client
-        .call(
-            Method::GET,
-            &format!("/networks/{}", escaped(&egress)),
-            None,
-        )
-        .await?;
-    client
-        .call(
-            Method::POST,
-            &format!(
-                "/networks/{}/connect",
-                escaped(egress["Id"].as_str().unwrap_or_default())
-            ),
-            Some(&json!({ "Container": container_id, "EndpointConfig": {} })),
-        )
-        .await?;
     client
         .call(
             Method::POST,
@@ -864,8 +833,86 @@ async fn make(
             None,
         )
         .await?;
-    let joined = connect_server(client, app, &network_id).await?;
-    Ok((joined, container_id))
+    Ok(container_id)
+}
+
+/// Put a session on a network of its own behind the gateway of `key`, made where it is missing:
+/// the gateway joins it at [`crate::provider::networks::INFRA_HOST`] and the server's container
+/// joins it with forwarding off, and the session's resolver file names the gateway. What the
+/// launch wires the session with: the gateway's key, the network, the gateway's address on it,
+/// and the engine host's path of the file the session mounts as its `/etc/resolv.conf`.
+///
+/// # Errors
+///
+/// 500 with no `/27` left in `vpn_subnets`; the engine's refusals.
+pub async fn attach(
+    client: &Client,
+    app: &App,
+    key: &str,
+    session_id: &str,
+    step: &Step,
+) -> Result<Value, LaunchError> {
+    use crate::provider::networks;
+    let host = host(app);
+    let name = networks::vpn_name(session_id, key);
+    let mut labels = networks::labels(&host, session_id);
+    labels.insert(KEY_LABEL.into(), json!(key));
+    let labels = Value::Object(labels);
+    let drivers = sessions_drivers(client, app).await;
+    let mut gateway_ip = String::new();
+    for (index, driver) in drivers.iter().enumerate() {
+        let subnet = networks::make(
+            client,
+            &name,
+            &app.settings.vpn_subnets,
+            "vpn_subnets",
+            |subnet| network_body(&name, driver, subnet, &labels),
+        )
+        .await?;
+        let address = networks::infra_address(&subnet).unwrap_or_default();
+        match networks::join(client, &name, &name_of(key), Some(&address), json!({})).await {
+            Ok(_) => {
+                gateway_ip = address;
+                break;
+            }
+            Err(failure) => {
+                let _ = client
+                    .call(
+                        Method::DELETE,
+                        &format!("/networks/{}", escaped(&name)),
+                        None,
+                    )
+                    .await;
+                if failure.status.is_none() || index + 1 == drivers.len() {
+                    return Err(failure.into());
+                }
+                log::warn!(
+                    "The VPN gateway {} could not join a {driver} network ({failure}); its sessions get a bridge.",
+                    name_of(key)
+                );
+            }
+        }
+    }
+    if connect_server(client, app, &name).await? {
+        hold_server(client, app, step).await?;
+    }
+    let path = resolv_path(app, key, session_id);
+    let written = (|| {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, format!("nameserver {gateway_ip}\n"))?;
+        // The session's user reads it.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+    })();
+    written.map_err(|error| LaunchError::Failed(error.to_string()))?;
+    Ok(json!({
+        "key": key,
+        "network": name,
+        "gateway_ip": gateway_ip,
+        "resolv_conf": host.translate(&path.to_string_lossy()),
+    }))
 }
 
 /// Start the gateway of a profile and an endpoint, and wait for its tunnel.
@@ -876,8 +923,8 @@ async fn start(
     endpoint: &Map<String, Value>,
     key: &str,
     step: &Step,
-) -> Result<Value, LaunchError> {
-    let network = name_of(key);
+) -> Result<(), LaunchError> {
+    let name = name_of(key);
     let image = local_image(client, app, step).await?;
     step(
         "vpn",
@@ -886,12 +933,6 @@ async fn start(
             ("endpoint", &text(endpoint, "label")),
         ],
     );
-    let subnet = free_subnet(client, app).await?;
-    let gateway_ip = subnet
-        .split_once('/')
-        .and_then(|(base, _)| base.parse::<std::net::Ipv4Addr>().ok())
-        .map(|base| std::net::Ipv4Addr::from(u32::from(base) + GATEWAY_HOST).to_string())
-        .unwrap_or_default();
     // Reading the node's addresses starts a container, and only a mesh profile that leaves by this
     // node has anything to hold its sessions off; the other kinds send every address down a tunnel.
     let held =
@@ -900,49 +941,21 @@ async fn start(
         } else {
             Vec::new()
         };
-    let files = render::render(
+    let mut files = render::render(
         record,
         endpoint,
-        &gateway_ip,
+        "",
         &held,
         &app.node_id,
         &app.settings.store_key,
     )
     .map_err(|unusable| refused(StatusCode::SERVICE_UNAVAILABLE, unusable.0))?;
+    // Each session's names the gateway on its own network ([`attach`]).
+    files.shift_remove("resolv.conf");
+    write_files(app, key, &files).map_err(|error| LaunchError::Failed(error.to_string()))?;
     let labels = labels(app, key, &text(record, "id"), &text(endpoint, "id"));
-    let plan = Plan {
-        key,
-        subnet: &subnet,
-        gateway_ip: &gateway_ip,
-        labels: &labels,
-    };
-    let drivers = sessions_drivers(client, app).await;
-    let mut made = None;
-    for (index, driver) in drivers.iter().enumerate() {
-        write_files(app, key, &files).map_err(|error| LaunchError::Failed(error.to_string()))?;
-        match make(client, app, driver, &image, &plan).await {
-            Ok(done) => {
-                made = Some(done);
-                break;
-            }
-            Err(failure) => {
-                let _ = teardown(client, app, key).await;
-                if failure.status.is_none() || index + 1 == drivers.len() {
-                    return Err(failure.into());
-                }
-                log::warn!(
-                    "The VPN gateway {network} could not join a {driver} network ({failure}); its sessions get a bridge."
-                );
-            }
-        }
-    }
-    let Some((joined, container_id)) = made else {
-        return Err(LaunchError::Failed("no driver to try".into()));
-    };
     let up = async {
-        if joined {
-            hold_server(client, app, step).await?;
-        }
+        let container_id = make(client, app, &image, key, &labels).await?;
         wait_healthy(client, &container_id, record, endpoint, key).await
     }
     .await;
@@ -951,11 +964,11 @@ async fn start(
         return Err(error);
     }
     log::info!(
-        "VPN gateway {network} is up for '{}' ({}) at {gateway_ip}.",
+        "VPN gateway {name} is up for '{}' ({}).",
         text(record, "name"),
         text(endpoint, "label")
     );
-    Ok(info(app, key, &network, &gateway_ip))
+    Ok(())
 }
 
 /// The gateways of a profile up across the deployment: this node's as the engine shows them, the
@@ -1136,16 +1149,18 @@ impl Drop for Starting<'_> {
     }
 }
 
-/// The gateway a session needs, started where it is not running: its `key`, `network`,
-/// `gateway_ip`, and `resolv_conf`, the engine host's path of the file the session mounts as its
-/// `/etc/resolv.conf`; on Kubernetes, the spoke `who` (the session) joins the profile's hub with
+/// The gateway a session needs, started where it is not running, and the session's own network
+/// behind it ([`attach`]): its `key`, `network`, `gateway_ip`, and `resolv_conf`, the engine host's
+/// path of the file the session mounts as its `/etc/resolv.conf`; on Kubernetes, the spoke `who`
+/// (the session, and a room's application after a colon) joins the profile's hub with
 /// ([`super::hubs::acquire`]). And the hold that counts it in use until the caller registers the
 /// session and drops it.
 ///
 /// # Errors
 ///
-/// 409 at the profile's cap, 502 when the tunnel does not come up, 503 when the profile's secrets
-/// cannot be read, 500 with no `/24` left; the engine's refusal.
+/// 409 at the profile's cap or for a gateway an earlier server started that still has sessions,
+/// 502 when the tunnel does not come up, 503 when the profile's secrets cannot be read, 500 with
+/// no `/27` left; the engine's refusal.
 pub async fn acquire(
     app: &Arc<App>,
     record: &Map<String, Value>,
@@ -1168,13 +1183,12 @@ pub async fn acquire(
             return super::hubs::acquire(app, kube, record, endpoint, who, step).await;
         }
         let client = docker::client().await.map_err(LaunchError::Failed)?;
-        match running(&client, app, record, endpoint, &key).await? {
-            Some(info) => Ok(info),
-            None => {
-                claim(app, record, endpoint).await?;
-                start(&client, app, record, endpoint, &key, step).await
-            }
+        if !running(&client, app, record, endpoint, &key).await? {
+            claim(app, record, endpoint).await?;
+            start(&client, app, record, endpoint, &key, step).await?;
         }
+        let session_id = who.split(':').next().unwrap_or(who);
+        attach(&client, app, &key, session_id, step).await
     }
     .await;
     drop(starting);
@@ -1293,6 +1307,7 @@ pub async fn reconcile(app: &Arc<App>) {
             .as_str()
             .unwrap_or_default()
             .trim_start_matches('/');
+        prune_resolvers(app, key);
         if in_use(app, key) == 0 {
             let created = container["Created"]
                 .as_str()
