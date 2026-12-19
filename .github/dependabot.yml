@@ -27,6 +27,9 @@ updates:
       - dependency-name: fumadocs-core
       - dependency-name: fumadocs-mdx
       - dependency-name: fumadocs-ui
+      # Each fumadocs-python major takes a fumadocs-core major as its peer
+      - dependency-name: fumadocs-python
+        update-types: ["version-update:semver-major"]
       # The aliased package takes one Next major
       - dependency-name: next
         update-types: ["version-update:semver-major"]
