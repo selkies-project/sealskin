@@ -93,7 +93,7 @@ fn bench(criterion: &mut Criterion) {
         bencher.iter(|| matches(black_box(&token), black_box(&token)));
     });
 
-    let root = tempfile::tempdir().expect("a directory");
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let storage = root.path().join("storage");
     std::fs::create_dir_all(&storage).expect("a directory");
     let real = storage.canonicalize().expect("the storage");
