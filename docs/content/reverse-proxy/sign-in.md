@@ -76,10 +76,11 @@ So SealSkin does not take the proxy on trust. The headers count only when:
 
 The dashboard shows the state under **Sign In**, with a **Test** button that
 runs the check again, and the server log names the header at every change.
-A passing check is repeated every minute while the web app is in use; a
-failing one is tried again after 15 seconds, and a made-up value that
-arrived from a browser holds for five minutes or until **Test** finds it
-gone.
+A passing check is repeated every minute while the web app is in use, and
+one more than two minutes old counts for nothing: the next request waits
+until the proxy has been asked again. A failing one is tried again after 15
+seconds, and a made-up value that arrived from a browser holds for five
+minutes or until **Test** finds it gone.
 
 A server that cannot reach its public address, behind a router that does not
 turn its own address around, asks the proxy directly instead when

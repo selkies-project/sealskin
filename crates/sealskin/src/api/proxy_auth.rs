@@ -24,8 +24,9 @@
 //! or from a browser within [`FORGED_SECONDS`]; header sign-ins are refused), or `unreachable` (the
 //! node could not reach its own entrance; header sign-ins are refused unless
 //! `proxy_auth_unchecked` says to believe the proxy regardless). A `guarded` result is kept for
-//! [`GUARDED_SECONDS`] and then renewed in the background by the next request; any other is asked
-//! again after [`RETRY_SECONDS`], so a proxy that was put right is believed at once.
+//! [`GUARDED_SECONDS`] and then renewed in the background by the next request; past
+//! [`BELIEVED_SECONDS`] it says nothing any more and a request waits for the renewal. Any other is
+//! asked again after [`RETRY_SECONDS`], so a proxy that was put right is believed at once.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,6 +46,8 @@ pub const MARK: &str = "proxy-check";
 pub const FORGED: &str = "sealskin forged";
 /// How long a `guarded` result is kept before it is renewed.
 pub const GUARDED_SECONDS: f64 = 60.0;
+/// How old a `guarded` result may be for a request to count on it while it is renewed.
+pub const BELIEVED_SECONDS: f64 = 2.0 * GUARDED_SECONDS;
 /// How long any other result is kept before it is asked again.
 pub const RETRY_SECONDS: f64 = 15.0;
 /// How long a forged header that arrived from a browser keeps header sign-ins refused.
@@ -450,7 +453,9 @@ pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
         .filter(|outcome| outcome.key == key);
     if let Some(kept) = kept.filter(|_| !again) {
         let age = now() - kept.checked;
-        if kept.state == "guarded" {
+        let guarded = kept.state == "guarded";
+        // A clock set back leaves a result from the future, whose age is unknown.
+        if guarded && (0.0..=BELIEVED_SECONDS).contains(&age) {
             // A request is not held up to confirm what held a minute ago.
             let renew = age > GUARDED_SECONDS
                 && !std::mem::replace(&mut app.proxy_check.kept().renewing, true);
@@ -464,7 +469,7 @@ pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
             }
             return view(&kept);
         }
-        if age <= RETRY_SECONDS {
+        if !guarded && age <= RETRY_SECONDS {
             return view(&kept);
         }
     }
@@ -475,7 +480,7 @@ pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
         .kept()
         .result
         .as_ref()
-        .is_none_or(|outcome| outcome.key != key || outcome.checked < asked);
+        .is_none_or(|outcome| outcome.key != key || !(asked..=now()).contains(&outcome.checked));
     if stale {
         store(app, key).await;
     }
@@ -530,7 +535,7 @@ mod tests {
     /// The node's public entrance as a proxy answers the check: `signs_in` sends a visitor to its
     /// own page, `passes_on` lets both headers through as written, `drops` lets the request
     /// through without them, `cookie` lets the groups header through for a signed-in visitor
-    /// alone. The requests it saw, as text.
+    /// alone, `hangs` never answers. The requests it saw, as text.
     async fn entrance(mode: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -548,6 +553,13 @@ mod tests {
                 let forged = |names: &[&str]| {
                     json!({ "sealskin": MARK, "forged": names, "trusted": true }).to_string()
                 };
+                if mode == "hangs" {
+                    tokio::spawn(async move {
+                        let _open = stream;
+                        std::future::pending::<()>().await;
+                    });
+                    continue;
+                }
                 let (status, body) = match mode {
                     "passes_on" => ("200 OK", forged(&["Remote-User", "Remote-Groups"])),
                     "drops" => ("200 OK", forged(&[])),
@@ -807,6 +819,74 @@ mod tests {
             .collect();
         call_full(&app, "GET", CHECK_PATH, &unproxied, "").await;
         assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+    }
+
+    /// The node found its proxy guarded `age` seconds ago.
+    fn guarded_since(app: &App, age: f64) {
+        app.proxy_check.kept().result = Some(Outcome {
+            key: settings_key(app),
+            state: "guarded".into(),
+            detail: String::new(),
+            checked: now() - age,
+        });
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_lost_its_guard_while_nobody_was_there_is_asked_before_it_is_believed() {
+        let (port, seen) = entrance("passes_on").await;
+        // The clock set back since makes the result one of the future.
+        for age in [BELIEVED_SECONDS + 1.0, 86_400.0, -3600.0] {
+            let state = tempfile::tempdir().expect("a directory");
+            let app = node(state.path(), port, &[]);
+            guarded_since(&app, age);
+            assert_eq!(
+                status(&app, &named(&app)).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{age}"
+            );
+            assert!(app.users.read().expect("the users").get("alice").is_none());
+        }
+        assert_eq!(seen.lock().expect("seen").len(), 3);
+        // One in use is confirmed behind the request, and refused by the next one.
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        guarded_since(&app, GUARDED_SECONDS + 1.0);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        for _ in 0..200 {
+            if state_of(&app).is_some_and(|(state, _)| state == "open") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn requests_that_wait_for_the_proxy_to_be_asked_share_one_answer() {
+        let (port, seen) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        guarded_since(&app, BELIEVED_SECONDS + 1.0);
+        let headers = named(&app);
+        let answers = futures_util::future::join_all((0..8).map(|_| status(&app, &headers))).await;
+        assert!(answers.iter().all(|(code, _)| *code == StatusCode::OK));
+        assert_eq!(seen.lock().expect("seen").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_renewal_that_hangs_does_not_keep_an_old_result_alive() {
+        let (port, seen) = entrance("hangs").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        guarded_since(&app, GUARDED_SECONDS + 1.0);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        guarded_since(&app, BELIEVED_SECONDS + 1.0);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            state_of(&app).map(|(state, _)| state).as_deref(),
+            Some("unreachable")
+        );
+        assert_eq!(seen.lock().expect("seen").len(), 1);
     }
 
     #[tokio::test]
