@@ -47,6 +47,7 @@ pub(super) const URL_PATTERN: &str = r"^(?:(?:https?|ftp)://|magnet:\?)[^\s\x00-
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/sessions/{session_id}", delete(stop_mine))
+        .route("/api/sessions/{session_id}/end_unopened", post(end_mine))
         .route("/api/sessions/{session_id}/screenshot", get(screenshot))
         .route("/api/sessions/{session_id}/open_url", post(open_url))
         .route("/api/sessions/{session_id}/send_file", post(send_file))
@@ -78,6 +79,34 @@ async fn stop_mine(
     mine(&app, &session_id, &user)?;
     stop_session(&app, &session_id).await;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/sessions/{session_id}/end_unopened`: stop one of the caller's sessions unless it
+/// was opened, as the node asks whose client left while this one launched it.
+async fn end_mine(
+    State(app): State<Shared>,
+    user: SignedIn,
+    Param(session_id): Param<String>,
+) -> Result<Response, HttpError> {
+    mine(&app, &session_id, &user)?;
+    if end_unopened(&app, &session_id).await {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    } else {
+        Err(HttpError::new(
+            StatusCode::CONFLICT,
+            "The session was opened.",
+        ))
+    }
+}
+
+/// Stop a session this node started unless it was opened or has ended; whether it was stopped.
+pub(super) async fn end_unopened(app: &Shared, session_id: &str) -> bool {
+    if !app.running.opened(session_id) {
+        return false;
+    }
+    log::info!("[{session_id}] Its client left during the launch and nobody opened it.");
+    stop_session(app, session_id).await;
+    true
 }
 
 /// The headers and query that let this server into a session's container API.
@@ -284,6 +313,7 @@ pub(in crate::api) async fn open_url(
     })?;
     let url = text(&taken, "url").to_owned();
     let session = mine(&app, &session_id, &user)?;
+    app.running.opened(&session_id);
     let app_id = session
         .get("provider_app_id")
         .and_then(Value::as_str)
@@ -362,6 +392,7 @@ pub(in crate::api) async fn send_file(
         &body,
     )?;
     let session = mine(&app, &session_id, &user)?;
+    app.running.opened(&session_id);
     let mount = session
         .get("host_mount_path")
         .and_then(Value::as_str)

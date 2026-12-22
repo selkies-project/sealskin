@@ -54,6 +54,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/sessions", "GET"),
     ("/api/admin/sessions/{}", "DELETE"),
     ("/api/sessions/{}", "DELETE"),
+    ("/api/sessions/{}/end_unopened", "POST"),
     ("/api/sessions/{}/screenshot", "GET"),
     ("/api/sessions/{}/open_url", "POST"),
     ("/api/sessions/{}/send_file", "POST"),
@@ -146,6 +147,7 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .shift_remove(session_id);
+    app.running.opened(session_id);
     let Some(Value::Object(session)) = removed else {
         log::warn!("Attempted to stop session {session_id}, but it was not found in the database.");
         return;

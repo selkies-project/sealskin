@@ -20,6 +20,7 @@
     "POST /api/admin/bakery/builds/{app_id}": "engine",
     "GET /api/admin/bakery/builds/{build_id}": "engine",
     "POST /api/admin/bakery/try": "engine",
+    "POST /api/sessions/{session_id}/end_unopened": "engine",
     "GET /api/sessions/{session_id}/screenshot": "session",
     "POST /api/sessions/{session_id}/open_url": "session",
     "POST /api/auth/oidc/backchannel-logout": "provider",

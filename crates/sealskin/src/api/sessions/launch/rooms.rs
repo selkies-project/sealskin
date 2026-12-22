@@ -550,56 +550,93 @@ async fn a_launch_says_whether_only_an_origin_apart_serves_its_session() {
     }
 }
 
+/// What became of the session of a launch whose client went away while its instance started.
+enum Afterwards {
+    /// The client asked how the launch ended.
+    Asked,
+    /// Somebody opened the session.
+    Opened,
+    /// Neither.
+    Nobody,
+}
+
 #[tokio::test]
 async fn a_launch_whose_client_went_away_still_starts_its_session() {
     use tower::ServiceExt as _;
     const LAUNCH: &str = "123e4567-e89b-12d3-a456-426614174000";
-    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
-    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
-    timed(&app, json!({})).await;
-    let key = {
-        let users = app.users.read().expect("not poisoned");
-        let mut keys = app.keys.lock().expect("not poisoned");
-        let made = keys.create(&users, "ann", "phone", None, "ann");
-        let Ok((key, _)) = made.expect("written") else {
-            panic!("ann may have a key");
+    for after in [Afterwards::Asked, Afterwards::Opened, Afterwards::Nobody] {
+        let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+        let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+        timed(&app, json!({})).await;
+        let key = {
+            let users = app.users.read().expect("not poisoned");
+            let mut keys = app.keys.lock().expect("not poisoned");
+            let made = keys.create(&users, "ann", "phone", None, "ann");
+            let Ok((key, _)) = made.expect("written") else {
+                panic!("ann may have a key");
+            };
+            key
         };
-        key
-    };
-    let request = axum::http::Request::post("/api/launch/simple")
-        .header("x-sealskin-secret", app.proxy_secret.clone())
-        .header("authorization", format!("Bearer {key}"))
-        .header("x-sealskin-app", "extension")
-        .header("content-type", "application/json")
-        .body(axum::body::Body::from(
-            json!({ "application_id": "kiosk", "launch_id": LAUNCH }).to_string(),
-        ))
-        .expect("a request");
-    let stage = |app: &Shared| {
-        app.running
-            .progress(LAUNCH, "ann")
-            .map(|seen| seen["stage"].as_str().unwrap_or_default().to_owned())
-    };
-    let starting = async {
-        while stage(&app).as_deref() != Some("starting") {
-            tokio::task::yield_now().await;
+        let request = axum::http::Request::post("/api/launch/simple")
+            .header("x-sealskin-secret", app.proxy_secret.clone())
+            .header("authorization", format!("Bearer {key}"))
+            .header("x-sealskin-app", "extension")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({ "application_id": "kiosk", "launch_id": LAUNCH }).to_string(),
+            ))
+            .expect("a request");
+        let seen = || app.running.progress(LAUNCH, "ann").unwrap_or_default();
+        let running = || {
+            let sessions = app.sessions.read().expect("not poisoned");
+            sessions.keys().next().cloned()
+        };
+        let starting = async {
+            while seen()["stage"] != json!("starting") {
+                tokio::task::yield_now().await;
+            }
+        };
+        // The client goes away while the session's instance starts: its request is dropped here.
+        tokio::select! {
+            biased;
+            () = starting => {}
+            answer = crate::api::router(app.clone()).oneshot(request) => {
+                panic!("answered {:?} before the instance started", answer.map(|answer| answer.status()))
+            }
         }
-    };
-    // The client goes away while the session's instance starts: its request is dropped here.
-    tokio::select! {
-        biased;
-        () = starting => {}
-        answer = crate::api::router(app.clone()).oneshot(request) => {
-            panic!("answered {:?} before the instance started", answer.map(|answer| answer.status()))
+        assert!(running().is_none());
+        let moment = std::time::Duration::from_millis(10);
+        for _ in 0..500 {
+            if running().is_some() {
+                break;
+            }
+            tokio::time::sleep(moment).await;
         }
+        let session = running().expect("the launch was carried through");
+        match after {
+            Afterwards::Asked => {
+                while seen()["stage"] != json!("ready") {
+                    tokio::time::sleep(moment).await;
+                }
+            }
+            Afterwards::Opened => assert!(app.running.opened(&session)),
+            Afterwards::Nobody => {
+                for _ in 0..500 {
+                    if running().is_none() {
+                        break;
+                    }
+                    tokio::time::sleep(moment).await;
+                }
+                assert!(running().is_none(), "the session outlived its client");
+                while seen()["stage"] != json!("failed") {
+                    tokio::time::sleep(moment).await;
+                }
+                assert_eq!(seen()["error"], json!(super::ABANDONED));
+                continue;
+            }
+        }
+        tokio::time::sleep(super::RETURN_WAIT * 2).await;
+        assert_eq!(running(), Some(session));
+        assert_eq!(seen()["stage"], json!("ready"));
     }
-    assert!(app.sessions.read().expect("not poisoned").is_empty());
-    for _ in 0..500 {
-        if stage(&app).as_deref() == Some("ready") {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert_eq!(stage(&app).as_deref(), Some("ready"));
-    assert_eq!(app.sessions.read().expect("not poisoned").len(), 1);
 }

@@ -22,6 +22,7 @@
 //! [`SignedIn`] authenticates a request as `security.verify_token` does ([`credentials`]).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -316,12 +317,16 @@ pub fn router(app: Shared) -> Router {
 
 /// Run a request that changes something to its end, though its client goes away first: a proxy
 /// that gave up on a long launch leaves it to be followed by its progress, and work cut off
-/// halfway would leave its containers and its lease behind.
+/// halfway would leave its containers and its lease behind. The work can ask [`client_left`].
 async fn to_its_end(request: Request, next: Next) -> Response {
     if request.method().is_safe() {
         return next.run(request).await;
     }
-    match tokio::spawn(next.run(request)).await {
+    let left = Arc::new(AtomicBool::new(false));
+    let waiting = Waiting(left.clone());
+    let ended = tokio::spawn(LEFT.scope(left, next.run(request))).await;
+    drop(waiting);
+    match ended {
         Ok(response) => response,
         Err(ended) => match ended.try_into_panic() {
             Ok(panic) => std::panic::resume_unwind(panic),
@@ -329,6 +334,26 @@ async fn to_its_end(request: Request, next: Next) -> Response {
             Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         },
     }
+}
+
+tokio::task_local! {
+    /// Whether the client of the request a task answers went away.
+    static LEFT: Arc<AtomicBool>;
+}
+
+/// Marks a request's client as gone when dropped, which its connection does as it closes.
+struct Waiting(Arc<AtomicBool>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether the client of the request being answered has gone away.
+fn client_left() -> bool {
+    LEFT.try_with(|left| left.load(Ordering::Relaxed))
+        .unwrap_or(false)
 }
 
 /// uvicorn's access line, which the Python server lets through at `DEBUG` alone (it mutes

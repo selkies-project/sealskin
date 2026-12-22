@@ -491,6 +491,42 @@
       }
     },
     {
+      "name": "a session this server did not just start is not ended as unopened",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000001/end_unopened"
+      },
+      "expect": {
+        "status": 409,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "The session was opened."
+        }
+      }
+    },
+    {
+      "name": "another user's session is not ended as unopened",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/sessions/0b000000-0000-4000-8000-000000000003/end_unopened"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Session not found or permission denied."
+        }
+      }
+    },
+    {
       "name": "an address without one is refused",
       "as": "admin",
       "request": {

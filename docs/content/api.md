@@ -131,7 +131,7 @@ proxy's: a key, or a key-file client, cannot manage keys.
 | `POST /api/launch/url` | encrypted, user | As above plus `url`; the container receives `SEALSKIN_URL`. |
 | `POST /api/launch/file` | encrypted, user | As above plus `filename`, `upload_id`, `total_chunks`, `open_file_on_launch?`; the uploaded file is placed in `Desktop/files` and, if requested, `SEALSKIN_FILE` points at it. |
 | `POST /api/launch/file_path` | encrypted, user, persistent storage | Launch with a file already in the caller's shared files (`filename`). |
-| `GET /api/launch/progress/{launch_id}` | encrypted, user | Where a launch is. Any launch request may carry `launch_id`, a UUID the client makes up; this answers `stage` (`placing`, `forwarding`, `storage`, `files`, `baking`, `image`, `starting`, `waiting`, `ready`, or `failed`), `detail` (`node`, `image`), `elapsed`, and, at the end, `session_url`, `session_id`, and `own_origin`, or `error`. |
+| `GET /api/launch/progress/{launch_id}` | encrypted, user | Where a launch is. Any launch request may carry `launch_id`, a UUID the client makes up; this answers `stage` (`placing`, `forwarding`, `storage`, `files`, `baking`, `image`, `starting`, `waiting`, `ready`, or `failed`), `detail` (`node`, `image`), `elapsed`, and, at the end, `session_url`, `session_id`, and `own_origin`, or `error`. A launch runs to its end though its client goes away; its session is ended 5 minutes later if the client has not asked here how the launch ended and nobody has opened the session. |
 
 A launch returns `{"session_url", "session_id", "own_origin"}`; `session_url`
 is relative to the session port and contains the one-time access token, and
@@ -151,6 +151,7 @@ serves the session.
 | --- | --- | --- |
 | `GET /api/sessions` | encrypted, user | The caller's sessions, newest first. |
 | `DELETE /api/sessions/{session_id}` | encrypted, user | Stop one of the caller's sessions. |
+| `POST /api/sessions/{session_id}/end_unopened` | encrypted, user | Stop one of the caller's sessions unless it was opened, which answers `409`. |
 | `GET /api/sessions/{session_id}/screenshot` | encrypted, user | A thumbnail of the session's desktop, `{"image", "width", "height", "taken_at"}`, with `image` a JPEG data URI, a recent capture unless `?fresh=1` asks for a new one; 404 while the container has none to give. |
 | `POST /api/sessions/{session_id}/open_url` | encrypted, user | Body `{url}`, a web address: the session's application opens it beside what it has open. `409` where the application takes no addresses or none is running in the session. |
 | `POST /api/sessions/{session_id}/send_file` | encrypted, user | Move a finished upload (`filename`, `upload_id`, `total_chunks`) into the session's files directory. |

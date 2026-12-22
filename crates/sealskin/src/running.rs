@@ -10,8 +10,11 @@
 //! A launch is followed when its request names it (`launch_id`, a UUID the client makes up) and
 //! reports each stage it reaches until it ends `ready` or `failed`; the user who started it alone
 //! may ask, for [`KEEP_SECONDS`] after it last moved.
+//!
+//! A session nobody has opened yet is known as such, so one whose client left during the launch
+//! can be ended.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -61,6 +64,8 @@ struct Run {
     result: Map<String, Value>,
     error: String,
     forwarded_to: Option<String>,
+    /// Its user asked after it ended, and so knows of the session.
+    told: bool,
 }
 
 /// A public share as the Python server's `PublicShareMetadata` keeps it.
@@ -139,6 +144,8 @@ pub type Screenshot = std::sync::Arc<tokio::sync::Mutex<Option<(f64, Option<Valu
 #[derive(Debug, Default)]
 pub struct Running {
     runs: Mutex<HashMap<String, Run>>,
+    /// The sessions this node started that nothing has been served of.
+    unopened: Mutex<HashSet<String>>,
     /// The deletions in the background, by task id: `status`, `username`, and `message`.
     pub deletions: Mutex<HashMap<String, Map<String, Value>>>,
     /// The chunks being written.
@@ -160,7 +167,7 @@ pub struct Running {
     /// `last_checked_at`.
     pub images: Mutex<HashMap<String, Map<String, Value>>>,
     /// The images being pulled in the background.
-    pub pulling: Mutex<std::collections::HashSet<String>>,
+    pub pulling: Mutex<HashSet<String>>,
     /// The lock of each cluster-wide lease this node takes, by the lease's key.
     pub leases: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -194,6 +201,7 @@ impl Running {
                 result: Map::new(),
                 error: String::new(),
                 forwarded_to: None,
+                told: false,
             },
         );
         Some(launch_id.to_owned())
@@ -259,8 +267,9 @@ impl Running {
     /// What the user who started a launch is told of it, as `LaunchProgress` with its unset
     /// fields left out.
     pub fn progress(&self, launch_id: &str, username: &str) -> Option<Value> {
-        let runs = held(&self.runs);
-        let run = runs.get(launch_id).filter(|run| run.user == username)?;
+        let mut runs = held(&self.runs);
+        let run = runs.get_mut(launch_id).filter(|run| run.user == username)?;
+        run.told |= run.stage == "ready";
         let elapsed = ((now() - run.started) * 10.0).round() / 10.0;
         let mut view = Map::new();
         view.insert("stage".into(), json!(run.stage));
@@ -277,6 +286,32 @@ impl Running {
             view.insert("error".into(), json!(run.error));
         }
         Some(Value::Object(view))
+    }
+
+    /// Whether the user who started a launch has been told its session is ready.
+    pub fn told(&self, launch_id: Option<&str>) -> bool {
+        launch_id.is_some_and(|id| held(&self.runs).get(id).is_some_and(|run| run.told))
+    }
+
+    /// Note that a launch's session was ended for want of a client, which one that comes back
+    /// is told.
+    pub fn abandoned(&self, launch_id: Option<&str>, error: &str) {
+        let mut runs = held(&self.runs);
+        if let Some(run) = launch_id.and_then(|id| runs.get_mut(id)) {
+            run.stage = "failed".into();
+            error.clone_into(&mut run.error);
+            run.updated = now();
+        }
+    }
+
+    /// Note that a session started, which nobody has opened.
+    pub fn started(&self, session_id: &str) {
+        held(&self.unopened).insert(session_id.to_owned());
+    }
+
+    /// Note that a session was opened, or ended; whether it had not been until now.
+    pub fn opened(&self, session_id: &str) -> bool {
+        held(&self.unopened).remove(session_id)
     }
 
     /// Read the public shares, those that do not validate left out with a line in the log.

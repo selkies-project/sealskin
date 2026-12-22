@@ -382,15 +382,69 @@ pub(in crate::api) async fn place(
     Ok(Some((chosen, sent)))
 }
 
+/// How long a session whose client left during its launch waits for somebody to open it.
+const RETURN_WAIT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(300)
+};
+/// What a client that comes back later is told of the launch.
+const ABANDONED: &str =
+    "The session was ended: nobody opened it within 5 minutes of the end of its launch.";
+
+/// End a session whose client went away during the launch, once [`RETURN_WAIT`] passed with
+/// neither the client asking how the launch ended, as one behind a proxy that gave up does, nor
+/// anybody opening the session. `there` is the node another node's session runs on and the
+/// user it is asked for.
+fn end_unless_opened(
+    app: &Shared,
+    followed: Option<&str>,
+    session_id: &str,
+    there: Option<(String, SignedIn)>,
+) {
+    if !super::super::client_left() {
+        return;
+    }
+    let app = app.clone();
+    let (followed, session_id) = (followed.map(str::to_owned), session_id.to_owned());
+    tokio::spawn(async move {
+        tokio::time::sleep(RETURN_WAIT).await;
+        if app.running.told(followed.as_deref()) {
+            return;
+        }
+        let ended = match there {
+            None => super::own::end_unopened(&app, &session_id).await,
+            Some((node_id, user)) => {
+                let path = format!("/api/sessions/{session_id}/end_unopened");
+                let request = (&axum::http::Method::POST, path.as_str(), None);
+                super::super::cluster::send(&app, request, &Value::Null, &node_id, &user)
+                    .await
+                    .is_ok_and(|answer| answer.status() == StatusCode::NO_CONTENT)
+            }
+        };
+        if ended {
+            app.running.abandoned(followed.as_deref(), ABANDONED);
+        }
+    });
+}
+
 /// A launch another node answered: its answer, the launch recorded as it ended there.
-fn forwarded_answer(app: &Shared, followed: Option<&str>, response: &Response, body: &[u8]) {
+fn forwarded_answer(
+    app: &Shared,
+    followed: Option<&str>,
+    response: &Response,
+    body: &[u8],
+    there: (String, SignedIn),
+) {
     let result = serde_json::from_slice::<Value>(if body.is_empty() { b"{}" } else { body })
         .ok()
         .and_then(|document| document.as_object().cloned())
         .unwrap_or_default();
     let status = response.status().as_u16();
     if status < 300 {
+        let session_id = text(&result, "session_id").to_owned();
         app.running.finish(followed, result, "");
+        end_unless_opened(app, followed, &session_id, Some(there));
     } else {
         let reason = result
             .get("detail")
@@ -469,7 +523,8 @@ where
                         .unwrap_or_default();
                     let response =
                         Response::from_parts(parts, axum::body::Body::from(body.clone()));
-                    forwarded_answer(&app, followed.as_deref(), &response, &body);
+                    let there = (node_id, user);
+                    forwarded_answer(&app, followed.as_deref(), &response, &body, there);
                     Ok(response)
                 }
                 Err(refused) => Err(refused),
@@ -1903,6 +1958,7 @@ pub(in crate::api) async fn launch_application(
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(session_id.clone(), session);
+    app.running.started(&session_id);
     // The registered session holds the gateway from here on.
     drop(holding);
     save_sessions(app).await;
@@ -1924,6 +1980,7 @@ pub(in crate::api) async fn launch_application(
     result.insert("session_id".into(), json!(session_id));
     result.insert("own_origin".into(), json!(own_origin));
     app.running.finish(followed, result, "");
+    end_unless_opened(app, followed, &session_id, None);
     crate::audit::record(
         &app.settings.node_state_path,
         "launch",

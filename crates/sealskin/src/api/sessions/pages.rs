@@ -571,6 +571,7 @@ async fn resolve_session(
             "Forbidden: Invalid session or token.",
         ));
     }
+    app.running.opened(&session_id);
     let own_origin = on_session_origin(&app, &headers, &session_id);
     if truthy("own_origin") != own_origin {
         return Err(HttpError::new(

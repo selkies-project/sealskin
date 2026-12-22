@@ -295,6 +295,11 @@
     "router": "sessions"
   },
   {
+    "method": "POST",
+    "path": "/api/sessions/{session_id}/end_unopened",
+    "router": "sessions"
+  },
+  {
     "method": "GET",
     "path": "/api/sessions/{session_id}/screenshot",
     "router": "sessions"

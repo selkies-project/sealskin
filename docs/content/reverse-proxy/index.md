@@ -77,7 +77,9 @@ terminates TLS, and not through one that asks for a sign-in of its own.
 * **Let a launch wait, or not.** A launch request is answered once its
   session runs, which a first image pull can take minutes for. A proxy that
   ends it sooner with 502, 503, or 504 does no harm: the clients follow the
-  launch's progress to its session instead.
+  launch's progress to its session instead. A client that goes away for good
+  leaves no session behind: one nobody opens within 5 minutes of such a launch
+  is ended.
 * **Leave bodies alone.** No limit on the request size (uploads go up in
   chunks, and files are sent to sessions), and no response buffering.
 
