@@ -144,6 +144,27 @@ fn known_collab_token(data: &Map<String, Value>, token: Option<&str>) -> Option<
         .map(str::to_owned)
 }
 
+/// Refuse whoever holds a session's token, its owner's or a guest's, while the owner may not use
+/// what runs in their name. The session itself runs on.
+pub(in crate::api) fn owner_may_use(
+    app: &Shared,
+    data: &Map<String, Value>,
+) -> Result<(), HttpError> {
+    let shut_out = text(data, "username").is_some_and(|owner| {
+        app.users
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .shut_out(owner)
+    });
+    if shut_out {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "The user this session belongs to is inactive.",
+        ));
+    }
+    Ok(())
+}
+
 /// A running session the request's cookie lets its page in to.
 fn session_of_request(
     app: &Shared,
@@ -165,6 +186,7 @@ fn session_of_request(
             "Forbidden: Invalid session or token.",
         ));
     }
+    owner_may_use(app, &data)?;
     Ok(data)
 }
 
@@ -295,6 +317,7 @@ async fn exchange(
     if !token_matches(query("access_token"), text(&data, "access_token")) {
         return Err(invalid());
     }
+    owner_may_use(app, &data)?;
     let token = text(&data, "access_token").unwrap_or_default().to_owned();
     let own_origin = on_session_origin(app, headers, session_id);
     let truthy = |name: &str| crate::users::truthy(data.get(name));
@@ -571,6 +594,7 @@ async fn resolve_session(
             "Forbidden: Invalid session or token.",
         ));
     }
+    owner_may_use(&app, &data)?;
     app.running.opened(&session_id);
     let own_origin = on_session_origin(&app, &headers, &session_id);
     if truthy("own_origin") != own_origin {

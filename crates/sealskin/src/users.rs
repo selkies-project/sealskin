@@ -560,6 +560,25 @@ impl Directory {
             && self.groups_of(username, Some(provider_groups)).is_empty()
     }
 
+    /// Whether a user may no longer use what runs in their name: deleted, or inactive. An
+    /// administrator is never inactive.
+    #[must_use]
+    pub fn shut_out(&self, username: &str) -> bool {
+        let Some(user) = self.get(username) else {
+            return true;
+        };
+        let named = user
+            .settings
+            .as_ref()
+            .map(|settings| items(settings.get("provider_groups")).to_vec())
+            .unwrap_or_default();
+        let effective = self.effective_settings(username, None);
+        !(user.is_admin
+            || self.in_admin_group(&named)
+            || truthy(effective.get("admin"))
+            || truthy(effective.get("active")))
+    }
+
     /// The settings a user's sessions and requests run under (see the module's account).
     /// Administrators get the defaults, short of their PRoot Apps catalog, collaboration
     /// profiles, and application key settings, which bind them too.

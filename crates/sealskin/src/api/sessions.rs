@@ -36,7 +36,7 @@ mod tests;
 
 #[cfg(test)]
 pub(super) use launch::{gpu_kinds, place};
-pub(super) use pages::{on_session_origin, token_matches};
+pub(super) use pages::{on_session_origin, owner_may_use, token_matches};
 pub(super) use shares::forget_owner;
 pub(super) use uploads::upload_path;
 pub(super) use uploads::{reassemble, take_reassembled};
@@ -251,6 +251,56 @@ pub(in crate::api) fn html_escape(text: &str) -> String {
         .replace('\'', "&#x27;")
 }
 
+/// Seconds between two passes of [`end_shut_out_streams`].
+const SHUT_OUT_SECONDS: u64 = 15;
+
+/// Close the pages still connected to the sessions of users who may no longer use them, and the
+/// sockets of their rooms: a stream is authorized as it opens, so one that was open would go on.
+/// `before` counts the passes in a row that found a session so; one is acted on from its second,
+/// so a directory that could not be read whole for a moment ends nothing.
+pub(super) async fn end_shut_out_streams(
+    app: &Shared,
+    before: &mut std::collections::HashMap<String, u64>,
+) {
+    let mut shut_out: Vec<(String, Map<String, Value>)> = {
+        let sessions = app
+            .sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sessions
+            .iter()
+            .filter_map(|(session_id, data)| Some((session_id.clone(), data.as_object()?.clone())))
+            .collect()
+    };
+    shut_out.retain(|(_, data)| owner_may_use(app, data).is_err());
+    let closing = shut_out
+        .iter()
+        .filter_map(|(session_id, data)| Some((session_id, data, *before.get(session_id)?)))
+        .map(async |(session_id, data, passes)| {
+            app.rooms
+                .close(session_id, &json!({ "type": "session_ended" }));
+            match presence::close_pages(session_id, data).await {
+                Some(0) => {}
+                Some(closed) => {
+                    log::info!("[{session_id}] Closed {closed} page(s): the user is inactive.");
+                }
+                None if passes == 1 => log::warn!(
+                    "[{session_id}] The user is inactive, and the session's Selkies lists no pages \
+                     to close: one that is open stays so until the session is stopped."
+                ),
+                None => {}
+            }
+        });
+    futures_util::future::join_all(closing).await;
+    *before = shut_out
+        .into_iter()
+        .map(|(session_id, _)| {
+            let passes = before.get(&session_id).map_or(1, |passes| passes + 1);
+            (session_id, passes)
+        })
+        .collect();
+}
+
 /// Seconds between two passes of [`reconcile_sessions`].
 const RECONCILE_SECONDS: u64 = 30;
 
@@ -387,7 +437,8 @@ pub(super) async fn shut_down(app: &Shared) {
     write_usage(app).await;
 }
 
-/// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], the
+/// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], the end
+/// of shut-out users' streams every [`SHUT_OUT_SECONDS`], the
 /// usage written and shared files synced every `usage_flush_seconds`, and expired shares removed
 /// every `share_cleanup_interval_seconds`.
 pub(super) fn start_jobs(app: &Shared) {
@@ -404,6 +455,14 @@ pub(super) fn start_jobs(app: &Shared) {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(RECONCILE_SECONDS)).await;
             reconcile_sessions(&reconciled).await;
+        }
+    });
+    let watched = app.clone();
+    tokio::spawn(async move {
+        let mut before = std::collections::HashMap::new();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(SHUT_OUT_SECONDS)).await;
+            end_shut_out_streams(&watched, &mut before).await;
         }
     });
     let shares = app.clone();

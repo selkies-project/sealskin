@@ -173,6 +173,16 @@ impl Rooms {
         empty
     }
 
+    /// Tell everyone in a room and close their sockets, which leave it as they would themselves.
+    pub fn close(&self, session_id: &str, payload: &Value) {
+        self.broadcast(session_id, payload);
+        if let Some(room) = self.held().get(session_id) {
+            for connection in room.controller.iter().chain(room.viewers.values()) {
+                connection.sender.push(Out::Close(1008));
+            }
+        }
+    }
+
     /// Forget a room and its aliases.
     pub fn drop_room(&self, session_id: &str) {
         self.held().remove(session_id);

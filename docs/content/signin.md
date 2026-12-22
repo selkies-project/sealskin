@@ -263,8 +263,13 @@ dashboard writes goes to the shared store.
 When a sign-in ends, by signing out, by a logout at the provider, or because
 the provider no longer lets the user in, the web app is gone and the sessions
 run on. Each still answers the browser it was opened in, by a cookie of its
-own, and so does a session of a user made inactive here. An administrator who
-shuts a user out stops the user's sessions as well, under **Active Sessions**.
+own. To shut a user out of those too, make the user inactive in the
+dashboard: their sessions and rooms then refuse everyone who holds a link or
+a cookie to them, guests included, and pages that are open are closed within
+a minute. The sessions run on, for an administrator to stop under **Active
+Sessions** or for the user made active again. Closing an open page takes an
+image whose Selkies offers `DELETE /api/sessions/<id>`; of an older one, stop
+the session.
 
 A provider flow, and the sign-in it makes, live on the node that started
 them: with several frontends behind one name, the proxy has to keep a

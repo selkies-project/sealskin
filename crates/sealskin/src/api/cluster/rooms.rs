@@ -307,6 +307,7 @@ async fn page(
             "Invalid or missing authentication token.",
         ));
     }
+    super::super::sessions::owner_may_use(app, &data)?;
     let template = std::path::Path::new(&app.settings.ui_path).join("room/room.html");
     let read = template.clone();
     let Ok(mut content) = crate::fsutil::joined(tokio::task::spawn_blocking(move || {
@@ -513,6 +514,9 @@ pub(super) async fn room_socket(
     let (Some(token), true) = (token, is_controller || is_viewer) else {
         return refused_socket();
     };
+    if super::super::sessions::owner_may_use(&app, &data).is_err() {
+        return refused_socket();
+    }
     let Some(on_upgrade) = request
         .extensions_mut()
         .remove::<hyper::upgrade::OnUpgrade>()
@@ -1951,6 +1955,144 @@ mod tests {
             .filter(|(call, _)| call.method == "POST" && call.target.ends_with("/api/tokens"))
             .filter_map(|(call, _)| call.body)
             .collect()
+    }
+
+    /// Write the session owner's record; `None` deletes the user.
+    fn owner(app: &Shared, settings: Option<Value>) {
+        let mut users = app.users.write().expect("the users");
+        if users.get("bob").is_some() {
+            users
+                .delete_user("bob", std::path::Path::new("/nonexistent"))
+                .expect("deleted");
+        }
+        if let Some(settings) = settings {
+            let mut all = crate::users::default_user_settings();
+            all.extend(settings.as_object().cloned().unwrap_or_default());
+            users.create_user("bob", None, &all).expect("a user");
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_uses_the_session_of_a_user_who_is_inactive_or_gone() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        change(&app, SESSION, |record| {
+            record.insert("username".into(), json!("bob"));
+        });
+        let _stand = selkies(&app).await;
+        let entrances = async || {
+            let secret = ("x-sealskin-secret", app.proxy_secret.clone());
+            let cookie = format!("{}_{SESSION}=access", app.settings.session_cookie_name);
+            let own = vec![secret.clone(), ("cookie", cookie)];
+            let guest = vec![
+                secret.clone(),
+                ("cookie", format!("collab_token_{SESSION}=v1")),
+            ];
+            let socket = vec![
+                secret.clone(),
+                ("upgrade", "websocket".to_owned()),
+                ("connection", "upgrade".to_owned()),
+                ("sec-websocket-version", "13".to_owned()),
+                ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==".to_owned()),
+            ];
+            let resolve = format!("/internal/resolve_session/{SESSION}");
+            let mut refused = Vec::new();
+            for (path, headers) in [
+                (resolve.clone(), own.clone()),
+                (resolve, guest),
+                (format!("/{SESSION}/?access_token=access"), vec![secret]),
+                (format!("/{SESSION}/manifest.json"), own),
+                (format!("/ws/room/{SESSION}?token=c"), socket.clone()),
+                (format!("/ws/room/{SESSION}?token=v1"), socket),
+            ] {
+                let (status, _, _) =
+                    super::super::super::tests::call_full(&app, "GET", &path, &headers, "").await;
+                refused.push(status == StatusCode::FORBIDDEN);
+            }
+            for pair in [("access_token", "access"), ("token", "v1")] {
+                refused.push(answered(&app, &[pair]).await.0 == StatusCode::FORBIDDEN);
+            }
+            refused
+        };
+        for (what, settings, out) in [
+            ("active", Some(json!({})), false),
+            ("inactive", Some(json!({ "active": false })), true),
+            ("active again", Some(json!({})), false),
+            ("deleted", None, true),
+            (
+                "an administrator",
+                Some(json!({ "active": false, "admin": true })),
+                false,
+            ),
+        ] {
+            owner(&app, settings);
+            assert_eq!(entrances().await, [out; 8], "{what}");
+        }
+        assert!(session(&app, SESSION).is_some(), "the session runs on");
+    }
+
+    #[tokio::test]
+    async fn the_open_streams_of_an_inactive_user_end_from_the_second_pass() {
+        use super::super::super::sessions::end_shut_out_streams;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = crate::kubernetes::tests::Stand::start(std::sync::Arc::new(|_: &_| {
+            crate::kubernetes::tests::Answer::Json(
+                200,
+                json!({ "sessions": [{ "id": "ab12cd34" }, { "id": "../tokens" }, { "id": "ef56ab78" }] }),
+            )
+        }))
+        .await;
+        let port: u16 = stand
+            .base
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.parse().ok())
+            .expect("a port");
+        change(&app, SESSION, |record| {
+            record.insert("username".into(), json!("bob"));
+            record.insert("ip".into(), json!("127.0.0.1"));
+            record.insert("port".into(), json!(port));
+            record.insert("master_token".into(), json!("master"));
+        });
+        let closed = || -> Vec<String> {
+            stand
+                .calls()
+                .into_iter()
+                .filter(|(call, _)| call.method == "DELETE")
+                .map(|(call, _)| call.target)
+                .collect()
+        };
+        let mut room = listening(&app);
+        let mut before = std::collections::HashMap::new();
+        owner(&app, Some(json!({})));
+        end_shut_out_streams(&app, &mut before).await;
+        end_shut_out_streams(&app, &mut before).await;
+        owner(&app, Some(json!({ "active": false })));
+        end_shut_out_streams(&app, &mut before).await;
+        assert!(closed().is_empty());
+        end_shut_out_streams(&app, &mut before).await;
+        assert_eq!(
+            closed(),
+            [
+                format!("/{SESSION}/api/sessions/ab12cd34"),
+                format!("/{SESSION}/api/sessions/ef56ab78")
+            ]
+        );
+        let told = room.next().await;
+        assert!(
+            matches!(&told, Some(collaboration::Out::Text(text)) if text.contains("session_ended")),
+            "{told:?}"
+        );
+        assert!(matches!(
+            room.next().await,
+            Some(collaboration::Out::Close(1008))
+        ));
+        // Back in use, nothing of theirs is closed.
+        owner(&app, Some(json!({})));
+        end_shut_out_streams(&app, &mut before).await;
+        end_shut_out_streams(&app, &mut before).await;
+        assert_eq!(closed().len(), 2);
     }
 
     #[tokio::test]
