@@ -205,6 +205,11 @@ signed in, and the built-in administrator `admin` uses the root key at `/#root`.
 dashboard shows who you are signed in as and has **Sign out**; a logout at
 the identity provider ends the sign-in as well.
 
+Signing out ends the sign-in and leaves your sessions running. A session has
+a cookie of its own, so one opened in this browser still opens from its tab
+or its address, without a sign-in, until it stops. On a computer you share,
+**Stop** your sessions before you sign out.
+
 The web app fills the window. A rail on the left (a tab bar at the bottom of
 a phone) moves between **Home**, **Files**, and the dashboard, and shows who
 is signed in. Your avatar opens your profile: how you are signed in and until

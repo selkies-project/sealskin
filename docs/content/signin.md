@@ -260,6 +260,12 @@ provider, or checks the proxy, with what was saved. The client secret is
 better left in the environment of the nodes that sign users in: what the
 dashboard writes goes to the shared store.
 
+When a sign-in ends, by signing out, by a logout at the provider, or because
+the provider no longer lets the user in, the web app is gone and the sessions
+run on. Each still answers the browser it was opened in, by a cookie of its
+own, and so does a session of a user made inactive here. An administrator who
+shuts a user out stops the user's sessions as well, under **Active Sessions**.
+
 A provider flow, and the sign-in it makes, live on the node that started
 them: with several frontends behind one name, the proxy has to keep a
 browser on one node (sticky sessions), or users signed in on one answer 401

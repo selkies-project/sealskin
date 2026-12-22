@@ -33,11 +33,20 @@ routes to it.
       - OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true
       - OAUTH2_PROXY_CODE_CHALLENGE_METHOD=S256
       - OAUTH2_PROXY_OIDC_GROUPS_CLAIM=groups
+      - OAUTH2_PROXY_COOKIE_EXPIRE=1h
 ```
 
 `OAUTH2_PROXY_SET_XAUTHREQUEST` is what makes it answer with the headers
 that name the user. Register `https://sealskin.example.com/oauth2/callback`
 as the client's redirect URI at the provider.
+
+`OAUTH2_PROXY_COOKIE_EXPIRE` is how long a user the provider disables, or
+takes out of a group, keeps what they had: oauth2-proxy vouches for its
+cookie until then, a week when unset, and SealSkin hears of the change no
+sooner. When it runs out the web app goes through the provider again, which
+signs a user in at once who is still signed in there.
+`OAUTH2_PROXY_COOKIE_REFRESH` does not shorten it for a disabled user, whom
+oauth2-proxy keeps signed in when the refresh is refused.
 
 ## nginx
 
