@@ -12,6 +12,7 @@
 //! redirect only to the same origin with the request as it was (307 or 308), at most four times.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -29,6 +30,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const HOPS: usize = 4;
 
 static SHORT_SIGN_IN_LOGGED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Whether the provider last took credentials encoded where it refused them as written.
+static ENCODED: AtomicBool = AtomicBool::new(false);
 
 /// What a token request failed with.
 #[derive(Debug)]
@@ -65,51 +68,46 @@ fn origin(url: &url::Url) -> (String, String, Option<u16>) {
     )
 }
 
-/// Post to the token endpoint with this client's credentials: HTTP Basic where the provider
-/// takes `client_secret_basic` and a secret is set, else the client in the form.
-///
-/// # Errors
-///
-/// [`TokenFailure::Ended`] when the provider refuses the grant, [`TokenFailure::Failed`] when it
-/// cannot be reached or fails otherwise; a configuration without a token endpoint is Python's
-/// plain 500.
-pub async fn token_request(
-    settings: &Settings,
-    doc: &Map<String, Value>,
-    form: &[(&str, &str)],
-) -> Result<Result<Map<String, Value>, TokenFailure>, Failure> {
-    let mut url = needed(doc, "token_endpoint")?;
-    let mut form: Vec<(&str, &str)> = form.to_vec();
-    let basic = match doc
-        .get("token_endpoint_auth_methods_supported")
-        .filter(|methods| users::truthy(Some(methods)))
-    {
-        Some(Value::Array(methods)) => methods.iter().any(|method| method == "client_secret_basic"),
-        Some(Value::String(methods)) => methods.contains("client_secret_basic"),
-        Some(_) => false,
-        None => true,
-    };
-    let (id, secret) = (
-        settings.oidc_client_id.as_str(),
-        settings.oidc_client_secret.as_str(),
-    );
-    let mut headers = vec![("accept", "application/json".to_owned())];
-    if !secret.is_empty() && basic {
-        let pair = STANDARD.encode(format!("{id}:{secret}"));
-        headers.push(("authorization", format!("Basic {pair}")));
-    } else {
-        form.push(("client_id", id));
-        if !secret.is_empty() {
-            form.push(("client_secret", secret));
+/// The client as HTTP Basic carries it, as written and form-encoded (RFC 6749, 2.3.1), one of
+/// them where they are the same. Keycloak, Dex, Pocket ID, and Authelia decode the pair, so a `+`
+/// or `%` written as it is reaches them changed; Tinyauth and Authentik before 2026.2 do not. The
+/// one the provider took last comes first. `%20` for a space reads the same to a decoder that
+/// knows no `+`.
+fn basic_pairs(id: &str, secret: &str) -> Vec<(bool, String)> {
+    let encoded = |text: &str| provider::quote_plus(text).replace('+', "%20");
+    let mut pairs = vec![(false, format!("{id}:{secret}"))];
+    let other = format!("{}:{}", encoded(id), encoded(secret));
+    if other != pairs[0].1 {
+        pairs.push((true, other));
+        if ENCODED.load(Ordering::Relaxed) {
+            pairs.reverse();
         }
     }
-    let body = provider::urlencode(&form);
+    pairs
+}
+
+/// Whether the token endpoint refused the client rather than the grant.
+fn client_refused(answer: &crate::fetch::Answer) -> bool {
+    matches!(answer.status, 400 | 401)
+        && serde_json::from_slice::<Value>(&answer.body)
+            .ok()
+            .as_ref()
+            .and_then(|body| body.get("error"))
+            .and_then(Value::as_str)
+            .map_or(answer.status == 401, |error| {
+                matches!(error, "invalid_client" | "unauthorized_client")
+            })
+}
+
+/// Post a token request, following a redirect to the same origin alone.
+async fn post_token(
+    mut url: String,
+    headers: &[(&str, String)],
+    body: &str,
+) -> Result<crate::fetch::Answer, String> {
     let mut answer = None;
     for _ in 0..HOPS {
-        let response = match crate::fetch::post_form(&url, &headers, body.clone(), TIMEOUT).await {
-            Ok(response) => response,
-            Err(why) => return Ok(Err(TokenFailure::Failed(why))),
-        };
+        let response = crate::fetch::post_form(&url, headers, body.to_owned(), TIMEOUT).await?;
         let location = response
             .headers
             .get("location")
@@ -126,6 +124,73 @@ pub async fn token_request(
         match following {
             Some(following) if same => url = following.to_string(),
             _ => break,
+        }
+    }
+    answer.ok_or_else(|| "no answer".into())
+}
+
+/// Post to the token endpoint with this client's credentials: HTTP Basic where the provider
+/// takes `client_secret_basic` and a secret is set, else the client in the form. A provider that
+/// refuses the client is asked once more with the pair written the other way ([`basic_pairs`]).
+///
+/// # Errors
+///
+/// [`TokenFailure::Ended`] when the provider refuses the grant, [`TokenFailure::Failed`] when it
+/// cannot be reached or fails otherwise; a configuration without a token endpoint is Python's
+/// plain 500.
+pub async fn token_request(
+    settings: &Settings,
+    doc: &Map<String, Value>,
+    form: &[(&str, &str)],
+) -> Result<Result<Map<String, Value>, TokenFailure>, Failure> {
+    let url = needed(doc, "token_endpoint")?;
+    let mut form: Vec<(&str, &str)> = form.to_vec();
+    let basic = match doc
+        .get("token_endpoint_auth_methods_supported")
+        .filter(|methods| users::truthy(Some(methods)))
+    {
+        Some(Value::Array(methods)) => methods.iter().any(|method| method == "client_secret_basic"),
+        Some(Value::String(methods)) => methods.contains("client_secret_basic"),
+        Some(_) => false,
+        None => true,
+    };
+    let (id, secret) = (
+        settings.oidc_client_id.as_str(),
+        settings.oidc_client_secret.as_str(),
+    );
+    let accept = ("accept", "application/json".to_owned());
+    let mut attempts = vec![(false, vec![accept.clone()])];
+    if !secret.is_empty() && basic {
+        attempts = basic_pairs(id, secret)
+            .into_iter()
+            .map(|(encoded, pair)| {
+                let authorization = format!("Basic {}", STANDARD.encode(pair));
+                (
+                    encoded,
+                    vec![accept.clone(), ("authorization", authorization)],
+                )
+            })
+            .collect();
+    } else {
+        form.push(("client_id", id));
+        if !secret.is_empty() {
+            form.push(("client_secret", secret));
+        }
+    }
+    let body = provider::urlencode(&form);
+    let mut answer = None;
+    for (encoded, headers) in &attempts {
+        let response = match post_token(url.clone(), headers, &body).await {
+            Ok(response) => response,
+            Err(why) => return Ok(Err(TokenFailure::Failed(why))),
+        };
+        let taken = !client_refused(&response);
+        answer = Some(response);
+        if taken {
+            if attempts.len() > 1 {
+                ENCODED.store(*encoded, Ordering::Relaxed);
+            }
+            break;
         }
     }
     let Some(answer) = answer else {

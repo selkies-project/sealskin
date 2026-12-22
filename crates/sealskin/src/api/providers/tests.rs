@@ -46,6 +46,8 @@ pub(crate) struct Provider {
     userinfo: Option<Value>,
     /// The SAML metadata served at `/saml/metadata.xml`.
     saml_metadata: String,
+    /// The client's identifier and secret as `/token` takes them from HTTP Basic.
+    client: &'static str,
 }
 
 fn key() -> EcdsaKeyPair {
@@ -132,7 +134,7 @@ impl Provider {
                     .into_owned()
                     .collect();
                 self.token_calls.push(form.clone());
-                let basic = format!("Basic {}", STANDARD.encode("sealskin:s3cret"));
+                let basic = format!("Basic {}", STANDARD.encode(self.client));
                 if authorization != Some(basic.as_str()) {
                     return Some((401, json!({ "error": "invalid_client" })));
                 }
@@ -178,6 +180,7 @@ pub(crate) async fn provider() -> Shared {
         token_calls: Vec::new(),
         userinfo: None,
         saml_metadata: String::new(),
+        client: "sealskin:s3cret",
     }));
     let served = shared.clone();
     tokio::spawn(async move {
@@ -787,6 +790,48 @@ async fn a_backchannel_logout_ends_the_session_its_token_names() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(first.status(&app).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(second.status(&app).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_client_secret_of_any_characters_reaches_providers_that_decode_it_and_that_do_not() {
+    let idp = provider().await;
+    let doc = json!({
+        "token_endpoint": format!("{}/token", idp.lock().expect("the provider").issuer),
+        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+    });
+    let doc = doc.as_object().expect("an object");
+    let asked = async |secret: &str, takes: &'static str| {
+        let settings = crate::settings::Settings::read(|name| match name {
+            "oidc_client_id" => Some("sealskin".into()),
+            "oidc_client_secret" => Some(secret.into()),
+            _ => None,
+        });
+        {
+            let mut idp = idp.lock().expect("the provider");
+            idp.client = takes;
+            idp.token_calls.clear();
+        }
+        let grant = [("grant_type", "refresh_token"), ("refresh_token", "rt")];
+        let answer = oidc::token_request(&settings, doc, &grant)
+            .await
+            .expect("no 500");
+        let calls = idp.lock().expect("the provider").token_calls.len();
+        (answer.is_ok(), calls)
+    };
+    let secret = "a+b/c%2Fd ==";
+    let written = "sealskin:a+b/c%2Fd ==";
+    let encoded = "sealskin:a%2Bb%2Fc%252Fd%20%3D%3D";
+    // Written as it is first, then whichever way was taken last.
+    assert_eq!(asked(secret, written).await, (true, 1));
+    assert_eq!(asked(secret, encoded).await, (true, 2));
+    assert_eq!(asked(secret, encoded).await, (true, 1));
+    assert_eq!(asked(secret, written).await, (true, 2));
+    assert_eq!(asked(secret, "sealskin:other").await, (false, 2));
+    // One that reads the same either way is sent once, and so is a refused grant.
+    assert_eq!(asked("s3-cr_e.t~", "sealskin:other").await, (false, 1));
+    idp.lock().expect("the provider").refresh =
+        Refresh::Answer(400, json!({ "error": "invalid_grant" }));
+    assert_eq!(asked(secret, written).await, (false, 1));
 }
 
 #[tokio::test]

@@ -595,7 +595,8 @@ pub(super) fn urlencode(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-fn quote_plus(text: &str) -> String {
+/// Python's `quote_plus`.
+pub(super) fn quote_plus(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => {
