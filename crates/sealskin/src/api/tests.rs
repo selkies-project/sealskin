@@ -1305,6 +1305,7 @@ async fn gpu_options_are_refreshed_when_offered() {
         device: "gpu-l40s".into(),
         driver: "nvidia".into(),
         model: None,
+        index: None,
         offered: None,
     }];
     let (status, data) = call(

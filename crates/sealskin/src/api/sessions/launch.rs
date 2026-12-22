@@ -950,7 +950,7 @@ pub(crate) fn available_gpus(app: &crate::server::App) -> Vec<Value> {
             }
             if gpu.driver == "nvidia" {
                 found["type"] = json!("nvidia");
-                found["index"] = json!(nvidia);
+                found["index"] = json!(gpu.index.unwrap_or(nvidia));
                 nvidia += 1;
             } else {
                 found["type"] = json!("dri3");
@@ -2233,6 +2233,7 @@ mod tests {
             device: device.into(),
             driver: driver.into(),
             model: None,
+            index: None,
             offered: None,
         }
     }

@@ -98,6 +98,9 @@ pub struct Gpu {
     pub driver: String,
     /// Its model, where the node names it.
     pub model: Option<String>,
+    /// The number NVIDIA's runtime gives it: its place among all of the node's NVIDIA GPUs, those
+    /// the node keeps from sessions too.
+    pub index: Option<usize>,
     /// What a launch takes of a GPU offered on Kubernetes (its option, PodTemplate, or resource
     /// and node selector), as the provider offers it.
     #[serde(skip)]
@@ -444,7 +447,7 @@ fn public_port(url: &str) -> i64 {
 }
 
 /// The render nodes under `/sys/class/drm` this node offers: those `node_gpus` names, where it
-/// names any. NVIDIA's carry their device index in the order they are found.
+/// names any.
 fn scan_gpus(node_gpus: &str) -> Vec<Gpu> {
     offered_gpus(render_nodes(), node_gpus)
 }
@@ -484,7 +487,7 @@ pub fn render_nodes() -> Vec<Gpu> {
         })
         .collect();
     devices.sort();
-    devices
+    let found = devices
         .into_iter()
         .filter_map(|(_, name)| {
             let driver = std::fs::canonicalize(root.join(&name).join("device/driver")).ok()?;
@@ -499,10 +502,21 @@ pub fn render_nodes() -> Vec<Gpu> {
                 device: format!("/dev/dri/{name}"),
                 driver,
                 model,
+                index: None,
                 offered: None,
             })
         })
-        .collect()
+        .collect();
+    numbered(found)
+}
+
+/// NVIDIA's GPUs of `found` with their index, in the order they are found.
+fn numbered(mut found: Vec<Gpu>) -> Vec<Gpu> {
+    let nvidia = found.iter_mut().filter(|gpu| gpu.driver == "nvidia");
+    for (index, gpu) in nvidia.enumerate() {
+        gpu.index = Some(index);
+    }
+    found
 }
 
 /// Where distributions keep the PCI ID database that names a GPU by its vendor and device numbers.
@@ -1612,6 +1626,7 @@ pub(crate) mod tests {
                 device: (*device).to_owned(),
                 driver: "i915".into(),
                 model: None,
+                index: None,
                 offered: None,
             })
             .collect()
@@ -1625,6 +1640,30 @@ pub(crate) mod tests {
         assert_eq!(
             devices(offered_gpus(found(&both), " /dev/dri/renderD129 ,")),
             ["/dev/dri/renderD129"]
+        );
+    }
+
+    #[test]
+    fn a_gpu_keeps_its_number_where_the_node_offers_only_some() {
+        let mut gpus = found(&[
+            "/dev/dri/renderD128",
+            "/dev/dri/renderD129",
+            "/dev/dri/renderD130",
+        ]);
+        gpus[0].driver = "nvidia".into();
+        gpus[2].driver = "nvidia".into();
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        *app.gpus.write().expect("not poisoned") =
+            offered_gpus(numbered(gpus), "/dev/dri/renderD130");
+        let offered = crate::api::available_gpus(&app);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(
+            (&offered[0]["device"], &offered[0]["index"]),
+            (
+                &serde_json::json!("/dev/dri/renderD130"),
+                &serde_json::json!(1)
+            )
         );
     }
 

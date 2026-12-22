@@ -90,6 +90,7 @@ fn offered(app: &App, found: Vec<Value>) -> Vec<Gpu> {
             device: python_str(&gpu["device"]),
             driver: python_str(&gpu["driver"]),
             model: None,
+            index: None,
             offered: gpu.as_object().cloned(),
         })
         .collect()

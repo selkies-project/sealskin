@@ -580,6 +580,7 @@ async fn detect_gpus_falls_back_to_this_node() {
                 device: (*device).into(),
                 driver: (*driver).into(),
                 model: None,
+                index: None,
                 offered: None,
             })
             .collect()

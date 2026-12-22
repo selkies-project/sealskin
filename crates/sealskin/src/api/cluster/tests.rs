@@ -1383,6 +1383,7 @@ fn gpu((device, driver): (&str, &str)) -> crate::server::Gpu {
         device: device.into(),
         driver: driver.into(),
         model: None,
+        index: None,
         offered: None,
     }
 }
