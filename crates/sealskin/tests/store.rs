@@ -28,6 +28,8 @@ struct Bucket {
     requests: Mutex<Vec<Seen>>,
     careless: bool,
     down: AtomicBool,
+    /// Takes requests and answers none, as a connection lost after the request does.
+    mute: AtomicBool,
     /// What another node writes to an object right after a `HEAD` of it.
     after_head: Mutex<Option<Vec<u8>>>,
 }
@@ -163,6 +165,9 @@ impl Bucket {
             headers.clone(),
         ));
         let (status, extra, sent) = self.answer(&method, &target, &headers, body);
+        if self.mute.load(Ordering::SeqCst) {
+            return;
+        }
         let mut response = format!(
             "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n",
             sent.len()
@@ -527,6 +532,57 @@ fn file_store_keeps_objects_where_the_settings_say_and_writes_conditionally() {
     assert_eq!(listed("keys/"), [key]);
     files.delete(&settings, key, Some(&newer)).expect("deleted");
     assert_eq!(files.get(&settings, key), None);
+}
+
+#[test]
+fn a_write_the_store_missed_leaves_the_record_writable() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let mirror = store_on(&bucket.start(), state.path());
+    mirror.write("groups/staff", b"one\n").expect("written");
+    bucket.down.store(true, Ordering::SeqCst);
+    let away = |refused: Result<(), Failed>| matches!(refused, Err(Failed::Unavailable(_)));
+    assert!(away(mirror.write("groups/staff", b"second\n")));
+    assert!(away(mirror.remove_as_read("groups/staff")));
+    bucket.down.store(false, Ordering::SeqCst);
+    mirror.write("groups/staff", b"the third\n").expect("back");
+
+    // The answer alone is lost: what landed is this node's own, whatever it writes next.
+    bucket.mute.store(true, Ordering::SeqCst);
+    assert!(away(mirror.write("groups/staff", b"landed unheard\n")));
+    assert!(away(mirror.write("groups/new", b"made unheard\n")));
+    bucket.mute.store(false, Ordering::SeqCst);
+    mirror.write("groups/staff", b"four\n").expect("its own");
+    mirror.write("groups/new", b"five\n").expect("its own");
+    assert_eq!(bucket.object("prod/groups/staff").expect("kept"), b"four\n");
+    assert_eq!(bucket.object("prod/groups/new").expect("kept"), b"five\n");
+
+    // A change of another node on top of it is not this node's to write over, however often.
+    bucket.mute.store(true, Ordering::SeqCst);
+    assert!(away(mirror.write("groups/staff", b"landed again\n")));
+    bucket.mute.store(false, Ordering::SeqCst);
+    let theirs = b"by another node, later\n".to_vec();
+    held(&bucket.objects).insert("prod/groups/staff".into(), theirs.clone());
+    held(&bucket.objects).remove("prod/groups/new");
+    for _ in 0..2 {
+        for key in ["groups/staff", "groups/new"] {
+            assert!(matches!(
+                mirror.write(key, b"mine\n"),
+                Err(Failed::Conflict)
+            ));
+        }
+        assert!(matches!(
+            mirror.remove_as_read("groups/staff"),
+            Err(Failed::Conflict)
+        ));
+    }
+    assert_eq!(bucket.object("prod/groups/staff"), Some(theirs));
+    assert_eq!(bucket.object("prod/groups/new"), None);
+    mirror.age();
+    assert!(mirror.read("groups/staff").is_some());
+    mirror.remove_as_read("groups/staff").expect("read since");
+    assert_eq!(bucket.object("prod/groups/staff"), None);
 }
 
 #[test]

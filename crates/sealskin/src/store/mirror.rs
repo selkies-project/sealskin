@@ -41,6 +41,22 @@ struct Kept {
     primed: bool,
     /// The tag each object was last read at, which a write of it is conditional on.
     read_tags: HashMap<String, String>,
+    /// The writes no answer came to, any of which may have landed.
+    unanswered: HashMap<String, Unanswered>,
+}
+
+/// Writes of one object that ended without the store's answer.
+struct Unanswered {
+    /// The tag they were conditional on; none where the object was not to exist.
+    known: Option<String>,
+    /// The SHA-256 of what each would have written.
+    contents: HashSet<Vec<u8>>,
+}
+
+fn sha256(data: &[u8]) -> Vec<u8> {
+    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
 }
 
 /// A remote store mirrored into this node's files.
@@ -377,29 +393,74 @@ impl Mirrored {
         kept.read_tags.remove(key);
         let (data, tag) = found?;
         if !tag.is_empty() {
+            // Past the tag an unanswered write was conditional on, it can land no more.
+            if kept
+                .unanswered
+                .get(key)
+                .is_some_and(|writes| writes.known.as_ref() != Some(&tag))
+            {
+                kept.unanswered.remove(key);
+            }
             kept.read_tags.insert(key.to_owned(), tag);
         }
         Some(data)
     }
 
-    /// `persistence.write_bytes` of a shared object, as this node last read it.
+    /// `persistence.write_bytes` of a shared object, as this node last read it: a failed write
+    /// leaves the tag it was read at, so the next one is held to the same version.
     ///
     /// # Errors
     ///
     /// [`Failed::Conflict`] where another node changed it since.
     pub fn write(&self, key: &str, data: &[u8]) -> Result<(), Failed> {
         let known = self.kept().read_tags.get(key).cloned();
-        match self.put(key, data, known.as_deref(), known.is_none()) {
+        let written = match self.put(key, data, known.as_deref(), known.is_none()) {
+            Err(Failed::Conflict) => match self.landed(key, known.as_ref()) {
+                Some(tag) => self.put(key, data, Some(&tag), false),
+                None => Err(Failed::Conflict),
+            },
+            written => written,
+        };
+        let mut kept = self.kept();
+        match written {
             Ok(tag) => {
-                self.kept().read_tags.insert(key.to_owned(), tag);
+                kept.unanswered.remove(key);
+                kept.read_tags.insert(key.to_owned(), tag);
                 Ok(())
             }
             Err(error) => {
-                // What this node holds of the object is stale: the next write reads it first.
-                self.kept().read_tags.remove(key);
+                if matches!(error, Failed::Unavailable(_)) {
+                    let writes =
+                        kept.unanswered
+                            .entry(key.to_owned())
+                            .or_insert_with(|| Unanswered {
+                                known: known.clone(),
+                                contents: HashSet::new(),
+                            });
+                    if writes.known != known {
+                        writes.known = known;
+                        writes.contents.clear();
+                    }
+                    writes.contents.insert(sha256(data));
+                }
                 Err(error)
             }
         }
+    }
+
+    /// The tag of an object that holds what this node wrote, conditional on `known`, without
+    /// hearing back; none where another node wrote what it holds.
+    fn landed(&self, key: &str, known: Option<&String>) -> Option<String> {
+        if self.kept().unanswered.get(key)?.known.as_ref() != known {
+            return None;
+        }
+        let (data, tag) = self.remote.get(key).ok()??;
+        self.kept()
+            .unanswered
+            .get(key)?
+            .contents
+            .contains(&sha256(&data))
+            .then_some(tag)
     }
 
     /// `persistence.remove_as_read`: delete a shared object only where it is still as this node
@@ -409,11 +470,12 @@ impl Mirrored {
     ///
     /// [`Failed::Conflict`] where another node changed it since.
     pub fn remove_as_read(&self, key: &str) -> Result<(), Failed> {
-        let known = self.kept().read_tags.remove(key);
-        match known {
-            Some(tag) => self.delete(key, Some(&tag)),
-            None => Ok(()),
+        let known = self.kept().read_tags.get(key).cloned();
+        if let Some(tag) = known {
+            self.delete(key, Some(&tag))?;
+            self.kept().read_tags.remove(key);
         }
+        Ok(())
     }
 
     /// `persistence.remove` of a shared object.
