@@ -549,3 +549,57 @@ async fn a_launch_says_whether_only_an_origin_apart_serves_its_session() {
         assert_eq!(kept, own, "{via}");
     }
 }
+
+#[tokio::test]
+async fn a_launch_whose_client_went_away_still_starts_its_session() {
+    use tower::ServiceExt as _;
+    const LAUNCH: &str = "123e4567-e89b-12d3-a456-426614174000";
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    timed(&app, json!({})).await;
+    let key = {
+        let users = app.users.read().expect("not poisoned");
+        let mut keys = app.keys.lock().expect("not poisoned");
+        let made = keys.create(&users, "ann", "phone", None, "ann");
+        let Ok((key, _)) = made.expect("written") else {
+            panic!("ann may have a key");
+        };
+        key
+    };
+    let request = axum::http::Request::post("/api/launch/simple")
+        .header("x-sealskin-secret", app.proxy_secret.clone())
+        .header("authorization", format!("Bearer {key}"))
+        .header("x-sealskin-app", "extension")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            json!({ "application_id": "kiosk", "launch_id": LAUNCH }).to_string(),
+        ))
+        .expect("a request");
+    let stage = |app: &Shared| {
+        app.running
+            .progress(LAUNCH, "ann")
+            .map(|seen| seen["stage"].as_str().unwrap_or_default().to_owned())
+    };
+    let starting = async {
+        while stage(&app).as_deref() != Some("starting") {
+            tokio::task::yield_now().await;
+        }
+    };
+    // The client goes away while the session's instance starts: its request is dropped here.
+    tokio::select! {
+        biased;
+        () = starting => {}
+        answer = crate::api::router(app.clone()).oneshot(request) => {
+            panic!("answered {:?} before the instance started", answer.map(|answer| answer.status()))
+        }
+    }
+    assert!(app.sessions.read().expect("not poisoned").is_empty());
+    for _ in 0..500 {
+        if stage(&app).as_deref() == Some("ready") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(stage(&app).as_deref(), Some("ready"));
+    assert_eq!(app.sessions.read().expect("not poisoned").len(), 1);
+}

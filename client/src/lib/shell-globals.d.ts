@@ -59,6 +59,8 @@ interface Chrome {
     lastError?: { message?: string } | null;
     /** The address of a file of the extension. */
     getURL(path: string): string;
+    /** The platform, asked for as activity; the app and the web app have none of it. */
+    getPlatformInfo?(): Promise<unknown>;
     sendMessage(message: unknown, callback: (response: unknown) => void): void;
     onMessage: ChromeEvent<ChromeMessageListener>;
     onInstalled?: ChromeEvent<() => void>;

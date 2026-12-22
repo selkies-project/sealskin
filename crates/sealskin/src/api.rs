@@ -311,6 +311,24 @@ pub fn router(app: Shared) -> Router {
         .fallback_service(routes)
         .layer(middleware::from_fn_with_state(app, as_starlette))
         .layer(middleware::from_fn(access_log))
+        .layer(middleware::from_fn(to_its_end))
+}
+
+/// Run a request that changes something to its end, though its client goes away first: a proxy
+/// that gave up on a long launch leaves it to be followed by its progress, and work cut off
+/// halfway would leave its containers and its lease behind.
+async fn to_its_end(request: Request, next: Next) -> Response {
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    match tokio::spawn(next.run(request)).await {
+        Ok(response) => response,
+        Err(ended) => match ended.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // Only a server that stops cancels it.
+            Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        },
+    }
 }
 
 /// uvicorn's access line, which the Python server lets through at `DEBUG` alone (it mutes

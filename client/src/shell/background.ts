@@ -715,6 +715,31 @@ const handlers: Record<string, Handler | undefined> = {
   },
 };
 
+/** Under the 30 s of no activity after which a browser ends an extension's background, whatever it still waits for. */
+const AWAKE_MS = 20000;
+let answering = 0;
+let awake: ReturnType<typeof setInterval> | undefined;
+
+/**
+ * Run a message's handler, the background kept from ending until it answers: a
+ * launch may take minutes. Only a call of the extension's API counts as activity.
+ * @param run The handler's call.
+ * @returns What it returns.
+ */
+async function whileAwake(run: () => Promise<unknown>): Promise<unknown> {
+  answering += 1;
+  awake ??= setInterval(() => { void chrome.runtime.getPlatformInfo?.(); }, AWAKE_MS);
+  try {
+    return await run();
+  } finally {
+    answering -= 1;
+    if (!answering) {
+      clearInterval(awake);
+      awake = undefined;
+    }
+  }
+}
+
 /**
  * Dispatch one message. Works both as a `chrome.runtime.onMessage` listener and
  * as `window.handleMessage` on mobile. Always answers.
@@ -727,7 +752,7 @@ const handleMessage: ChromeMessageListener = (request, _sender, sendResponse) =>
   }
   void (async () => {
     try {
-      const data = await handler(fields(request.payload));
+      const data = await whileAwake(() => handler(fields(request.payload)));
       sendResponse({ success: true, data });
     } catch (error) {
       // A refused handshake keeps its code, which the host shows a panel of its own by.
