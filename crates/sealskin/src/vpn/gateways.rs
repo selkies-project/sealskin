@@ -897,22 +897,30 @@ pub async fn attach(
         hold_server(client, app, step).await?;
     }
     let path = resolv_path(app, key, session_id);
-    let written = (|| {
-        use std::os::unix::fs::PermissionsExt as _;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&path, format!("nameserver {gateway_ip}\n"))?;
-        // The session's user reads it.
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
-    })();
-    written.map_err(|error| LaunchError::Failed(error.to_string()))?;
+    // Off the runtime's threads: the directory may be on storage shared across hosts.
+    let (file, resolver) = (path.clone(), format!("nameserver {gateway_ip}\n"));
+    crate::fsutil::joined(tokio::task::spawn_blocking(move || {
+        write_resolver(&file, &resolver)
+    }))
+    .await
+    .map_err(|error| LaunchError::Failed(error.to_string()))?;
     Ok(json!({
         "key": key,
         "network": name,
         "gateway_ip": gateway_ip,
         "resolv_conf": host.translate(&path.to_string_lossy()),
     }))
+}
+
+/// Write a session's resolver file, its directory first.
+fn write_resolver(path: &Path, resolver: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, resolver)?;
+    // The session's user reads it.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
 }
 
 /// Start the gateway of a profile and an endpoint, and wait for its tunnel.

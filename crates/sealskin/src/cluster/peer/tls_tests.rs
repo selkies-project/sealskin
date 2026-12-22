@@ -244,26 +244,32 @@ impl Proxy {
     }
 }
 
-async fn proxy(caddy: &Path) -> Proxy {
-    let state = tempfile::tempdir().expect("a directory");
-    let certificates = Certificates::init(state.path());
-    let (cert, key, trust) = certificates::paths(state.path());
-    // The session site's own certificate, as a deployment's is not the peer one.
+/// The session site's own certificate and key, as a deployment's are not the peer ones, the
+/// certificate added to the `trust` bundle.
+fn session_certificate(state: &Path, trust: &Path) -> (PathBuf, PathBuf) {
     let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("a key");
-    let session_cert = rcgen::CertificateParams::new(vec![PEER_NAME.to_owned()])
+    let pem = rcgen::CertificateParams::new(vec![PEER_NAME.to_owned()])
         .expect("parameters")
         .self_signed(&pair)
         .expect("a certificate")
         .pem();
-    let (served_cert, served_key) = (
-        state.path().join("session_cert.pem"),
-        state.path().join("session_key.pem"),
+    let (cert, key) = (
+        state.join("session_cert.pem"),
+        state.join("session_key.pem"),
     );
-    std::fs::write(&served_cert, &session_cert).expect("written");
-    std::fs::write(&served_key, pair.serialize_pem()).expect("written");
-    let mut bundle = std::fs::read_to_string(&trust).expect("the trust bundle");
-    bundle.push_str(&session_cert);
-    std::fs::write(&trust, bundle).expect("written");
+    std::fs::write(&cert, &pem).expect("written");
+    std::fs::write(&key, pair.serialize_pem()).expect("written");
+    let mut bundle = std::fs::read_to_string(trust).expect("the trust bundle");
+    bundle.push_str(&pem);
+    std::fs::write(trust, bundle).expect("written");
+    (cert, key)
+}
+
+async fn proxy(caddy: &Path) -> Proxy {
+    let state = tempfile::tempdir().expect("a directory");
+    let certificates = Certificates::init(state.path());
+    let (cert, key, trust) = certificates::paths(state.path());
+    let (served_cert, served_key) = session_certificate(state.path(), &trust);
     let route = Arc::new(Mutex::new(String::new()));
     let api = route_api(route.clone()).await;
     let (session, peer) = (free_port(), free_port());
@@ -295,7 +301,13 @@ async fn proxy(caddy: &Path) -> Proxy {
     }
     assert!(!config.contains("{{"), "every placeholder is filled");
     let file = state.path().join("Caddyfile");
-    std::fs::write(&file, config).expect("written");
+    tokio::task::spawn_blocking({
+        let file = file.clone();
+        move || std::fs::write(file, config)
+    })
+    .await
+    .expect("ran")
+    .expect("written");
     let home = state.path().join("caddy-home");
     let caddy = started(
         Command::new(caddy)
