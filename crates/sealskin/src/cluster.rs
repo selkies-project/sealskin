@@ -327,6 +327,12 @@ pub fn roles(settings: &crate::settings::Settings) -> Vec<String> {
     roles
 }
 
+/// Whether this node runs sessions, and so needs a backend and the images they run.
+#[must_use]
+pub fn runs_sessions(settings: &crate::settings::Settings) -> bool {
+    roles(settings).iter().any(|role| role == "runtime")
+}
+
 /// The `host:port` other nodes reach this node's peer listener on.
 #[must_use]
 pub fn peer_address(settings: &crate::settings::Settings) -> String {
@@ -1279,7 +1285,7 @@ pub fn may_write(node: &Map<String, Value>, key: &str) -> bool {
 /// on a node that is gone.
 pub fn adopt_local_homes(app: &App) {
     let cluster = &app.cluster;
-    if !roles(&app.settings).iter().any(|role| role == "runtime") || !cluster.is_approved(None) {
+    if !runs_sessions(&app.settings) || !cluster.is_approved(None) {
         return;
     }
     let storage = Path::new(&app.settings.storage_path);

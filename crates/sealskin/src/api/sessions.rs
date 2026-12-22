@@ -311,7 +311,7 @@ const RECONCILE_SECONDS: u64 = 30;
 /// own it. The sessions' own networks and the VPN gateways are kept in step with the sessions
 /// after ([`crate::backend::reconcile_session_networks`], [`crate::vpn::gateways::reconcile`]). Sessions past their limits are ended first
 /// ([`crate::quota::overdue`]), and the helper containers a killed server left are removed last
-/// ([`crate::backend::reap_helpers`]).
+/// ([`crate::backend::reap_helpers`]). A node that runs no sessions needs no backend to ask.
 pub(super) async fn reconcile_sessions(app: &Shared) {
     app.usage.tick(app);
     presence::watch(app, &crate::quota::watched(app)).await;
@@ -326,6 +326,15 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .instance_name
         .clone();
+    let idle_frontend = !crate::cluster::runs_sessions(&app.settings)
+        && app
+            .sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty();
+    if idle_frontend && (crate::backend::kube(app).is_some() || !crate::docker::answers().await) {
+        return;
+    }
     let mut referenced = std::collections::HashSet::new();
     let mut changed = false;
     let pass = async {

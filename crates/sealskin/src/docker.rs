@@ -502,6 +502,14 @@ pub async fn client() -> Result<Client, String> {
         .cloned()
 }
 
+/// Whether an engine answers, for a node that may do without one: its absence is logged nowhere.
+pub async fn answers() -> bool {
+    if cfg!(test) {
+        return client().await.is_ok();
+    }
+    CLIENT.initialized() || Client::connect().await.is_ok()
+}
+
 /// Seconds a call may take, as docker-py's default timeout.
 const TIMEOUT: Duration = Duration::from_secs(60);
 

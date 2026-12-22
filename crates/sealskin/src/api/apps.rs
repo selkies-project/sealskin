@@ -419,8 +419,12 @@ fn pull_in_background(app: &Shared, image: &str) {
 }
 
 /// Pull an image, its record refreshed after, its web client exported, and the recipes built on it
-/// baked (`docker_utils.pull_and_cache_image`); none while a pull of it runs.
+/// baked (`docker_utils.pull_and_cache_image`); none while a pull of it runs, nor on a node that
+/// runs no sessions.
 pub(crate) async fn pull_and_cache(app: &Shared, image: &str) {
+    if !crate::cluster::runs_sessions(&app.settings) {
+        return;
+    }
     let newly = app
         .running
         .pulling
@@ -513,9 +517,11 @@ pub(super) fn start_update_job(app: &Shared) {
                 pull_and_cache(&app, &image).await;
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             }
-            crate::log_as!("app.api", info, "Cleaning up dangling images...");
-            crate::backend::prune_images(&app).await;
-            crate::webclient::prune_unused(&app).await;
+            if crate::cluster::runs_sessions(&app.settings) {
+                crate::log_as!("app.api", info, "Cleaning up dangling images...");
+                crate::backend::prune_images(&app).await;
+                crate::webclient::prune_unused(&app).await;
+            }
             crate::prootapps::sync::auto_update(&app).await;
         }
     });

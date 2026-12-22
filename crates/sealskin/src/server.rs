@@ -1036,13 +1036,54 @@ impl App {
     /// What the Python server's start does past its state before it listens: the GPUs sessions
     /// may request on Kubernetes, the stores' catalogs and autostart scripts fetched, the
     /// installed applications read and resolved, and their images asked after, which a Docker
-    /// provider with no engine cannot answer.
+    /// provider with no engine cannot answer; a node that runs no sessions asks for neither GPUs
+    /// nor images.
     ///
     /// # Errors
     ///
     /// Installed applications whose images no engine answers for, or a GPU scan the API server
     /// did not answer.
     pub async fn prepare(&self) -> Result<(), StartError> {
+        let runs_sessions = crate::cluster::runs_sessions(&self.settings);
+        if runs_sessions {
+            self.find_gpus().await?;
+        } else {
+            self.gpus
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
+        }
+        log::info!("Populating app store cache...");
+        crate::catalog::refresh_store_caches(&self.catalog).await;
+        log::info!("Performing initial population of autostart script cache...");
+        crate::catalog::refresh_autostart_caches(&self.catalog).await;
+        let mut catalog = self.catalog.write().await;
+        catalog.load_installed();
+        self.bakery
+            .reload(&catalog)
+            .map_err(failed(&self.settings.bakery_path))?;
+        if !runs_sessions {
+            return Ok(());
+        }
+        log::info!("Populating initial image metadata cache...");
+        let mut images: Vec<String> = catalog
+            .apps()
+            .filter_map(|app| app["provider_config"]["image"].as_str().map(str::to_owned))
+            .collect();
+        images.sort();
+        images.dedup();
+        for image in images {
+            match crate::backend::local_image_info(self, &image).await {
+                Ok(info) => self.running.record_image(&image, info.as_ref()),
+                Err(error) => return Err(StartError(error)),
+            }
+        }
+        log::info!("Image metadata cache populated.");
+        Ok(())
+    }
+
+    /// Find the GPUs sessions may request, and warn of settings that leave others offered.
+    async fn find_gpus(&self) -> Result<(), StartError> {
         if let Some(kube) = crate::backend::kube(self) {
             crate::kubernetes::gpus::detect(self, kube.map_err(StartError)?)
                 .await
@@ -1058,29 +1099,6 @@ impl App {
             );
         }
         self.check_gpu_settings();
-        log::info!("Populating app store cache...");
-        crate::catalog::refresh_store_caches(&self.catalog).await;
-        log::info!("Performing initial population of autostart script cache...");
-        crate::catalog::refresh_autostart_caches(&self.catalog).await;
-        let mut catalog = self.catalog.write().await;
-        catalog.load_installed();
-        self.bakery
-            .reload(&catalog)
-            .map_err(failed(&self.settings.bakery_path))?;
-        log::info!("Populating initial image metadata cache...");
-        let mut images: Vec<String> = catalog
-            .apps()
-            .filter_map(|app| app["provider_config"]["image"].as_str().map(str::to_owned))
-            .collect();
-        images.sort();
-        images.dedup();
-        for image in images {
-            match crate::backend::local_image_info(self, &image).await {
-                Ok(info) => self.running.record_image(&image, info.as_ref()),
-                Err(error) => return Err(StartError(error)),
-            }
-        }
-        log::info!("Image metadata cache populated.");
         Ok(())
     }
 
@@ -1662,6 +1680,38 @@ pub(crate) mod tests {
         );
         *app.gpus.write().expect("not poisoned") = found(&["/dev/dri/renderD128"]);
         assert!(app.gpu_setting_warnings().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_node_that_runs_no_sessions_starts_without_an_engine() {
+        for (roles, starts) in [("frontend", true), ("frontend,runtime", false)] {
+            let state = tempfile::tempdir().expect("a directory");
+            let app = crate::api::tests::start_with(
+                state.path(),
+                &[("default_provider", "docker"), ("node_roles", roles)],
+            );
+            std::fs::write(&app.settings.app_stores_path, "[]\n").expect("written");
+            std::fs::write(
+                &app.settings.installed_apps_path,
+                serde_json::json!([{
+                    "id": "ff", "source": "Test Store", "source_app_id": "firefox",
+                    "app_template": "Default", "users": ["all"], "groups": [], "auto_update": true,
+                    "home_directories": true, "is_meta_app": false,
+                    "overrides": {
+                        "name": "Firefox", "logo": "", "url": "", "provider": "docker",
+                        "provider_config": {
+                            "image": "x", "port": 3000, "nvidia_support": false, "dri3_support": true,
+                            "type": "browser", "url_support": true, "open_support": false, "extensions": [],
+                        }
+                    }
+                }])
+                .to_string(),
+            )
+            .expect("written");
+            let prepared = app.prepare().await;
+            assert_eq!(app.catalog.read().await.apps().count(), 1);
+            assert_eq!(prepared.is_ok(), starts, "{roles}");
+        }
     }
 
     #[test]

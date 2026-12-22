@@ -797,7 +797,7 @@ pub fn start_quietly(app: &Arc<App>, recipe: Map<String, Value>, pull: bool) {
 /// Bake every saved recipe whose application this node holds and has not built, at the start and
 /// when the shared record changed.
 pub async fn reconcile(app: &Arc<App>) {
-    if !available(app) {
+    if !available(app) || !crate::cluster::runs_sessions(&app.settings) {
         return;
     }
     let catalog = app.catalog.read().await;
