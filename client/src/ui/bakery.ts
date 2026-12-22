@@ -469,6 +469,7 @@ function openBake(recipe: Fields): void {
   const baked = bakedFrom(recipe.id);
   $('bk-bake-app', 'select').innerHTML = baked.map((app) => `<option value="${escapeHtml(app.app_id)}">${escapeHtml(app.app_name || app.app_id)} (${escapeHtml(tk('bakedAt', { version: app.version }))})</option>`).join('');
   $('bk-bake-over', 'input').disabled = !baked.length;
+  $('bk-bake-app').hidden = !baked.length;
   $('bk-bake-new', 'input').checked = true;
   $('bk-bake-name', 'input').value = '';
   const base = appOf(recipe.base_app_id);

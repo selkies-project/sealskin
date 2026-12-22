@@ -1938,6 +1938,7 @@ body:has(.popup-container)::before { display: none; }
 #Bakery .bk-mode button:hover:not(.active) { color: var(--text-primary); }
 #Bakery .bk-mode button.active, #Bakery .bk-mode button.active:hover { background: var(--accent-primary); color: #fff; }
 .bk-check { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.875rem; color: var(--text-secondary); cursor: pointer; }
+.bk-check:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
 .bk-field { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.75rem; font-size: 0.8rem; color: var(--text-secondary); }
 .bk-field > span { font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); line-height: 1.4; }
 .bk-field > select, .bk-field > input, .bk-field > textarea { margin: 0; }
