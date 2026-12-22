@@ -43,6 +43,12 @@ WORK=$(mktemp -d)
 # shellcheck source=vpn/tests/lib.sh
 . "$(dirname "$0")/lib.sh"
 
+# The server pulls an image whose label does not name `router` again.
+case " $(docker image inspect -f '{{index .Config.Labels "sealskin.modes"}}' "$IMAGE") " in
+  *" router "*) ;;
+  *) echo "$IMAGE does not name its modes" >&2; exit 1 ;;
+esac
+
 # Waits for Docker's health check to pass, as SealSkin waits for a gateway.
 healthy() {
   local name=$1 seconds=${2:-150} state

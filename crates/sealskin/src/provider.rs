@@ -478,6 +478,11 @@ mod tests {
     /// names and bodies), the calls that removed or stopped them, and the state of each.
     #[derive(Default)]
     struct Engine {
+        /// Inspections of a router just made that find its health check still running.
+        slow_router: usize,
+        /// The gateway image here is an earlier release's, until it is pulled again.
+        old_image: bool,
+        pulls: usize,
         podman: bool,
         host_network: bool,
         created: Vec<(String, Value)>,
@@ -635,7 +640,18 @@ mod tests {
         };
         Some(match (call.method.as_str(), route) {
             ("GET", "/version" | "/_ping") => return None,
-            ("GET", route) if route.starts_with("/images/") => Reply::Json(200, json!({})),
+            ("GET", route) if route.starts_with("/images/") => {
+                let labels = if engine.old_image {
+                    json!({})
+                } else {
+                    json!({ "sealskin.modes": "gateway router" })
+                };
+                Reply::Json(200, json!({ "Config": { "Labels": labels } }))
+            }
+            ("POST", "/images/create") => {
+                engine.pulls += 1;
+                Reply::Text(200, String::new())
+            }
             ("POST", "/containers/create") => {
                 let name = query
                     .split('&')
@@ -686,8 +702,12 @@ mod tests {
                 let id = route
                     .trim_start_matches("/containers/")
                     .trim_end_matches("/json");
-                if let Some(router) = engine.routers.get(id) {
-                    return Some(Reply::Json(200, router.clone()));
+                if let Some(mut router) = engine.routers.get(id).cloned() {
+                    if engine.slow_router > 0 {
+                        engine.slow_router -= 1;
+                        router["State"]["Health"]["Status"] = json!("starting");
+                    }
+                    return Some(Reply::Json(200, router));
                 }
                 match &engine.named {
                     Some((status, session)) if id.starts_with("sealskin-") => {
@@ -1401,6 +1421,64 @@ mod tests {
         let engine = engine.lock().expect("not poisoned");
         assert!(engine.routers.is_empty(), "no session is left to route");
         assert!(!engine.networks.contains_key(&networks::name_of("live")));
+    }
+
+    #[tokio::test]
+    async fn a_reconcile_leaves_the_router_a_launch_waits_for() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let port = free_port();
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.slow_router = 2;
+            engine.serve_port = Some(port);
+        }
+        let _engine = engine_stand(&engine).await;
+        let made = || !engine.lock().expect("not poisoned").routers.is_empty();
+        let pass = async {
+            while !made() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let client = client().await.expect("the stand-in");
+            let pool = router("10.232.0.0/16");
+            networks::reconcile(&client, &container_host(), &pool, crate::running::now()).await
+        };
+        let spec = spec(port, json!({}), None);
+        let launch = launched_from(SESSION, &spec, container_host(), "10.232.0.0/16");
+        let (launched, reconciled) = tokio::join!(launch, pass);
+        reconciled.expect("reconciled");
+        if let Err(LaunchError::Refused(_, why)) = &launched {
+            panic!("{why}");
+        }
+        assert!(launched.is_ok());
+        assert!(made(), "the session's router stays");
+    }
+
+    #[tokio::test]
+    async fn a_gateway_image_from_before_the_router_is_pulled_again_once() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        engine.lock().expect("not poisoned").old_image = true;
+        let _engine = engine_stand(&engine).await;
+        let client = client().await.expect("the stand-in");
+        let pool = networks::Router {
+            image: "sealskin-vpn:earlier",
+            registry_auth_path: "",
+            pool: "10.232.0.0/16",
+        };
+        networks::reconcile(&client, &container_host(), &pool, 0.0)
+            .await
+            .expect("reconciled");
+        assert!(
+            host_routes(&engine.lock().expect("not poisoned")).is_empty(),
+            "an image without the router is not asked to remove its route"
+        );
+        for _ in 0..2 {
+            crate::vpn::gateways::ensure_image(&client, pool.image, "")
+                .await
+                .expect("used as it is");
+        }
+        assert_eq!(engine.lock().expect("not poisoned").pulls, 1);
     }
 
     /// The `hostroute` helpers run, by their command.

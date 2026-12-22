@@ -62,6 +62,14 @@ pub const NAME_PREFIX: &str = "sealskin-vpn-";
 const LAYOUT_LABEL: (&str, &str) = ("sealskin.vpn.layout", "session-networks");
 /// What the one-shot helpers run from the gateway image are labelled.
 pub const HELPER_VALUE: &str = "sealskin-vpn-helper";
+/// The gateway image's label that names the modes it runs in.
+const MODES_LABEL: &str = "sealskin.modes";
+/// Held while the gateway image is looked for and pulled, so launches side by side pull it once.
+static PULL: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(Default::default);
+/// The gateway images pulled again this run ([`ensure_image`]).
+static RENEWED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
 /// Seconds a gateway gets to bring its tunnel up.
 const HEALTHY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -307,21 +315,66 @@ fn labels(app: &App, key: &str, profile_id: &str, endpoint_id: &str) -> Value {
 /// here.
 async fn local_image(client: &Client, app: &App, step: &Step) -> Result<String, Failure> {
     let reference = crate::registries::mirror(&app.settings.vpn_image, &app.settings.image_mirrors);
-    match client
-        .call(
-            Method::GET,
-            &format!("/images/{}/json", escaped(&reference)),
-            None,
-        )
-        .await
-    {
-        Ok(_) => Ok(reference),
-        Err(failure) if failure.not_found() => {
-            step("image", &[("image", &reference)]);
-            crate::provider::pull(client, &reference, &app.settings.registry_auth_path).await?;
-            Ok(reference)
-        }
+    if image(client, &reference).await?.is_none() {
+        step("image", &[("image", &reference)]);
+    }
+    ensure_image(client, &reference, &app.settings.registry_auth_path).await?;
+    Ok(reference)
+}
+
+/// The inspection of the image `reference`; none where it is not here.
+async fn image(client: &Client, reference: &str) -> Result<Option<Value>, Failure> {
+    let path = format!("/images/{}/json", escaped(reference));
+    match client.call(Method::GET, &path, None).await {
+        Ok(found) => Ok(Some(found)),
+        Err(failure) if failure.not_found() => Ok(None),
         Err(failure) => Err(failure),
+    }
+}
+
+/// Whether the gateway image `found` says it runs as a router ([`MODES_LABEL`]).
+fn routes(found: &Value) -> bool {
+    found["Config"]["Labels"][MODES_LABEL]
+        .as_str()
+        .is_some_and(|modes| modes.split(' ').any(|mode| mode == "router"))
+}
+
+/// Whether the gateway image `reference` is here and says it runs as a router.
+pub async fn holds_router(client: &Client, reference: &str) -> bool {
+    matches!(image(client, reference).await, Ok(Some(found)) if routes(&found))
+}
+
+/// Have the gateway image `reference` here: pulled where it is missing, and once a run where the
+/// one here does not say it runs as a router, which an earlier release's under the same tag does
+/// not. One that cannot be pulled again is used as it is.
+///
+/// # Errors
+///
+/// The engine's refusals; a missing image that cannot be pulled.
+pub async fn ensure_image(
+    client: &Client,
+    reference: &str,
+    registry_auth_path: &str,
+) -> Result<(), Failure> {
+    let _held = PULL.lock().await;
+    match image(client, reference).await? {
+        None => crate::provider::pull(client, reference, registry_auth_path).await,
+        Some(found) if routes(&found) => Ok(()),
+        Some(_) => {
+            let first = RENEWED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(reference.to_owned());
+            if first
+                && let Err(failure) =
+                    crate::provider::pull(client, reference, registry_auth_path).await
+            {
+                log::warn!(
+                    "The gateway image {reference} here may be an earlier release's, and a newer one could not be pulled ({failure}); using it as it is."
+                );
+            }
+            Ok(())
+        }
     }
 }
 

@@ -377,7 +377,7 @@ deployment with its node and the sessions on it.
 
 | Setting | Meaning |
 | --- | --- |
-| `SEALSKIN_VPN_IMAGE` | The gateway image, and the helper that sets a session's route. A node pulls it on first use; pin it to the server's version (`sealskin-vpn:<version>`) rather than `latest`, so that a pull on a new node brings the image the server was tested with. A server built from `main` takes `sealskin-vpn:main`. |
+| `SEALSKIN_VPN_IMAGE` | The gateway image, and the helper that sets a session's route. A node pulls it on first use, and once more where the one there is from a release before the sessions' router; pin it to the server's version (`sealskin-vpn:<version>`) rather than `latest`, so that a pull on a new node brings the image the server was tested with. A server built from `main` takes `sealskin-vpn:main`. |
 | `SEALSKIN_VPN_SUBNETS` | The range the internal networks of the sessions on a profile are carved from, one `/27` each (`10.230.0.0/16`). Change it when it collides with a network the host reaches. |
 | `SEALSKIN_VPN_HUB_SUBNET` | On Kubernetes, the network a hub and its spokes take their addresses from (`10.231.0.0/16`), the hub at `.1`. |
 | `SEALSKIN_VPN_LOCAL_CIDRS` | On Kubernetes, the networks a session pod and a hub keep reaching directly beside the tunnel: the private ranges by default. |

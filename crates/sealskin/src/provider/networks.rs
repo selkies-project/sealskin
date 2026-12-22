@@ -77,6 +77,9 @@ const ROUTER_SECONDS: u64 = 30;
 static PICK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
 /// Held while the router is made or started.
 static ROUTER: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
+/// Held for reading while a launch wires its session, from the router's start to the network it
+/// joins, and for writing while [`reconcile`] removes the router: neither sees the other halfway.
+static WIRING: LazyLock<tokio::sync::RwLock<()>> = LazyLock::new(Default::default);
 /// Set once sessions were found to share the server's network, so it is warned of once.
 static SHARED_LOGGED: AtomicBool = AtomicBool::new(false);
 /// The `session_subnets` whose engine refused a macvlan network, so later sessions share the
@@ -450,15 +453,8 @@ async fn infrastructure(
             id
         }
         None => {
-            let image = format!("/images/{}/json", escaped(router.image));
-            match client.call(Method::GET, &image, None).await {
-                Err(failure) if failure.not_found() => {
-                    super::pull(client, router.image, router.registry_auth_path).await?;
-                }
-                other => {
-                    other?;
-                }
-            }
+            crate::vpn::gateways::ensure_image(client, router.image, router.registry_auth_path)
+                .await?;
             let mut options = more;
             options.insert("image".into(), json!(router.image));
             options.insert("name".into(), json!(name));
@@ -551,6 +547,7 @@ pub async fn ensure(
     if !isolated(client, host, router).await {
         return Ok(None);
     }
+    let _wiring = WIRING.read().await;
     ensure_router(client, host, router)
         .await
         .map_err(|failure| {
@@ -731,6 +728,7 @@ pub async fn reconcile(
     if let Some(found) = inspect(client, "containers", &name).await?
         && found["Config"]["Image"].as_str() != Some(router.image)
     {
+        let _wiring = WIRING.write().await;
         log::info!("Making the router {name} anew from {}.", router.image);
         remove_container(client, &name).await?;
     }
@@ -800,9 +798,15 @@ pub async fn reconcile(
             remove_container(client, resolver).await?;
         }
     }
-    if kept == 0 && inspect(client, "containers", &name).await?.is_some() {
-        log::info!("Removing the router {name}, which no session uses.");
-        remove_container(client, &name).await?;
+    if kept == 0 {
+        // A launch may have made its network since the look above.
+        let _wiring = WIRING.write().await;
+        if listed(client, host, None).await?.is_empty()
+            && inspect(client, "containers", &name).await?.is_some()
+        {
+            log::info!("Removing the router {name}, which no session uses.");
+            remove_container(client, &name).await?;
+        }
     }
     sync_host_route(client, host, router).await;
     Ok(())
@@ -849,8 +853,8 @@ async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
     let command = match &want {
         Some(via) => json!(["hostroute", "add", router.pool, via]),
         None => {
-            let image = format!("/images/{}/json", escaped(router.image));
-            if client.call(Method::GET, &image, None).await.is_err() {
+            // An image from before the router was never run as one, so it left no route.
+            if !crate::vpn::gateways::holds_router(client, router.image).await {
                 return;
             }
             json!(["hostroute", "del", router.pool])

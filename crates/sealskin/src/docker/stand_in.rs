@@ -234,7 +234,8 @@ async fn answer(engine: &Mutex<Engine>, request: Request<Body>) -> Response {
                     found.map_or_else(missing, |id| {
                         json(
                             StatusCode::OK,
-                            &json!({ "Id": id, "RepoDigests": [], "RepoTags": [name] }),
+                            &json!({ "Id": id, "RepoDigests": [], "RepoTags": [name],
+                                     "Config": { "Labels": { "sealskin.modes": "gateway router" } } }),
                         )
                     })
                 }

@@ -300,8 +300,9 @@ settings_table! {
     kubernetes_gpu_options: Str = "";
     /// Path to the YAML file of the VPN profiles, shared by the nodes of a cluster.
     vpn_profiles_path: Str = "/config/.config/sealskin/vpn_profiles.yml";
-    /// Image of the VPN gateway a node starts beside the sessions that chose a VPN profile, and of
-    /// the helper that points a session's default route at it.
+    /// Image of the VPN gateway a node starts beside the sessions that chose a VPN profile, of the
+    /// router of the sessions' own networks, and of the helper that points a session's default
+    /// route at either.
     vpn_image: Str = "ghcr.io/selkies-project/sealskin-vpn:latest";
     /// On Kubernetes, the network a VPN hub and the sessions' spokes take their addresses from, the
     /// hub at `.1`; change it when it collides with a network the cluster reaches.

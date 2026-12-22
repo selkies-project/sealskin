@@ -12,6 +12,8 @@ COPY relay/ .
 RUN cargo build --release --locked
 
 FROM alpine:3.24
+# The server pulls an image that does not name `router` here again: an earlier release's.
+LABEL sealskin.modes="gateway route hostroute router resolver hub spoke peer peers addresses"
 RUN apk add --no-cache wireguard-tools openvpn tailscale nftables dnsmasq iproute2 musl-utils curl
 COPY --from=relay /relay/target/release/sealskin-relay /usr/local/bin/sealskin-relay
 COPY entrypoint.sh /usr/local/bin/sealskin-vpn
