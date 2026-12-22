@@ -234,6 +234,28 @@ pub fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+/// The groups a provider names as a record keeps them: sorted, once each, with no leading slash.
+fn listed_groups(named: &[String]) -> Vec<String> {
+    let mut listed: Vec<String> = named
+        .iter()
+        .filter(|group| !group.trim().is_empty())
+        .map(|group| group.trim().trim_start_matches('/').to_owned())
+        .collect();
+    listed.sort();
+    listed.dedup();
+    listed
+}
+
+/// The provider's groups on a user's record, sorted.
+fn kept_groups(settings: &Map<String, Value>) -> Vec<String> {
+    let mut kept: Vec<String> = items(settings.get("provider_groups"))
+        .iter()
+        .map(text_of)
+        .collect();
+    kept.sort();
+    kept
+}
+
 /// A value as Python's `str()` writes it, for the names lists hold.
 fn text_of(value: &Value) -> String {
     match value {
@@ -1056,6 +1078,16 @@ impl Directory {
         Ok(())
     }
 
+    /// Whether a sign-in that names these groups would write the user's record: a user it creates,
+    /// or groups other than those kept.
+    #[must_use]
+    pub fn sign_in_writes(&self, username: &str, provider_groups: &[String]) -> bool {
+        self.users
+            .get(username)
+            .and_then(|user| user.settings.as_ref())
+            .is_none_or(|settings| kept_groups(settings) != listed_groups(provider_groups))
+    }
+
     /// The user a sign-in through `via` vouches for, the record created or bound where needed:
     /// the first sign-in through each protocol binds the user to the provider's `subject`, and the
     /// groups the provider named are kept on the record. A user created while `hold` is on waits
@@ -1110,22 +1142,12 @@ impl Directory {
                 "'{username}' is bound to another account of the provider."
             ));
         }
-        let mut listed: Vec<String> = provider_groups
-            .iter()
-            .filter(|group| !group.trim().is_empty())
-            .map(|group| group.trim().trim_start_matches('/').to_owned())
-            .collect();
-        listed.sort();
-        listed.dedup();
+        let listed = listed_groups(provider_groups);
         let mut wanted = bound.clone();
         if !subject.is_empty() {
             wanted.insert(via.to_owned(), json!(subject));
         }
-        let mut kept: Vec<String> = items(current.get("provider_groups"))
-            .iter()
-            .map(text_of)
-            .collect();
-        kept.sort();
+        let kept = kept_groups(&current);
         if user.is_some() && wanted == bound && listed == kept {
             return Ok(Ensured::Known);
         }

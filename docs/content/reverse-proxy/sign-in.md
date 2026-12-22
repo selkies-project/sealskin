@@ -82,6 +82,12 @@ until the proxy has been asked again. A failing one is tried again after 15
 seconds, and a made-up value that arrived from a browser holds for five
 minutes or until **Test** finds it gone.
 
+That is for requests that read. Whatever outlives a request of the proxy's
+user waits for a check of its own: every change an administrator makes, an
+application key, and a user or a group the headers name and SealSkin does not
+have on record. A server that cannot reach its public address at that moment
+refuses the change and says so.
+
 A server that cannot reach its public address, behind a router that does not
 turn its own address around, asks the proxy directly instead when
 `SEALSKIN_TRUSTED_PROXIES` names it by a single address: under the public

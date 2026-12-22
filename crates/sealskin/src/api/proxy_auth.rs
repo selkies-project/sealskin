@@ -27,15 +27,19 @@
 //! [`GUARDED_SECONDS`] and then renewed in the background by the next request; past
 //! [`BELIEVED_SECONDS`] it says nothing any more and a request waits for the renewal. Any other is
 //! asked again after [`RETRY_SECONDS`], so a proxy that was put right is believed at once.
+//!
+//! That is enough for a request that reads. One that leaves something behind (an administrator's
+//! change, an application key, the groups the header names) waits for a check begun after it
+//! arrived ([`confirm`]), so it never rests on what held a minute before.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
-use super::header_text;
+use super::{HttpError, header_text};
 use crate::server::App;
 
 /// The path the check asks for; it answers anyone and signs nobody in.
@@ -65,11 +69,18 @@ struct Outcome {
     state: String,
     detail: String,
     checked: f64,
+    /// When the check began.
+    begun: Option<Instant>,
 }
 
 #[derive(Default)]
 struct Kept {
     result: Option<Outcome>,
+    /// The last check, also where its result was not kept.
+    latest: Option<Outcome>,
+    /// The URL of the entrance that answered last, which the next check asks first: behind a
+    /// router that does not turn its own address around, the public one costs a timeout each time.
+    entrance: Option<String>,
     /// The sign-in headers that arrived forged from a trusted proxy, and when.
     forged: HashMap<String, f64>,
     /// The cookies of the last request a proxy signed in, for renewing the check with.
@@ -346,45 +357,66 @@ async fn ask(target: &Target, sent: &[(&str, String)]) -> Result<(u16, Vec<u8>),
         .map_err(|_| "timed out".to_owned())?
 }
 
-/// Ask the entrance: the state and its explanation. Where the request with no credentials finds
-/// the proxy guarded, one with `cookies`, a request's the proxy signed in, is sent too.
-async fn probe(app: &App, cookies: &str) -> (String, String) {
+/// The ways to reach the entrance, the one at `first` before the others.
+fn ordered(mut targets: Vec<Target>, first: Option<&str>) -> Vec<Target> {
+    targets.sort_by_key(|target| Some(target.url.as_str()) != first);
+    targets
+}
+
+/// Ask the entrance, the one at `entrance` first: the state, its explanation, and the URL that
+/// answered. With `cookies`, those of a request the proxy signed in, one that carries them is sent
+/// beside the one with no credentials, and counts where that one finds the proxy guarded.
+async fn probe(
+    app: &App,
+    cookies: &str,
+    entrance: Option<&str>,
+) -> (String, String, Option<String>) {
     let mut sent: Vec<(&str, String)> = Vec::new();
     let names = headers(app);
     for name in &names {
         sent.push((name.as_str(), ASKED.to_owned()));
     }
     sent.push(("accept", "application/json".to_owned()));
+    let mut signed_in = sent.clone();
+    signed_in.push(("cookie", cookies.to_owned()));
     let mut failure = "no public URL".to_owned();
-    for target in targets(app) {
-        let first = match ask(&target, &sent).await {
+    for target in ordered(targets(app), entrance) {
+        // Side by side, since a change waits for both.
+        let (first, second) = tokio::join!(ask(&target, &sent), async {
+            if cookies.is_empty() {
+                None
+            } else {
+                Some(ask(&target, &signed_in).await)
+            }
+        });
+        let first = match first {
             Ok((status, body)) => read(status, &body),
             Err(why) => {
                 failure = format!("{}: {why}", target.url);
                 continue;
             }
         };
-        if first.0 == "guarded" && !cookies.is_empty() {
-            let mut signed_in = sent.clone();
-            signed_in.push(("cookie", cookies.to_owned()));
-            match ask(&target, &signed_in).await {
-                Ok((status, body)) => {
+        if first.0 == "guarded" {
+            match second {
+                Some(Ok((status, body))) => {
                     let found = read(status, &body);
                     if found.0 == "open" {
-                        return found;
+                        return (found.0, found.1, Some(target.url));
                     }
                 }
-                Err(why) => {
+                Some(Err(why)) => {
                     failure = format!("{}: {why}", target.url);
                     continue;
                 }
+                None => {}
             }
         }
-        return first;
+        return (first.0, first.1, Some(target.url));
     }
     (
         "unreachable".into(),
         format!("This node could not reach its own entrance ({failure})."),
+        None,
     )
 }
 
@@ -392,11 +424,35 @@ fn view(outcome: &Outcome) -> Value {
     json!({ "state": outcome.state, "detail": outcome.detail, "checked": outcome.checked })
 }
 
-/// Run the check and keep its result, logging a change of state.
-async fn store(app: &App, key: Vec<String>) {
-    let cookies = app.proxy_check.kept().cookies.clone();
-    let (found, detail) = probe(app, &cookies).await;
+/// Run the check and keep its result, logging a change of state. Where `confirming` a single
+/// request, an entrance that did not answer refuses that request alone: a `guarded` result still
+/// young enough to count goes on counting.
+async fn store(app: &App, key: Vec<String>, confirming: bool) -> Outcome {
+    let begun = Some(Instant::now());
+    let (cookies, entrance) = {
+        let kept = app.proxy_check.kept();
+        (kept.cookies.clone(), kept.entrance.clone())
+    };
+    let (found, detail, entrance) = probe(app, &cookies, entrance.as_deref()).await;
+    let outcome = Outcome {
+        key: key.clone(),
+        state: found.clone(),
+        detail: detail.clone(),
+        checked: now(),
+        begun,
+    };
     let mut kept = app.proxy_check.kept();
+    kept.entrance = entrance;
+    kept.latest = Some(outcome.clone());
+    let counts = kept.result.as_ref().is_some_and(|known| {
+        known.key == key
+            && known.state == "guarded"
+            && (0.0..=BELIEVED_SECONDS).contains(&(now() - known.checked))
+    });
+    if confirming && found == "unreachable" && counts {
+        log::warn!("Reverse proxy sign-in check for a change: {found}. {detail}");
+        return outcome;
+    }
     let changed = kept
         .result
         .as_ref()
@@ -408,12 +464,8 @@ async fn store(app: &App, key: Vec<String>) {
             log::error!("Reverse proxy sign-in check: {found}. {detail}");
         }
     }
-    kept.result = Some(Outcome {
-        key,
-        state: found,
-        detail,
-        checked: now(),
-    });
+    kept.result = Some(outcome.clone());
+    outcome
 }
 
 /// The state of the proxy check: `{state, detail, checked}`, `state` `off` where no header signs
@@ -439,6 +491,8 @@ pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
         let at = now();
         let mut kept = app.proxy_check.kept();
         kept.forged = forged.iter().map(|name| (name.clone(), at)).collect();
+        // An administrator's test tries every way again, the public URL first.
+        kept.entrance = None;
     }
     if !forged.is_empty() {
         let checked = app
@@ -469,7 +523,7 @@ pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
                 let renewed = app.clone();
                 tokio::spawn(async move {
                     let _asking = renewed.proxy_check.asking.lock().await;
-                    store(&renewed, settings_key(&renewed)).await;
+                    store(&renewed, settings_key(&renewed), false).await;
                     renewed.proxy_check.kept().renewing = false;
                 });
             }
@@ -488,7 +542,7 @@ pub async fn check(app: &Arc<App>, fresh: bool, cookies: &str) -> Value {
         .as_ref()
         .is_none_or(|outcome| outcome.key != key || !(asked..=now()).contains(&outcome.checked));
     if stale {
-        store(app, key).await;
+        store(app, key, false).await;
     }
     let kept = app.proxy_check.kept().result.clone().unwrap_or_default();
     view(&kept)
@@ -508,15 +562,45 @@ pub async fn believed(app: &Arc<App>, address: &str, cookies: &str) -> bool {
     check(app, false, cookies).await["state"] == "guarded"
 }
 
+/// Have the proxy confirmed by a check that began after `arrived`, for a request it signed in that
+/// leaves something behind. Requests that wait together share one check.
+///
+/// # Errors
+///
+/// 403 with the reason where the proxy is open or the entrance did not answer.
+pub async fn confirm(app: &Arc<App>, cookies: &str, arrived: Instant) -> Result<(), HttpError> {
+    if app.settings.proxy_auth_unchecked {
+        return Ok(());
+    }
+    if !cookies.is_empty() {
+        cookies.clone_into(&mut app.proxy_check.kept().cookies);
+    }
+    let key = settings_key(app);
+    let _asking = app.proxy_check.asking.lock().await;
+    let latest = app.proxy_check.kept().latest.clone().filter(|outcome| {
+        outcome.key == key && outcome.begun.is_some_and(|begun| begun >= arrived)
+    });
+    let outcome = match latest {
+        Some(outcome) => outcome,
+        None => store(app, key, true).await,
+    };
+    let why = if outcome.state == "open" || !recent(app, FORGED_SECONDS).is_empty() {
+        "The reverse proxy passes on sign-in headers a visitor can write, so this change was refused."
+    } else if outcome.state == "guarded" {
+        return Ok(());
+    } else {
+        "The server could not reach its own public address to confirm the reverse proxy's sign-in, \
+         so this change was refused. Try again; the server's log has the reason."
+    };
+    Err(HttpError::new(StatusCode::FORBIDDEN, why))
+}
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     //! `test_cluster.py`'s cases of the proxy's header sign-in and its check, against a stand-in
     //! entrance on loopback as the public URL.
 
     use std::sync::{Arc, Mutex};
-
-    use axum::http::StatusCode;
-    use serde_json::{Value, json};
 
     use super::super::Shared;
     use super::super::tests::{call_full, start_with, web};
@@ -542,7 +626,7 @@ mod tests {
     /// own page, `passes_on` lets both headers through as written, `drops` lets the request
     /// through without them, `cookie` lets the groups header through for a signed-in visitor
     /// alone, `hangs` never answers. The requests it saw, as text.
-    async fn entrance(mode: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
+    pub(in crate::api) async fn entrance(mode: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -588,7 +672,7 @@ mod tests {
 
     /// A node whose sign-ins come through a proxy at 10.0.0.0/8 naming the user in `Remote-User`
     /// and the groups in `Remote-Groups`, its public URL the entrance on `port`.
-    fn node(state: &std::path::Path, port: u16, own: &[(&str, &str)]) -> Shared {
+    pub(in crate::api) fn node(state: &std::path::Path, port: u16, own: &[(&str, &str)]) -> Shared {
         let public = format!("http://127.0.0.1:{port}");
         let mut settings = own.to_vec();
         settings.extend([
@@ -601,7 +685,7 @@ mod tests {
         start_with(state, &settings)
     }
 
-    fn named(app: &Shared) -> Vec<(&'static str, String)> {
+    pub(in crate::api) fn named(app: &Shared) -> Vec<(&'static str, String)> {
         let mut headers = web(app);
         headers.extend([
             ("remote-user", "alice".to_owned()),
@@ -611,7 +695,7 @@ mod tests {
         headers
     }
 
-    fn with(
+    pub(in crate::api) fn with(
         headers: &[(&'static str, String)],
         name: &'static str,
         value: &str,
@@ -827,13 +911,133 @@ mod tests {
         assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
     }
 
+    /// Users with groups on their record, and the headers that name them.
+    async fn known(app: &Shared, username: &str, groups: &str) -> Vec<(&'static str, String)> {
+        let listed: Vec<String> = groups.split(',').map(str::to_owned).collect();
+        app.users
+            .write()
+            .expect("the users")
+            .ensure_user(username, "proxy", "", &listed, true, false)
+            .expect("a user");
+        with(
+            &with(&named(app), "remote-user", username),
+            "remote-groups",
+            groups,
+        )
+    }
+
+    #[tokio::test]
+    async fn what_outlives_a_request_waits_for_the_proxy_to_be_asked_and_reads_do_not() {
+        let (port, _) = entrance("passes_on").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        let alice = known(&app, "alice", "admins").await;
+        let bob = known(&app, "bob", "staff").await;
+        let key = r#"{"name": "phone"}"#;
+        let cases = [
+            ("a user's key", "POST", "/api/keys", &bob, key),
+            (
+                "an administrator's change",
+                "POST",
+                "/api/admin/groups",
+                &alice,
+                r#"{"name": "g", "settings": {}}"#,
+            ),
+        ];
+        for (what, method, path, headers, body) in cases {
+            // The guard went a moment after a check that is still believed.
+            guarded_since(&app, 1.0);
+            assert_eq!(status(&app, headers).await.0, StatusCode::OK, "{what}");
+            let (code, _, answer) = call_full(&app, method, path, headers, body).await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "{what}: {answer}");
+            assert!(
+                answer["detail"]
+                    .as_str()
+                    .is_some_and(|why| why.contains("visitor can write"))
+            );
+        }
+        assert!(app.users.read().expect("the users").groups().is_empty());
+        // Groups the record does not have, and a user it does not know, by a request that reads.
+        for forged in [
+            with(&bob, "remote-groups", "admins"),
+            with(&bob, "remote-user", "carol"),
+        ] {
+            guarded_since(&app, 1.0);
+            assert_eq!(status(&app, &forged).await.0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(provider_groups(&app, "bob"), json!(["staff"]));
+        assert!(app.users.read().expect("the users").get("carol").is_none());
+    }
+
+    #[tokio::test]
+    async fn changes_that_come_together_share_a_check_and_reads_ask_for_none() {
+        let (port, seen) = entrance("signs_in").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        let bob = known(&app, "bob", "staff").await;
+        guarded_since(&app, 1.0);
+        for _ in 0..3 {
+            assert_eq!(status(&app, &bob).await.0, StatusCode::OK);
+        }
+        assert_eq!(seen.lock().expect("seen").len(), 0);
+        let wakes = (0..8).map(|_| call_full(&app, "POST", "/api/keys/wake", &bob, ""));
+        let answers = futures_util::future::join_all(wakes).await;
+        assert!(answers.iter().all(|(code, _, _)| *code == StatusCode::OK));
+        // The first began before the others arrived, which then share the next.
+        assert_eq!(seen.lock().expect("seen").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_entrance_that_does_not_answer_refuses_the_change_and_says_why() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a port")
+            .port();
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), closed, &[]);
+        let bob = known(&app, "bob", "staff").await;
+        guarded_since(&app, 1.0);
+        let made = call_full(&app, "POST", "/api/keys", &bob, r#"{"name": "phone"}"#).await;
+        assert_eq!(made.0, StatusCode::FORBIDDEN);
+        assert!(
+            made.2["detail"]
+                .as_str()
+                .is_some_and(|why| why.contains("public address"))
+        );
+        // Nothing else is refused for it.
+        assert_eq!(status(&app, &bob).await.0, StatusCode::OK);
+        let told = tempfile::tempdir().expect("a directory");
+        let app = node(told.path(), closed, &[("proxy_auth_unchecked", "true")]);
+        let bob = known(&app, "bob", "staff").await;
+        let made = call_full(&app, "POST", "/api/keys", &bob, r#"{"name": "phone"}"#).await;
+        assert_eq!(made.0, StatusCode::CREATED);
+    }
+
+    #[test]
+    fn the_entrance_that_answered_last_is_asked_first() {
+        let target = |url: &str| Target {
+            url: url.into(),
+            host: None,
+        };
+        let urls = |first: Option<&str>| -> Vec<String> {
+            ordered(vec![target("a"), target("b"), target("c")], first)
+                .into_iter()
+                .map(|target| target.url)
+                .collect()
+        };
+        assert_eq!(urls(None), ["a", "b", "c"]);
+        assert_eq!(urls(Some("b")), ["b", "a", "c"]);
+        assert_eq!(urls(Some("gone")), ["a", "b", "c"]);
+    }
+
     /// The node found its proxy guarded `age` seconds ago.
-    fn guarded_since(app: &App, age: f64) {
+    pub(in crate::api) fn guarded_since(app: &App, age: f64) {
         app.proxy_check.kept().result = Some(Outcome {
             key: settings_key(app),
             state: "guarded".into(),
             detail: String::new(),
             checked: now() - age,
+            begun: None,
         });
     }
 
@@ -856,15 +1060,16 @@ mod tests {
         // One in use is confirmed behind the request, and refused by the next one.
         let state = tempfile::tempdir().expect("a directory");
         let app = node(state.path(), port, &[]);
+        let alice = known(&app, "alice", "staff").await;
         guarded_since(&app, GUARDED_SECONDS + 1.0);
-        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        assert_eq!(status(&app, &alice).await.0, StatusCode::OK);
         for _ in 0..200 {
             if state_of(&app).is_some_and(|(state, _)| state == "open") {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&app, &alice).await.0, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
@@ -873,7 +1078,7 @@ mod tests {
         let state = tempfile::tempdir().expect("a directory");
         let app = node(state.path(), port, &[]);
         guarded_since(&app, BELIEVED_SECONDS + 1.0);
-        let headers = named(&app);
+        let headers = known(&app, "alice", "staff").await;
         let answers = futures_util::future::join_all((0..8).map(|_| status(&app, &headers))).await;
         assert!(answers.iter().all(|(code, _)| *code == StatusCode::OK));
         assert_eq!(seen.lock().expect("seen").len(), 1);
@@ -884,10 +1089,11 @@ mod tests {
         let (port, seen) = entrance("hangs").await;
         let state = tempfile::tempdir().expect("a directory");
         let app = node(state.path(), port, &[]);
+        let alice = known(&app, "alice", "staff").await;
         guarded_since(&app, GUARDED_SECONDS + 1.0);
-        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::OK);
+        assert_eq!(status(&app, &alice).await.0, StatusCode::OK);
         guarded_since(&app, BELIEVED_SECONDS + 1.0);
-        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&app, &alice).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(
             state_of(&app).map(|(state, _)| state).as_deref(),
             Some("unreachable")
@@ -927,6 +1133,7 @@ mod tests {
                 state: "open".into(),
                 detail: String::new(),
                 checked: now() - RETRY_SECONDS - 1.0,
+                begun: None,
             });
         }
         assert_eq!(status(&mended, &named(&mended)).await.0, StatusCode::OK);

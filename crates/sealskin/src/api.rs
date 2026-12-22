@@ -1576,6 +1576,11 @@ impl FromRequestParts<Shared> for SignedIn {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Self::Rejection> {
+        if parts.extensions.get::<credentials::Arrived>().is_none() {
+            parts
+                .extensions
+                .insert(credentials::Arrived(std::time::Instant::now()));
+        }
         // A peer token is good once: the user it gave is kept for the rest of the request.
         let user = match parts.extensions.get::<Forwarded>() {
             Some(Forwarded(user)) => user.clone(),

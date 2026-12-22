@@ -2149,6 +2149,64 @@ async fn every_route_takes_a_credential_but_the_public_ones() {
 }
 
 #[tokio::test]
+async fn every_change_by_a_proxys_administrator_waits_for_the_proxy_to_be_confirmed() {
+    use super::proxy_auth::tests::{entrance, guarded_since, named, node};
+    let state = tempfile::tempdir().expect("a directory");
+    let plain = start(state.path());
+    let routes = guarded_routes(&plain).await;
+    // A check a moment ago found a guard that is gone now.
+    let (port, _) = entrance("passes_on").await;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = node(state.path(), port, &[]);
+    app.users
+        .write()
+        .expect("the users")
+        .ensure_user("alice", "proxy", "", &["admins".into()], true, false)
+        .expect("a user");
+    let mut headers = named(&app);
+    headers.retain(|(name, _)| *name != "remote-groups");
+    headers.push(("remote-groups", "admins".into()));
+    let parameter = regex::Regex::new(r"\{[^}]+\}").expect("a pattern");
+    let mut reads = Vec::new();
+    for (method, template, guard) in routes {
+        if guard != Some(Guard::User) || ["GET", "WS"].contains(&method.as_str()) {
+            continue;
+        }
+        let path = parameter.replace_all(&template, "0b000000-0000-4000-8000-000000000001");
+        guarded_since(&app, 1.0);
+        let (status, answer) = call(&app, &method, &path, &headers, "{}").await;
+        let confirmed = status == StatusCode::FORBIDDEN
+            && answer["detail"]
+                .as_str()
+                .is_some_and(|why| why.contains("visitor can write"));
+        if !confirmed {
+            reads.push(format!("{method} {template} {status} {answer}"));
+        }
+    }
+    let listed: Vec<String> = super::credentials::READS
+        .iter()
+        .map(|path| format!("POST {path}"))
+        .collect();
+    let slipped: Vec<_> = reads
+        .iter()
+        .filter(|route| {
+            !listed
+                .iter()
+                .any(|read| route.starts_with(&format!("{read} ")))
+        })
+        .collect();
+    assert!(
+        slipped.is_empty(),
+        "Changes that do not wait for the proxy to be confirmed: {slipped:#?}"
+    );
+    assert_eq!(
+        reads.len(),
+        listed.len(),
+        "READS lists a route that is none"
+    );
+}
+
+#[tokio::test]
 async fn the_proxy_refuses_clients_every_prefix_of_the_proxys_and_the_nodes_routes() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());

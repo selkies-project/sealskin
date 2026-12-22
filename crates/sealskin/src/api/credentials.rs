@@ -10,6 +10,8 @@
 //! Another node's call is taken on the peer listener alone, from a frontend acting for a user; a
 //! proxy's header counts where the proxy is believed ([`super::proxy_auth::believed`]).
 
+use std::time::Instant;
+
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use serde_json::Value;
@@ -242,14 +244,36 @@ fn app_key_user(
     Ok(Some(user))
 }
 
+/// The `POST` routes that change nothing, their arguments being a body. Every other request of an
+/// administrator that is not a `GET` counts as a change.
+pub(super) const READS: &[&str] = &[
+    super::STATUS_PATH,
+    "/api/admin/data",
+    "/api/applications",
+    "/api/dashboard/data",
+    "/api/dashboard/icons",
+    "/api/dashboard/places",
+    "/api/dashboard/site-icon",
+];
+
+/// When a request's credential was first asked for.
+#[derive(Clone, Copy)]
+pub(super) struct Arrived(pub(super) Instant);
+
+/// When a request arrived, as far as a check of the proxy goes.
+pub(super) fn arrived(parts: &Parts) -> Instant {
+    parts
+        .extensions
+        .get::<Arrived>()
+        .map_or_else(Instant::now, |Arrived(at)| *at)
+}
+
 /// The user a reverse proxy signed in and names in its header, where the proxy is believed: made
 /// or bound at the first sign-in through `proxy`, its groups (commas or bars between them, as
-/// Authelia and Authentik separate them) kept on the record.
-async fn proxy_user(
-    app: &Shared,
-    method: &Method,
-    headers: &HeaderMap,
-) -> Result<Option<SignedIn>, HttpError> {
+/// Authelia and Authentik separate them) kept on the record. An administrator's change, and a
+/// header that would change the record, wait for the proxy to be confirmed.
+async fn proxy_user(app: &Shared, parts: &Parts) -> Result<Option<SignedIn>, HttpError> {
+    let (method, headers) = (&parts.method, &parts.headers);
     let header = app.settings.proxy_auth_user_header.trim();
     if header.is_empty() || !is_plain(app, headers) {
         return Ok(None);
@@ -280,6 +304,15 @@ async fn proxy_user(
         .filter(|group| !group.is_empty())
         .map(str::to_owned)
         .collect();
+    let arrived = arrived(parts);
+    let writes = app
+        .users
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .sign_in_writes(username, &groups);
+    if writes {
+        super::proxy_auth::confirm(app, cookies, arrived).await?;
+    }
     let ensured = app
         .users
         .write()
@@ -313,17 +346,22 @@ async fn proxy_user(
     // The proxy keeps no sign-in here: a user seen after the last stamp ran out is signing in anew.
     #[expect(clippy::cast_precision_loss, reason = "seconds as Python adds them")]
     let until = crate::running::now() + app.settings.web_session_seconds as f64;
-    let mut directory = app
-        .users
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Err(error) = directory.note_web_sign_in(username, until, false) {
-        log::warn!("Could not note the web sign-in of '{username}': {error}");
-    }
     let provider_groups: Vec<Value> = groups.into_iter().map(Value::from).collect();
-    let admin = directory.in_admin_group(&provider_groups);
-    drop(directory);
-    signed_in(app, username, "proxy", &provider_groups, admin).map(Some)
+    let admin = {
+        let mut directory = app
+            .users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = directory.note_web_sign_in(username, until, false) {
+            log::warn!("Could not note the web sign-in of '{username}': {error}");
+        }
+        directory.in_admin_group(&provider_groups)
+    };
+    let user = signed_in(app, username, "proxy", &provider_groups, admin)?;
+    if user.is_admin && !method.is_safe() && !READS.contains(&parts.uri.path()) {
+        super::proxy_auth::confirm(app, cookies, arrived).await?;
+    }
+    Ok(Some(user))
 }
 
 /// The user another node's request acts as, where a frontend signed it.
@@ -407,7 +445,7 @@ pub async fn verify_token(app: &Shared, parts: &Parts) -> Result<SignedIn, HttpE
     if let Some(user) = app_key_user(app, headers, false)? {
         return Ok(user);
     }
-    if let Some(user) = proxy_user(app, method, headers).await? {
+    if let Some(user) = proxy_user(app, parts).await? {
         return Ok(user);
     }
     key_user(app, headers)

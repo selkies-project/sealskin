@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use super::credentials::{client_address, cookie, same_origin};
+use super::credentials::{arrived, client_address, cookie, same_origin};
 use super::{Admin, HttpError, Shared, SignedIn, answer, header_text};
 use crate::form::{self, Field, Kind};
 use crate::quota::civil;
@@ -329,6 +329,11 @@ impl FromRequestParts<Shared> for WebUser {
                 StatusCode::FORBIDDEN,
                 "Application keys are managed from the web app.",
             ));
+        }
+        // A key outlives the sign-in that made it. Another node's request was confirmed there.
+        if user.via == "proxy" && !user.forwarded && !parts.method.is_safe() {
+            let cookies = header_text(&parts.headers, "cookie").unwrap_or_default();
+            super::proxy_auth::confirm(app, cookies, arrived(parts)).await?;
         }
         Ok(Self(user))
     }
