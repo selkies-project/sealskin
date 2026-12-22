@@ -1078,6 +1078,66 @@ fn status(app: &Shared, node_id: &str, sessions: Vec<Value>) {
     );
 }
 
+#[tokio::test]
+async fn a_session_another_node_runs_is_passed_on_to_that_nodes_peer_listener() {
+    const SID: &str = "0b000000-0000-4000-8000-0000000000aa";
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status(
+        &app,
+        &bravo,
+        vec![json!({ "session_id": SID, "username": "alice" })],
+    );
+    let ask = async |path: &str, more: &[(&'static str, String)]| {
+        let mut headers = vec![("x-sealskin-secret", app.proxy_secret.clone())];
+        headers.extend_from_slice(more);
+        let (code, answered, _) = call_full(&app, "GET", path, &headers, "").await;
+        let peer = answered
+            .get("x-upstream-peer")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        (code, peer)
+    };
+    let route = format!("/internal/route/{SID}");
+    let resolve = format!("/internal/resolve_session/{SID}");
+    let page = [("sec-fetch-dest", "document".to_owned())];
+    let there = (StatusCode::OK, Some("bravo:8444".to_owned()));
+    assert_eq!(ask(&route, &page).await, there);
+    assert_eq!(
+        ask(
+            &route
+                .to_uppercase()
+                .replace("/INTERNAL/ROUTE", "/internal/route"),
+            &[]
+        )
+        .await,
+        there
+    );
+    assert_eq!(
+        ask(&resolve, &page).await,
+        there,
+        "with no token: that node authorizes the request"
+    );
+
+    let relayed = [("x-sealskin-listener", "peer".to_owned())];
+    assert_eq!(ask(&route, &relayed).await, (StatusCode::OK, None));
+    assert_eq!(
+        ask(&resolve, &relayed).await,
+        (StatusCode::NOT_FOUND, None),
+        "a request another node passed on is not passed on again"
+    );
+
+    app.cluster.peers().get_mut(&bravo).expect("polled").missed = 100;
+    for path in [&route, &resolve] {
+        assert_eq!(
+            ask(path, &page).await,
+            (StatusCode::SERVICE_UNAVAILABLE, None),
+            "its node is away, the session is not over"
+        );
+    }
+}
+
 fn effective(extra: Value) -> Map<String, Value> {
     let mut settings = crate::users::default_user_settings();
     if let Value::Object(extra) = extra {

@@ -1978,7 +1978,7 @@ fn session_info(app: &App, session_id: &str, data: &Map<String, Value>) -> Value
     })
 }
 
-/// The caller's sessions, newest first. This node is the cluster's only one.
+/// The caller's sessions, newest first, those on the cluster's other nodes among them.
 async fn my_sessions(
     State(app): State<Shared>,
     method: Method,

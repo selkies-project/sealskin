@@ -390,11 +390,60 @@ fn through_proxy(app: &Shared, headers: &HeaderMap) -> Result<(), HttpError> {
     }
 }
 
-/// `GET /internal/route/{session_id}`: whether another node runs a session; this node is the
-/// cluster's only one, so none does.
-async fn route(State(app): State<Shared>, headers: HeaderMap) -> Result<Response, HttpError> {
+/// The peer listener of the node that runs a session this one does not. Only a frontend proxies
+/// to another node, and never a request that came over the peer listener itself, so none is
+/// passed on twice.
+///
+/// # Errors
+///
+/// 503 while the node that runs the session is away: the session is not over, and its tab waits
+/// rather than close itself.
+async fn peer_upstream(
+    app: &Shared,
+    headers: &HeaderMap,
+    session_id: &str,
+) -> Result<Option<String>, HttpError> {
+    let cluster = &app.cluster;
+    if session(app, session_id).is_some()
+        || crate::cluster::peer::on_peer_listener(app, headers)
+        || !cluster.is_clustered()
+        || !crate::cluster::roles(&app.settings).contains(&"frontend".to_owned())
+    {
+        return Ok(None);
+    }
+    let found = super::super::cluster::find_session(app, session_id).await;
+    let Some(node_id) = found.filter(|node_id| *node_id != cluster.node_id) else {
+        return Ok(None);
+    };
+    let node = cluster.node(&node_id).unwrap_or_default();
+    if !cluster.is_approved(Some(&node_id)) || !cluster.is_alive(&node_id) {
+        let name = text(&node, "name").unwrap_or(&node_id);
+        return Err(HttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &format!("Node '{name}', which runs this session, is not answering."),
+        ));
+    }
+    Ok(text(&node, "address").map(str::to_owned))
+}
+
+/// An answer that has the proxy pass the request on to the node at `upstream`.
+fn to_peer(upstream: &str) -> Response {
+    let mut response = StatusCode::OK.into_response();
+    if let Ok(value) = HeaderValue::from_str(upstream) {
+        response.headers_mut().insert("x-upstream-peer", value);
+    }
+    response
+}
+
+/// `GET /internal/route/{session_id}`: whether another node runs a session, and where.
+async fn route(
+    State(app): State<Shared>,
+    Param(session_id): Param<String>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
     through_proxy(&app, &headers)?;
-    Ok(StatusCode::OK.into_response())
+    let upstream = peer_upstream(&app, &headers, &session_id.to_lowercase()).await?;
+    Ok(upstream.map_or_else(|| StatusCode::OK.into_response(), |peer| to_peer(&peer)))
 }
 
 /// The UI's line for a stopped session, in the first language the browser accepts that the UI
@@ -501,6 +550,10 @@ async fn resolve_session(
     });
     let collab = query("token").or_else(|| cookie(&headers, &format!("collab_token_{session_id}")));
     let Some(data) = session(&app, &session_id) else {
+        // The node that runs it authorizes the request itself.
+        if let Some(peer) = peer_upstream(&app, &headers, &session_id).await? {
+            return Ok(to_peer(&peer));
+        }
         if header_text(&headers, "sec-fetch-dest") == Some("document") {
             return Ok(stopped_page(
                 &app,

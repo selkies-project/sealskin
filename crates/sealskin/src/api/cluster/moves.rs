@@ -538,7 +538,7 @@ pub(super) async fn move_my_home(
 }
 
 /// The node that runs a session, as last heard; asked again of every node once when none is.
-async fn find_session(app: &Shared, session_id: &str) -> Option<String> {
+pub(in crate::api) async fn find_session(app: &Shared, session_id: &str) -> Option<String> {
     let known = |app: &Shared| {
         cluster::members(app, None, false)
             .into_iter()
