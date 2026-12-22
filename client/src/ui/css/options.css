@@ -91,6 +91,8 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* Over every rule that gives an element a display. */
+[hidden] { display: none !important; }
 
 html { color-scheme: dark; }
 
@@ -1138,7 +1140,6 @@ span.close-button:hover { transform: rotate(90deg); }
 .template-toolbar .search-input { flex: 1; min-width: 0; }
 .template-toggle { display: flex; align-items: center; gap: 0.5rem; white-space: nowrap; cursor: pointer; }
 .template-section { margin-top: 0.75rem; }
-.template-section[hidden] { display: none; }
 .template-section summary { gap: 0.6rem; }
 .template-section summary i { width: 1.4rem; text-align: center; font-size: 0.95rem; color: var(--accent-primary); }
 .template-section > div { padding-top: 1rem; }
@@ -1153,7 +1154,6 @@ span.close-button:hover { transform: rotate(90deg); }
   font-weight: 600;
   white-space: nowrap;
 }
-.template-badge[hidden] { display: none; }
 /* The WebRTC badge names the streaming the values amount to, lit once that is WebRTC. */
 .template-webrtc .template-badge { background-color: var(--glass-strong); color: var(--text-muted); }
 .template-webrtc .template-badge.on { background-color: var(--color-success-soft); color: var(--color-success-text); }
@@ -1165,7 +1165,6 @@ span.close-button:hover { transform: rotate(90deg); }
   text-transform: uppercase;
   color: var(--text-muted);
 }
-.field-group[hidden] { display: none; }
 /* The fields of a form are rows of one list, which flows into two columns on a wide window; `single` keeps one column. */
 .field-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr)); column-gap: 2.5rem; align-items: start; container-type: inline-size; }
 .field {
@@ -1197,7 +1196,6 @@ span.close-button:hover { transform: rotate(90deg); }
 /* An icon row shows the picture beside its upload button. */
 .field.icon .field-control { justify-content: flex-start; gap: 1rem; }
 .field.icon .field-control .button { margin: 0; }
-.field[hidden] { display: none; }
 .field-text { min-width: 0; cursor: pointer; }
 .field-text label, .field-text .caption { display: block; font-size: 0.92rem; font-weight: 500; color: var(--text-primary); cursor: pointer; }
 /* Two lines of the description show; the rest is behind "Show more", which rides the end of the second line over a fade. */
@@ -1642,7 +1640,6 @@ body:has(.popup-container)::before { display: none; }
   flex-shrink: 0;
   background-color: rgba(19, 24, 34, 0.85);
 }
-.popup-allowance[hidden] { display: none; }
 
 #status {
   position: relative;
@@ -1759,7 +1756,6 @@ body:has(.popup-container)::before { display: none; }
 .vpn-source-choice { display: flex; gap: 1.25rem; margin-bottom: 0.6rem; font-size: 0.9rem; }
 .vpn-source-choice label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
 .vpn-file-pick { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-.vpn-file-pick[hidden] { display: none; }
 .vpn-file-pick .description { margin: 0; }
 .vpn-access { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
 .vpn-access label { display: block; margin-bottom: 0.3rem; font-size: 0.85rem; color: var(--text-secondary); }
@@ -1849,7 +1845,6 @@ body:has(.popup-container)::before { display: none; }
 .brand-accent input[type="color"] { width: 44px; height: 36px; padding: 2px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-0); cursor: pointer; }
 .brand-accent-text { width: 7.5em !important; font-family: var(--font-mono); }
 .brand-accent button { margin: 0; }
-.field[data-wallpaper-only][hidden] { display: none; }
 #brand-links-table input, #brand-links-table select { width: 100%; min-width: 0; margin: 0; font-size: 0.85rem; padding: 0.4rem 0.5rem; }
 #brand-links-table td { vertical-align: middle; }
 #brand-links-table .actions-cell { white-space: nowrap; }
@@ -1882,7 +1877,6 @@ body:has(.popup-container)::before { display: none; }
 .mock-search { flex: 1; display: flex; align-items: center; gap: 0.4rem; padding: 0.45rem 0.6rem; border: 1px solid var(--border-color); border-radius: var(--radius-pill); background-color: var(--bg-1); color: var(--text-muted); white-space: nowrap; overflow: hidden; }
 .mock-search span { overflow: hidden; text-overflow: ellipsis; }
 .mock-btn { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background-color: var(--bg-1); color: var(--text-secondary); flex-shrink: 0; }
-.mock-btn[hidden] { display: none; }
 .mock-section h4 { margin: 0 0 0.4rem; font-size: 0.7rem; font-weight: 600; color: var(--text-primary); }
 .mock-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 0.4rem; }
 .mock-tile { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: 0.5rem 0.3rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background-color: var(--bg-1); text-align: center; }
@@ -1904,7 +1898,6 @@ body:has(.popup-container)::before { display: none; }
 /* The user's own application keys: the key shown once, and the links to the apps. */
 .keys-form { margin-top: 1rem; }
 .keys-reveal { margin-top: 1rem; padding: 1rem; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background-color: var(--accent-soft); }
-.keys-reveal[hidden] { display: none; }
 .keys-secret { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
 .keys-secret code { flex: 1; min-width: 0; padding: 0.6rem 0.75rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background-color: var(--bg-0); font-size: 0.85rem; overflow-wrap: anywhere; user-select: all; }
 .keys-secret button { flex: none; }
@@ -2128,7 +2121,6 @@ tr.tree-open:not(.tree-child) td { border-bottom-color: transparent; }
 #CollaborationProfiles .cp-views button:hover:not(.active) { color: var(--text-primary); }
 #CollaborationProfiles .cp-views button.active { background: var(--accent-primary); color: #fff; }
 .cp-window { max-width: none; aspect-ratio: 16 / 10; font-size: 0.62rem; }
-#cp-mock [hidden] { display: none !important; }
 .cp-stream { position: relative; flex: 1; display: grid; place-items: center; min-height: 0; background: linear-gradient(135deg, var(--bg-2), var(--bg-0)); color: var(--text-muted); font-size: 2.2rem; }
 .cp-stream-note { position: absolute; top: 0.6rem; left: 0.6rem; padding: 0.15rem 0.5rem; border: 1px solid var(--accent-border); border-radius: var(--radius-pill); background-color: var(--accent-soft); color: var(--accent-text-strong); font-size: 0.6rem; font-weight: 600; }
 .cp-bar { display: flex; align-items: stretch; gap: 0.35rem; height: 26%; min-height: 60px; padding: 0.4rem; border-top: 1px solid var(--border-color); background-color: var(--bg-1); }

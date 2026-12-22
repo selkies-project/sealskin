@@ -30,6 +30,9 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Over every rule that gives an element a display. */
+[hidden] { display: none !important; }
+
 body[data-page="popup"] { width: 450px; height: 580px; overflow: hidden; }
 
 #app-frame {
@@ -39,7 +42,6 @@ body[data-page="popup"] { width: 450px; height: 580px; overflow: hidden; }
   border: none;
   background-color: var(--bg-0);
 }
-#app-frame[hidden] { display: none; }
 
 /* The page fills what the plain-http notice leaves (extension shell only). */
 html.host-noticed body { display: flex; flex-direction: column; }
@@ -84,7 +86,6 @@ html.host-noticed #app-frame { flex: 1 1 auto; height: auto; min-height: 0; }
     radial-gradient(600px 360px at 50% -10%, rgba(139, 124, 246, 0.16), transparent 65%),
     var(--bg-0);
 }
-#host-panel[hidden] { display: none; }
 
 @keyframes host-rise {
   from { opacity: 0; transform: translateY(12px) scale(0.98); }

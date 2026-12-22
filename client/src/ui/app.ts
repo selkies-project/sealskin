@@ -819,6 +819,11 @@ async function enter(page: string): Promise<void> {
   hostApi?.openPage(page);
 }
 
+/** Take `#root` off the address once the panel has read it, so that a reload is the plain page's. */
+function dropRoot(): void {
+  if (location.hash === '#root') history.replaceState(null, '', location.pathname + location.search);
+}
+
 /**
  * The host's connection page: the launcher for a browser the server already
  * signs in, as a reverse proxy's sign-in does, and the sign-in panel otherwise.
@@ -832,18 +837,18 @@ async function connect(): Promise<void> {
     failure = apiError(e).detail;
   }
   if (asksRootKey(status, location.hash)) {
-    history.replaceState(null, '', location.pathname + location.search);
     showAccount(null);
     await signInPanel();
+    dropRoot();
     return;
   }
   // Signed out, the browser may go straight to the identity provider; `#root` keeps it on the panel.
   if (!status && !failure && signedInVia !== 'proxy') {
     const offered = await offeredSignIns();
     if (autoSignIn(offered)) return;
-    if (location.hash === '#root') history.replaceState(null, '', location.pathname + location.search);
     await remember(status);
     await signInPanel(undefined, offered);
+    dropRoot();
     return;
   }
   // A proxy's sign-in that ran out is renewed by a navigation, which the proxy sends to its sign-in page.

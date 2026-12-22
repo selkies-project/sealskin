@@ -5,7 +5,6 @@ body { display: grid; place-items: center; min-height: 100dvh; padding: 1.5rem; 
 .launching { width: min(520px, 100%); display: flex; flex-direction: column; gap: 1.25rem; animation: host-rise 420ms var(--ease-out); }
 .launching p { margin: 0; line-height: 1.5; }
 .muted { color: var(--text-muted); font-size: 0.85rem; }
-[hidden] { display: none !important; }
 
 .launch-head { display: flex; align-items: center; gap: 1rem; }
 .launch-head img { width: 64px; height: 64px; object-fit: contain; }

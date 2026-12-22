@@ -41,7 +41,6 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
 .rail-links button[aria-current="page"] { border-color: var(--accent-border); color: var(--accent-text-strong); }
 .profile-chip.on { border-color: var(--accent-border); color: var(--accent-text-strong); }
 .host-logo { object-fit: contain; }
-.host-store[hidden] { display: none; }
 .host-wait { display: flex; align-items: center; gap: 0.6rem; color: var(--text-secondary); font-size: 0.95rem; }
 .host-wait .inline-spinner { display: inline-block; width: 0.9em; height: 0.9em; border: 2px solid var(--bg-3); border-top-color: var(--accent-primary); border-radius: 50%; animation: spin 0.8s linear infinite; }
 .host-alt { margin-top: 0.75rem; font-size: 0.85rem; color: var(--text-muted); }
@@ -67,7 +66,6 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
   cursor: pointer;
   transition: background-color var(--dur), color var(--dur), border-color var(--dur);
 }
-.rail-links button[hidden], .sign-out[hidden][hidden] { display: none; }
 .rail-links button i, .sign-out i i { font-size: 1.15rem; }
 .rail-links button:hover, .sign-out:hover:hover { background-color: var(--glass-strong); color: var(--text-primary); }
 .rail-links button:focus-visible, .sign-out:focus-visible:focus-visible, .avatar:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent-primary); }
@@ -106,7 +104,6 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
-#profile[hidden] { display: none; }
 .profile-card {
   position: relative;
   width: 100%;
@@ -215,7 +212,6 @@ body.rail-hidden #rail { display: none; }
   transition: opacity var(--dur), width var(--dur) var(--ease-out), color var(--dur);
 }
 .rail-peek:hover { width: 26px; opacity: 1; color: var(--text-primary); }
-.rail-peek[hidden] { display: none; }
 @media (max-width: 899px) { .rail-hide, .rail-peek { display: none !important; } body.rail-hidden { grid-template-columns: 100%; } body.rail-hidden #rail { display: flex; } }
 
 /* Signed out, the sign-in panel has the window. */
@@ -275,7 +271,6 @@ body.signed-out #stage { height: 100%; }
 
 /* The splash a companion app's user lands on once their key is awake again, over the home page. */
 #wake { position: fixed; inset: 0; z-index: 25; display: flex; align-items: center; justify-content: center; padding: 1rem; background-color: rgba(6, 9, 14, 0.7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-#wake[hidden] { display: none; }
 .wake-card { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; max-width: 380px; text-align: center; }
 .wake-card h2 { margin: 0; font-size: 1.2rem; }
 .wake-card .host-actions { justify-content: center; }

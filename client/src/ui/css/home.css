@@ -1,7 +1,6 @@
 /* Web app home: search, running sessions, and the application grid in one scrolling column. */
 html { width: auto; height: 100%; overflow: auto; }
 body.home { min-height: 100%; }
-body.home [hidden] { display: none !important; }
 
 /* The user's background behind everything, blurred and dimmed as they set it; the cards go glassy over a picture. */
 #backdrop { position: fixed; inset: 0; z-index: -1; background-color: var(--bg-0); --bg-blur: 0px; --bg-dim: 0; --bg-color: #7c6cf0; }
