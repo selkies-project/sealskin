@@ -92,6 +92,14 @@ static NO_MACVLAN: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>>
 static HOST_ROUTE: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
     LazyLock::new(Default::default);
 
+/// Whether a container's labels mark it as a node's router or a session's resolver.
+#[must_use]
+pub fn is_infrastructure(labels: &Value) -> bool {
+    [ROUTER_LABEL, RESOLVER_LABEL]
+        .iter()
+        .any(|label| labels.get(label).is_some())
+}
+
 /// The name of a session's network.
 #[must_use]
 pub fn name_of(session_id: &str) -> String {

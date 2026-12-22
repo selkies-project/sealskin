@@ -191,7 +191,8 @@ pub async fn is_running(instance_id: &str) -> Result<bool, Error> {
         .is_some_and(|container| !ENDED_STATES.contains(&status_of(&container))))
 }
 
-/// The containers this server labelled as `instance`'s, with when they were made.
+/// The containers this server labelled as `instance`'s, with when they were made, but for the
+/// router and the resolvers: they are no session's, and [`networks::reconcile`] removes them.
 ///
 /// # Errors
 ///
@@ -222,6 +223,7 @@ pub async fn managed_instances(instance: &str) -> Result<HashMap<String, f64>, E
         };
         // docker-py's `list` inspects each container, whose `Created` is an RFC 3339 time.
         if let Some(container) = inspect(&client, id).await?
+            && !networks::is_infrastructure(&container["Config"]["Labels"])
             && let Some(created) = container["Created"].as_str().and_then(epoch)
         {
             found.insert(id.to_owned(), created);
@@ -1421,6 +1423,51 @@ mod tests {
         let engine = engine.lock().expect("not poisoned");
         assert!(engine.routers.is_empty(), "no session is left to route");
         assert!(!engine.networks.contains_key(&networks::name_of("live")));
+    }
+
+    #[tokio::test]
+    async fn the_router_and_the_resolvers_are_no_instances_of_a_session() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let port = free_port();
+        engine.lock().expect("not poisoned").serve_port = Some(port);
+        let mut spec = spec(port, json!({}), None);
+        spec.app_config["provider_config"]["docker_overrides"] = json!({ "dns": ["9.9.9.9"] });
+        let running = engine_stand(&engine).await;
+        launched_from(SESSION, &spec, container_host(), "10.232.0.0/16")
+            .await
+            .map_err(|_| "refused")
+            .expect("launched");
+        drop(running);
+        // The containers the launch made, listed and inspected with the labels it gave them.
+        let made: Vec<(String, Value)> = {
+            let engine = engine.lock().expect("not poisoned");
+            engine
+                .created
+                .iter()
+                .filter(|(name, _)| !name.is_empty())
+                .cloned()
+                .collect()
+        };
+        assert_eq!(made.len(), 3, "a session, its resolver, and the router");
+        let _engine = stand_in::start(stand_in::Engine {
+            on_call: Some(Box::new(move |call| {
+                if call.path == "/containers/json" {
+                    let ids: Vec<Value> = made.iter().map(|(id, _)| json!({ "Id": id })).collect();
+                    return Some(Reply::Json(200, Value::Array(ids)));
+                }
+                let id = call.path.strip_prefix("/containers/")?.strip_suffix("/json")?;
+                let (_, body) = made.iter().find(|(name, _)| name == id)?;
+                Some(Reply::Json(
+                    200,
+                    json!({ "Id": id, "Created": "2026-01-01T00:00:00Z", "Config": { "Labels": body["Labels"] } }),
+                ))
+            })),
+            ..stand_in::Engine::default()
+        })
+        .await;
+        let owned = managed_instances("sealskin").await.expect("listed");
+        assert_eq!(owned.len(), 1, "the session's alone: {owned:?}");
     }
 
     #[tokio::test]
