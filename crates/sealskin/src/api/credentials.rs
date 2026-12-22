@@ -244,8 +244,9 @@ fn app_key_user(
     Ok(Some(user))
 }
 
-/// The `POST` routes that change nothing, their arguments being a body. Every other request of an
-/// administrator that is not a `GET` counts as a change.
+/// The `POST` routes that change nothing, their arguments being a body, and the one that takes the
+/// parts of an upload: they lie apart, and what starts an upload and what makes a file of it both
+/// count as changes. So does every other request of an administrator that is not a `GET`.
 pub(super) const READS: &[&str] = &[
     super::STATUS_PATH,
     "/api/admin/data",
@@ -254,6 +255,7 @@ pub(super) const READS: &[&str] = &[
     "/api/dashboard/icons",
     "/api/dashboard/places",
     "/api/dashboard/site-icon",
+    "/api/upload/chunk",
 ];
 
 /// When a request's credential was first asked for.
