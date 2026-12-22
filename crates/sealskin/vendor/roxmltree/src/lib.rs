@@ -1071,12 +1071,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
     ///
     /// assert_eq!(doc.root_element().lookup_prefix("http://www.w3.org"), Some("n"));
     /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns:n=''/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().lookup_prefix(""), Some("n"));
-    /// ```
     pub fn lookup_prefix(&self, uri: &str) -> Option<&'input str> {
         if uri == NS_XML_URI {
             return Some(NS_XML_PREFIX);

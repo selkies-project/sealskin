@@ -342,6 +342,13 @@ fn an_ml_dsa_signature_verifies_under_the_context_it_carries_and_no_other() {
 }
 
 #[test]
+fn a_prefix_bound_to_no_namespace_is_refused_as_libxml2_refuses_it() {
+    // Its canonical form would leave the declaration out and the prefix undeclared.
+    assert!(parse("<r xmlns:saml=\"\"><saml:Issuer>i</saml:Issuer></r>").is_err());
+    assert!(parse("<r xmlns=\"\"/>").is_ok());
+}
+
+#[test]
 fn a_hostile_document_is_refused_before_it_costs() {
     let reference = "<ds:Reference URI=\"#r\"><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>\
                      <ds:DigestValue>AAAA</ds:DigestValue></ds:Reference>";

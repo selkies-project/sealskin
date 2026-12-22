@@ -29,6 +29,9 @@ pub enum Error {
     /// The <http://www.w3.org/2000/xmlns/> URI must not be declared.
     UnexpectedXmlnsUri(TextPos),
 
+    /// A prefix can't be bound to an empty namespace name; only the default namespace can.
+    EmptyPrefixUri(TextPos),
+
     /// `xmlns` can't be used as an element prefix.
     InvalidElementNamePrefix(TextPos),
 
@@ -169,6 +172,7 @@ impl Error {
             Error::InvalidXmlPrefixUri(pos) => pos,
             Error::UnexpectedXmlUri(pos) => pos,
             Error::UnexpectedXmlnsUri(pos) => pos,
+            Error::EmptyPrefixUri(pos) => pos,
             Error::InvalidElementNamePrefix(pos) => pos,
             Error::DuplicatedNamespace(_, pos) => pos,
             Error::UnknownNamespace(_, pos) => pos,
@@ -220,6 +224,9 @@ impl core::fmt::Display for Error {
                     "the 'xmlns' URI is used at {}, but it must not be declared",
                     pos
                 )
+            }
+            Error::EmptyPrefixUri(pos) => {
+                write!(f, "a namespace prefix mapped to an empty URI at {}", pos)
             }
             Error::InvalidElementNamePrefix(pos) => {
                 write!(
@@ -930,6 +937,12 @@ fn process_attribute<'input>(
             if is_xml_ns_uri {
                 let pos = ctx.doc.text_pos_at(range.start);
                 return Err(Error::UnexpectedXmlUri(pos));
+            }
+
+            // Namespaces in XML 1.0 has no way to undeclare a prefix.
+            if value.as_str().is_empty() {
+                let pos = ctx.doc.text_pos_at(range.start);
+                return Err(Error::EmptyPrefixUri(pos));
             }
         }
 

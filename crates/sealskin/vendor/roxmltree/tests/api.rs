@@ -528,6 +528,15 @@ fn many(count: usize, item: impl Fn(usize) -> String) -> String {
 }
 
 #[test]
+fn a_prefix_bound_to_no_namespace_is_refused_and_the_default_one_is_unset() {
+    let err = Document::parse("<e xmlns:p=''/>").unwrap_err();
+    assert_eq!(err, Error::EmptyPrefixUri(TextPos::new(1, 4)));
+    let err = Document::parse("<e xmlns:p='u'><p:f xmlns:p=''/></e>").unwrap_err();
+    assert_eq!(err, Error::EmptyPrefixUri(TextPos::new(1, 21)));
+    assert!(Document::parse("<e xmlns='u'><f xmlns=''/></e>").is_ok());
+}
+
+#[test]
 fn a_duplicate_among_many_declarations_is_found_where_it_is() {
     let decls = many(20, |i| format!("xmlns:p{i}='u{i}'"));
     let data = format!("<e {decls} xmlns:p7='v'/>");
