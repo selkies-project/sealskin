@@ -984,6 +984,13 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
       notify(shellError(error) ?? '', true);
       return;
     }
+  } else if (info.shell === 'web' && status.session_isolation) {
+    try {
+      await bridge.checkSessionOrigin();
+    } catch (error) {
+      notify(shellError(error) ?? '', true);
+      return;
+    }
   }
 
   const flight: Flight = { id, app, stage: 'requesting', detail: {}, view: createLaunchView(t, partsOf(id)) };

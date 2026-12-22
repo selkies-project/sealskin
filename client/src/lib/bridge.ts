@@ -323,6 +323,15 @@ export const bridge = {
   },
 
   /**
+   * Ask the web app's host, before a launch, whether this browser reaches a name sessions open on.
+   * @returns Once it does.
+   * @throws Error `noSessionOrigin` when none answers.
+   */
+  checkSessionOrigin(): Promise<unknown> {
+    return request('checkSessionOrigin');
+  },
+
+  /**
    * Web app: take a blank tab during the click that launches a session, for
    * `openSession` to fill once the launch ends, or give it back.
    * @param reserve Take the tab, or false to give it back.

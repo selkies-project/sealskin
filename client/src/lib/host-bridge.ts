@@ -234,6 +234,11 @@ export function createHost(options: HostOptions): Host {
       return {};
     },
 
+    async checkSessionOrigin() {
+      if (!(await callBackground(transport, 'sessionOrigin'))) throw new Error('noSessionOrigin');
+      return {};
+    },
+
     async openPage({ page, params }) {
       options.openPage(page, params && typeof params === 'object' ? params : undefined);
       return {};

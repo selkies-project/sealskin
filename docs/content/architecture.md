@@ -327,6 +327,7 @@ never crosses the bridge: signing and encryption stay in the background.
 | `fetchBlob` | `{url}` | `Blob` | Fetched with extension privileges; link targets and media. |
 | `openSession` / `focusSession` / `closeSession` | session | | Open, focus, or close the tracked tab; close also deletes the session. |
 | `reserveTab` | `{reserve}` | | Web app: opens a blank tab during the **Launch** click for `openSession` to fill, or closes it when the launch fails. |
+| `checkSessionOrigin` | | | Web app: asked before a launch with session isolation. Fails with `noSessionOrigin` when this browser reaches no name sessions open on. |
 | `openPage` | `{page, params?}` | | `popup`, `options`, `files`, `upload`, `connect`. |
 | `openExternal` | `{url}` | | New tab or Custom Tab. |
 | `downloadFile` | `{home, path, filename}` | | Chrome only (`capabilities.streamDownload`): the service worker streams the file. |

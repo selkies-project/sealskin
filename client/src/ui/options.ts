@@ -15,7 +15,7 @@ import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.
 import { browserTimezone } from '../lib/timezone.ts';
 import { supportedLangs } from '../lib/languages.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
-import { namedBy, reachableSessionOrigin, sessionHost } from '../lib/session-origin.ts';
+import { namedBy, reachableSessionOrigin, sessionHost, sessionsOutOfReach } from '../lib/session-origin.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
@@ -109,6 +109,8 @@ let appTemplateTabInitialized = false;
 let appLaboratoryTabInitialized = false;
 let isLoggedIn = false;
 let isAdmin = false;
+// Whether a launched session could not be opened from here.
+let outOfReach = false;
 
 /** A record's id and name, as the installed application form offers it. */
 interface Named {
@@ -978,6 +980,7 @@ function initializeAppLaboratoryTab(): void {
     if (info.shell === 'web') void bridge.reserveTab();
 
     try {
+      if (outOfReach) throw new Error('noSessionOrigin');
       let appToLaunch: Fields;
 
       if (isCreatingNew) {
@@ -3860,6 +3863,7 @@ async function loadDashboard(): Promise<boolean> {
     const settings = fields(statusData.settings);
     isLoggedIn = true;
     isAdmin = !!statusData.is_admin;
+    outOfReach = sessionsOutOfReach(String(config.serverIp), statusData);
 
     const userSettings = { ...settings, is_admin: statusData.is_admin };
     bridge.updateConfig({ userSettings }).catch((e: unknown) => console.warn('Could not persist user settings:', e));

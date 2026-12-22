@@ -15,6 +15,7 @@ import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLoca
 import { confirmDialog } from '../lib/modal.ts';
 import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
+import { sessionsOutOfReach } from '../lib/session-origin.ts';
 import { fields, isRecord, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 
 let t: Translator;
@@ -71,6 +72,9 @@ const uploadStorageDescription = byId('upload-storage-description');
 let sealskinContext: Fields = {};
 let sealskinConfig: PublicConfig = {};
 let userSettings: Fields = {};
+// Whether a launched session could not be opened from here.
+let outOfReach = false;
+let isolated = false;
 /** The applications the user may launch, as `/api/applications` lists them. */
 let availableApps: Fields[] = [];
 let availableGpus: ClusterGpu[] = [];
@@ -690,6 +694,8 @@ async function handleLaunch(): Promise<void> {
   }
 
   try {
+    if (outOfReach) throw new Error('noSessionOrigin');
+    if (isolated && info?.shell === 'web') await bridge.checkSessionOrigin();
     let finalHomeName = selectedHomeDirValue;
     if (selectedHomeDirValue === 'auto' && !homeDirFormGroup.classList.contains('hidden')) {
       const selectedApp = availableApps.find((app) => app.id === selectedAppId);
@@ -913,6 +919,8 @@ async function init(): Promise<void> {
 
     const statusData = fields(statusAnswer);
     userSettings = fields(statusData.settings);
+    isolated = Boolean(statusData.session_isolation);
+    outOfReach = sessionsOutOfReach(String(sealskinConfig.serverIp), statusData);
     availableGpus = recordsOf(statusData.gpus).map(gpuOf);
     availableVpns = recordsOf(statusData.vpns);
     populateVpnDropdown();

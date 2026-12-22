@@ -36,6 +36,17 @@ async function reaches(names: string, port: string | number): Promise<boolean> {
 export const hasNamesUnder = (host: string): boolean => host !== '' && !host.includes(':') && !/^[\d.]+$/.test(host);
 
 /**
+ * Whether this client's sessions would open on names no browser reaches: at a
+ * server connected to by IP address, which has no names under it and gives none.
+ * A key file's sessions open on the server's own address.
+ * @param host The server's host name or address.
+ * @param status The server's answer to `/api/admin/status`.
+ * @returns True when a launched session could not be opened here.
+ */
+export const sessionsOutOfReach = (host: string, status: Fields): boolean => Boolean(status.session_isolation)
+  && status.via !== 'key' && !namedBy(status) && !hasNamesUnder(host);
+
+/**
  * Probe the candidate names at once and take the first, in order, that
  * answers: those the server names, those under its own name, then those under
  * its parent's, where a wildcard certificate covers the server's siblings.

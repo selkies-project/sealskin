@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 import { fields, isRecord } from '../src/lib/narrow.ts';
+import { sessionsOutOfReach } from '../src/lib/session-origin.ts';
 import { installPolyfill } from '../src/shell/polyfill.ts';
 
 const BACKGROUND = new URL('../dist/extension/background.js', import.meta.url);
@@ -116,6 +117,17 @@ for (const app of [false, true]) {
     assert.deepEqual(opened, []);
   });
 }
+
+void test('a launch is refused beforehand where its session could not be opened', () => {
+  const status = { session_isolation: true, session_domain: '', session_host: '', via: 'application' };
+  assert.equal(sessionsOutOfReach('192.0.2.7', status), true);
+  assert.equal(sessionsOutOfReach('2001:db8::7', status), true);
+  assert.equal(sessionsOutOfReach('seal.example.org', status), false);
+  assert.equal(sessionsOutOfReach('192.0.2.7', { ...status, via: 'key' }), false);
+  assert.equal(sessionsOutOfReach('192.0.2.7', { ...status, session_isolation: false }), false);
+  assert.equal(sessionsOutOfReach('192.0.2.7', { ...status, session_domain: 'example.org' }), false);
+  assert.equal(sessionsOutOfReach('192.0.2.7', { ...status, session_host: 'sessions.example.org' }), false);
+});
 
 void test('the extension returns to the tab of a session, and the app opens it at an address made anew', async () => {
   for (const [app, expected] of [[false, [SHARED]], [true, [SHARED, OWN]]] as const) {
