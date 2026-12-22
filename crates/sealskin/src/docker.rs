@@ -648,7 +648,8 @@ impl Client {
         body: Option<&Value>,
     ) -> Result<Value, Failure> {
         let bytes = self.raw(method, path, body, TIMEOUT).await?;
-        if bytes.is_empty() {
+        // Podman answers a network's connect and disconnect with a plain `OK`.
+        if bytes.is_empty() || bytes.trim_ascii() == b"OK" {
             return Ok(Value::Null);
         }
         serde_json::from_slice(&bytes).map_err(Failure::unreachable)

@@ -869,7 +869,9 @@ async fn make(
     options.insert("image".into(), json!(image));
     options.insert("name".into(), json!(name));
     options.insert("labels".into(), labels.clone());
-    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    // dnsmasq sends the sessions' queries bound to the tunnel, for which it wants NET_RAW; Docker
+    // grants that to every container, Podman to none.
+    options.insert("cap_add".into(), json!(["NET_ADMIN", "NET_RAW"]));
     options.insert("devices".into(), json!(["/dev/net/tun:/dev/net/tun"]));
     options.insert("healthcheck".into(), healthcheck());
     // Loose reverse-path filtering, whatever the host hands down: the gateway's own queries and

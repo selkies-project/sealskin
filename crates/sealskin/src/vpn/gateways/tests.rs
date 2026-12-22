@@ -412,6 +412,7 @@ fn server_on(app: &App, running: &Docker, network: Option<&str>, podman: bool) {
     }
     running.running.held().podman = podman;
     fleet(running, |fleet| {
+        fleet.podman = podman;
         fleet.network("sealskin", "172.18.0.0/16");
         if network.is_some() {
             fleet.container("sealskin");
@@ -814,6 +815,13 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
         assert_eq!(network.made["Internal"], true, "{case}");
         assert!(network.made.get("Options").is_none(), "{case}");
         let held_now = held(&running);
+        assert_eq!(
+            fleet(&running, |fleet| {
+                fleet.containers[&gateway].made["HostConfig"]["CapAdd"].clone()
+            }),
+            json!(["NET_ADMIN", "NET_RAW"]),
+            "{case}"
+        );
         if server_network.is_some() {
             assert_eq!(
                 network.joined["sealskin"],

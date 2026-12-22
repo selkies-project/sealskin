@@ -78,6 +78,8 @@ pub(crate) struct Fleet {
     pub refuse_runs: bool,
     /// A container on a macvlan network fails to start.
     pub macvlan_refused: bool,
+    /// Answers as Podman does.
+    pub podman: bool,
     /// Containers by name whose health stays `starting` once started.
     pub slow: Vec<String>,
     made: usize,
@@ -355,7 +357,7 @@ impl Fleet {
                     joining.networks.insert(name.clone(), address);
                 }
                 self.join(&name, &container, body["EndpointConfig"].clone());
-                Reply::Text(200, String::new())
+                Reply::Text(200, if self.podman { "OK\n" } else { "" }.into())
             }
             ("POST", ["disconnect"]) => {
                 if let Some(container) = self.container_named(member)
@@ -366,7 +368,7 @@ impl Fleet {
                         left.networks.remove(&name);
                     }
                 }
-                Reply::Text(200, String::new())
+                Reply::Text(200, if self.podman { "OK\n" } else { "" }.into())
             }
             _ => return None,
         };
