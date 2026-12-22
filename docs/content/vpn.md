@@ -64,9 +64,16 @@ host's LAN, not another container, and on a macvlan network not the host either.
 a bridge the host is reachable at its address there, which is the network's
 gateway address, and through it at its other addresses; nothing passes it.
 A tunnel that drops leaves the sessions with no path out rather than with
-the node's connection, and a gateway container
-that exits or turns unhealthy is started again in place by the node for the
-sessions still using it, never rebuilt under them.
+the node's connection. A gateway container that exits is started again in
+place within seconds for the sessions still using it, never rebuilt under
+them; one that turns unhealthy is first given two minutes to come back by
+itself. The sessions are cut off from it until its tunnel is up again. While
+the provider stays away, the node waits longer before each new try, up to five
+minutes.
+
+A WireGuard or OpenVPN gateway counts as connected once `https://1.1.1.1`
+answers through its tunnel. A VPN into a private network without the internet is
+therefore refused at launch.
 
 One gateway per profile and endpoint on a node carries every session that
 picked them, so a provider's device limit is spent once per endpoint in use,

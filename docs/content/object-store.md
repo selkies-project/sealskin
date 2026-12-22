@@ -134,8 +134,14 @@ services:
       - 8333:8333
 ```
 
-Create the bucket once (`aws --endpoint-url http://<host>:8333 s3api
-create-bucket --bucket records`) and start the nodes with it:
+Create the bucket once, in the container, since the identity above may use
+buckets and not make them:
+
+```bash
+docker compose exec seaweedfs sh -c 'echo "s3.bucket.create -name records" | weed shell'
+```
+
+Then start the nodes with it:
 
 ```yaml
 - SEALSKIN_STORE_URL=s3://records/prod?endpoint=http://<host>:8333
@@ -228,8 +234,12 @@ own. That key is made the first time the user's files are sent and kept in
 the bucket wrapped under the cluster key, so the bucket's keys alone read no
 user's file, and the cluster key alone reads none either. The user holds
 nothing and has nothing to lose. Deleting the user deletes their key, after
-which no copy of their files in the bucket, nor in any backup of it, can be
-read. The names of the files are not encrypted; their content is.
+which no copy of their files left in the bucket can be read. A backup made
+before then holds the key as well, in `cluster/file_keys/<user>.yml`: whoever
+has that backup and the cluster key can restore the user and read their files.
+To make a deletion final, delete that object from every backup, and its older
+versions from a bucket with versioning on. The names of the files are not
+encrypted; their content is.
 
 Turn the key on at any time: a file sent before is read as it is and
 encrypted when it next changes. Changing the key is not supported: a node
@@ -242,6 +252,32 @@ The files on a node are not encrypted: a session reads and writes them as
 plain files, and a [public share](usage.md) is a plain copy on the node
 that made it, under `/storage/sealskin_public`. Encryption is
 of what leaves the node.
+
+## Moving an installation into a bucket
+
+A server that kept its records in files, or a cluster joined with codes, moves
+by copying what the node that holds the records has. Stop every node, back up
+that node's `/config` and `/storage`, and in its `/config/.config/sealskin`:
+
+```bash
+aws s3 sync . s3://records/prod --exclude "*" \
+  --include "keys/*" --include "groups/*" --include "cluster/*" \
+  --include "installed_apps.yml" --include "app_stores.yml" --include "app_templates/*" \
+  --include "app_icons/*" --include "proot_catalogs.yml" --include "browser_policies.yml" \
+  --include "collaboration_profiles.yml" --include "vpn_profiles.yml" \
+  --include "bakery/*" --include "branding/*" --include "dashboards/*"
+```
+
+A file that is not there was never needed. If the cluster had a second node,
+copy the users' shared files too, from that node's `/storage`:
+
+```bash
+aws s3 sync /storage/sealskin_shared_store s3://records/prod/files
+```
+
+Then delete `/config/.config/sealskin/node/join.yml` on every node that joined
+with a code, since it goes before `SEALSKIN_STORE_URL`, and start the nodes
+with the bucket and their old names. Home directories stay where they are.
 
 ## Moving to another bucket
 

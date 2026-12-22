@@ -127,7 +127,7 @@ proxy's: a key, or a key-file client, cannot manage keys.
 | `POST /api/applications` | encrypted, user | Applications the caller may launch, with their capabilities and extensions. |
 | `GET /api/app_icon/{app_id}` | encrypted, user | An application's uploaded icon as base64 JSON, to anyone the application is listed for. |
 | `GET /api/logos/{name}` | none | A picture a store, a PRoot Apps remote, or a home link named, from this node's copy; the pages load every such picture here and never from its origin. `404` for a name the server never handed out. |
-| `POST /api/launch/simple` | encrypted, user | Launch with no context. Body: `application_id`, `home_name?`, `language?`, `timezone?`, `selected_gpu?`, `launch_in_room_mode?`, `wayland_mode?`. |
+| `POST /api/launch/simple` | encrypted, user | Launch with no context. Body: `application_id`, `home_name?`, `language?`, `timezone?`, `selected_gpu?`, `vpn?` (a profile's id), `vpn_endpoint?`, `launch_in_room_mode?`, `wayland_mode?`. |
 | `POST /api/launch/url` | encrypted, user | As above plus `url`; the container receives `SEALSKIN_URL`. |
 | `POST /api/launch/file` | encrypted, user | As above plus `filename`, `upload_id`, `total_chunks`, `open_file_on_launch?`; the uploaded file is placed in `Desktop/files` and, if requested, `SEALSKIN_FILE` points at it. |
 | `POST /api/launch/file_path` | encrypted, user, persistent storage | Launch with a file already in the caller's shared files (`filename`). |
@@ -257,7 +257,7 @@ All *encrypted, admin*.
 | `POST /api/admin/bakery/builds/{app_id}`, `GET /api/admin/bakery/builds/{build_id}?after=` | Build a draft recipe without keeping it; a build's `state` (`queued`, `building`, `ready`, `failed`) and the lines of its output past `after`. |
 | `POST /api/admin/bakery/try` | Launch a session of a build's application on the image the build made (`build_id`, `launch_id`, `timezone`, `selected_gpu`, `wayland_mode`), with an empty home directory. |
 | `GET /api/admin/proot/remote?repo=` | The apps a PRoot Apps remote (a GitHub `owner/repo`) publishes. |
-| `GET /api/admin/vpn`, `POST /api/admin/vpn/import` | VPN profiles with their gateways; make profiles of an uploaded WireGuard or OpenVPN file or archive (multipart `file`, `kind`, credentials). |
+| `GET /api/admin/vpn`, `POST /api/admin/vpn/import` | VPN profiles with their gateways; make profiles of a finished upload of a WireGuard or OpenVPN file or archive (`name`, `filename`, `upload_id`, `total_chunks`, `kind?` of `wireguard` or `openvpn`, `username?`, `password?`, `users?`, `groups?`). |
 | `PUT`/`DELETE /api/admin/vpn/{id}`, `POST /api/admin/vpn/{id}/endpoints` | Change a profile's name, published endpoints, cap, access, or credentials; delete it, its gateways staying up until their sessions end; add the endpoints of another file. |
 
 ## Dashboards

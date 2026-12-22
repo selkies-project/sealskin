@@ -24,11 +24,12 @@ Every node runs the same image. What a node does is its roles, set with
 | `runtime` | Runs sessions, in Docker or Kubernetes. |
 
 The default is both. A node with only `runtime` needs no public name and no
-published session port: browsers never reach it, the frontends do. A node
+published session port: browsers never reach it, the frontends do. One with
+only `frontend` needs no Docker socket. A node
 that joined a file store's cluster to run sessions alone keeps the roles,
 pool, and approval it was admitted with, whatever it is started with later:
-to make it a frontend, remove it in the dashboard and join it again with a
-new code.
+to make it a frontend, remove it in the dashboard and
+[join it again](#suspending-and-removing) with a new code.
 
 A node is its name: `SEALSKIN_NODE_NAME`, else the name of its container in
 Docker, else the host name. Give every node one of its own. The other nodes
@@ -128,7 +129,8 @@ before any certificate is trusted. A request without a valid code is dropped,
 so nothing waits for approval that an administrator did not start. The node
 is approved as it joins, into the pool the code was issued for, and remembers
 the cluster in `/config/.config/sealskin/node/join.yml`; the two variables can
-be removed afterwards.
+be removed afterwards. While that file is there, the node keeps to the cluster
+it names: another code and `SEALSKIN_STORE_URL` do nothing.
 
 ### With a bucket
 
@@ -141,9 +143,11 @@ only. The [object store page](object-store.md) has the setup.
 
 **Suspend** takes a node out of placement and out of the others' trust; its
 running sessions go on, unreachable through the frontends until it is
-approved again. **Remove** deletes its record. A removed node that is still
-running registers again: unapproved with a file store, a member again with a
-bucket, so suspend a node of a bucket to keep it out.
+approved again. **Remove** deletes its record. A node that joined with a code
+is out from then on, and the others answer it `403`. To join it again, stop it,
+delete its `/config/.config/sealskin/node/join.yml`, and start it with a new
+code; its home directories are still its own. A node of a bucket that is still
+running registers again and is a member, so suspend it to keep it out.
 
 ## Pools
 
@@ -202,6 +206,11 @@ starts the session on whichever node has a free GPU of that kind, and a GPU
 named with its node starts it on that node. Two GPUs of one kind can differ
 widely in speed, so a session that needs a fast one names it.
 
+A node offers an NVIDIA GPU only where its Docker can give it to a container:
+through the `nvidia` runtime, or as a CDI device. Where it cannot, the node's
+row under **Cluster** says so. The server looks when it starts, so start it
+again after installing the NVIDIA Container Toolkit.
+
 Two settings shape what a node offers:
 
 * `SEALSKIN_NODE_GPUS` lists the devices the node offers sessions, such as
@@ -235,8 +244,9 @@ session starts at once over the node's copy, which catches up from the store
 in the background as the session comes up; a launch that opens a file from
 the directory fetches that one file first. A node sends what changed when
 the session stops and every few minutes while it runs. The last
-writer of a file wins; when two nodes changed the same file, the losing
-version is kept beside it as `<name>.conflict-<node>`. Files over 512 MB stay
+writer of a file wins; when two nodes changed the same file before either had
+the other's version, the one sent first keeps the name and the other is kept
+beside it as `<name>.conflict-<node>`. Files over 512 MB stay
 on their node. With `SEALSKIN_STORE_KEY` set on every node, the files are
 [encrypted in the store](object-store.md#encrypting-the-users-files), each
 user under a key of their own.
@@ -302,10 +312,9 @@ cat lab/alpha/config/root_key
 
 `<your name>` is a name with a certificate browsers trust, as the Duck DNS
 certificate the [installer](start.md#with-the-installer-recommended) makes;
-on a machine with no public name, `mkcert localhost` after `mkcert -install`
-gives one for `localhost`. (Session isolation would also take wildcard DNS
-and a certificate covering the name's subdomains: `mkcert "*.localhost"
-localhost`.) Open `https://<your name>:8443/`, sign in with the root
+on a machine with no public name, `mkcert "*.localhost" localhost` after
+`mkcert -install` gives one for `localhost`. Sessions open on subdomains of
+the name, so the certificate covers them too. Open `https://<your name>:8443/`, sign in with the root
 key, install an application under **App Stores**, and launch it.
 
 Then, in the dashboard, **Cluster → Add a node** gives a join code; start
