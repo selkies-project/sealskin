@@ -19,10 +19,21 @@ tools write, and the web app shows none of it.
 
 The server's own fetches honor the proxy variables of its environment,
 `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, and trust the certificate file
-`SSL_CERT_FILE` or the directory `SSL_CERT_DIR` names, in addition to the
-system's. Set them on the container. `NO_PROXY` must name the other nodes of
-a cluster, the identity provider when it is internal, and the object store
-when it is, since every HTTP call of the server follows the variables.
+`SSL_CERT_FILE` or the directory `SSL_CERT_DIR` names. Set them on the
+container. `NO_PROXY` must name the other nodes of a cluster, the identity
+provider when it is internal, and the object store when it is, since every
+HTTP call of the server follows the variables.
+
+As with other programs, the certificates named this way take the place of
+the system's. With a private authority alone in the file, the server no
+longer trusts the public ones, and the app stores and any public identity
+provider fail with `UnknownIssuer`. Put the authority behind the system's
+own, mount the result, and name it in `SSL_CERT_FILE`:
+
+```bash
+docker exec sealskin cat /etc/ssl/certs/ca-certificates.crt > bundle.crt
+cat my-authority.crt >> bundle.crt
+```
 
 Image pulls are not the server's: on Docker the daemon pulls, and on
 Kubernetes the kubelet does. The daemon takes its proxy from its service
