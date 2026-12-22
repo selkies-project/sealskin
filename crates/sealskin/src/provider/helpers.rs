@@ -49,6 +49,19 @@ impl Drop for Working {
     }
 }
 
+/// Wait until no container this process waits for is left, for `most` at the longest: a server
+/// that stops in between would leave one behind for its next start to remove.
+pub async fn settled(most: std::time::Duration) {
+    let empty = async {
+        while !working().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    if tokio::time::timeout(most, empty).await.is_err() {
+        log::warn!("Stopping while a helper container still runs; the next start removes it.");
+    }
+}
+
 /// The labels of a container for one job: its kind, [`HELPER_VALUE`] or [`BAKERY_VALUE`], and the
 /// server it belongs to.
 #[must_use]
@@ -185,6 +198,17 @@ mod tests {
         drop(waited);
         reap(&client, "sealskin", NOW).await.expect("listed");
         assert!(removed(&engine).contains(&"waited-for".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_stop_waits_for_the_helpers_at_work_but_not_for_good() {
+        let moment = std::time::Duration::from_millis(200);
+        let held = Working::on("a-stop-waits");
+        let begun = std::time::Instant::now();
+        settled(moment).await;
+        assert!(begun.elapsed() >= moment, "one was still at work");
+        drop(held);
+        assert!(!working().contains("a-stop-waits"));
     }
 
     #[tokio::test]

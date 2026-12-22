@@ -431,10 +431,15 @@ async fn flush_usage(app: &Shared) {
     }
 }
 
-/// What the shutdown leaves done: this node's usage counted and written.
+/// Seconds a stop waits for the helper containers at work, within the ten Docker gives it.
+const HELPERS_SECONDS: u64 = 5;
+
+/// What the shutdown leaves done: this node's usage counted and written, and no helper container
+/// begun and not removed.
 pub(super) async fn shut_down(app: &Shared) {
     app.usage.tick(app);
     write_usage(app).await;
+    crate::provider::helpers::settled(std::time::Duration::from_secs(HELPERS_SECONDS)).await;
 }
 
 /// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], the end
