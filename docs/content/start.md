@@ -208,14 +208,15 @@ administrator can set.
 **With a key file**, under **Use a key file instead**:
 
 1. Under **Quick Setup**, upload `admin.json` or paste its contents and click
-   **Apply Configuration**. The manual form underneath takes the same values
+   **Apply Configuration**, which signs in with it: the client performs the
+   encrypted handshake, signs a token with your key, and calls the server; on
+   success it saves the configuration, and **Open SealSkin** opens the
+   dashboard.
+2. **Manual Configuration** underneath takes the same values
    individually: server address, API port, session port, username, your
    private key, and the server's public key. It can also generate a key pair
    for you, which is how a user asks an administrator for an account without
-   ever sending a private key.
-2. Click **Login & Test**. The client performs the encrypted handshake, signs
-   a token with your key, and calls the server; on success it saves the
-   configuration and opens the dashboard.
+   ever sending a private key. **Login & Test** signs in with what it holds.
 
 The web app takes no configuration file. It [signs in](signin.md) with
 the root key the first start wrote to `/config/root_key`, or
@@ -225,11 +226,13 @@ through an identity provider once one is set up.
 
 With the self-signed certificate, **Chrome** first tries `https://` on the
 session port, and when the browser refuses the certificate it falls back to
-plain `http://` on the API port for the encrypted API traffic (which is why
-port `8000` is in the compose file). The served UI still has to load over
-HTTPS: if the dashboard shows **Server unreachable**, click **Open server** to
-visit `https://<server>:8443/` in a normal tab, accept the certificate,
-then **Retry**. After that both the API and the sessions use HTTPS.
+plain `http://` on the API port, for the encrypted API traffic and for the
+dashboard's own pages (which is why port `8000` is in the compose file). A bar
+over the pages says so: what you send stays encrypted, but the page itself
+could be altered on the way. Sessions open over HTTPS alone. Click **Open
+server** in that bar, or on **Server unreachable** where port `8000` is
+closed, to visit `https://<server>:8443/` in a normal tab, accept the
+certificate, and reload: pages, API, and sessions then use HTTPS.
 
 **Firefox** does not let extensions talk to servers with untrusted
 certificates, and the **mobile** WebViews reject them outright, so those

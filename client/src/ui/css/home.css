@@ -189,7 +189,8 @@ body.zooming .home-wrap { opacity: 0.35; transition: opacity var(--dur-slow) var
   transition: opacity var(--dur);
 }
 .app-tile:hover .quick, .app-tile:focus-within .quick, .app-tile .quick:focus-visible { opacity: 1; }
-@media (hover: none) { .app-tile .quick { opacity: 1; } }
+/* Shown at all times, it takes a place of its own instead of the name's. */
+@media (hover: none) { .app-tile .quick { position: static; margin-top: auto; opacity: 1; } }
 .app-tile.busy .quick { display: none; }
 .app-tile.favorite::before { content: "\f005"; position: absolute; top: 0.55rem; left: 0.6rem; font-family: "Font Awesome 6 Free", sans-serif; font-weight: 900; font-size: 0.7rem; color: var(--color-warning-text); opacity: 0.85; }
 

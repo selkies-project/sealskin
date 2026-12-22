@@ -996,9 +996,9 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
     channel.postMessage(message);
   };
   channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello && news) channel.postMessage(news); };
+  heroInput.value = '';
   if (opening) setContext(null);
   else renderApps();
-  heroInput.value = '';
   renderSessions();
 
   let posted = false;

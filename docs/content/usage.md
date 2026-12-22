@@ -14,10 +14,10 @@ hooks only exist in a browser extension. The web app has its own
 
 The toolbar icon opens the launcher. Its tabs:
 
-* **Launch New** lists the applications you may use, filtered by what you are
-  opening: only apps that declare URL support appear for a link, only apps
-  registered for the file's extension appear for a file. A search box narrows
-  long lists.
+* **Launch New** lists the applications you may use. For a link, the ones that
+  declare URL support come first under **Recommended**, and for a file the
+  ones registered for its extension, with the rest under **All apps**. A search
+  box narrows long lists.
 * **Active Sessions** shows your running sessions with **Re-open**, **Stop**,
   and **Send File** (drop a file into a running session's `Desktop/files`).
 * **Manage Files** opens the [file manager](#the-file-manager).
@@ -37,7 +37,7 @@ Selecting an application reveals the launch options it supports:
 | **Collaborative Session** | Starts the app inside a [collaboration room](#collaboration-rooms) instead of a plain session. |
 | **Wayland Mode** | Runs the container's Wayland compositor (the default) rather than the X11 session. Applications that misbehave under Wayland can be launched with it off. |
 | **Open file on launch** | For files: whether the application should open the file immediately, or just receive it in `Desktop/files`. |
-| **Save these launch options** | Remembers the application and options for this trigger: the toolbar button, "all URLs", or this file extension. The next time, the launcher skips straight to launching. Saved choices are listed under **Pinned Behavior** in the options page, where they can be removed. |
+| **Save these launch options** | Remembers the application and options for this trigger: the toolbar button, "all URLs", or this file extension. The next time, the launcher comes up with them filled in. Saved choices are listed under **Pinned Behavior** in the options page, where they can be removed. |
 
 The client also sends your browser's time zone, so clocks inside the session
 match yours.
@@ -51,7 +51,7 @@ enables.
 
 ## The right-click menu
 
-The extension adds a **SealSkin** group to the context menu:
+The extension adds a **SealSkin Isolation** group to the context menu:
 
 | Entry | Appears on | What it sends |
 | --- | --- | --- |
@@ -61,8 +61,8 @@ The extension adds a **SealSkin** group to the context menu:
 | **Search for "…" in SealSkin** | selected text | A search URL built from the search engine chosen on the connection page (Google by default). |
 | **Send Next Download to SealSkin** | the page | Arms the interceptor (see below). Chrome only. |
 
-Each of these opens the launcher with the context already filled in, or
-launches immediately if you pinned a behaviour for it.
+Each of these opens the launcher with the context already filled in, and
+with the application and options you saved for it.
 
 Files are uploaded to the server in chunks over the encrypted API. Large
 files therefore take as long as your upstream bandwidth allows; the launcher
