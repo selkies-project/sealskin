@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "التنفيذ مرة واحدة عند كل بدء",
         "service": "الإبقاء قيد التشغيل كخدمة"
-      }
+      },
+      "versions": "الإصدار",
+      "versionLabel": "الإصدار {version}",
+      "versionLatest": "الإصدار {version}، الأحدث",
+      "compare": "مقارنة",
+      "compareTitle": "مقارنة إصدارات '{name}'",
+      "compareFrom": "من",
+      "compareTo": "إلى",
+      "compareSame": "يبني هذان الإصداران الشيء نفسه.",
+      "compareAdded": "مُضاف",
+      "compareRemoved": "مُزال",
+      "compareMode": "الوضع",
+      "stepSkipped": "مستبعدة من البناء"
     },
     "browserPolicies": {
       "title": "سياسات المتصفح",

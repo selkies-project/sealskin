@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Chạy một lần ở mỗi lần khởi động",
         "service": "Giữ chạy như một dịch vụ"
-      }
+      },
+      "versions": "Phiên bản",
+      "versionLabel": "Phiên bản {version}",
+      "versionLatest": "Phiên bản {version}, mới nhất",
+      "compare": "So sánh",
+      "compareTitle": "So sánh các phiên bản của '{name}'",
+      "compareFrom": "Từ",
+      "compareTo": "Đến",
+      "compareSame": "Các phiên bản này dựng ra cùng một thứ.",
+      "compareAdded": "Đã thêm",
+      "compareRemoved": "Đã xóa",
+      "compareMode": "Chế độ",
+      "stepSkipped": "bỏ khỏi bản dựng"
     },
     "browserPolicies": {
       "title": "Chính sách trình duyệt",

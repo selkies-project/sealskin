@@ -19,8 +19,9 @@
  * and bakes nothing; a kept version is saved again as the newest to revert
  * to it. Baking a version makes a new application or replaces what one baked
  * from the recipe runs, and goes back to the list, where the bake is
- * followed to its end. The draft is kept in the tab's session storage, so
- * leaving the page and coming back finds it as it was left.
+ * followed to its end. Any two kept versions are compared field by field.
+ * The draft is kept in the tab's session storage, so leaving the page and
+ * coming back finds it as it was left.
  * @module
  */
 
@@ -31,6 +32,7 @@ import type { Translator } from '../lib/i18n.ts';
 import { postLaunch } from '../lib/launch-answer.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
+import { compareRecipes, type Change, type Part, type Row } from '../lib/recipe-diff.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { escapeHtml, formatBytes, formatLogoSrc, timeAgo, showToast } from '../lib/dom.ts';
 
@@ -222,6 +224,9 @@ let data: { available: boolean; recipes: Fields[]; apps: Fields[]; families: Fie
 // The recipe the bake dialog bakes.
 let baking: Fields | null = null;
 let bakeIcon = '';
+// The application whose access dialog is open, and the recipe the compare dialog shows, with what each version builds.
+let accessed = '';
+let compared: Fields = {};
 // The recipe in the editor, the base image of its application, and its last rendering.
 let draft: Draft | null = null;
 let base: Fields | null = null;
@@ -349,6 +354,7 @@ function bakedLine(baked: Fields, latest: unknown): string {
       <div><strong>${escapeHtml(baked.app_name || baked.app_id)}</strong> <span class="bk-sub">${escapeHtml(version)}</span></div>
       <div>${statusCell(baked)}</div>
       <div class="actions-cell">
+        <button type="button" class="secondary" data-act="access" title="${escapeHtml(t('options.modals.permissions'))}"><i class="fas fa-user-lock"></i></button>
         <button type="button" class="secondary" data-act="log" title="${escapeHtml(tk('logTitle'))}"><i class="fas fa-terminal"></i></button>
         <button type="button" class="secondary" data-act="rebuild" title="${escapeHtml(tk('rebuildTitle'))}"><i class="fas fa-rotate"></i></button>
         <button type="button" class="danger" data-act="unbake" title="${escapeHtml(t('common.delete'))}"><i class="fas fa-trash"></i></button>
@@ -401,6 +407,8 @@ async function onBakedClick(button: HTMLElement, baked: Fields): Promise<void> {
   const name = String(baked.app_name || baked.app_id);
   if (button.dataset.act === 'log') {
     await showRecipeBuild(baked);
+  } else if (button.dataset.act === 'access') {
+    openAccess(baked);
   } else if (button.dataset.act === 'rebuild') {
     try {
       const started = await secureFetch(`/api/admin/bakery/apps/${String(baked.app_id)}/build?fresh=true`, { method: 'POST' });
@@ -454,6 +462,58 @@ async function onListClick(event: Event): Promise<void> {
   }
 }
 
+// --- Who an application is open to ------------------------------------------------
+
+const namesIn = (id: string): string[] => $(id, 'input').value.split(',').map((name) => name.trim()).filter(Boolean);
+
+/**
+ * Show one of the tab's dialogs until it is closed, with Escape too, and then give the focus back.
+ * @param id The dialog.
+ * @param first What the focus starts on.
+ */
+function showModal(id: string, first: HTMLElement): void {
+  const modal = $(id);
+  const opener = document.activeElement;
+  const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') modal.style.display = 'none'; };
+  const watcher = new MutationObserver(() => {
+    if (modal.style.display !== 'none') return;
+    watcher.disconnect();
+    document.removeEventListener('keydown', onKey);
+    if (opener instanceof HTMLElement) opener.focus();
+  });
+  modal.style.display = 'block';
+  watcher.observe(modal, { attributeFilter: ['style'] });
+  document.addEventListener('keydown', onKey);
+  first.focus();
+}
+
+/**
+ * Open the dialog of the users and groups a baked application is open to.
+ * @param baked The application as the server lists it.
+ */
+function openAccess(baked: Fields): void {
+  accessed = String(baked.app_id);
+  const app = fields(appOf(accessed));
+  $('bk-access-title').textContent = `${String(baked.app_name || accessed)} · ${t('options.modals.permissions')}`;
+  $('bk-access-users', 'input').value = listOf(app.users).join(', ');
+  $('bk-access-groups', 'input').value = listOf(app.groups).join(', ');
+  showModal('bk-access-modal', $('bk-access-users'));
+}
+
+async function saveAccess(event: Event): Promise<void> {
+  event.preventDefault();
+  try {
+    const saved = await secureFetch(`/api/admin/apps/installed/${accessed}`, {
+      method: 'PATCH', body: JSON.stringify({ users: namesIn('bk-access-users'), groups: namesIn('bk-access-groups') }),
+    });
+    $('bk-access-modal').style.display = 'none';
+    await deps.refreshApps();
+    showToast(t('options.status.appSaved', { name: fields(saved).name, action: t('options.status.appSaveActions.updated') }));
+  } catch (error) {
+    showToast(messageOf(error) ?? '', true);
+  }
+}
+
 // --- Baking ---------------------------------------------------------------------
 
 /**
@@ -472,6 +532,7 @@ function openBake(recipe: Fields): void {
   $('bk-bake-app').hidden = !baked.length;
   $('bk-bake-new', 'input').checked = true;
   $('bk-bake-name', 'input').value = '';
+  $('bk-bake-users', 'input').value = $('bk-bake-groups', 'input').value = 'all';
   const base = appOf(recipe.base_app_id);
   const icon = $('bk-bake-icon', 'img');
   icon.src = 'icons/icon128.png';
@@ -497,7 +558,7 @@ async function bake(): Promise<void> {
     showToast(tk('bakeNameMissing'), true);
     return;
   }
-  const into = fresh ? { name, logo: bakeIcon ? bakeIcon.split(',')[1] : '' } : { app_id: $('bk-bake-app', 'select').value };
+  const into = fresh ? { name, logo: bakeIcon ? bakeIcon.split(',')[1] : '', users: namesIn('bk-bake-users'), groups: namesIn('bk-bake-groups') } : { app_id: $('bk-bake-app', 'select').value };
   const button = $('bk-bake-go', 'button');
   button.disabled = true;
   try {
@@ -568,6 +629,7 @@ function renderBar(): void {
   $('bk-bake', 'button').disabled = !target || !data.available;
   const kept = recipeOf(edited.id);
   $('bk-revert', 'button').disabled = !kept || $('bk-version', 'select').value === String(kept.version);
+  $('bk-compare', 'button').disabled = recordsOf(kept?.versions).length < 2;
 }
 
 async function loadBase(): Promise<void> {
@@ -1366,6 +1428,78 @@ async function revert(): Promise<void> {
   }
 }
 
+// --- Comparing versions ---------------------------------------------------------------
+
+/** Open the comparison of the version picked in the editor with the newest, or of the newest with the one before it. */
+async function openCompare(): Promise<void> {
+  try {
+    compared = fields(await secureFetch(`/api/admin/bakery/recipes/${editing().id}`, { method: 'GET' }));
+  } catch (error) {
+    showToast(messageOf(error) ?? '', true);
+    return;
+  }
+  const versions = recordsOf(compared.versions).reverse();
+  const latest = versions[0].version;
+  const picked = $('bk-version', 'select').value;
+  const [from, to] = [$('bk-compare-from', 'select'), $('bk-compare-to', 'select')];
+  from.innerHTML = to.innerHTML = versions.map((version) => `<option value="${escapeHtml(version.version)}">${escapeHtml(versionLabel(version, latest))}</option>`).join('');
+  to.value = String(latest);
+  from.value = picked === to.value && versions.length > 1 ? String(versions[1].version) : picked;
+  $('bk-compare-title').textContent = tk('compareTitle', { name: compared.name });
+  paintCompare();
+  showModal('bk-compare-modal', from);
+}
+
+const stepTitle = (step: Fields): string => String(step.note || tk(`kinds.${String(step.kind)}.title`));
+
+/** How a value of a recipe reads where the editor shows it by a name of its own. */
+function sayValue(name: string, value: unknown): string {
+  if (typeof value === 'boolean') return t(value ? 'common.yes' : 'common.no');
+  const chosen = String(value);
+  switch (name) {
+    case 'step': return stepTitle(fields(value)) + (fields(value).enabled === false ? ` (${tk('stepSkipped')})` : '');
+    case 'family': return chosen || tk('familyAuto');
+    case 'action': return tk(`actions.${chosen}`);
+    case 'category': return tk(`categories.${chosen}`);
+    case 'kit': return tk(`devkits.${chosen}`);
+    case 'placement': return tk(`placements.${chosen}`);
+    case 'packs': return tk(`fontPacks.${chosen}`);
+    case 'mode': return tk({ guided: 'modeGuided', dockerfile: 'modeDeveloper' }[chosen] ?? `startModes.${chosen}`);
+    default: return chosen;
+  }
+}
+
+/** A field's name over what differs in it, as the editor labels it. */
+function fieldLabel(name: string, step: Fields | null): string {
+  if (!step) return { mode: tk('compareMode'), family: tk('family'), steps: tk('steps'), files: tk('files') }[name] ?? 'Dockerfile';
+  if (name === 'files') return tk('files');
+  if (name === 'env') return tk('kinds.env.title');
+  if (name === 'compose' || name === 'buildx') return name === 'compose' ? 'Compose' : 'Buildx';
+  return tk(`fields.${name === 'name' && step.kind === 'startup' ? 'scriptName' : name}`);
+}
+
+function rowLine(row: Row, numbered: boolean): string {
+  if (row.mark === 'gap') return '<div class="bk-diff-gap" aria-hidden="true">⋯</div>';
+  const [tag, sign, label] = { same: ['div', '', ''], added: ['ins', '+', tk('compareAdded')], removed: ['del', '−', tk('compareRemoved')] }[row.mark];
+  const mark = sign ? `<span class="bk-sign" role="img" aria-label="${escapeHtml(label)}">${sign}</span>` : '<span class="bk-sign"></span>';
+  return `<${tag}>${mark}${numbered ? `<span class="bk-no" aria-hidden="true">${row.at + 1}</span>` : ''}<span class="bk-diff-text">${escapeHtml(row.text)}</span></${tag}>`;
+}
+
+function partCard(part: Part): string {
+  const change = (item: Change): string => `<h5>${escapeHtml(fieldLabel(item.field, part.step))}</h5><div class="bk-diff">${item.rows.map((row) => rowLine(row, item.text)).join('')}</div>`;
+  const pill = { changed: '', added: `<span class="pill active">${escapeHtml(tk('compareAdded'))}</span>`, removed: `<span class="pill off">${escapeHtml(tk('compareRemoved'))}</span>` }[part.state];
+  return `<section class="bk-part">${part.step ? `<h4>${escapeHtml(stepTitle(part.step))} ${pill}</h4>` : ''}${part.changes.map(change).join('')}</section>`;
+}
+
+function paintCompare(): void {
+  const chosen = (id: string): Fields => fields(recordsOf(compared.versions).find((version) => String(version.version) === $(id, 'select').value));
+  const parts = compareRecipes(chosen('bk-compare-from'), chosen('bk-compare-to'), sayValue);
+  const same = $('bk-compare-same');
+  same.textContent = parts.length ? '' : tk('compareSame');
+  same.hidden = parts.length > 0;
+  $('bk-compare-parts').innerHTML = parts.map(partCard).join('');
+}
+
 // --- The editor: open and close ---------------------------------------------------------
 
 function renderEditor(): void {
@@ -1456,6 +1590,9 @@ function wire(): void {
   $('bk-bake').addEventListener('click', saveAndBake);
   $('bk-version').addEventListener('change', renderBar);
   $('bk-revert').addEventListener('click', revert);
+  $('bk-compare').addEventListener('click', openCompare);
+  $('bk-compare-modal').addEventListener('change', paintCompare);
+  $('bk-access-form').addEventListener('submit', saveAccess);
   $('bk-bake-modal').addEventListener('change', paintBakeChoice);
   $('bk-bake-go').addEventListener('click', bake);
   $('bk-try').addEventListener('click', tryBuild);

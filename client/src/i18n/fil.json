@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Patakbuhin nang isang beses sa bawat pagsisimula",
         "service": "Panatilihing tumatakbo bilang serbisyo"
-      }
+      },
+      "versions": "Bersyon",
+      "versionLabel": "Bersyon {version}",
+      "versionLatest": "Bersyon {version}, ang pinakabago",
+      "compare": "Ihambing",
+      "compareTitle": "Ihambing ang mga bersyon ng '{name}'",
+      "compareFrom": "Mula",
+      "compareTo": "Hanggang",
+      "compareSame": "Pareho ang binubuo ng mga bersyong ito.",
+      "compareAdded": "Idinagdag",
+      "compareRemoved": "Inalis",
+      "compareMode": "Mode",
+      "stepSkipped": "hindi kasama sa build"
     },
     "browserPolicies": {
       "title": "Mga Patakaran ng Browser",

@@ -1508,6 +1508,363 @@
       }
     },
     {
+      "name": "the recipe is read with what each version builds",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/recipes/${tools}"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "id": "${tools}",
+          "name": "Tools",
+          "base_app_id": "firefox",
+          "versions": [
+            {
+              "mode": "guided",
+              "family": "debian",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "motd",
+                  "kind": "files",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [
+                    "motd.txt"
+                  ],
+                  "dest": "/etc/motd",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "<<hex>>",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": false,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "EDITOR",
+                      "value": "vi"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [
+                {
+                  "name": "motd.txt",
+                  "hash": "${motd}",
+                  "size": 39
+                }
+              ],
+              "version": 1,
+              "saved_at": "<<time>>"
+            },
+            {
+              "mode": "guided",
+              "family": "debian",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "motd",
+                  "kind": "files",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [
+                    "motd.txt"
+                  ],
+                  "dest": "/etc/motd",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "<<hex>>",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": false,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "EDITOR",
+                      "value": "vi"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [
+                {
+                  "name": "motd.txt",
+                  "hash": "${motd}",
+                  "size": 39
+                }
+              ],
+              "version": 2,
+              "saved_at": "<<time>>"
+            },
+            {
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "motd",
+                  "kind": "files",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [
+                    "motd.txt"
+                  ],
+                  "dest": "/etc/motd",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "<<hex>>",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": false,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "EDITOR",
+                      "value": "vi"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [
+                {
+                  "name": "motd.txt",
+                  "hash": "${motd}",
+                  "size": 39
+                }
+              ],
+              "version": 3,
+              "saved_at": "<<time>>"
+            },
+            {
+              "mode": "guided",
+              "family": "debian",
+              "steps": [
+                {
+                  "id": "tools",
+                  "kind": "packages",
+                  "note": "Command line tools",
+                  "enabled": true,
+                  "packages": [
+                    "curl",
+                    "jq"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "motd",
+                  "kind": "files",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [
+                    "motd.txt"
+                  ],
+                  "dest": "/etc/motd",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "<<hex>>",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": false,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "EDITOR",
+                      "value": "vi"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [
+                {
+                  "name": "motd.txt",
+                  "hash": "${motd}",
+                  "size": 39
+                }
+              ],
+              "version": 4,
+              "saved_at": "<<time>>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a recipe that is not kept is not read",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery/recipes/nothing"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "No such recipe."
+        }
+      }
+    },
+    {
       "name": "a version the recipe does not keep is not gone back to",
       "as": "admin",
       "request": {

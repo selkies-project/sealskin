@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "起動のたびに 1 回実行",
         "service": "サービスとして実行し続ける"
-      }
+      },
+      "versions": "バージョン",
+      "versionLabel": "バージョン {version}",
+      "versionLatest": "バージョン {version}（最新）",
+      "compare": "比較",
+      "compareTitle": "'{name}' のバージョンを比較",
+      "compareFrom": "比較元",
+      "compareTo": "比較先",
+      "compareSame": "これらのバージョンのビルド内容は同じです。",
+      "compareAdded": "追加",
+      "compareRemoved": "削除",
+      "compareMode": "モード",
+      "stepSkipped": "ビルドから除外"
     },
     "browserPolicies": {
       "title": "ブラウザポリシー",

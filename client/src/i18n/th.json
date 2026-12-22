@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "รันหนึ่งครั้งทุกครั้งที่เริ่ม",
         "service": "ให้ทำงานต่อเนื่องเป็นเซอร์วิส"
-      }
+      },
+      "versions": "เวอร์ชัน",
+      "versionLabel": "เวอร์ชัน {version}",
+      "versionLatest": "เวอร์ชัน {version} ใหม่ที่สุด",
+      "compare": "เปรียบเทียบ",
+      "compareTitle": "เปรียบเทียบเวอร์ชันของ '{name}'",
+      "compareFrom": "จาก",
+      "compareTo": "ถึง",
+      "compareSame": "เวอร์ชันเหล่านี้สร้างผลลัพธ์เหมือนกัน",
+      "compareAdded": "เพิ่มแล้ว",
+      "compareRemoved": "ลบแล้ว",
+      "compareMode": "โหมด",
+      "stepSkipped": "ไม่รวมในการสร้าง"
     },
     "browserPolicies": {
       "title": "นโยบายเบราว์เซอร์",

@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "हर शुरुआत पर एक बार चलाएं",
         "service": "सेवा के रूप में चलता रखें"
-      }
+      },
+      "versions": "संस्करण",
+      "versionLabel": "संस्करण {version}",
+      "versionLatest": "संस्करण {version}, सबसे नया",
+      "compare": "तुलना करें",
+      "compareTitle": "'{name}' के संस्करणों की तुलना करें",
+      "compareFrom": "से",
+      "compareTo": "तक",
+      "compareSame": "ये संस्करण एक ही चीज़ बनाते हैं।",
+      "compareAdded": "जोड़ा गया",
+      "compareRemoved": "हटाया गया",
+      "compareMode": "मोड",
+      "stepSkipped": "बिल्ड से बाहर"
     },
     "browserPolicies": {
       "title": "ब्राउज़र नीतियाँ",

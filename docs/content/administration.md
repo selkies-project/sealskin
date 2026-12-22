@@ -606,9 +606,12 @@ changes nothing is no new version. Each version is numbered one past the one
 saved before it, and the last ten are kept
 ([`SEALSKIN_BAKERY_RECIPE_VERSIONS`](settings.md)). **Version** lists them:
 **Revert** saves the one chosen again as the newest, so the versions after it
-stay too. **Bake** saves the draft and asks which version to bake and where:
-into a new application, with its **Name** and, if you like, an **Icon**, or
-into an application baked from this recipe before, replacing what it runs.
+stay too, and **Compare** shows what differs between any two of them, step by
+step: the packages, fields, and lines of a script or the Dockerfile that were
+added and removed. **Bake** saves the draft and asks which version to bake
+and where: into a new application, with its **Name**, an **Icon** if you
+like, and the **Allowed Users** and **Allowed Groups** it is open to, or into
+an application baked from this recipe before, replacing what it runs.
 It returns to the list, where the build's output runs under the table until
 it says the application is baked. Every other node of a cluster builds it
 too when it sees the record. New sessions run the new image once it has
@@ -617,6 +620,14 @@ the version it was baked from until it is baked again, whatever is saved
 since; the list shows each application under its recipe with that version,
 and **Bake** on a row bakes without opening the editor. The terminal button
 of an application shows its build again, live while one runs.
+
+A baked application has users and groups of its own, apart from those of the
+application it is built on. To offer variants in place of the original, empty
+**Allowed Users** and **Allowed Groups** of the original under **Installed
+Apps**, which hides it from everyone, and bake each variant with **Allowed
+Users** empty and its group in **Allowed Groups**. The lock button of an
+application in the list changes both later without baking, and baking into it
+again keeps them.
 
 A baked image is rebuilt whenever its application's image is pulled again,
 by the auto-update job or **Pull Latest**, and the rotate button in the list

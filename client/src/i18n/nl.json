@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Eén keer uitvoeren bij elke start",
         "service": "Als service laten draaien"
-      }
+      },
+      "versions": "Versie",
+      "versionLabel": "Versie {version}",
+      "versionLatest": "Versie {version}, de nieuwste",
+      "compare": "Vergelijken",
+      "compareTitle": "Versies van '{name}' vergelijken",
+      "compareFrom": "Van",
+      "compareTo": "Naar",
+      "compareSame": "Deze versies bouwen hetzelfde.",
+      "compareAdded": "Toegevoegd",
+      "compareRemoved": "Verwijderd",
+      "compareMode": "Modus",
+      "stepSkipped": "uit de build gelaten"
     },
     "browserPolicies": {
       "title": "Browserbeleid",

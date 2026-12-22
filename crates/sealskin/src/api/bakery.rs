@@ -13,7 +13,7 @@ use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, post};
 use serde_json::{Map, Value, json};
 
 use super::{Admin, Document, HttpError, Shared, answer};
@@ -30,7 +30,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("/api/admin/bakery/files", "POST"),
     ("/api/admin/bakery/packages/{}", "GET"),
     ("/api/admin/bakery/recipes", "POST"),
-    ("/api/admin/bakery/recipes/{}", "PUT"),
+    ("/api/admin/bakery/recipes/{}", "GET"),
     ("/api/admin/bakery/recipes/{}/revert", "POST"),
     ("/api/admin/bakery/recipes/{}/bake", "POST"),
     ("/api/admin/bakery/apps/{}", "DELETE"),
@@ -51,7 +51,7 @@ pub(super) fn admin_routes() -> Router<Shared> {
         .route("/api/admin/bakery/recipes", post(create_recipe))
         .route(
             "/api/admin/bakery/recipes/{recipe_id}",
-            put(save_recipe).delete(delete_recipe),
+            get(kept_recipe).put(save_recipe).delete(delete_recipe),
         )
         .route(
             "/api/admin/bakery/recipes/{recipe_id}/revert",
@@ -414,6 +414,17 @@ pub(super) async fn create_recipe(
     Ok(recipe_answer(&app, &recipe, StatusCode::CREATED).await)
 }
 
+/// `GET /api/admin/bakery/recipes/{recipe_id}`: a recipe with what each version kept of it builds,
+/// which the list leaves out.
+pub(super) async fn kept_recipe(
+    State(app): State<Shared>,
+    Path(recipe_id): Path<String>,
+    Admin(_): Admin,
+) -> Result<Response, HttpError> {
+    let recipe = app.bakery.recipe(&recipe_id).ok_or_else(no_recipe)?;
+    Ok(answer(StatusCode::OK, &Value::Object(recipe)))
+}
+
 /// `PUT /api/admin/bakery/recipes/{recipe_id}`: a recipe saved as a new version where it changed,
 /// and renamed; nothing baked.
 pub(super) async fn save_recipe(
@@ -539,7 +550,7 @@ pub(super) async fn revert_recipe(
 
 /// `POST /api/admin/bakery/recipes/{recipe_id}/bake`: a version of a recipe baked into the
 /// application `app_id` baked from it before, or into a new baked application, a meta-app of the
-/// recipe's base.
+/// recipe's base open to `users` and `groups`.
 pub(super) async fn bake_recipe(
     State(app): State<Shared>,
     Path(recipe_id): Path<String>,
@@ -555,6 +566,8 @@ pub(super) async fn bake_recipe(
             Field::with_default("app_id", Kind::Text, json!("")),
             Field::with_default("name", Kind::Text, json!("")),
             Field::with_default("logo", Kind::Text, json!("")),
+            Field::with_default("users", Kind::Texts, json!(["all"])),
+            Field::with_default("groups", Kind::Texts, json!(["all"])),
             Field::optional("enabled", Kind::Bool),
         ],
         &body,
@@ -637,7 +650,7 @@ pub(super) async fn bake_recipe(
     }
     let request = json!({
         "name": name, "base_app_id": base["id"], "logo": taken["logo"],
-        "users": ["all"], "groups": ["all"],
+        "users": taken["users"], "groups": taken["groups"],
     });
     let made = super::apps::create_meta_app(
         State(app.clone()),
@@ -830,4 +843,144 @@ pub(super) async fn launch_trial(
         app.running.finish(followed.as_deref(), Map::new(), &detail);
     }
     launched
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::SignedIn;
+    use crate::docker::stand_in::{self, Engine};
+
+    const IMAGE: &str = "lscr.io/linuxserver/firefox:latest";
+
+    fn user(name: &str, group: &str, is_admin: bool) -> SignedIn {
+        SignedIn {
+            username: name.into(),
+            is_admin,
+            held: false,
+            effective: Map::new(),
+            groups: vec![group.into()],
+            provider_groups: Vec::new(),
+            via: "key".into(),
+            expires: None,
+            sid: None,
+            key_id: None,
+            forwarded: false,
+        }
+    }
+
+    fn document(body: Value) -> Document {
+        Document(body.as_object().cloned().unwrap_or_default())
+    }
+
+    async fn body_of(response: Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("a body");
+        serde_json::from_slice(&bytes).expect("JSON")
+    }
+
+    async fn listed(app: &Shared, user: SignedIn) -> Vec<String> {
+        let answer = super::super::applications::list_applications(State(app.clone()), user).await;
+        body_of(answer)
+            .await
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|shown| shown["name"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// A server on a stand-in engine with Firefox open to nobody, and a recipe `tools` of two
+    /// versions built on it.
+    async fn hidden_parent(state: &std::path::Path) -> (Shared, stand_in::Running) {
+        let app = crate::api::tests::start_with(state, &[]);
+        let record = json!({
+            "id": "firefox", "source": "test", "source_app_id": "firefox", "app_template": "Default",
+            "browser_policy": null,
+            "users": [], "groups": [], "auto_update": false, "home_directories": false,
+            "is_meta_app": false,
+            "overrides": { "name": "Firefox", "logo": "", "url": "", "provider": "docker", "provider_config": {
+                "image": IMAGE, "port": 3000, "type": "browser", "extensions": [], "nvidia_support": false,
+                "dri3_support": false, "url_support": false, "open_support": false,
+            } },
+        });
+        app.catalog
+            .write()
+            .await
+            .set_record(record.as_object().cloned().unwrap_or_default())
+            .expect("resolved");
+        let version = |number: i64, script: &str| {
+            let body = json!({ "family": "debian", "steps": [{ "id": "s", "kind": "run", "script": script }] });
+            let mut content = bakery::content(body.as_object().expect("an object")).expect("one");
+            content.insert("version".into(), json!(number));
+            content.insert("saved_at".into(), json!(0.0));
+            content
+        };
+        app.bakery.write().recipes.insert(
+            "tools".into(),
+            json!({ "id": "tools", "name": "Tools", "base_app_id": "firefox",
+                    "versions": [version(1, "echo one"), version(2, "echo two")] }),
+        );
+        let engine = Engine {
+            images: [(IMAGE.to_owned(), "sha256:base1".to_owned())].into(),
+            ..Engine::default()
+        };
+        (app, stand_in::start(engine).await)
+    }
+
+    #[tokio::test]
+    async fn variants_of_a_hidden_application_are_each_open_to_a_group() {
+        let state = tempfile::tempdir().expect("a directory");
+        let (app, _engine) = hidden_parent(state.path()).await;
+        for (name, group) in [("Variant A", "x"), ("Variant B", "y")] {
+            let baked = bake_recipe(
+                State(app.clone()),
+                Path("tools".into()),
+                Admin(user("root", "default", true)),
+                document(json!({ "name": name, "users": [], "groups": [group] })),
+            )
+            .await
+            .expect("baked");
+            assert_eq!(baked.status(), StatusCode::CREATED);
+        }
+        assert_eq!(listed(&app, user("ann", "x", false)).await, ["Variant A"]);
+        assert_eq!(listed(&app, user("ben", "y", false)).await, ["Variant B"]);
+        assert!(listed(&app, user("cat", "default", false)).await.is_empty());
+
+        // Baked again, an application stays open to whom it was.
+        let variant = app.bakery.ids().into_iter().next().expect("baked");
+        let again = bake_recipe(
+            State(app.clone()),
+            Path("tools".into()),
+            Admin(user("root", "default", true)),
+            document(json!({ "app_id": variant, "version": 1 })),
+        )
+        .await
+        .expect("baked");
+        assert_eq!(again.status(), StatusCode::OK);
+        assert_eq!(listed(&app, user("ann", "x", false)).await, ["Variant A"]);
+        assert!(listed(&app, user("cat", "default", false)).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_recipe_is_read_with_what_each_version_builds() {
+        let state = tempfile::tempdir().expect("a directory");
+        let (app, _engine) = hidden_parent(state.path()).await;
+        let read = kept_recipe(
+            State(app),
+            Path("tools".into()),
+            Admin(user("root", "default", true)),
+        )
+        .await
+        .expect("kept");
+        let recipe = body_of(read).await;
+        let scripts: Vec<&Value> = recipe["versions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|version| &version["steps"][0]["script"])
+            .collect();
+        assert_eq!(scripts, ["echo one", "echo two"]);
+    }
 }

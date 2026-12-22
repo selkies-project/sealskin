@@ -760,6 +760,11 @@
     "router": "bakery"
   },
   {
+    "method": "GET",
+    "path": "/api/admin/bakery/recipes/{recipe_id}",
+    "router": "bakery"
+  },
+  {
     "method": "PUT",
     "path": "/api/admin/bakery/recipes/{recipe_id}",
     "router": "bakery"

@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Ejecutar una vez en cada inicio",
         "service": "Mantener en ejecución como servicio"
-      }
+      },
+      "versions": "Versión",
+      "versionLabel": "Versión {version}",
+      "versionLatest": "Versión {version}, la más reciente",
+      "compare": "Comparar",
+      "compareTitle": "Comparar versiones de '{name}'",
+      "compareFrom": "Desde",
+      "compareTo": "Hasta",
+      "compareSame": "Estas versiones construyen lo mismo.",
+      "compareAdded": "Añadido",
+      "compareRemoved": "Eliminado",
+      "compareMode": "Modo",
+      "stepSkipped": "fuera de la construcción"
     },
     "browserPolicies": {
       "title": "Políticas de navegador",

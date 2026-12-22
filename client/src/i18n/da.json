@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Kør én gang ved hver start",
         "service": "Hold kørende som en tjeneste"
-      }
+      },
+      "versions": "Version",
+      "versionLabel": "Version {version}",
+      "versionLatest": "Version {version}, den nyeste",
+      "compare": "Sammenlign",
+      "compareTitle": "Sammenlign versioner af '{name}'",
+      "compareFrom": "Fra",
+      "compareTo": "Til",
+      "compareSame": "Disse versioner bygger det samme.",
+      "compareAdded": "Tilføjet",
+      "compareRemoved": "Fjernet",
+      "compareMode": "Tilstand",
+      "stepSkipped": "udeladt fra buildet"
     },
     "browserPolicies": {
       "title": "Browserpolitikker",

@@ -2045,6 +2045,18 @@ body:has(.popup-container)::before { display: none; }
 .bk-build-head strong.error { color: var(--color-danger-text); }
 #Bakery .bk-build-head .spinner-small, #Bakery .bk-build-head button { margin: 0; flex: none; }
 .bk-log { max-height: 320px; margin: 0; padding: 0.6rem 0.8rem; overflow: auto; font-family: var(--font-mono); font-size: 0.74rem; line-height: 1.45; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bk-part { margin-top: 1rem; padding: 0.9rem 1rem 1rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background-color: var(--glass); }
+.bk-part h4 { margin: 0; font-size: 0.95rem; overflow-wrap: anywhere; }
+.bk-part h5 { margin: 0 0 0.35rem; font-size: 0.8rem; color: var(--text-secondary); }
+.bk-part h4 + h5, .bk-diff + h5 { margin-top: 0.75rem; }
+.bk-diff { padding: 0.35rem 0; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background-color: var(--bg-0); font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.55; }
+.bk-diff > * { display: flex; padding-right: 0.75rem; color: var(--text-secondary); text-decoration: none; }
+.bk-diff ins { color: var(--color-success-text); background-color: var(--color-success-soft); }
+.bk-diff del { color: var(--color-danger-text); background-color: var(--color-danger-soft); }
+.bk-diff .bk-diff-gap { padding-left: 0.75rem; color: var(--text-muted); }
+.bk-sign { flex: none; width: 1.75rem; text-align: center; font-weight: 700; user-select: none; }
+.bk-diff .bk-no { min-width: 3ch; width: auto; margin-left: 0; }
+.bk-diff-text { flex: 1; min-width: 0; min-height: 1.55em; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* --- Installed apps: what is built on an app is listed under it, a level in. --- */
 .tree-name { display: flex; align-items: center; gap: 0.5rem; padding-left: calc(var(--depth, 0) * 1.6rem); }

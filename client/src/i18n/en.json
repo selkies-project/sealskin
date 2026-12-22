@@ -2221,7 +2221,16 @@
       "trialReady": "The trial built in {seconds} s. Sessions are unchanged until you bake.",
       "confirmDeleteRecipe": "Delete the recipe '{name}' with all its versions?",
       "confirmUnbake": "Stop baking '{name}'? Its sessions run the application's own image again, and the recipe stays.",
-      "confirmDeleteBaked": "Delete '{name}'? The baked application is removed and its recipe stays. Home directories users made with it stay too."
+      "confirmDeleteBaked": "Delete '{name}'? The baked application is removed and its recipe stays. Home directories users made with it stay too.",
+      "compare": "Compare",
+      "compareTitle": "Compare versions of '{name}'",
+      "compareFrom": "From",
+      "compareTo": "To",
+      "compareSame": "These versions build the same thing.",
+      "compareAdded": "Added",
+      "compareRemoved": "Removed",
+      "compareMode": "Mode",
+      "stepSkipped": "left out of the build"
     },
     "browserPolicies": {
       "title": "Browser Policies",

@@ -1338,7 +1338,7 @@
                             <label class="bk-field"><span data-i18n="options.bakery.baseApp">Build on</span><select id="bk-base-app"></select></label>
                             <label class="bk-field"><span><span data-i18n="options.bakery.name">Name</span> <em class="bk-required">*</em></span><input type="text" id="bk-name" maxlength="80" required></label>
                             <div class="bk-field" id="bk-versions"><span id="bk-versions-label" data-i18n="options.bakery.versions">Version</span>
-                                <div class="bk-icon"><select id="bk-version" aria-labelledby="bk-versions-label"></select><button type="button" id="bk-revert" class="secondary"><i class="fas fa-clock-rotate-left"></i> <span data-i18n="options.bakery.revert">Revert</span></button></div>
+                                <div class="bk-icon"><select id="bk-version" aria-labelledby="bk-versions-label"></select><button type="button" id="bk-revert" class="secondary"><i class="fas fa-clock-rotate-left"></i> <span data-i18n="options.bakery.revert">Revert</span></button><button type="button" id="bk-compare" class="secondary"><i class="fas fa-code-compare"></i> <span data-i18n="options.bakery.compare">Compare</span></button></div>
                             </div>
                             <label class="bk-field"><span data-i18n="options.bakery.family">Distribution</span><select id="bk-family"></select></label>
                             <div class="bk-field bk-grow"><span data-i18n="options.bakery.builtOn">Built on</span><code id="bk-base" class="bk-base"></code></div>
@@ -1641,11 +1641,43 @@
                     <div class="bk-field"><span data-i18n="options.bakery.icon">Icon</span>
                         <div class="bk-icon"><img id="bk-bake-icon" src="icons/icon128.png" alt=""><label class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span><input type="file" id="bk-bake-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" hidden></label></div>
                     </div>
+                    <label class="bk-field"><span data-i18n="options.modals.allowedUsersLabel">Allowed Users (comma-separated, 'all' for everyone)</span><input type="text" id="bk-bake-users"></label>
+                    <label class="bk-field"><span data-i18n="options.modals.allowedGroupsLabel">Allowed Groups (comma-separated, 'all' for everyone)</span><input type="text" id="bk-bake-groups"></label>
                 </div>
                 <label class="bk-check"><input type="radio" name="bk-bake-into" id="bk-bake-over"> <span id="bk-bake-over-label" data-i18n="options.bakery.bakeOver">Into an application baked from this recipe, replacing what it runs</span></label>
                 <select id="bk-bake-app" aria-labelledby="bk-bake-over-label"></select>
             </div>
             <div class="button-group"><button type="button" id="bk-bake-go" class="primary"><i class="fas fa-bread-slice"></i> <span data-i18n="options.bakery.bake">Bake</span></button></div>
+        </div>
+    </div>
+
+    <div id="bk-access-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="bk-access-title">
+        <div class="modal-content" style="max-width: 520px;">
+            <div class="modal-header">
+                <h3 id="bk-access-title"></h3>
+                <span class="close-button" data-modal-id="bk-access-modal">&times;</span>
+            </div>
+            <form id="bk-access-form">
+                <label class="bk-field"><span data-i18n="options.modals.allowedUsersLabel">Allowed Users (comma-separated, 'all' for everyone)</span><input type="text" id="bk-access-users"></label>
+                <label class="bk-field"><span data-i18n="options.modals.allowedGroupsLabel">Allowed Groups (comma-separated, 'all' for everyone)</span><input type="text" id="bk-access-groups"></label>
+                <div class="button-group"><button type="submit" class="primary" data-i18n="options.modals.saveChanges">Save Changes</button></div>
+            </form>
+        </div>
+    </div>
+
+    <div id="bk-compare-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="bk-compare-title">
+        <div class="modal-content" style="max-width: 900px;">
+            <div class="modal-header">
+                <h3 id="bk-compare-title"></h3>
+                <span class="close-button" data-modal-id="bk-compare-modal">&times;</span>
+            </div>
+            <div class="bk-bar-row">
+                <label class="bk-field"><span data-i18n="options.bakery.compareFrom">From</span><select id="bk-compare-from"></select></label>
+                <label class="bk-field"><span data-i18n="options.bakery.compareTo">To</span><select id="bk-compare-to"></select></label>
+            </div>
+            <p id="bk-compare-same" class="bk-empty" role="status"></p>
+            <div id="bk-compare-parts"></div>
+            <div class="button-group"><button type="button" class="secondary close-button" data-modal-id="bk-compare-modal" data-i18n="common.close">Close</button></div>
         </div>
     </div>
 

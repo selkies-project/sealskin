@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Her başlangıçta bir kez çalıştır",
         "service": "Hizmet olarak çalışır durumda tut"
-      }
+      },
+      "versions": "Sürüm",
+      "versionLabel": "Sürüm {version}",
+      "versionLatest": "Sürüm {version}, en yenisi",
+      "compare": "Karşılaştır",
+      "compareTitle": "'{name}' sürümlerini karşılaştır",
+      "compareFrom": "Eski",
+      "compareTo": "Yeni",
+      "compareSame": "Bu sürümler aynı şeyi derler.",
+      "compareAdded": "Eklendi",
+      "compareRemoved": "Kaldırıldı",
+      "compareMode": "Mod",
+      "stepSkipped": "derlemenin dışında"
     },
     "browserPolicies": {
       "title": "Tarayıcı Politikaları",

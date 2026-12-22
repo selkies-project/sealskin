@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "시작할 때마다 한 번 실행",
         "service": "서비스로 계속 실행"
-      }
+      },
+      "versions": "버전",
+      "versionLabel": "버전 {version}",
+      "versionLatest": "버전 {version}(최신)",
+      "compare": "비교",
+      "compareTitle": "'{name}' 버전 비교",
+      "compareFrom": "이전",
+      "compareTo": "이후",
+      "compareSame": "이 버전들은 빌드 내용이 같습니다.",
+      "compareAdded": "추가됨",
+      "compareRemoved": "제거됨",
+      "compareMode": "모드",
+      "stepSkipped": "빌드에서 제외됨"
     },
     "browserPolicies": {
       "title": "브라우저 정책",

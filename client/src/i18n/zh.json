@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "每次启动时运行一次",
         "service": "作为服务持续运行"
-      }
+      },
+      "versions": "版本",
+      "versionLabel": "版本 {version}",
+      "versionLatest": "版本 {version}（最新）",
+      "compare": "比较",
+      "compareTitle": "比较“{name}”的版本",
+      "compareFrom": "从",
+      "compareTo": "到",
+      "compareSame": "这两个版本构建的内容相同。",
+      "compareAdded": "已添加",
+      "compareRemoved": "已移除",
+      "compareMode": "模式",
+      "stepSkipped": "不参与构建"
     },
     "browserPolicies": {
       "title": "浏览器策略",

@@ -2171,7 +2171,19 @@
       "startModes": {
         "once": "Выполнять один раз при каждом запуске",
         "service": "Держать запущенным как службу"
-      }
+      },
+      "versions": "Версия",
+      "versionLabel": "Версия {version}",
+      "versionLatest": "Версия {version}, самая новая",
+      "compare": "Сравнить",
+      "compareTitle": "Сравнение версий '{name}'",
+      "compareFrom": "С версии",
+      "compareTo": "По версию",
+      "compareSame": "Эти версии собирают одно и то же.",
+      "compareAdded": "Добавлено",
+      "compareRemoved": "Удалено",
+      "compareMode": "Режим",
+      "stepSkipped": "исключён из сборки"
     },
     "browserPolicies": {
       "title": "Политики браузера",
