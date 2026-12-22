@@ -45,6 +45,7 @@ import type { FetchOptions } from '../lib/bridge.ts';
 import { byId, findById, query, queryAll } from '../lib/elements.ts';
 import { callBackground, type BackgroundMessage } from '../lib/host-bridge.ts';
 import { apiError } from '../lib/api-error.ts';
+import { asksRootKey, onlyWaits } from '../lib/first-panel.ts';
 import { escapeHtml, formatBytes, formatDate } from '../lib/format.ts';
 import { storePendingFile, takeShared } from '../lib/context-store.ts';
 import { loadTranslator, type Translator } from '../lib/i18n.ts';
@@ -830,8 +831,7 @@ async function connect(): Promise<void> {
   } catch (e) {
     failure = apiError(e).detail;
   }
-  // `#root` asks for root's key although a reverse proxy already signs this browser in.
-  if (status && status.via === 'proxy' && location.hash === '#root') {
+  if (asksRootKey(status, location.hash)) {
     history.replaceState(null, '', location.pathname + location.search);
     showAccount(null);
     await signInPanel();
@@ -957,13 +957,15 @@ async function start(): Promise<void> {
   const asked = takeSignIn().then(whoAmI).catch(() => null);
   t = await translated;
   bindShell();
+  // `#root` put on the address of an open page only moves within it.
+  window.addEventListener('hashchange', () => { if (location.hash === '#root') location.reload(); });
   // The host frames a page for a stored user and asks `connect` otherwise, as `#root` has it do.
   const status = await asked;
-  if (status && status.held) {
+  if (status && onlyWaits(status, location.hash)) {
     await heldPanel(status);
     return;
   }
-  await remember(status && status.via === 'proxy' && location.hash === '#root' ? null : status);
+  await remember(asksRootKey(status, location.hash) ? null : status);
   if (status && location.hash !== '#root' && leaveForNext()) return;
   hostApi = initHost({
     shell: 'web',
