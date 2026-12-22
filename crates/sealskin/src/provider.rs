@@ -508,6 +508,8 @@ mod tests {
         made: Vec<Value>,
         joins: Vec<(String, Value)>,
         leaves: Vec<(String, Value)>,
+        /// What the next start of a container is refused with.
+        start_refused: Option<String>,
         /// The node's router by name, as an inspection shows it, where one runs.
         routers: Map<String, Value>,
         /// The session the container `c1` was made for.
@@ -729,7 +731,10 @@ mod tests {
                     }
                 }
             }
-            ("POST", route) if route.ends_with("/start") => Reply::Text(204, String::new()),
+            ("POST", route) if route.ends_with("/start") => match engine.start_refused.take() {
+                Some(why) => Reply::Json(500, json!({ "message": why })),
+                None => Reply::Text(204, String::new()),
+            },
             ("POST", route) if route.ends_with("/stop") => {
                 if engine.stop_fails {
                     Reply::Json(500, json!({ "message": "cannot stop container" }))
@@ -1424,6 +1429,55 @@ mod tests {
         let engine = engine.lock().expect("not poisoned");
         assert!(engine.routers.is_empty(), "no session is left to route");
         assert!(!engine.networks.contains_key(&networks::name_of("live")));
+    }
+
+    #[tokio::test]
+    async fn a_router_that_stopped_is_taken_off_a_network_that_goes_and_made_anew_where_it_was_not()
+    {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let stopped = json!({ "Id": ROUTER, "State": { "Running": false, "Status": "exited" }, "Config": { "Image": ROUTER_IMAGE } });
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.routers.insert(ROUTER.into(), stopped);
+            engine.session_of = "live".into();
+            for (session, member) in [("live", "sealskin-live"), ("ended", "sealskin")] {
+                let name = networks::name_of(session);
+                engine.networks.insert(
+                    name.clone(),
+                    json!({ "Name": name, "Containers": { "c1": { "Name": member } }, "Created": "2026-01-01T00:00:00Z", "IPAM": { "Config": [{ "Subnet": "10.232.0.0/27" }] } }),
+                );
+            }
+            // As Docker refuses one whose network went while it was down.
+            engine.start_refused =
+                Some("failed to set up container networking: network 1f not found".into());
+        }
+        let _engine = engine_stand(&engine).await;
+        let client = client().await.expect("the stand-in");
+        networks::release(&client, &container_host(), "ended")
+            .await
+            .expect("released");
+        assert!(
+            engine
+                .lock()
+                .expect("not poisoned")
+                .leaves
+                .iter()
+                .any(|(name, body)| *name == networks::name_of("ended")
+                    && body["Container"] == ROUTER)
+        );
+        let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+        networks::reconcile(&client, &container_host(), &router("10.232.0.0/16"), now)
+            .await
+            .expect("reconciled");
+        let engine = engine.lock().expect("not poisoned");
+        assert_eq!(engine.routers[ROUTER]["State"]["Running"], true);
+        assert!(
+            engine
+                .joins
+                .iter()
+                .any(|(_, body)| body["Container"] == ROUTER)
+        );
     }
 
     #[tokio::test]

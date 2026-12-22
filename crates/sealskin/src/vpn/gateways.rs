@@ -259,7 +259,7 @@ pub(super) fn text(map: &Map<String, Value>, name: &str) -> String {
         .to_owned()
 }
 
-fn name_of(key: &str) -> String {
+pub(crate) fn name_of(key: &str) -> String {
     format!("{NAME_PREFIX}{key}")
 }
 

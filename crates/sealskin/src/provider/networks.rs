@@ -436,6 +436,28 @@ async fn up(client: &Client, id: &str, name: &str) -> Result<(), Failure> {
     })
 }
 
+/// Start a container that stopped: its id; none where it was removed instead, since the engine
+/// starts none that was on a session's network removed meanwhile.
+async fn start_again(
+    client: &Client,
+    name: &str,
+    found: &Value,
+) -> Result<Option<String>, Failure> {
+    let id = found["Id"].as_str().unwrap_or_default().to_owned();
+    let path = format!("/containers/{}/start", escaped(&id));
+    match client.call(Method::POST, &path, None).await {
+        Ok(_) => Ok(Some(id)),
+        Err(failure)
+            if failure.message.contains("network") && failure.message.contains("not found") =>
+        {
+            log::info!("Making {name} anew: {failure}");
+            remove_container(client, name).await?;
+            Ok(None)
+        }
+        Err(failure) => Err(failure),
+    }
+}
+
 /// A container of the gateway image running `mode` on the server's network, labelled `label`,
 /// with `more` options: started where it stopped, made where it is missing, and waited for.
 async fn infrastructure(
@@ -447,19 +469,13 @@ async fn infrastructure(
     label: &str,
     more: Map<String, Value>,
 ) -> Result<(), Failure> {
-    let id = match inspect(client, "containers", name).await? {
+    let stopped = match inspect(client, "containers", name).await? {
         Some(found) if found["State"]["Running"] == true => return Ok(()),
-        Some(found) => {
-            let id = found["Id"].as_str().unwrap_or_default().to_owned();
-            client
-                .call(
-                    Method::POST,
-                    &format!("/containers/{}/start", escaped(&id)),
-                    None,
-                )
-                .await?;
-            id
-        }
+        Some(found) => start_again(client, name, &found).await?,
+        None => None,
+    };
+    let id = match stopped {
+        Some(id) => id,
         None => {
             crate::vpn::gateways::ensure_image(client, router.image, router.registry_auth_path)
                 .await?;
@@ -650,6 +666,20 @@ async fn release_network(client: &Client, host: &Host, name: &str) -> Result<(),
             } else {
                 disconnect(client, name, id).await;
             }
+        }
+        // A router or gateway that stopped is on the network unlisted, and the engine would start
+        // it no more once the network is gone.
+        let carrier = name.split_once(VPN_MARK).map_or_else(
+            || router_name(host),
+            |(_, key)| crate::vpn::gateways::name_of(key),
+        );
+        let listed = network["Containers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .any(|(_, endpoint)| endpoint["Name"] == carrier.as_str());
+        if !listed {
+            disconnect(client, name, &carrier).await;
         }
         if server_is_container(host) {
             disconnect(client, name, &host.instance_name).await;
