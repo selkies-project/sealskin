@@ -13,6 +13,7 @@ import { supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale } from '../lib/dom.ts';
 import { confirmDialog } from '../lib/modal.ts';
+import { askHomeInUse, homeInUse, sessionUsing } from '../lib/home-in-use.ts';
 import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { sessionsOutOfReach } from '../lib/session-origin.ts';
@@ -674,6 +675,18 @@ async function handleLaunch(): Promise<void> {
 
   const collaborationMode = byId('collaborationMode', 'input').checked;
   const waylandMode = waylandModeCheckbox.checked;
+  const selectedApp = availableApps.find((app) => app.id === selectedAppId);
+  const home = selectedHomeDirValue === 'auto' ? autoHomeName(String(selectedApp?.name)) : selectedHomeDirValue;
+  const using = await homeInUse(home, () => sessionUsing(activeSessions, home, selectedAppId), refreshActiveSessions, info?.shell === 'web');
+  const choice = using ? await askHomeInUse(t, using) : 'launch';
+  if (choice !== 'launch') {
+    spinner.style.display = 'none';
+    launchBtnText.textContent = t('popup.launchView.launchButton');
+    launchBtn.disabled = false;
+    if (using && choice === 'open') await reopenOrFocusSession(using);
+    return;
+  }
+
   // A tab opened once a long launch ends is blocked as a popup, so the web app takes it at the click.
   if (info?.shell === 'web') void bridge.reserveTab();
 
@@ -696,25 +709,20 @@ async function handleLaunch(): Promise<void> {
   try {
     if (outOfReach) throw new Error('noSessionOrigin');
     if (isolated && info?.shell === 'web') await bridge.checkSessionOrigin();
-    let finalHomeName = selectedHomeDirValue;
-    if (selectedHomeDirValue === 'auto' && !homeDirFormGroup.classList.contains('hidden')) {
-      const selectedApp = availableApps.find((app) => app.id === selectedAppId);
+    if (selectedHomeDirValue === 'auto') {
       if (!selectedApp) throw new Error('Selected app not found for auto home generation.');
-      const appNameSanitized = String(selectedApp.name).toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '');
-      const autoHomeName = `auto-${appNameSanitized}`;
-      if (!homeDirs.includes(autoHomeName) && !selectedApp.is_meta_app) {
+      if (!homeDirs.includes(home) && !selectedApp.is_meta_app) {
         setStatus(t('popup.status.creatingAutoHome'));
-        await secureFetch('/api/homedirs', { method: 'POST', body: JSON.stringify({ home_name: autoHomeName }) });
-        homeDirs.push(autoHomeName);
+        await secureFetch('/api/homedirs', { method: 'POST', body: JSON.stringify({ home_name: home }) });
+        homeDirs.push(home);
       }
-      finalHomeName = autoHomeName;
     }
 
     let endpoint: string;
     const payload: LaunchPayload = {
       launch_id: crypto.randomUUID(),
       application_id: selectedAppId,
-      home_name: finalHomeName,
+      home_name: home,
       language: languageSelect.value,
       timezone: browserTimezone(),
       launch_in_room_mode: collaborationMode,
@@ -755,7 +763,7 @@ async function handleLaunch(): Promise<void> {
       setStatus(t('popup.status.preparingSession'));
       endpoint = '/api/launch/file_path';
       payload.filename = sealskinContext.filename;
-      if (finalHomeName === 'cleanroom') {
+      if (home === 'cleanroom') {
         throw new Error("Cannot open a server-side file in 'Cleanroom' mode. Please select a persistent storage directory.");
       }
     } else {

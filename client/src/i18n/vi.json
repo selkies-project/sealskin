@@ -115,7 +115,7 @@
       "howToDescription": "Phần này chứa tài liệu cơ bản về cách sử dụng tiện ích mở rộng.",
       "howToList": [
         "<strong>Để mở nội dung trong môi trường cách ly:</strong> Nhấp chuột phải vào bất kỳ liên kết, hình ảnh hoặc văn bản đã chọn nào và chọn một tùy chọn từ menu ngữ cảnh \"SealSkin Isolation\".",
-        "<strong>Để gửi một tệp tải xuống vào môi trường cách ly:</strong> Nhấp chuột phải vào trang và chọn \"Gửi tệp tải xuống tiếp theo vào môi trường cách ly\". Tệp tiếp theo bạn tải xuống sẽ được chặn và gửi đến một phiên an toàn.",
+        "<strong>Để gửi một tệp tải xuống vào môi trường cách ly:</strong> Nhấp chuột phải vào trang và chọn \"Gửi lượt tải xuống tiếp theo đến SealSkin\". Tệp tiếp theo bạn tải xuống sẽ được chặn và gửi đến một phiên an toàn.",
         "<strong>Để khởi chạy một ứng dụng sạch:</strong> Nhấp vào biểu tượng SealSkin trên thanh công cụ của trình duyệt.",
         "<strong>Để quản lý lưu trữ lâu dài:</strong> Sử dụng tab \"Thư mục chính\" trên trang này để tạo và xóa các ổ đĩa lưu trữ có thể được sử dụng trên nhiều phiên.",
         "<strong>Để lưu các tùy chọn khởi chạy:</strong> Đánh dấu vào hộp \"Lưu các tùy chọn khởi chạy này\" trong cửa sổ bật lên trước khi khởi chạy ứng dụng cho một loại tệp cụ thể (ví dụ: .pdf) hoặc cho tất cả các URL. Quản lý các tùy chọn đã lưu này trong tab \"Hành vi đã ghim\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Mặc định ({locale})"
+    },
+    "homeInUse": {
+      "title": "Thư mục chính đang được sử dụng",
+      "message": "'{app}' đang chạy với thư mục chính '{home}'. Các ứng dụng cùng loại dùng chung một thư mục có thể không khởi động được hoặc làm hỏng hồ sơ của chúng.",
+      "open": "Mở phiên đang chạy",
+      "launch": "Vẫn khởi chạy"
     }
   },
   "upload": {

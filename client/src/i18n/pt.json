@@ -114,8 +114,8 @@
       "howTo": "Como Usar o SealSkin",
       "howToDescription": "Esta seção contém documentação básica sobre como usar a extensão.",
       "howToList": [
-        "<strong>Para abrir conteúdo isoladamente:</strong> Clique com o botão direito em qualquer link, imagem ou texto selecionado e escolha uma opção no menu de contexto \"Isolamento SealSkin\".",
-        "<strong>Para enviar um download para isolamento:</strong> Clique com o botão direito na página e selecione \"Enviar Próximo Download para Isolamento\". O próximo arquivo que você baixar será interceptado e enviado para uma sessão segura.",
+        "<strong>Para abrir conteúdo isoladamente:</strong> Clique com o botão direito em qualquer link, imagem ou texto selecionado e escolha uma opção no menu de contexto \"SealSkin Isolation\".",
+        "<strong>Para enviar um download para isolamento:</strong> Clique com o botão direito na página e selecione \"Enviar próximo download para o SealSkin\". O próximo arquivo que você baixar será interceptado e enviado para uma sessão segura.",
         "<strong>Para iniciar um aplicativo limpo:</strong> Clique no ícone do SealSkin na barra de ferramentas do seu navegador.",
         "<strong>Para gerenciar armazenamento persistente:</strong> Use a aba \"Diretórios Home\" nesta página para criar e excluir volumes de armazenamento que podem ser usados em várias sessões.",
         "<strong>Para salvar opções de inicialização:</strong> Marque a caixa \"Salvar estas opções de inicialização\" no pop-up antes de iniciar um aplicativo para um tipo de arquivo específico (ex., .pdf) ou para todas as URLs. Gerencie essas preferências salvas na aba \"Comportamento Fixo\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Padrão ({locale})"
+    },
+    "homeInUse": {
+      "title": "Diretório home em uso",
+      "message": "'{app}' está em execução com o diretório home '{home}'. Aplicativos do mesmo tipo que compartilham um podem se recusar a iniciar ou danificar seu perfil.",
+      "open": "Abrir a sessão em execução",
+      "launch": "Iniciar mesmo assim"
     }
   },
   "upload": {

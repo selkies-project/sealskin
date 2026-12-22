@@ -114,8 +114,8 @@
       "howTo": "Cómo Usar SealSkin",
       "howToDescription": "Esta sección contiene documentación básica sobre cómo usar la extensión.",
       "howToList": [
-        "<strong>Para abrir contenido en aislamiento:</strong> Haga clic derecho en cualquier enlace, imagen o texto seleccionado y elija una opción del menú contextual \"Aislamiento SealSkin\".",
-        "<strong>Para enviar una descarga a aislamiento:</strong> Haga clic derecho en la página y seleccione \"Enviar Próxima Descarga a Aislamiento\". El siguiente archivo que descargue será interceptado y enviado a una sesión segura.",
+        "<strong>Para abrir contenido en aislamiento:</strong> Haga clic derecho en cualquier enlace, imagen o texto seleccionado y elija una opción del menú contextual \"SealSkin Isolation\".",
+        "<strong>Para enviar una descarga a aislamiento:</strong> Haga clic derecho en la página y seleccione \"Enviar próxima descarga a SealSkin\". El siguiente archivo que descargue será interceptado y enviado a una sesión segura.",
         "<strong>Para iniciar una aplicación limpia:</strong> Haga clic en el icono de SealSkin en la barra de herramientas de su navegador.",
         "<strong>Para gestionar el almacenamiento persistente:</strong> Use la pestaña \"Directorios Personales\" en esta página para crear y eliminar volúmenes de almacenamiento que pueden ser usados en múltiples sesiones.",
         "<strong>Para guardar opciones de inicio:</strong> Marque la casilla \"Guardar estas opciones de inicio\" en la ventana emergente antes de iniciar una aplicación para un tipo de archivo específico (ej., .pdf) o para todas las URLs. Gestione estas preferencias guardadas en la pestaña \"Comportamiento Anclado\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Por defecto ({locale})"
+    },
+    "homeInUse": {
+      "title": "Directorio personal en uso",
+      "message": "'{app}' se está ejecutando con el directorio personal '{home}'. Las aplicaciones del mismo tipo pueden negarse a iniciar o dañar su perfil si comparten uno.",
+      "open": "Abrir la sesión en ejecución",
+      "launch": "Iniciar de todos modos"
     }
   },
   "upload": {

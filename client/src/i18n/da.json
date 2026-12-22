@@ -115,7 +115,7 @@
       "howToDescription": "Dette afsnit indeholder grundlæggende dokumentation om, hvordan du bruger udvidelsen.",
       "howToList": [
         "<strong>For at åbne indhold i isolation:</strong> Højreklik på et link, billede eller markeret tekst og vælg en mulighed fra \"SealSkin Isolation\" kontekstmenuen.",
-        "<strong>For at sende en download til isolation:</strong> Højreklik på siden og vælg \"Send Næste Download til Isolation\". Den næste fil, du downloader, vil blive opsnappet og sendt til en sikker session.",
+        "<strong>For at sende en download til isolation:</strong> Højreklik på siden og vælg \"Send næste download til SealSkin\". Den næste fil, du downloader, vil blive opsnappet og sendt til en sikker session.",
         "<strong>For at starte en ren applikation:</strong> Klik på SealSkin-ikonet i din browsers værktøjslinje.",
         "<strong>For at administrere vedvarende lager:</strong> Brug fanen \"Hjemmemapper\" på denne side til at oprette og slette lagervolumener, der kan bruges på tværs af flere sessioner.",
         "<strong>For at gemme startindstillinger:</strong> Marker afkrydsningsfeltet \"Gem disse startindstillinger\" i pop op-vinduet, før du starter en applikation for en bestemt filtype (f.eks. .pdf) eller for alle URL'er. Administrer disse gemte præferencer i fanen \"Fastgjort Adfærd\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Standard ({locale})"
+    },
+    "homeInUse": {
+      "title": "Hjemmemappen er i brug",
+      "message": "'{app}' kører med hjemmemappen '{home}'. Programmer af samme slags kan nægte at starte eller beskadige deres profil, når de deler en.",
+      "open": "Åbn den kørende session",
+      "launch": "Start alligevel"
     }
   },
   "upload": {

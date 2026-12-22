@@ -115,7 +115,7 @@
       "howToDescription": "Ang seksyon na ito ay naglalaman ng pangunahing dokumentasyon kung paano gamitin ang extension.",
       "howToList": [
         "<strong>Upang buksan ang nilalaman sa isolation:</strong> Mag-right-click sa anumang link, imahe, o napiling teksto at pumili ng opsyon mula sa \"SealSkin Isolation\" context menu.",
-        "<strong>Upang magpadala ng download sa isolation:</strong> Mag-right-click sa pahina at piliin ang \"Ipadala ang Susunod na Download sa Isolation\". Ang susunod na file na iyong ida-download ay mahaharang at ipapadala sa isang ligtas na sesyon.",
+        "<strong>Upang magpadala ng download sa isolation:</strong> Mag-right-click sa pahina at piliin ang \"Ipadala ang Susunod na Download sa SealSkin\". Ang susunod na file na iyong ida-download ay mahaharang at ipapadala sa isang ligtas na sesyon.",
         "<strong>Upang maglunsad ng malinis na aplikasyon:</strong> I-click ang icon ng SealSkin sa toolbar ng iyong browser.",
         "<strong>Upang pamahalaan ang persistenteng imbakan:</strong> Gamitin ang tab na \"Mga Home Directory\" sa pahinang ito upang lumikha at magbura ng mga volume ng imbakan na maaaring gamitin sa maraming sesyon.",
         "<strong>Upang i-save ang mga opsyon sa paglunsad:</strong> Lagyan ng tsek ang kahon na \"I-save ang mga opsyon sa paglunsad na ito\" sa popup bago maglunsad ng aplikasyon para sa isang partikular na uri ng file (hal., .pdf) o para sa lahat ng URL. Pamahalaan ang mga naka-save na kagustuhan na ito sa tab na \"Naka-pin na Gawi\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Default ({locale})"
+    },
+    "homeInUse": {
+      "title": "Ginagamit ang home directory",
+      "message": "Tumatakbo ang '{app}' gamit ang home directory na '{home}'. Maaaring hindi magsimula o masira ang profile ng mga application na magkauri kapag iisa ang ginagamit nila.",
+      "open": "Buksan ang tumatakbong sesyon",
+      "launch": "Ilunsad pa rin"
     }
   },
   "upload": {

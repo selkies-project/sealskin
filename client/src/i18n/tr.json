@@ -114,8 +114,8 @@
       "howTo": "SealSkin Nasıl Kullanılır",
       "howToDescription": "Bu bölüm, uzantının nasıl kullanılacağına dair temel belgeleri içerir.",
       "howToList": [
-        "<strong>İçeriği izolasyonda açmak için:</strong> Herhangi bir bağlantıya, resme veya seçili metne sağ tıklayın ve \"SealSkin İzolasyonu\" içerik menüsünden bir seçenek belirleyin.",
-        "<strong>Bir indirmeyi izolasyona göndermek için:</strong> Sayfaya sağ tıklayın ve \"Sıradaki İndirmeyi İzolasyona Gönder\" seçeneğini seçin. İndireceğiniz bir sonraki dosya yakalanacak ve güvenli bir oturuma gönderilecektir.",
+        "<strong>İçeriği izolasyonda açmak için:</strong> Herhangi bir bağlantıya, resme veya seçili metne sağ tıklayın ve \"SealSkin Isolation\" içerik menüsünden bir seçenek belirleyin.",
+        "<strong>Bir indirmeyi izolasyona göndermek için:</strong> Sayfaya sağ tıklayın ve \"Sonraki İndirmeyi SealSkin'e Gönder\" seçeneğini seçin. İndireceğiniz bir sonraki dosya yakalanacak ve güvenli bir oturuma gönderilecektir.",
         "<strong>Temiz bir uygulama başlatmak için:</strong> Tarayıcınızın araç çubuğundaki SealSkin simgesine tıklayın.",
         "<strong>Kalıcı depolamayı yönetmek için:</strong> Birden fazla oturumda kullanılabilecek depolama birimleri oluşturmak ve silmek için bu sayfadaki \"Ana Dizinler\" sekmesini kullanın.",
         "<strong>Başlatma seçeneklerini kaydetmek için:</strong> Belirli bir dosya türü (ör. .pdf) veya tüm URL'ler için bir uygulama başlatmadan önce açılır penceredeki \"Bu başlatma seçeneklerini kaydet\" kutusunu işaretleyin. Bu kaydedilmiş tercihleri \"Sabitlenmiş Davranış\" sekmesinde yönetin."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Varsayılan ({locale})"
+    },
+    "homeInUse": {
+      "title": "Ana dizin kullanımda",
+      "message": "'{app}', '{home}' ana diziniyle çalışıyor. Aynı ana dizini paylaşan aynı türden uygulamalar başlamayabilir veya profillerine zarar verebilir.",
+      "open": "Çalışan oturumu aç",
+      "launch": "Yine de başlat"
     }
   },
   "upload": {

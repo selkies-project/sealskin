@@ -52,6 +52,7 @@ import { browserTimezone } from '../lib/timezone.ts';
 import { announce, byCodeUnits, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
 import { noticeDialog } from '../lib/modal.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
+import { askHomeInUse, homeInUse, sessionUsing } from '../lib/home-in-use.ts';
 import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { readLayout } from '../lib/board-model.ts';
@@ -971,12 +972,21 @@ function drawerOptions(): LaunchOptions {
  * app goes to the session once it runs; for a session in a new tab, the
  * tab is taken first, at the click, and its launching page then follows the
  * server's progress, and is told here of a failure the server never saw.
+ * A home directory in use is asked about first.
  * @param app The application.
  * @param options See `optionsFor`.
  */
 async function launch(app: Fields, options: LaunchOptions): Promise<void> {
   const id = crypto.randomUUID();
   const opening = context;
+  const home = options.homeDir === 'auto' ? autoHomeName(String(app.name)) : options.homeDir;
+  const using = await homeInUse(home, () => sessionUsing(sessions.filter((s) => !stopping.has(s.session_id)), home, app.id), refreshSessions, options.newTab);
+  const choice = using ? await askHomeInUse(t, using) : 'launch';
+  if (choice !== 'launch') {
+    if (opening) setContext(opening);
+    if (using && choice === 'open') void openSession(using, sessionsRow.querySelector(`[data-session-id="${CSS.escape(String(using.session_id))}"]`));
+    return;
+  }
   if (options.newTab) {
     try {
       await request('reserveTab', { reserve: true, launch: { id, app: app.name, logo: app.logo || '', room: options.room } });
@@ -1021,18 +1031,14 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
   }, PROGRESS_MS);
 
   try {
-    let homeName = options.homeDir;
-    if (homeName === 'auto') {
-      homeName = autoHomeName(String(app.name));
-      if (!homeDirs.includes(homeName) && !app.is_meta_app) {
-        await secureFetch('/api/homedirs', { method: 'POST', body: JSON.stringify({ home_name: homeName }) });
-        homeDirs.push(homeName);
-      }
+    if (options.homeDir === 'auto' && !homeDirs.includes(home) && !app.is_meta_app) {
+      await secureFetch('/api/homedirs', { method: 'POST', body: JSON.stringify({ home_name: home }) });
+      homeDirs.push(home);
     }
     const payload: LaunchPayload = {
       launch_id: id,
       application_id: app.id,
-      home_name: homeName,
+      home_name: home,
       language: options.language,
       timezone: browserTimezone(),
       launch_in_room_mode: options.room,
@@ -1066,7 +1072,7 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
       Object.assign(payload, { filename, upload_id: uploadId, total_chunks: totalChunks, open_file_on_launch: options.openFile });
       flight.stage = 'requesting';
     } else if (opening && opening.action === 'server-file') {
-      if (homeName === 'cleanroom') throw new Error(t('web.home.serverFileNeedsHome'));
+      if (home === 'cleanroom') throw new Error(t('web.home.serverFileNeedsHome'));
       endpoint = '/api/launch/file_path';
       payload.filename = opening.filename;
     }

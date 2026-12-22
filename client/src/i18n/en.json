@@ -115,7 +115,7 @@
       "howToDescription": "This section contains basic documentation on how to use the extension.",
       "howToList": [
         "<strong>To open content in isolation:</strong> Right-click on any link, image, or selected text and choose an option from the \"SealSkin Isolation\" context menu.",
-        "<strong>To send a download to isolation:</strong> Right-click on the page and select \"Send Next Download to Isolation\". The next file you download will be intercepted and sent to a secure session.",
+        "<strong>To send a download to isolation:</strong> Right-click on the page and select \"Send Next Download to SealSkin\". The next file you download will be intercepted and sent to a secure session.",
         "<strong>To launch a clean application:</strong> Click the SealSkin icon in your browser's toolbar.",
         "<strong>To manage persistent storage:</strong> Use the \"Home Directories\" tab on this page to create and delete storage volumes that can be used across multiple sessions.",
         "<strong>To save launch options:</strong> Check the \"Save these launch options\" box in the popup before launching an application for a specific file type (e.g., .pdf) or for all URLs. Manage these saved preferences in the \"Pinned Behavior\" tab."
@@ -2432,6 +2432,12 @@
     },
     "languages": {
       "default": "Default ({locale})"
+    },
+    "homeInUse": {
+      "title": "Home directory in use",
+      "message": "'{app}' is running with the home directory '{home}'. Applications of the same kind may refuse to start or damage their profile when they share one.",
+      "open": "Open running session",
+      "launch": "Launch anyway"
     }
   },
   "upload": {

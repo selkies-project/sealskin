@@ -114,8 +114,8 @@
       "howTo": "Come Usare SealSkin",
       "howToDescription": "Questa sezione contiene la documentazione di base su come utilizzare l'estensione.",
       "howToList": [
-        "<strong>Per aprire contenuti in isolamento:</strong> Fai clic con il pulsante destro del mouse su qualsiasi link, immagine o testo selezionato e scegli un'opzione dal menu contestuale \"Isolamento SealSkin\".",
-        "<strong>Per inviare un download in isolamento:</strong> Fai clic con il pulsante destro del mouse sulla pagina e seleziona \"Invia Prossimo Download in Isolamento\". Il file successivo che scaricherai verrà intercettato e inviato a una sessione sicura.",
+        "<strong>Per aprire contenuti in isolamento:</strong> Fai clic con il pulsante destro del mouse su qualsiasi link, immagine o testo selezionato e scegli un'opzione dal menu contestuale \"SealSkin Isolation\".",
+        "<strong>Per inviare un download in isolamento:</strong> Fai clic con il pulsante destro del mouse sulla pagina e seleziona \"Invia prossimo download a SealSkin\". Il file successivo che scaricherai verrà intercettato e inviato a una sessione sicura.",
         "<strong>Per avviare un'applicazione pulita:</strong> Fai clic sull'icona di SealSkin nella barra degli strumenti del tuo browser.",
         "<strong>Per gestire l'archiviazione persistente:</strong> Usa la scheda \"Cartelle Home\" in questa pagina per creare ed eliminare volumi di archiviazione che possono essere utilizzati in più sessioni.",
         "<strong>Per salvare le opzioni di avvio:</strong> Seleziona la casella \"Salva queste opzioni di avvio\" nel popup prima di avviare un'applicazione per un tipo di file specifico (es. .pdf) o per tutti gli URL. Gestisci queste preferenze salvate nella scheda \"Comportamento Fissato\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Predefinito ({locale})"
+    },
+    "homeInUse": {
+      "title": "Cartella home in uso",
+      "message": "'{app}' è in esecuzione con la cartella home '{home}'. Le applicazioni dello stesso tipo che ne condividono una possono rifiutarsi di avviarsi o danneggiare il proprio profilo.",
+      "open": "Apri la sessione in esecuzione",
+      "launch": "Avvia comunque"
     }
   },
   "upload": {

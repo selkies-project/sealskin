@@ -115,7 +115,7 @@
       "howToDescription": "Dieser Abschnitt enthält eine grundlegende Dokumentation zur Verwendung der Erweiterung.",
       "howToList": [
         "<strong>Um Inhalte isoliert zu öffnen:</strong> Klicken Sie mit der rechten Maustaste auf einen Link, ein Bild oder einen ausgewählten Text und wählen Sie eine Option aus dem Kontextmenü \"SealSkin Isolation\".",
-        "<strong>Um einen Download in die Isolation zu senden:</strong> Klicken Sie mit der rechten Maustaste auf die Seite und wählen Sie \"Nächsten Download in die Isolation senden\". Die nächste Datei, die Sie herunterladen, wird abgefangen und an eine sichere Sitzung gesendet.",
+        "<strong>Um einen Download in die Isolation zu senden:</strong> Klicken Sie mit der rechten Maustaste auf die Seite und wählen Sie \"Nächsten Download an SealSkin senden\". Die nächste Datei, die Sie herunterladen, wird abgefangen und an eine sichere Sitzung gesendet.",
         "<strong>Um eine saubere Anwendung zu starten:</strong> Klicken Sie auf das SealSkin-Symbol in der Symbolleiste Ihres Browsers.",
         "<strong>Um persistenten Speicher zu verwalten:</strong> Verwenden Sie den Tab \"Home-Verzeichnisse\" auf dieser Seite, um Speichervolumes zu erstellen und zu löschen, die über mehrere Sitzungen hinweg verwendet werden können.",
         "<strong>Um Startoptionen zu speichern:</strong> Aktivieren Sie das Kontrollkästchen \"Diese Startoptionen speichern\" im Popup, bevor Sie eine Anwendung für einen bestimmten Dateityp (z. B. .pdf) oder für alle URLs starten. Verwalten Sie diese gespeicherten Einstellungen im Tab \"Gepinntes Verhalten\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Standard ({locale})"
+    },
+    "homeInUse": {
+      "title": "Home-Verzeichnis in Benutzung",
+      "message": "'{app}' läuft mit dem Home-Verzeichnis '{home}'. Teilen sich gleichartige Anwendungen eines, starten sie möglicherweise nicht oder beschädigen ihr Profil.",
+      "open": "Laufende Sitzung öffnen",
+      "launch": "Trotzdem starten"
     }
   },
   "upload": {

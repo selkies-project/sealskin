@@ -114,8 +114,8 @@
       "howTo": "Comment Utiliser SealSkin",
       "howToDescription": "Cette section contient la documentation de base sur l'utilisation de l'extension.",
       "howToList": [
-        "<strong>Pour ouvrir du contenu en isolation :</strong> Faites un clic droit sur n'importe quel lien, image ou texte sélectionné et choisissez une option dans le menu contextuel \"Isolation SealSkin\".",
-        "<strong>Pour envoyer un téléchargement en isolation :</strong> Faites un clic droit sur la page et sélectionnez \"Envoyer le prochain téléchargement en isolation\". Le prochain fichier que vous téléchargerez sera intercepté et envoyé vers une session sécurisée.",
+        "<strong>Pour ouvrir du contenu en isolation :</strong> Faites un clic droit sur n'importe quel lien, image ou texte sélectionné et choisissez une option dans le menu contextuel \"SealSkin Isolation\".",
+        "<strong>Pour envoyer un téléchargement en isolation :</strong> Faites un clic droit sur la page et sélectionnez \"Envoyer le prochain téléchargement à SealSkin\". Le prochain fichier que vous téléchargerez sera intercepté et envoyé vers une session sécurisée.",
         "<strong>Pour lancer une application propre :</strong> Cliquez sur l'icône SealSkin dans la barre d'outils de votre navigateur.",
         "<strong>Pour gérer le stockage persistant :</strong> Utilisez l'onglet \"Dossiers Personnels\" sur cette page pour créer et supprimer des volumes de stockage pouvant être utilisés sur plusieurs sessions.",
         "<strong>Pour enregistrer les options de lancement :</strong> Cochez la case \"Enregistrer ces options de lancement\" dans la fenêtre contextuelle avant de lancer une application pour un type de fichier spécifique (par ex., .pdf) ou pour toutes les URL. Gérez ces préférences enregistrées dans l'onglet \"Comportement Épinglé\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Défaut ({locale})"
+    },
+    "homeInUse": {
+      "title": "Dossier personnel en cours d'utilisation",
+      "message": "'{app}' s'exécute avec le dossier personnel '{home}'. Des applications du même type qui en partagent un peuvent refuser de démarrer ou endommager leur profil.",
+      "open": "Ouvrir la session en cours",
+      "launch": "Lancer quand même"
     }
   },
   "upload": {

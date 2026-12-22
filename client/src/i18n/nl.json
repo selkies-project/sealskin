@@ -115,7 +115,7 @@
       "howToDescription": "Deze sectie bevat basisdocumentatie over het gebruik van de extensie.",
       "howToList": [
         "<strong>Om inhoud geïsoleerd te openen:</strong> Klik met de rechtermuisknop op een link, afbeelding of geselecteerde tekst en kies een optie uit het \"SealSkin Isolation\" contextmenu.",
-        "<strong>Om een download naar isolatie te sturen:</strong> Klik met de rechtermuisknop op de pagina en selecteer \"Volgende Download naar Isolatie Sturen\". Het volgende bestand dat u downloadt, wordt onderschept en naar een veilige sessie gestuurd.",
+        "<strong>Om een download naar isolatie te sturen:</strong> Klik met de rechtermuisknop op de pagina en selecteer \"Volgende download naar SealSkin sturen\". Het volgende bestand dat u downloadt, wordt onderschept en naar een veilige sessie gestuurd.",
         "<strong>Om een schone applicatie te starten:</strong> Klik op het SealSkin-icoon in de werkbalk van uw browser.",
         "<strong>Om persistente opslag te beheren:</strong> Gebruik het tabblad \"Home Directories\" op deze pagina om opslagvolumes te maken en te verwijderen die in meerdere sessies kunnen worden gebruikt.",
         "<strong>Om startopties op te slaan:</strong> Vink het vakje \"Deze startopties opslaan\" aan in de pop-up voordat u een applicatie start voor een specifiek bestandstype (bijv. .pdf) of voor alle URL's. Beheer deze opgeslagen voorkeuren in het tabblad \"Vastgezet Gedrag\"."
@@ -2385,6 +2385,12 @@
     },
     "languages": {
       "default": "Standaard ({locale})"
+    },
+    "homeInUse": {
+      "title": "Home directory in gebruik",
+      "message": "'{app}' draait met de home directory '{home}'. Applicaties van dezelfde soort die er een delen, kunnen weigeren te starten of hun profiel beschadigen.",
+      "open": "Actieve sessie openen",
+      "launch": "Toch starten"
     }
   },
   "upload": {
