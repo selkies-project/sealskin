@@ -19,6 +19,7 @@ import { namedBy, reachableSessionOrigin, sessionHost, sessionsOutOfReach } from
 import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
+import { groupsHeld } from '../lib/user-groups.ts';
 import { gpuLabel } from '../lib/gpus.ts';
 import { clusterOf, gpuOf, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
@@ -2996,7 +2997,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
   },
   users: {
     tbody: query(document, '#users-table tbody'),
-    filter: (item, term) => lower(item.username).includes(term) || groupsOf(fields(item.settings)).some((group) => group.toLowerCase().includes(term)),
+    filter: (item, term) => lower(item.username).includes(term) || memberships(fields(item.settings)).some((group) => group.toLowerCase().includes(term)),
     row: (item) => {
       const effectiveSettings = calculateEffectiveSettings(item);
       const homesDisabled = !effectiveSettings.persistent_storage;
@@ -3009,7 +3010,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
       return `
                 <tr>
                     <td>${username}</td>
-                    <td>${escapeHtml(groupsOf(fields(item.settings)).join(', ')) || (waiting ? t('common.none') : DEFAULT_GROUP)}${marks}</td>
+                    <td>${escapeHtml(memberships(fields(item.settings)).join(', ')) || (waiting ? t('common.none') : DEFAULT_GROUP)}${marks}</td>
                     <td class="pubkey-cell" title="${pubkey}">
                         <div class="cell-wrapper">
                             <span class="key-text">${item.public_key ? shortKey(item.public_key) : t('options.users.signInOnly')}</span>
@@ -3432,6 +3433,18 @@ function fillGroupSettings(prefix: string, settings: Fields): void {
   fillClients(prefix, named ? listOf(settings.application_key_clients) : APP_KEY_CLIENTS);
 }
 
+/** The settings of each group with a file, by name. */
+const groupSettings = (): Map<string, Fields> => new Map(adminData.groups.filter((group) => !group.builtin)
+  .map((group): [string, Fields] => [String(group.name), fields(group.settings)]));
+
+/**
+ * The groups a user is in, as the server works them out: those the user's
+ * settings name, then those the identity provider's groups bring.
+ * @param settings The user's settings.
+ * @returns The names of groups that exist; none for a user of the default group.
+ */
+const memberships = (settings: Fields): string[] => groupsHeld(groupsOf(settings), listOf(settings.provider_groups), groupSettings());
+
 /**
  * The settings a user runs under, as the server works them out: a switch
  * takes its restricting value when any of the user's groups gives it that, a
@@ -3442,12 +3455,8 @@ function fillGroupSettings(prefix: string, settings: Fields): void {
 function calculateEffectiveSettings(user: Fields | null | undefined): Fields {
   if (!user || !user.settings) return {};
   const base: Fields = { ...USER_DEFAULTS, ...fields(user.settings) };
-  const known = new Map(adminData.groups.filter((group) => !group.builtin).map((group): [string, Fields] => [String(group.name), fields(group.settings)]));
-  const brought = new Set(listOf(base.provider_groups));
-  const names = groupsOf(base).filter((name) => known.has(name));
-  known.forEach((settings, name) => {
-    if (!names.includes(name) && (brought.has(name) || listOf(settings.sso_groups).some((g) => brought.has(g)))) names.push(name);
-  });
+  const known = groupSettings();
+  const names = memberships(base);
   const members = names.map((name) => known.get(name) ?? {});
   const effective: Fields = { ...base, groups: names.length ? names : [DEFAULT_GROUP], group: names[0] || DEFAULT_GROUP };
   SETTING_SWITCHES.forEach(([key, , restricting]) => {
