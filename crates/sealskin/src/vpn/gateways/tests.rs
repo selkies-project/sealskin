@@ -629,6 +629,121 @@ async fn a_gateway_with_sessions_is_brought_back_in_place() {
 }
 
 #[tokio::test]
+async fn a_gateway_that_stays_down_is_started_again_later_each_time() {
+    let gateways = Gateways::default();
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mends = |status, health, seconds| gateways.mend_now("k", status, Some(health), at(seconds));
+    // Left to recover by itself first, and forgotten once it did.
+    assert!(!mends("running", "unhealthy", 0));
+    assert!(!mends("running", "unhealthy", 119));
+    assert!(!mends("running", "healthy", 121));
+    assert!(!mends("running", "unhealthy", 122));
+    // One that exits is started at once, whatever its health was before.
+    assert!(!gateways.mend_now("other", "running", Some("unhealthy"), at(0)));
+    assert!(gateways.mend_now("other", "exited", Some("unhealthy"), at(1)));
+    assert!(mends("running", "unhealthy", 242));
+    assert!(!mends("running", "starting", 260));
+    assert!(!mends("exited", "unhealthy", 301));
+    assert!(mends("exited", "unhealthy", 302));
+    assert!(!mends("exited", "unhealthy", 421));
+    assert!(mends("exited", "unhealthy", 422));
+    assert!(mends("exited", "unhealthy", 662));
+    assert!(mends("exited", "unhealthy", 962));
+    assert!(
+        !mends("exited", "unhealthy", 1261),
+        "never more than five minutes"
+    );
+    assert!(mends("exited", "unhealthy", 1262));
+
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (_, key, name) = gateway_of(
+        &running,
+        &record,
+        "running",
+        "unhealthy",
+        "2026-10-14T00:00:00Z",
+    );
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("s".into(), json!({ "vpn": { "key": key } }));
+    let actions = || fleet(&running, |fleet| fleet.containers[&name].actions.clone());
+    mend(&app).await;
+    assert!(actions().is_empty());
+    app.gateways
+        .mending
+        .lock()
+        .unwrap()
+        .get_mut(&key)
+        .unwrap()
+        .due = Instant::now();
+    let held = app.gateways.lock(&key);
+    let turn = held.lock().await;
+    mend(&app).await;
+    assert!(actions().is_empty(), "a launch is bringing it up");
+    drop(turn);
+    mend(&app).await;
+    mend(&app).await;
+    assert_eq!(actions(), ["restart"]);
+}
+
+#[tokio::test]
+async fn a_gateway_is_started_again_off_its_sessions_networks_and_put_back_once_healthy() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (_, key, name) = gateway_of(
+        &running,
+        &record,
+        "running",
+        "healthy",
+        "2026-10-14T00:00:00Z",
+    );
+    let client = docker::client().await.unwrap();
+    let step = |_: &str, _: &[(&str, &str)]| {};
+    let vpn = attach(&client, &app, &key, "s", &step).await.unwrap();
+    let network = vpn["network"].as_str().unwrap().to_owned();
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("s".into(), json!({ "vpn": { "key": key } }));
+    fleet(&running, |fleet| {
+        let (updated, body) = &fleet.updates[0];
+        assert_eq!(
+            (updated, &body["RestartPolicy"]["Name"]),
+            (&name, &json!("no"))
+        );
+        fleet.slow.push(name.clone());
+        fleet.containers.get_mut(&name).unwrap().status = "exited".into();
+    });
+    let on = || {
+        fleet(&running, |fleet| {
+            let gateway = &fleet.containers[&name];
+            (gateway.started_on.clone(), gateway.networks.clone())
+        })
+    };
+    let address = on().1[&network].clone();
+    mend(&app).await;
+    let (started_on, networks) = on();
+    assert!(!started_on.contains(&network), "{started_on:?}");
+    assert!(!networks.contains_key(&network));
+    mend(&app).await;
+    assert!(!on().1.contains_key(&network), "its rules may not be in");
+    fleet(&running, |fleet| {
+        fleet.containers.get_mut(&name).unwrap().health = "healthy".into();
+    });
+    mend(&app).await;
+    assert_eq!(on().1[&network], address);
+    assert_eq!(
+        fleet(&running, |fleet| fleet.containers[&name].actions.clone()),
+        ["start"]
+    );
+}
+
+#[tokio::test]
 async fn a_gateway_nobody_uses_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
     let (app, running) = on_docker(dir.path(), &[]).await;

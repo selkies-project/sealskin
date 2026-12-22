@@ -18,6 +18,6 @@ RUN apk add --no-cache wireguard-tools openvpn tailscale nftables dnsmasq iprout
 COPY --from=relay /relay/target/release/sealskin-relay /usr/local/bin/sealskin-relay
 COPY entrypoint.sh /usr/local/bin/sealskin-vpn
 RUN chmod 0755 /usr/local/bin/sealskin-vpn
-HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=3 CMD ["/usr/local/bin/sealskin-vpn", "health"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --start-interval=1s --retries=3 CMD ["/usr/local/bin/sealskin-vpn", "health"]
 ENTRYPOINT ["/usr/local/bin/sealskin-vpn"]
 CMD ["gateway"]

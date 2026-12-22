@@ -86,6 +86,13 @@ fn healthcheck() -> Value {
 }
 /// Seconds a gateway no session references is left alone, while a launch may still claim it.
 pub(super) const ORPHAN_GRACE: f64 = 90.0;
+/// How long an unhealthy gateway is left to come back by itself, as OpenVPN does once its server
+/// answers, before it is started again.
+const RECOVERY: Duration = Duration::from_secs(120);
+/// The wait after a gateway is started again until the next time, twice as long each time.
+const MEND_FIRST: Duration = Duration::from_secs(60);
+/// The longest such wait, which is OpenVPN's own between two tries.
+const MEND_MAX: Duration = Duration::from_secs(300);
 /// What another node's gateway reports as: its sessions are known, its health is not.
 const REMOTE_STATE: &str = "running";
 /// Seconds a capped start waits for the others' answers.
@@ -115,9 +122,44 @@ pub struct Gateways {
     launching: Mutex<HashMap<String, (String, String)>>,
     /// Whether the server's namespace holds [`SERVER_RULES`].
     server_held: AtomicBool,
+    /// The gateways sessions use that are down, by key.
+    mending: Mutex<HashMap<String, Mending>>,
+}
+
+/// A gateway that is down while sessions use it: when it is started again next, and how long it
+/// is left after that.
+struct Mending {
+    due: Instant,
+    wait: Duration,
 }
 
 impl Gateways {
+    /// Whether a gateway in this state is to be started again now: at once where it exited, after
+    /// [`RECOVERY`] where it is unhealthy, and later each time while it does not stay up.
+    fn mend_now(&self, key: &str, status: &str, health: Option<&str>, now: Instant) -> bool {
+        let mut mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        let left_for = match (status, health) {
+            ("exited" | "dead", _) => Duration::ZERO,
+            ("running", Some("unhealthy")) => RECOVERY,
+            ("running", Some("healthy")) => {
+                mending.remove(key);
+                return false;
+            }
+            _ => return false,
+        };
+        let entry = mending.entry(key.to_owned()).or_insert(Mending {
+            due: now + left_for,
+            wait: MEND_FIRST,
+        });
+        let first = entry.wait == MEND_FIRST;
+        if now < entry.due && !(first && left_for.is_zero()) {
+            return false;
+        }
+        entry.due = now + entry.wait;
+        entry.wait = (entry.wait * 2).min(MEND_MAX);
+        true
+    }
+
     pub(super) fn lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.locks
             .lock()
@@ -794,24 +836,17 @@ async fn running(
     }
     if in_use(app, key) > 0 {
         // Sessions sit behind it; rebuilding it would cut them off, so it is brought back in place.
-        let path = if status == "running" {
-            log::info!(
-                "The VPN gateway {name} is {}; restarting it for the sessions on it.",
+        log::info!(
+            "The VPN gateway {name} is {}; starting it again for the sessions on it.",
+            if status == "running" {
                 health.unwrap_or("unhealthy")
-            );
-            format!(
-                "/containers/{}/restart?{}",
-                escaped(&id),
-                query(&[("t", "5")])
-            )
-        } else {
-            log::info!(
-                "The VPN gateway {name} is {status}; starting it again for the sessions on it."
-            );
-            format!("/containers/{}/start", escaped(&id))
-        };
-        client.call(Method::POST, &path, None).await?;
+            } else {
+                status
+            }
+        );
+        start_apart(client, &existing).await?;
         wait_healthy(client, &id, record, endpoint, key).await?;
+        rejoin(client, app, key, &existing["Id"]).await?;
         return Ok(true);
     }
     log::info!("The VPN gateway {name} is {status}; starting it again.");
@@ -894,6 +929,79 @@ async fn make(
     Ok(container_id)
 }
 
+/// Start a gateway again off its sessions' networks. It forwards from the moment it exists, so on
+/// them it would pass what the sessions send out by the server's network until its rules are in.
+async fn start_apart(client: &Client, container: &Value) -> Result<(), Failure> {
+    let id = container["Id"].as_str().unwrap_or_default();
+    let names = container["NetworkSettings"]["Networks"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name)
+        .filter(|name| crate::provider::networks::is_vpn(name));
+    for name in names {
+        let path = format!("/networks/{}/disconnect", escaped(name));
+        let body = json!({ "Container": id, "Force": true });
+        match client.call(Method::POST, &path, Some(&body)).await {
+            Err(failure) if !failure.not_found() => return Err(failure),
+            _ => {}
+        }
+    }
+    let path = if status_of(container) == "running" {
+        format!(
+            "/containers/{}/restart?{}",
+            escaped(id),
+            query(&[("t", "5")])
+        )
+    } else {
+        format!("/containers/{}/start", escaped(id))
+    };
+    client.call(Method::POST, &path, None).await.map(drop)
+}
+
+/// Put the gateway of `key` on the networks of its sessions it is not on.
+async fn rejoin(client: &Client, app: &App, key: &str, id: &Value) -> Result<(), Failure> {
+    use crate::provider::networks;
+    let wanted: Vec<String> = app
+        .sessions
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(_, session)| session["vpn"]["key"] == key)
+        .map(|(session_id, _)| networks::vpn_name(session_id, key))
+        .collect();
+    let id = id.as_str().unwrap_or_default();
+    let container = inspect(client, "containers", id).await?.unwrap_or_default();
+    let on = &container["NetworkSettings"]["Networks"];
+    for name in wanted.iter().filter(|name| on.get(name.as_str()).is_none()) {
+        let Some(network) = inspect(client, "networks", name).await? else {
+            continue;
+        };
+        let Some(address) = networks::subnets(&network)
+            .first()
+            .and_then(|subnet| networks::infra_address(subnet))
+        else {
+            continue;
+        };
+        networks::join(client, name, id, Some(&address), json!({})).await?;
+        log::info!("The VPN gateway {} is on {name} again.", name_of(key));
+    }
+    Ok(())
+}
+
+/// Have the engine not start the gateway of `key` again by itself, on its sessions' networks:
+/// [`mend`] does, off them.
+async fn leave_down(client: &Client, key: &str) {
+    let path = format!("/containers/{}/update", escaped(&name_of(key)));
+    let body = json!({ "RestartPolicy": { "Name": "no", "MaximumRetryCount": 0 } });
+    if let Err(failure) = client.call(Method::POST, &path, Some(&body)).await {
+        log::warn!(
+            "The engine may start the VPN gateway {} again by itself: {failure}",
+            name_of(key)
+        );
+    }
+}
+
 /// Put a session on a network of its own behind the gateway of `key`, made where it is missing:
 /// the gateway joins it at [`crate::provider::networks::INFRA_HOST`] and the server's container
 /// joins it with forwarding off, and the session's resolver file names the gateway. What the
@@ -917,6 +1025,7 @@ pub async fn attach(
     labels.insert(KEY_LABEL.into(), json!(key));
     let labels = Value::Object(labels);
     let drivers = sessions_drivers(client, app).await;
+    leave_down(client, key).await;
     let mut gateway_ip = String::new();
     for (index, driver) in drivers.iter().enumerate() {
         let subnet = networks::make(
@@ -1327,8 +1436,8 @@ async fn running_gateways(client: &Client, instance: &str) -> Result<Vec<Value>,
 }
 
 /// Keep the gateways of this node in step with its sessions: one no session or launch references
-/// is stopped once it has been there for [`ORPHAN_GRACE`]; one that exited while sessions still
-/// reference it is started again, with the files it was rendered from.
+/// is stopped once it has been there for [`ORPHAN_GRACE`]; one that is down is brought back
+/// ([`mend`]).
 pub async fn reconcile(app: &Arc<App>) {
     if let Some(kube) = crate::backend::kube(app) {
         match kube {
@@ -1375,6 +1484,11 @@ pub async fn reconcile(app: &Arc<App>) {
             .trim_start_matches('/');
         prune_resolvers(app, key);
         if in_use(app, key) == 0 {
+            app.gateways
+                .mending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(key);
             let created = container["Created"]
                 .as_str()
                 .and_then(crate::provider::epoch)
@@ -1385,17 +1499,69 @@ pub async fn reconcile(app: &Arc<App>) {
             }
             continue;
         }
-        if matches!(status_of(&container), "exited" | "dead") {
-            log::info!("Starting the VPN gateway {name} again for the sessions that use it.");
-            let id = escaped(container["Id"].as_str().unwrap_or_default());
-            if let Err(failure) = client
-                .call(Method::POST, &format!("/containers/{id}/start"), None)
-                .await
-            {
-                log::error!("Could not start the VPN gateway {name}: {failure}");
+    }
+}
+
+/// Bring back the gateways of this node that exited or stay unhealthy with sessions on them, in
+/// place, with the files they were rendered from ([`Gateways::mend_now`]), and put a healthy one
+/// on the networks of its sessions it is not on. Whether one is coming up, to be looked at again
+/// soon.
+pub async fn mend(app: &Arc<App>) -> bool {
+    let used = app
+        .sessions
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|session| session["vpn"]["key"].is_string());
+    if !used || crate::backend::kube(app).is_some() {
+        return false;
+    }
+    let Ok(client) = docker::client().await else {
+        return false;
+    };
+    let mut coming = false;
+    let gateways = running_gateways(&client, &host(app).instance_name)
+        .await
+        .unwrap_or_default();
+    for container in gateways {
+        let Some(key) = container["Config"]["Labels"][KEY_LABEL]
+            .as_str()
+            .filter(|key| !key.is_empty() && in_use(app, key) > 0)
+        else {
+            continue;
+        };
+        let lock = app.gateways.lock(key);
+        // A launch that holds it brings the gateway up itself.
+        let Ok(_turn) = lock.try_lock() else {
+            continue;
+        };
+        let (name, health) = (name_of(key), health_of(&container));
+        let status = status_of(&container);
+        let mended = if app.gateways.mend_now(key, status, health, Instant::now()) {
+            log::info!(
+                "Starting the VPN gateway {name} again for the sessions on it: it is {}.",
+                if status == "running" {
+                    "unhealthy"
+                } else {
+                    status
+                }
+            );
+            coming = true;
+            start_apart(&client, &container).await
+        } else if status == "running" && health == Some("healthy") {
+            if container["HostConfig"]["RestartPolicy"]["Name"] == "on-failure" {
+                leave_down(&client, key).await;
             }
+            rejoin(&client, app, key, &container["Id"]).await
+        } else {
+            coming |= status == "running" && health == Some("starting");
+            Ok(())
+        };
+        if let Err(failure) = mended {
+            log::error!("Could not bring back the VPN gateway {name}: {failure}");
         }
     }
+    coming
 }
 
 #[cfg(test)]

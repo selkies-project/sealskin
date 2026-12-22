@@ -44,6 +44,8 @@ pub(crate) struct Container {
     pub actions: Vec<String>,
     /// The body that made it.
     pub made: Value,
+    /// The networks it was on when it was last started.
+    pub started_on: Vec<String>,
 }
 
 /// A network as the stand-in holds it.
@@ -60,6 +62,8 @@ pub(crate) struct Network {
 /// The containers and networks of the stand-in, and the helpers run.
 #[derive(Default)]
 pub(crate) struct Fleet {
+    /// The updates of containers, by name.
+    pub updates: Vec<(String, Value)>,
     /// By name; a helper's name is its id.
     pub containers: BTreeMap<String, Container>,
     /// By name.
@@ -245,6 +249,7 @@ impl Fleet {
         let slow = self.slow.iter().any(|slow| slow == name);
         if let Some(container) = self.containers.get_mut(name) {
             container.actions.push(action.into());
+            container.started_on = container.networks.keys().cloned().collect();
             container.status = if helper { "exited" } else { "running" }.into();
             container.health = if slow { "starting" } else { "healthy" }.into();
         }
@@ -271,6 +276,7 @@ impl Fleet {
         id: &str,
         rest: &[&str],
         query: &str,
+        body: &Value,
     ) -> Option<Reply> {
         let Some(name) = self.container_named(&decoded(id)) else {
             return Some(no_such("container"));
@@ -278,6 +284,10 @@ impl Fleet {
         let answer = match (method, rest) {
             ("GET", ["json"]) => Reply::Json(200, self.inspected(&name)),
             ("POST", [action @ ("start" | "restart")]) => self.start(&name, action),
+            ("POST", ["update"]) => {
+                self.updates.push((name, body.clone()));
+                Reply::Json(200, json!({ "Warnings": [] }))
+            }
             ("POST", ["wait"]) => Reply::Json(200, json!({ "StatusCode": 0 })),
             ("GET", ["logs"]) => {
                 let printed = if self.containers[&name].command == json!(["addresses"]) {
@@ -352,6 +362,9 @@ impl Fleet {
                     && let Some(network) = self.networks.get_mut(&name)
                 {
                     network.joined.remove(&container);
+                    if let Some(left) = self.containers.get_mut(&container) {
+                        left.networks.remove(&name);
+                    }
                 }
                 Reply::Text(200, String::new())
             }
@@ -398,7 +411,9 @@ impl Fleet {
                 Some(Reply::Json(200, Value::Array(listed)))
             }
             ("POST", ["containers", "create"]) => self.create(query, body),
-            (_, ["containers", id, rest @ ..]) => self.container_route(method, id, rest, query),
+            (_, ["containers", id, rest @ ..]) => {
+                self.container_route(method, id, rest, query, &body)
+            }
             _ => None,
         }
     }

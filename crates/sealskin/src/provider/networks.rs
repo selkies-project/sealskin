@@ -112,6 +112,12 @@ pub fn vpn_name(session_id: &str, key: &str) -> String {
     format!("{NAME_PREFIX}{session_id}{VPN_MARK}{key}")
 }
 
+/// Whether `name` is of a session's network behind a VPN gateway.
+#[must_use]
+pub fn is_vpn(name: &str) -> bool {
+    name.starts_with(NAME_PREFIX) && name.contains(VPN_MARK)
+}
+
 /// The name of a node's router.
 #[must_use]
 pub fn router_name(host: &Host) -> String {
@@ -284,7 +290,7 @@ async fn inspect(client: &Client, kind: &str, name: &str) -> Result<Option<Value
 }
 
 /// The IPv4 subnets of a network as an inspection shows them.
-fn subnets(network: &Value) -> Vec<String> {
+pub fn subnets(network: &Value) -> Vec<String> {
     network["IPAM"]["Config"]
         .as_array()
         .into_iter()

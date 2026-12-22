@@ -303,6 +303,11 @@ pub(super) async fn end_shut_out_streams(
 
 /// Seconds between two passes of [`reconcile_sessions`].
 const RECONCILE_SECONDS: u64 = 30;
+/// Between two looks at the VPN gateways sessions use, whose sessions reach nothing while one is
+/// down.
+const MEND_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+/// The same while one is coming up.
+const MEND_SOON: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Stop sessions whose instance ended and remove instances no session references, as
 /// `reconcile_sessions` does: an instance of another app in a room is dropped from its session
@@ -452,9 +457,9 @@ pub(super) async fn shut_down(app: &Shared) {
 }
 
 /// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], the end
-/// of shut-out users' streams every [`SHUT_OUT_SECONDS`], the
-/// usage written and shared files synced every `usage_flush_seconds`, and expired shares removed
-/// every `share_cleanup_interval_seconds`.
+/// of shut-out users' streams every [`SHUT_OUT_SECONDS`], the VPN gateways looked at every
+/// [`MEND_INTERVAL`], the usage written and shared files synced every `usage_flush_seconds`, and
+/// expired shares removed every `share_cleanup_interval_seconds`.
 pub(super) fn start_jobs(app: &Shared) {
     let usage = app.clone();
     tokio::spawn(async move {
@@ -477,6 +482,13 @@ pub(super) fn start_jobs(app: &Shared) {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(SHUT_OUT_SECONDS)).await;
             end_shut_out_streams(&watched, &mut before).await;
+        }
+    });
+    let mended = app.clone();
+    tokio::spawn(async move {
+        loop {
+            let coming = crate::vpn::gateways::mend(&mended).await;
+            tokio::time::sleep(if coming { MEND_SOON } else { MEND_INTERVAL }).await;
         }
     });
     let shares = app.clone();
