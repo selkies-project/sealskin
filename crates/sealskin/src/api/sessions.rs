@@ -260,7 +260,8 @@ const RECONCILE_SECONDS: u64 = 30;
 /// left alone for the backend's grace ([`crate::backend::orphan_grace`]), while a launch may still
 /// own it. The sessions' own networks and the VPN gateways are kept in step with the sessions
 /// after ([`crate::backend::reconcile_session_networks`], [`crate::vpn::gateways::reconcile`]). Sessions past their limits are ended first
-/// ([`crate::quota::overdue`]).
+/// ([`crate::quota::overdue`]), and the helper containers a killed server left are removed last
+/// ([`crate::backend::reap_helpers`]).
 pub(super) async fn reconcile_sessions(app: &Shared) {
     app.usage.tick(app);
     presence::watch(app, &crate::quota::watched(app)).await;
@@ -344,6 +345,7 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
     }
     crate::backend::reconcile_session_networks(app).await;
     crate::vpn::gateways::reconcile(app).await;
+    crate::backend::reap_helpers(app).await;
 }
 
 /// Write this node's usage.

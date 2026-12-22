@@ -43,7 +43,7 @@ use serde_json::{Map, Value, json};
 use super::render;
 use super::{MESH_KINDS, mesh_egress, truthy};
 use crate::docker::{self, Client, Failure, escaped, query};
-use crate::provider::{INSTANCE_LABEL, LaunchError, MANAGED_BY_LABEL, Step};
+use crate::provider::{INSTANCE_LABEL, LaunchError, Step};
 use crate::server::App;
 
 /// The label of every gateway container and network, and its value.
@@ -382,6 +382,7 @@ pub async fn ensure_image(
 /// asked; what it printed.
 async fn helper(
     client: &Client,
+    app: &App,
     image: &str,
     command: &[&str],
     network_mode: &str,
@@ -394,7 +395,10 @@ async fn helper(
     if admin {
         options.insert("cap_add".into(), json!(["NET_ADMIN"]));
     }
-    options.insert("labels".into(), json!({ MANAGED_BY_LABEL: HELPER_VALUE }));
+    options.insert(
+        "labels".into(),
+        crate::provider::helpers::labels(HELPER_VALUE, &host(app).instance_name),
+    );
     crate::provider::run_once(client, &options).await
 }
 
@@ -410,7 +414,7 @@ async fn own_addresses(client: &Client, app: &App, step: &Step) -> Vec<String> {
     let mut found = BTreeSet::new();
     let read = async {
         let image = local_image(client, app, step).await?;
-        helper(client, &image, &["addresses"], "host", false).await
+        helper(client, app, &image, &["addresses"], "host", false).await
     };
     match read.await {
         Ok(output) => {
@@ -543,6 +547,7 @@ async fn hold_server(client: &Client, app: &App, step: &Step) -> Result<(), Fail
     let image = local_image(client, app, step).await?;
     helper(
         client,
+        app,
         &image,
         &["nft", SERVER_RULES],
         &format!("container:{}", host.instance_name),

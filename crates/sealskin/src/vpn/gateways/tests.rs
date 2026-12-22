@@ -714,7 +714,7 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
             assert_eq!(
                 held_now,
                 [
-                    json!({ "network_mode": "container:sealskin", "cap_add": ["NET_ADMIN"], "labels": { MANAGED_BY_LABEL: HELPER_VALUE } })
+                    json!({ "network_mode": "container:sealskin", "cap_add": ["NET_ADMIN"], "labels": crate::provider::helpers::labels(HELPER_VALUE, "sealskin") })
                 ],
                 "{case}"
             );

@@ -106,6 +106,28 @@ pub async fn release_session_network(app: &App, session_id: &str) {
     }
 }
 
+/// Remove the containers for one job a killed server left behind, on Docker
+/// ([`crate::provider::helpers::reap`]).
+pub async fn reap_helpers(app: &App) {
+    if kube(app).is_some() {
+        return;
+    }
+    let Ok(client) = crate::docker::client().await else {
+        return;
+    };
+    let instance = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .instance_name
+        .clone();
+    let now = crate::running::now();
+    if let Err(failure) = crate::provider::helpers::reap(&client, &instance, now).await {
+        log::warn!("Could not list the helper containers a server left behind: {failure}");
+    }
+}
+
 /// Keep the sessions' own networks in step with their containers, on Docker
 /// ([`crate::provider::networks::reconcile`]).
 pub async fn reconcile_session_networks(app: &App) {

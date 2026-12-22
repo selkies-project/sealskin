@@ -11,6 +11,7 @@
 //! where no engine answers, as docker-py's does. A session's containers start on a network of
 //! their own ([`networks`]).
 
+pub mod helpers;
 pub mod networks;
 
 use std::collections::HashMap;
@@ -1537,6 +1538,7 @@ mod tests {
                 assert_eq!(helper["HostConfig"]["NetworkMode"], "host");
                 assert_eq!(helper["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
                 assert_eq!(helper["Image"], ROUTER_IMAGE);
+                assert_eq!(helper["Labels"][INSTANCE_LABEL], "sealskin");
             })
             .map(|helper| helper["Cmd"].clone())
             .collect()
@@ -1885,6 +1887,7 @@ mod tests {
                     &client,
                     ("img:latest", "echo ok"),
                     None,
+                    "sealskin",
                     std::time::Duration::from_secs(timeout),
                 )
             };
@@ -2967,7 +2970,7 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
         container_id.chars().take(12).collect::<String>()
     );
     if let Some(vpn) = &vpn
-        && let Err(failure) = route_through(&client, &container_id, vpn).await
+        && let Err(failure) = route_through(&client, &container_id, vpn, &host.instance_name).await
     {
         if let Err(error) = stop(&container_id).await {
             log::error!(
@@ -2989,7 +2992,14 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
         );
     }
     if let Some(own) = routed.as_ref()
-        && let Err(failure) = route_to(&client, &container_id, router.image, &own.via).await
+        && let Err(failure) = route_to(
+            &client,
+            &container_id,
+            router.image,
+            &own.via,
+            &host.instance_name,
+        )
+        .await
     {
         if let Err(error) = stop(&container_id).await {
             log::error!(
@@ -3118,6 +3128,7 @@ pub async fn run_script(
     client: &Client,
     (image, script): (&str, &str),
     network: Option<&str>,
+    instance: &str,
     timeout: std::time::Duration,
 ) -> Result<(i64, String), String> {
     let failed = |why: &dyn std::fmt::Display| format!("Docker could not run '{image}': {why}");
@@ -3127,7 +3138,7 @@ pub async fn run_script(
     options.insert("command".into(), json!([script]));
     options.insert("detach".into(), json!(true));
     options.insert("network".into(), json!(network));
-    options.insert("labels".into(), json!({ MANAGED_BY_LABEL: BAKERY_VALUE }));
+    options.insert("labels".into(), helpers::labels(BAKERY_VALUE, instance));
     let (_, body) = create_body(&options).map_err(|why| failed(&why))?;
     let created = match client
         .call(Method::POST, "/containers/create", Some(&body))
@@ -3144,6 +3155,7 @@ pub async fn run_script(
         other => other,
     }
     .map_err(|failure| failed(&failure))?;
+    let _working = helpers::Working::on(created["Id"].as_str().unwrap_or_default());
     let id = escaped(created["Id"].as_str().unwrap_or_default());
     let ran = async {
         client
@@ -3211,6 +3223,7 @@ async fn route_through(
     client: &Client,
     container_id: &str,
     vpn: &Gateway<'_>,
+    instance: &str,
 ) -> Result<String, docker::Failure> {
     let mut options = Map::new();
     options.insert("image".into(), json!(vpn.image));
@@ -3222,7 +3235,7 @@ async fn route_through(
     options.insert("cap_add".into(), json!(["NET_ADMIN"]));
     options.insert(
         "labels".into(),
-        json!({ MANAGED_BY_LABEL: crate::vpn::gateways::HELPER_VALUE }),
+        helpers::labels(crate::vpn::gateways::HELPER_VALUE, instance),
     );
     run_once(client, &options).await
 }
@@ -3234,6 +3247,7 @@ async fn route_to(
     container_id: &str,
     image: &str,
     via: &str,
+    instance: &str,
 ) -> Result<String, docker::Failure> {
     let mut options = Map::new();
     options.insert("image".into(), json!(image));
@@ -3245,7 +3259,7 @@ async fn route_to(
     options.insert("cap_add".into(), json!(["NET_ADMIN"]));
     options.insert(
         "labels".into(),
-        json!({ MANAGED_BY_LABEL: crate::vpn::gateways::HELPER_VALUE }),
+        helpers::labels(crate::vpn::gateways::HELPER_VALUE, instance),
     );
     run_once(client, &options).await
 }
@@ -3278,6 +3292,7 @@ pub async fn run_once(
         }
         other => other?,
     };
+    let _working = helpers::Working::on(created["Id"].as_str().unwrap_or_default());
     let id = escaped(created["Id"].as_str().unwrap_or_default());
     let container = client
         .call(Method::GET, &format!("/containers/{id}/json"), None)

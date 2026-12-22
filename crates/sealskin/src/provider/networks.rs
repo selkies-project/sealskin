@@ -875,7 +875,7 @@ async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
     options.insert("cap_add".into(), json!(["NET_ADMIN"]));
     options.insert(
         "labels".into(),
-        json!({ MANAGED_BY_LABEL: crate::vpn::gateways::HELPER_VALUE }),
+        super::helpers::labels(crate::vpn::gateways::HELPER_VALUE, &host.instance_name),
     );
     match super::run_once(client, &options).await {
         Ok(_) => {

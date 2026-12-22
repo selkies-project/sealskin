@@ -39,7 +39,9 @@ network to another's, and answers their DNS through it, so the sessions of one
 profile share no network segment. The session's `/etc/resolv.conf` names the
 gateway, and a one-shot helper from the same image, run in the session's
 network namespace right after it starts, points the session's default route
-at the gateway. The server's own container joins the network to reach the
+at the gateway. Helpers carry the server's `app.kubernetes.io/instance` label,
+and one a killed server left behind is removed within minutes of its next
+start. The server's own container joins the network to reach the
 session as it reaches any other.
 
 Where the server runs in a container on Docker, that network is a macvlan

@@ -208,18 +208,23 @@ pub fn prune(app: &App) {
 
 /// Read a family's package list from a throwaway container of an image.
 async fn build(app: Arc<App>, image: String, key: String, family: &'static str, script: &str) {
-    let network = app
+    let host = app
         .running
         .host
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .network
         .clone();
     let reference = crate::registries::mirror(&image, &app.settings.image_mirrors);
     let listed = match crate::docker::client().await {
         Ok(client) => {
-            crate::provider::run_script(&client, (&reference, script), network.as_deref(), TIMEOUT)
-                .await
+            crate::provider::run_script(
+                &client,
+                (&reference, script),
+                host.network.as_deref(),
+                &host.instance_name,
+                TIMEOUT,
+            )
+            .await
         }
         Err(error) => Err(format!("Docker could not run '{reference}': {error}")),
     };
