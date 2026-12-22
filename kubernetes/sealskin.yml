@@ -133,13 +133,17 @@ spec:
         - name: HOST_URL
           value: "sealskin.example.com"
         # Behind an ingress or gateway (ingress.yml): how browsers reach the web
-        # app, the domain sessions open under (<session id>.<domain>) with session isolation on, the
-        # addresses the controller's requests come from, and the plain HTTP
-        # port it is routed to, which answers those addresses alone
+        # app, the domain sessions open under (<session id>.<domain>) with
+        # session isolation on, or SEALSKIN_SESSION_HOST, one more name for all
+        # of them where there is no wildcard, the addresses the controller's
+        # requests come from, and the plain HTTP port it is routed to, which
+        # answers those addresses alone
 #        - name: SEALSKIN_PUBLIC_URL
 #          value: "https://sealskin.example.com"
 #        - name: SEALSKIN_SESSION_DOMAIN
 #          value: "example.com"
+#        - name: SEALSKIN_SESSION_HOST
+#          value: "sealskin-sessions.example.com"
 #        - name: SEALSKIN_TRUSTED_PROXIES
 #          value: "10.244.0.0/16"
 #        - name: SEALSKIN_HTTP_PORT
