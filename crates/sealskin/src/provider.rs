@@ -2891,8 +2891,13 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
     if let Some(gpu) = &spec.gpu_config {
         let kind = gpu["type"].as_str().unwrap_or_default();
         let index = gpu["index"].clone();
-        if kind == "nvidia" && client.is_podman().await {
-            // Podman gives no GPU for the runtime and an index; its GPUs are CDI devices.
+        let by_cdi = kind == "nvidia"
+            && matches!(
+                client.nvidia_by().await,
+                Ok(Some(crate::docker::NvidiaBy::Cdi))
+            );
+        if by_cdi {
+            // Podman, and Docker without the runtime, give no GPU for the runtime and an index.
             options.insert(
                 "device_requests".into(),
                 json!([{ "Driver": "cdi", "DeviceIDs": [format!("nvidia.com/gpu={}", crate::launch::python_str(&index))] }]),

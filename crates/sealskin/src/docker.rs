@@ -510,6 +510,15 @@ pub async fn answers() -> bool {
     CLIENT.initialized() || Client::connect().await.is_ok()
 }
 
+/// How an engine gives a container an NVIDIA GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NvidiaBy {
+    /// By the `nvidia` runtime and the GPU's index.
+    Runtime,
+    /// As a CDI device.
+    Cdi,
+}
+
 /// Seconds a call may take, as docker-py's default timeout.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -563,6 +572,30 @@ impl Client {
                     .is_some_and(|name| name.to_lowercase().contains("podman"))
             });
         *self.podman.get_or_init(|| async { podman }).await
+    }
+
+    /// How the engine gives a container an NVIDIA GPU; none where it cannot.
+    ///
+    /// # Errors
+    ///
+    /// The engine's refusals.
+    pub async fn nvidia_by(&self) -> Result<Option<NvidiaBy>, Failure> {
+        if self.is_podman().await {
+            // Podman takes CDI devices alone, and lists none.
+            return Ok(Some(NvidiaBy::Cdi));
+        }
+        let info = self.call(Method::GET, "/info", None).await?;
+        let cdi = info["DiscoveredDevices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|device| device["ID"].as_str())
+            .any(|id| id.starts_with("nvidia.com/gpu="));
+        Ok(if info["Runtimes"].get("nvidia").is_some() {
+            Some(NvidiaBy::Runtime)
+        } else {
+            cdi.then_some(NvidiaBy::Cdi)
+        })
     }
 
     /// A call under the API version; its answer's bytes.

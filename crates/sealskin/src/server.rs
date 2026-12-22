@@ -144,6 +144,8 @@ pub struct App {
     pub sessions: RwLock<Map<String, Value>>,
     /// The GPUs this node offers, which a Kubernetes provider reads again as they change.
     pub gpus: RwLock<Vec<Gpu>>,
+    /// Why GPUs of this node are kept from sessions; empty where none are.
+    pub gpu_note: RwLock<String>,
     /// The client of the namespace sessions run in, on Kubernetes.
     pub kube: std::sync::OnceLock<crate::kubernetes::Kube>,
     /// The CPU's model, from `/proc/cpuinfo`.
@@ -518,6 +520,9 @@ fn numbered(mut found: Vec<Gpu>) -> Vec<Gpu> {
     }
     found
 }
+
+/// Why a node with NVIDIA GPUs offers none of them.
+const NO_NVIDIA: &str = "NVIDIA GPUs are not offered to sessions: Docker has neither the `nvidia` runtime nor a CDI device for them. Install the NVIDIA Container Toolkit, register it with Docker, and start Docker and this server again.";
 
 /// Where distributions keep the PCI ID database that names a GPU by its vendor and device numbers.
 const PCI_IDS_PATHS: [&str; 3] = [
@@ -916,6 +921,7 @@ impl App {
             proxy_secret: application_keys::token_urlsafe(32),
             sessions: RwLock::new(sessions),
             gpus: RwLock::new(gpus),
+            gpu_note: RwLock::default(),
             kube: std::sync::OnceLock::new(),
             cpu_model: cpu_model(),
             version: VERSION.trim(),
@@ -1113,7 +1119,38 @@ impl App {
             );
         }
         self.check_gpu_settings();
+        if crate::backend::kube(self).is_none() {
+            self.withhold_gpus().await;
+        }
         Ok(())
+    }
+
+    /// Keep NVIDIA GPUs the engine cannot give a container from sessions, and say why; an engine
+    /// that does not answer now is taken to have them.
+    async fn withhold_gpus(&self) {
+        let nvidia = |gpu: &Gpu| gpu.driver == "nvidia";
+        let gpus = || {
+            self.gpus
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if !gpus().iter().any(nvidia) {
+            return;
+        }
+        let Ok(client) = crate::docker::client().await else {
+            return;
+        };
+        if !matches!(client.nvidia_by().await, Ok(None)) {
+            return;
+        }
+        gpus().retain(|gpu| !nvidia(gpu));
+        crate::log_as!("app.launch", warn, "{NO_NVIDIA}");
+        NO_NVIDIA.clone_into(
+            &mut self
+                .gpu_note
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
     }
 
     /// Warn of GPU settings that leave the node offering other GPUs than they mean to, as
@@ -1641,6 +1678,41 @@ pub(crate) mod tests {
             devices(offered_gpus(found(&both), " /dev/dri/renderD129 ,")),
             ["/dev/dri/renderD129"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_node_offers_nvidia_gpus_its_engine_can_give() {
+        use crate::docker::stand_in::{self, Engine, Reply};
+        let runtime = serde_json::json!({ "Runtimes": { "runc": {}, "nvidia": {} } });
+        let cdi = serde_json::json!({ "Runtimes": { "runc": {} }, "DiscoveredDevices": [{ "Source": "cdi", "ID": "nvidia.com/gpu=0" }] });
+        let neither = serde_json::json!({ "Runtimes": { "runc": {} }, "DiscoveredDevices": [{ "Source": "cdi", "ID": "vendor.com/nic=0" }] });
+        for (info, podman, offers) in [
+            (runtime, false, true),
+            (cdi, false, true),
+            (neither.clone(), false, false),
+            (neither, true, true),
+        ] {
+            let state = tempfile::tempdir().expect("a directory");
+            let app =
+                crate::api::tests::start_with(state.path(), &[("default_provider", "docker")]);
+            let mut gpus = found(&["/dev/dri/renderD128", "/dev/dri/renderD129"]);
+            gpus[1].driver = "nvidia".into();
+            *app.gpus.write().expect("not poisoned") = gpus;
+            let case = format!("{info} podman {podman}");
+            let _engine = stand_in::start(Engine {
+                podman,
+                on_call: Some(Box::new(move |call| {
+                    (call.path == "/info").then(|| Reply::Json(200, info.clone()))
+                })),
+                ..Engine::default()
+            })
+            .await;
+            app.find_gpus().await.unwrap_or_else(|_| panic!("{case}"));
+            let status = crate::cluster::local_status(&app);
+            let offered = status["gpus"].as_array().map_or(0, Vec::len);
+            assert_eq!(offered, if offers { 2 } else { 1 }, "{case}");
+            assert_eq!(status.get("gpu_note").is_none(), offers, "{case}");
+        }
     }
 
     #[test]

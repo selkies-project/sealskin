@@ -826,7 +826,7 @@ pub fn local_status(app: &App) -> Value {
         .iter()
         .map(|gpu| json!({ "device": gpu.device, "name": gpu.model, "driver": gpu.driver, "type": gpu.kind() }))
         .collect();
-    json!({
+    let mut status = json!({
         "id": app.node_id,
         "name": app.node_name,
         "version": app.version,
@@ -840,7 +840,16 @@ pub fn local_status(app: &App) -> Value {
         "sessions": sessions,
         "vpn": app.gateways.held(),
         "time": now(),
-    })
+    });
+    let gpu_note = app
+        .gpu_note
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if !gpu_note.is_empty() {
+        status["gpu_note"] = json!(gpu_note);
+    }
+    status
 }
 
 /// The sessions of a user across the cluster, an App Laboratory session not one of them.
@@ -900,7 +909,7 @@ pub fn node_view(app: &App, node_id: &str, record: &Map<String, Value>) -> Value
         .cloned()
         .unwrap_or(json!(DEFAULT_POOL));
     let own = node_id == cluster.node_id;
-    json!({
+    let mut view = json!({
         "id": node_id,
         "name": record.get("name"),
         "address": record.get("address"),
@@ -922,7 +931,11 @@ pub fn node_view(app: &App, node_id: &str, record: &Map<String, Value>) -> Value
         "max_sessions": held("max_sessions"),
         "gpu_slots": held("gpu_slots"),
         "store_reachable": status.get("store_reachable").cloned().unwrap_or(json!(true)),
-    })
+    });
+    if let Some(note) = status.get("gpu_note") {
+        view["gpu_note"] = note.clone();
+    }
+    view
 }
 
 /// Why no node was chosen for a session: the status and the words of the refusal.

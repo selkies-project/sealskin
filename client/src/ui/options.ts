@@ -1540,6 +1540,7 @@ function renderClusterNodes(): void {
     if (!node.alive && node.last_seen) notes.push(t('options.cluster.lastSeen', { when: timeAgo(Number(node.last_seen), t) }));
     if (node.alive && !node.store_reachable) notes.push(t('options.cluster.storeUnreachableNode'));
     if (!node.alive && node.error) notes.push(node.error);
+    if (node.gpu_note) notes.push(node.gpu_note);
     if (node.roles.length) notes.push(node.roles.join(', '));
     const load = typeof node.load === 'number' ? node.load.toFixed(2) : t('common.na');
     const capacity = [];
