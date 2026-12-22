@@ -18,7 +18,9 @@
 //! is a macvlan one on a dummy link of its own: the host holds no address on it, and its frames
 //! never cross a host bridge, whose `br_netfilter` would hand the sessions' routed packets to
 //! Docker's rules for internal networks, which drop them before they reach the gateway; a kernel
-//! without macvlan refuses the link, and the network is made again as a bridge. The server's
+//! without macvlan refuses the link, and the network is made again as a bridge. A server on the
+//! host has no container to join with: the host gets a link of its own beside the containers'
+//! ([`HOST_LINK`]), which forwards nothing and goes with the network. The server's
 //! container, which inherits the host's `ip_forward`, is held to forwarding nothing
 //! ([`SERVER_ENDPOINT`], [`SERVER_RULES`]), so it is no way out past the gateway. A gateway runs
 //! on the server's network alone until sessions join it; one an earlier server started, on a
@@ -109,6 +111,20 @@ pub const SERVER_ENDPOINT: (&str, &str) = (
 /// it forwards nothing. A container inherits the host's `ip_forward` and would carry a session's
 /// packets past the gateway.
 pub const SERVER_RULES: &str = "add table inet sealskin_server; add chain inet sealskin_server forward { type filter hook forward priority 0; policy drop; }";
+
+/// Gives the host the link `$2` on a session's macvlan network, off the network's own dummy link
+/// `$1`, at the address `$3`, for a server that runs on the host to reach the session by. It
+/// forwards nothing before it has an address, whatever `ip_forward` says, so it is no way past the
+/// gateway. The kernel removes it with the dummy link, which the engine removes with the network.
+const HOST_LINK: &str = r#"set -eu
+ip link show "$2" >/dev/null 2>&1 && exit 0
+ip link add link "$1" name "$2" type macvlan mode bridge
+trap 'ip link del "$2"' EXIT
+echo 0 > "/sysctl/ipv4/conf/$2/forwarding"
+[ ! -d /sysctl/ipv6 ] || echo 1 > "/sysctl/ipv6/conf/$2/disable_ipv6"
+ip addr add "$3" dev "$2"
+ip link set "$2" up
+trap - EXIT"#;
 
 /// What this node holds of its gateways besides its sessions' records.
 #[derive(Default)]
@@ -567,12 +583,11 @@ async fn inspect(client: &Client, kind: &str, name: &str) -> Result<Option<Value
     }
 }
 
-/// The drivers a gateway's network is tried with, in order: macvlan first where the server joins
-/// it as a container on Docker. A server on the host reaches its sessions by the address a bridge
-/// gives the host, and Podman hangs a macvlan network off the host's own interface whatever
-/// `internal` says, so both have a bridge alone.
-async fn sessions_drivers(client: &Client, app: &App) -> &'static [&'static str] {
-    if host(app).network.is_some() && !client.is_podman().await {
+/// The drivers a gateway's network is tried with, in order: macvlan first on Docker. Podman hangs
+/// a macvlan network off the host's own interface whatever `internal` says, so it has a bridge
+/// alone.
+async fn sessions_drivers(client: &Client) -> &'static [&'static str] {
+    if !client.is_podman().await {
         &["macvlan", "bridge"]
     } else {
         &["bridge"]
@@ -623,11 +638,12 @@ fn network_body(name: &str, driver: &str, subnet: &str, labels: &Value) -> Value
 /// Join the server's own container to a gateway's network, so it reaches the sessions there;
 /// whether the server is a container on it.
 async fn connect_server(client: &Client, app: &App, network_id: &str) -> Result<bool, Failure> {
-    let instance = host(app).instance_name;
-    if instance.is_empty() {
+    let host = host(app);
+    // A container on the host's network can join no other.
+    if host.instance_name.is_empty() || host.network.as_deref() == Some("host") {
         return Ok(false);
     }
-    let body = server_join(&instance);
+    let body = server_join(&host.instance_name);
     match client
         .call(
             Method::POST,
@@ -647,6 +663,80 @@ async fn connect_server(client: &Client, app: &App, network_id: &str) -> Result<
         Err(failure) if failure.message.to_lowercase().contains("already exists") => Ok(true),
         Err(failure) => Err(failure),
     }
+}
+
+/// Give the host its link on a session's macvlan network ([`HOST_LINK`]), at the network's first
+/// address, by the gateway image run in the host's namespace.
+async fn link_host(
+    client: &Client,
+    app: &App,
+    network: &Value,
+    subnet: &str,
+    step: &Step,
+) -> Result<(), Failure> {
+    let id: String = network["Id"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(12)
+        .collect();
+    let address = crate::provider::networks::host_address(subnet).unwrap_or_default();
+    let mut options = Map::new();
+    options.insert("image".into(), json!(local_image(client, app, step).await?));
+    options.insert(
+        "command".into(),
+        json!([
+            "sh",
+            "-c",
+            HOST_LINK,
+            "sh",
+            format!("dm-{id}"),
+            format!("sv-{id}"),
+            address
+        ]),
+    );
+    options.insert("network_mode".into(), json!("host"));
+    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    // A container's own `/proc/sys` is read-only, and the link's settings are there.
+    options.insert(
+        "volumes".into(),
+        json!({ "/proc/sys/net": { "bind": "/sysctl", "mode": "rw" } }),
+    );
+    options.insert(
+        "labels".into(),
+        crate::provider::helpers::labels(HELPER_VALUE, &host(app).instance_name),
+    );
+    match crate::provider::run_once(client, &options).await {
+        Ok(_) => Ok(()),
+        // The helper's own failure has no status; it is a refusal the network is made again for.
+        Err(failure) => Err(Failure {
+            status: failure.status.or(Some(StatusCode::INTERNAL_SERVER_ERROR)),
+            ..failure
+        }),
+    }
+}
+
+/// Join the gateway of `key` at `address`, and the server, to a session's network: the server's
+/// container, or the host where the server runs on it. A bridge gives the host an address itself.
+/// Whether the server is a container on it.
+async fn wire(
+    client: &Client,
+    app: &App,
+    key: &str,
+    name: &str,
+    (subnet, address): (&str, &str),
+    step: &Step,
+) -> Result<bool, Failure> {
+    use crate::provider::networks::join;
+    join(client, name, &name_of(key), Some(address), json!({})).await?;
+    let joined = connect_server(client, app, name).await?;
+    if !joined
+        && let Some(network) = inspect(client, "networks", name).await?
+        && network["Driver"] == "macvlan"
+    {
+        link_host(client, app, &network, subnet, step).await?;
+    }
+    Ok(joined)
 }
 
 /// Stop and remove a gateway, its network, and its files; a part already gone is not an error.
@@ -854,7 +944,8 @@ async fn running(
     Ok(false)
 }
 
-/// Make a gateway on the server's network (the engine's default bridge for a server on the host)
+/// Make a gateway on the server's network (the engine's default bridge for a server on the host or
+/// on the host's network, whose namespace takes none of the gateway's settings)
 /// and start it; its container.
 async fn make(
     client: &Client,
@@ -900,7 +991,12 @@ async fn make(
     );
     options.insert(
         "network".into(),
-        json!(host(app).network.unwrap_or_else(|| "bridge".into())),
+        json!(
+            host(app)
+                .network
+                .filter(|network| network != "host")
+                .unwrap_or_else(|| "bridge".into())
+        ),
     );
     let (_, body) = crate::provider::create_body(&options).map_err(|why| Failure {
         status: None,
@@ -1026,9 +1122,10 @@ pub async fn attach(
     let mut labels = networks::labels(&host, session_id);
     labels.insert(KEY_LABEL.into(), json!(key));
     let labels = Value::Object(labels);
-    let drivers = sessions_drivers(client, app).await;
+    let drivers = sessions_drivers(client).await;
     leave_down(client, key).await;
     let mut gateway_ip = String::new();
+    let mut server_joined = false;
     for (index, driver) in drivers.iter().enumerate() {
         let subnet = networks::make(
             client,
@@ -1039,30 +1136,32 @@ pub async fn attach(
         )
         .await?;
         let address = networks::infra_address(&subnet).unwrap_or_default();
-        match networks::join(client, &name, &name_of(key), Some(&address), json!({})).await {
-            Ok(_) => {
+        match wire(client, app, key, &name, (&subnet, &address), step).await {
+            Ok(joined) => {
                 gateway_ip = address;
+                server_joined = joined;
                 break;
             }
             Err(failure) => {
-                let _ = client
-                    .call(
-                        Method::DELETE,
-                        &format!("/networks/{}", escaped(&name)),
-                        None,
-                    )
-                    .await;
+                let path = format!("/networks/{}", escaped(&name));
+                for member in [name_of(key), host.instance_name.clone()] {
+                    let body = json!({ "Container": member, "Force": true });
+                    let _ = client
+                        .call(Method::POST, &format!("{path}/disconnect"), Some(&body))
+                        .await;
+                }
+                let _ = client.call(Method::DELETE, &path, None).await;
                 if failure.status.is_none() || index + 1 == drivers.len() {
                     return Err(failure.into());
                 }
                 log::warn!(
-                    "The VPN gateway {} could not join a {driver} network ({failure}); its sessions get a bridge.",
+                    "The VPN gateway {} could not serve a {driver} network ({failure}); its sessions get a bridge.",
                     name_of(key)
                 );
             }
         }
     }
-    if connect_server(client, app, &name).await? {
+    if server_joined {
         hold_server(client, app, step).await?;
     }
     let path = resolv_path(app, key, session_id);

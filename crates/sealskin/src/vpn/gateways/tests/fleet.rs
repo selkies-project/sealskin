@@ -80,6 +80,8 @@ pub(crate) struct Fleet {
     pub macvlan_refused: bool,
     /// Answers as Podman does.
     pub podman: bool,
+    /// A helper that gives the host a link fails.
+    pub link_refused: bool,
     /// Containers by name whose health stays `starting` once started.
     pub slow: Vec<String>,
     made: usize,
@@ -290,7 +292,13 @@ impl Fleet {
                 self.updates.push((name, body.clone()));
                 Reply::Json(200, json!({ "Warnings": [] }))
             }
-            ("POST", ["wait"]) => Reply::Json(200, json!({ "StatusCode": 0 })),
+            ("POST", ["wait"]) => {
+                let link = self.containers[&name].command[2] == crate::vpn::gateways::HOST_LINK;
+                Reply::Json(
+                    200,
+                    json!({ "StatusCode": i32::from(link && self.link_refused) }),
+                )
+            }
             ("GET", ["logs"]) => {
                 let printed = if self.containers[&name].command == json!(["addresses"]) {
                     self.addresses.clone()
@@ -331,6 +339,7 @@ impl Fleet {
                     200,
                     json!({
                         "Id": network.id, "Name": name, "Containers": members,
+                        "Driver": network.made["Driver"],
                         "IPAM": { "Config": [{ "Subnet": network.subnet }] },
                         "Labels": network.made["Labels"], "Created": "2026-10-14T00:00:00Z",
                     }),

@@ -420,6 +420,23 @@ fn server_on(app: &App, running: &Docker, network: Option<&str>, podman: bool) {
     });
 }
 
+/// The helpers run that gave the host a link on a session's network.
+fn links(running: &Docker) -> Vec<Value> {
+    fleet(running, |fleet| {
+        fleet
+            .ran
+            .iter()
+            .filter(|run| run["Cmd"][2] == HOST_LINK)
+            .cloned()
+            .collect()
+    })
+}
+
+/// The first address of a session's network, with its prefix.
+fn first_address(subnet: &str) -> String {
+    crate::provider::networks::host_address(subnet).unwrap()
+}
+
 /// The helpers run that held the server's container to forwarding nothing: their namespace,
 /// capabilities, and labels.
 fn held(running: &Docker) -> Vec<Value> {
@@ -781,7 +798,9 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
     for (server_network, podman, driver) in [
         (Some("sealskin"), false, "macvlan"),
         (Some("sealskin"), true, "bridge"),
-        (None, false, "bridge"),
+        (None, false, "macvlan"),
+        (Some("host"), false, "macvlan"),
+        (None, true, "bridge"),
     ] {
         let case = format!("{server_network:?} podman {podman}");
         let dir = tempfile::tempdir().unwrap();
@@ -822,7 +841,28 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
             json!(["NET_ADMIN", "NET_RAW"]),
             "{case}"
         );
-        if server_network.is_some() {
+        let on_host = server_network.is_none_or(|network| network == "host");
+        let links = links(&running);
+        if on_host && !podman {
+            let id: String = network.id.chars().take(12).collect();
+            let run = &links[0];
+            assert_eq!(links.len(), 1, "{case}");
+            assert_eq!(
+                run["Cmd"].as_array().unwrap()[4..],
+                [
+                    json!(format!("dm-{id}")),
+                    json!(format!("sv-{id}")),
+                    json!(first_address(&network.subnet))
+                ],
+                "{case}"
+            );
+            assert_eq!(run["HostConfig"]["NetworkMode"], "host", "{case}");
+            assert_eq!(run["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]), "{case}");
+            assert!(run["HostConfig"].get("Privileged").is_none(), "{case}");
+        } else {
+            assert!(links.is_empty(), "{case}");
+        }
+        if !on_host {
             assert_eq!(
                 network.joined["sealskin"],
                 json!({ "DriverOpts": { SERVER_ENDPOINT.0: SERVER_ENDPOINT.1 } }),
@@ -850,6 +890,14 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
             );
         } else {
             assert!(held_now.is_empty(), "{case}");
+            assert!(!network.joined.contains_key("sealskin"), "{case}");
+            assert_eq!(
+                fleet(&running, |fleet| {
+                    fleet.containers[&gateway].made["HostConfig"]["NetworkMode"].clone()
+                }),
+                "bridge",
+                "the host's namespace takes none of the gateway's settings: {case}"
+            );
         }
         drop(hold);
         // The server's namespace is held once, however many gateways it joins.
@@ -884,10 +932,29 @@ async fn a_gateway_falls_back_to_a_bridge_where_macvlan_is_refused() {
     });
     assert!(
         !crate::logging::captured::containing(&format!(
-            "{gateway} could not join a macvlan network"
+            "{gateway} could not serve a macvlan network"
         ))
         .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_server_on_the_host_gets_a_bridge_where_the_host_takes_no_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    server_on(&app, &running, None, false);
+    fleet(&running, |fleet| fleet.link_refused = true);
+    let record = wireguard("linkless", 0);
+    let (got, _hold) = acquire(&app, &record, &endpoint(&record, 0), "first", &no_step)
+        .await
+        .unwrap();
+    let network = got["network"].as_str().unwrap();
+    let gateway = name_of(got["key"].as_str().unwrap());
+    assert_eq!(links(&running).len(), 1);
+    fleet(&running, |fleet| {
+        assert_eq!(fleet.networks[network].made["Driver"], "bridge");
+        assert!(fleet.networks[network].joined.contains_key(&gateway));
+    });
 }
 
 #[tokio::test]

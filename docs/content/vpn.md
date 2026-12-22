@@ -44,14 +44,17 @@ and one a killed server left behind is removed within minutes of its next
 start. The server's own container joins the network to reach the
 session as it reaches any other.
 
-Where the server runs in a container on Docker, that network is a macvlan
-network on a dummy link of its own rather than a bridge: the host holds no
-address on it and its traffic crosses no host bridge, so a host that filters
+On Docker that network is a macvlan network on a dummy link of its own rather
+than a bridge: its traffic crosses no host bridge, so a host that filters
 bridged traffic (`br_netfilter`, loaded on Kubernetes nodes, Proxmox, and
-others) carries the sessions to the gateway like any other. A kernel without
-macvlan gets a bridge instead. With Podman, whose internal bridges are not
-filtered that way, or with a server on the host, which reaches its sessions
-through the bridge's address, it is a bridge. The server's container, which a
+others) carries the sessions to the gateway like any other. The host holds no
+address on it where the server runs in a container. Where the server runs on
+the host, or in a container on the host's network, the host gets a link of its
+own there (`sv-` and the start of the network's id) at the network's first
+address, by which the server reaches the session; it forwards nothing, and the
+kernel removes it with the network. A kernel without macvlan gets a bridge
+instead, and so does Podman, whose internal bridges are not filtered that
+way. The server's container, which a
 container runtime lets forward as the host does, is held to forwarding
 nothing once it joins, so it is no way past the gateway: Docker turns its
 forwarding off on that network whenever it starts, and on Podman the server
@@ -60,9 +63,10 @@ holds it again when it starts beside running gateways.
 The gateway's firewall allows forwarding only from the sessions into the
 tunnel interface, and its own output only to the endpoint it was given. A
 VPN session on Docker reaches nothing but the gateway and the server: not the
-host's LAN, not another container, and on a macvlan network not the host either. On
-a bridge the host is reachable at its address there, which is the network's
-gateway address, and through it at its other addresses; nothing passes it.
+host's LAN, not another container, and on a macvlan network a server in a
+container joins not the host either. On a bridge, or where the server runs on
+the host, the host is reachable at its address there, which is the network's
+first address, and through it at its other addresses; nothing passes it.
 A tunnel that drops leaves the sessions with no path out rather than with
 the node's connection. A gateway container that exits is started again in
 place within seconds for the sessions still using it, never rebuilt under

@@ -233,6 +233,13 @@ pub fn infra_address(subnet: &str) -> Option<String> {
     Some(std::net::Ipv4Addr::from(base + INFRA_HOST).to_string())
 }
 
+/// The first address of a session's network with its prefix, for the host itself.
+#[must_use]
+pub fn host_address(subnet: &str) -> Option<String> {
+    let (base, prefix) = ipv4(subnet)?;
+    Some(format!("{}/{prefix}", std::net::Ipv4Addr::from(base + 1)))
+}
+
 /// A network's addresses on `subnet`, those the engine hands out the upper half of it.
 #[must_use]
 pub fn ipam(subnet: &str) -> Value {
