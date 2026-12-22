@@ -408,6 +408,51 @@ async fn the_proxy_reaches_the_node_of_a_session_over_the_hybrid_group() {
     );
 }
 
+#[tokio::test]
+async fn a_sessions_origin_passes_the_ui_files_on_and_nothing_else_of_the_api() {
+    let found = on_path("caddy");
+    if !require(found.is_some(), "no caddy on PATH") {
+        return;
+    }
+    let proxy = proxy(&found.expect("just seen")).await;
+    // The stand-in API answers every request with this header, and the proxy none.
+    "1.2.3.4:5".clone_into(&mut proxy.route.lock().expect("the route"));
+    let trusted = std::fs::read_to_string(proxy.trust()).expect("the trust bundle");
+    let client = Client::new(&trusted);
+    for host in [format!("{SID}.example.com"), "sessions.example.com".into()] {
+        for (path, reached) in [
+            ("/ui/room/room.js", true),
+            ("/api/ui/version", false),
+            ("/api/auth/login", false),
+            ("/internal/route/x", false),
+            ("/peer/x", false),
+            ("/companion/api/ui/version", false),
+            ("/companion/ui/room/room.js", false),
+            ("/companion/ui/../api/ui/version", false),
+            ("/ui/../api/ui/version", false),
+            ("/ui/%2e%2e/api/ui/version", false),
+            ("/ui/..%2fapi/ui/version", false),
+            ("/ui//../../api/ui/version", false),
+            ("//api/ui/version", false),
+            ("//ui/../internal/route/x", false),
+        ] {
+            let request = hyper::Request::get(format!("https://127.0.0.1:{}{path}", proxy.session))
+                .header("host", &host)
+                .body(body(Vec::new()))
+                .expect("a request");
+            let answer = client.pool.request(request).await.expect("an answer");
+            assert_eq!(
+                (
+                    answer.status(),
+                    answer.headers().contains_key("x-upstream-peer")
+                ),
+                (StatusCode::NOT_FOUND, reached),
+                "{host}{path}"
+            );
+        }
+    }
+}
+
 #[test]
 fn caddy_loads_an_ml_dsa_key_where_it_is_built_with_go_1_27() {
     let expected = std::env::var("SEALSKIN_EXPECT_PQ_CERT").unwrap_or_default();

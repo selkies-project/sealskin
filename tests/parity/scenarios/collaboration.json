@@ -254,7 +254,7 @@
             "collab_token_0c000000-0000-4000-8000-000000000004=<<value>>; HttpOnly; Path=/0c000000-0000-4000-8000-000000000004; SameSite=none; Secure"
           ]
         },
-        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/companion/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/companion/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/companion/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/companion/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/companion/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
+        "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>SealSkin room</title>\n  <link rel=\"icon\" href=\"/ui/icons/icon128.png\">\n  <link rel=\"manifest\" href=\"/ui/room/manifest.webmanifest\">\n  <link rel=\"stylesheet\" href=\"/ui/css/app.0A1B2C3D.css\">\n</head>\n<body>\n  <h1 class=\"brand\">SealSkin</h1>\n  <img src=\"/ui/icons/icon128.png\" alt=\"SealSkin\">\n  <script type=\"module\" src=\"/ui/app.ABCD2345.js\"></script>\n</body>\n</html>\n"
       }
     },
     {

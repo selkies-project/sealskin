@@ -127,7 +127,7 @@ of its own:
 | Path | What it is | Who authenticates it |
 | --- | --- | --- |
 | `/companion/` | The apps' lane: the pages they frame and the API they call, the same as the web app's under one prefix. The web sign-in and the key-file handshake routes answer 404 there. | SealSkin, by the application key alone; a cookie or a proxy header counts for nothing there. |
-| `/<session id>/`, a UUID | The sessions the apps open in a browser tab or a Custom Tab, and the collaboration rooms (`/room/<id>`), whose guests arrive by invite link with no account at the provider. A room page loads its assets under `/companion/`. | The session's own cookie, set by the one-time token of its launch, or the room's token. |
+| `/<session id>/`, a UUID | The sessions the apps open in a browser tab or a Custom Tab, and the collaboration rooms (`/room/<id>`), whose guests arrive by invite link with no account at the provider. A room page loads its assets under `/companion/` here, and under `/ui/` on a session name. | The session's own cookie, set by the one-time token of its launch, or the room's token. |
 | `/public/` | Public share links, where users share files with people outside. | The share's password, where one was set. |
 
 All of this is optional. A deployment that wants the web app alone leaves

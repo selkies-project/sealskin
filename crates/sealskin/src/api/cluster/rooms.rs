@@ -161,11 +161,14 @@ pub(in crate::api) fn notify_session_ended(app: &Shared, session_id: &str) {
     }
 }
 
-/// Relative asset references of the room template, made absolute under `/companion/ui/room/`.
-fn absolutize_room_assets(page: &str) -> String {
+/// Relative asset references of the room template, made absolute: under `/ui/room/` on a session's
+/// origin, which serves the UI's files and no lane of the apps, and under `/companion/ui/room/` on
+/// the web app's, where a reverse proxy in front may guard the rest.
+fn absolutize_room_assets(page: &str, on_session_origin: bool) -> String {
     static ASSET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"(?P<attr>\b(?:src|href))="(?P<url>[^"]+)""#).expect("a pattern")
     });
+    let lane = if on_session_origin { "" } else { "/companion" };
     ASSET
         .replace_all(page, |found: &regex::Captures<'_>| {
             let url = &found["url"];
@@ -175,7 +178,7 @@ fn absolutize_room_assets(page: &str) -> String {
             if kept.iter().any(|prefix| url.starts_with(prefix)) {
                 return found[0].to_owned();
             }
-            let joined = crate::fsutil::normpath(&format!("/companion/ui/room/{url}"));
+            let joined = crate::fsutil::normpath(&format!("{lane}/ui/room/{url}"));
             format!("{}=\"{joined}\"", &found["attr"])
         })
         .into_owned()
@@ -409,7 +412,7 @@ async fn page(
     {
         client_data["readonlyJoinUrl"] = json!(join_url("readonly_invite_token"));
     }
-    content = absolutize_room_assets(&content);
+    content = absolutize_room_assets(&content, on_own_origin);
     content = content.replace("{{IFRAME_SRC}}", &crate::branding::html_escape(&iframe_src));
     content = content.replace(
         "<!-- CLIENT_DATA -->",
@@ -1915,7 +1918,7 @@ mod tests {
     fn relative_assets_of_the_room_page_are_addressed_through_the_companion_lane() {
         let page = r#"<link href="../css/a.css"><script src="./app.js"></script><img src="/abs.png"><a href="https://x/y">"#;
         assert_eq!(
-            absolutize_room_assets(page),
+            absolutize_room_assets(page, false),
             r#"<link href="/companion/ui/css/a.css"><script src="/companion/ui/room/app.js"></script><img src="/abs.png"><a href="https://x/y">"#
         );
     }
@@ -2015,17 +2018,50 @@ mod tests {
     }
 
     #[test]
-    fn the_room_pages_assets_come_through_the_companion_lane() {
-        let page = absolutize_room_assets(
-            r#"<link href="room.css"><script src="room.js"></script><a href="/room/x">x</a><img src="../icons/i.png">"#,
-        );
-        for part in [
-            r#"href="/companion/ui/room/room.css""#,
-            r#"src="/companion/ui/room/room.js""#,
-            r#"src="/companion/ui/icons/i.png""#,
-            r#"href="/room/x""#,
+    fn the_room_pages_assets_come_from_a_path_its_origin_serves() {
+        for (on_session_origin, ui) in [(false, "/companion/ui"), (true, "/ui")] {
+            let page = absolutize_room_assets(
+                r#"<link href="room.css"><script src="room.js"></script><a href="/room/x">x</a><img src="../icons/i.png">"#,
+                on_session_origin,
+            );
+            for part in [
+                format!(r#"href="{ui}/room/room.css""#),
+                format!(r#"src="{ui}/room/room.js""#),
+                format!(r#"src="{ui}/icons/i.png""#),
+                r#"href="/room/x""#.to_owned(),
+            ] {
+                assert!(page.contains(&part), "{page}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_room_on_its_sessions_origin_names_no_path_of_the_apps_lane() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        std::fs::write(
+            state.path().join("ui/room/room.html"),
+            r#"<script src="room.js"></script>"#,
+        )
+        .expect("written");
+        let pairs = vec![("token".to_owned(), "c".to_owned())];
+        for (host, asset) in [
+            (format!("{SESSION}.example.com"), "/ui/room/room.js"),
+            ("example.com".to_owned(), "/companion/ui/room/room.js"),
         ] {
-            assert!(page.contains(part), "{page}");
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, HeaderValue::from_str(&host).expect("a name"));
+            let answer = page(&app, SESSION, &pairs, &headers)
+                .await
+                .unwrap_or_else(IntoResponse::into_response);
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .expect("a body");
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                text.contains(&format!(r#"src="{asset}""#)),
+                "{host}: {text}"
+            );
         }
     }
 
