@@ -1495,6 +1495,41 @@ async fn one_shared_file_is_fetched_on_its_own_and_a_pull_brings_the_rest() {
 }
 
 #[tokio::test]
+async fn a_node_that_lost_its_manifest_keeps_beside_the_store_only_what_differs() {
+    use crate::filesync::{pull, sync};
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, root) = shared_files(state.path(), &[]);
+    pull(&app, "alice", &root).await;
+    let manifest = Path::new(&app.settings.node_state_path).join("files/alice.yml");
+    std::fs::remove_file(&manifest).expect("removed");
+    // As long as the store's, and not the same.
+    std::fs::write(root.join("notes/todo.txt"), b"done").expect("written");
+    let before = std::fs::metadata(root.join("report.pdf")).expect("there");
+    sync(&app, "alice", &root).await;
+    let names = |directory: &Path| {
+        let mut names: Vec<String> = std::fs::read_dir(directory)
+            .expect("a directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&root), ["notes", "report.pdf"]);
+    let kept = format!("todo.txt.conflict-{}", app.node_id);
+    assert_eq!(names(&root.join("notes")), ["todo.txt", kept.as_str()]);
+    assert_eq!(
+        std::fs::read(root.join("notes").join(&kept)).expect("read"),
+        b"done"
+    );
+    use std::os::unix::fs::MetadataExt as _;
+    let after = std::fs::metadata(root.join("report.pdf")).expect("there");
+    assert_eq!(before.ino(), after.ino(), "not written again");
+    let known = crate::persistence::read_yaml(&manifest).expect("read");
+    assert_eq!(known["report.pdf"]["size"], 6);
+}
+
+#[tokio::test]
 async fn shared_files_are_sealed_under_a_key_of_the_users_own_and_shredded_with_the_user() {
     use crate::filecrypt::{self, MAGIC};
     use crate::filesync::{forget, pull, sync};

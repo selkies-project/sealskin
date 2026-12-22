@@ -16,10 +16,10 @@
 //! Each file is the object `files/<user>/<path>`, sealed under the user's key when the cluster
 //! has a store key ([`crate::filecrypt::seal`]). A node remembers the entity tag, size, and time
 //! of every file as of its last sync (`<node state>/files/<user>.yml`), which tells a file changed
-//! here from one changed elsewhere. The last writer wins; when both sides changed a file, this
-//! node's version is kept beside the store's under a `.conflict-<node>` name. Files larger than
-//! [`MAX_BYTES`] stay on their node, and a file this node cannot open is left as it is on both
-//! sides.
+//! here from one changed elsewhere. The last writer wins; when both sides changed a file and they
+//! differ, this node's version is kept beside the store's under a `.conflict-<node>` name. Files
+//! larger than [`MAX_BYTES`] stay on their node, and a file this node cannot open is left as it
+//! is on both sides.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
@@ -164,9 +164,9 @@ fn write(
     Ok(json!({ "etag": tag, "size": placed.st_size, "mtime": placed.st_mtime }))
 }
 
-/// The content of the shared file `name`; none where it is no regular file inside `root` any
-/// more, or too large.
-fn read(root: &Path, name: &str) -> Option<Vec<u8>> {
+/// The shared file `name`, opened; none where it is no regular file inside `root` any more, or
+/// too large.
+fn open(root: &Path, name: &str) -> Option<std::fs::File> {
     let fd = fsutil::open_within(
         &fsutil::realpath(root),
         &root.join(name),
@@ -179,12 +179,36 @@ fn read(root: &Path, name: &str) -> Option<Vec<u8>> {
     if !regular || u64::try_from(status.st_size).unwrap_or(u64::MAX) > MAX_BYTES {
         return None;
     }
+    Some(fd.into())
+}
+
+/// The content of the shared file `name`, where [`open`] opens it.
+fn read(root: &Path, name: &str) -> Option<Vec<u8>> {
     let mut content = Vec::new();
-    std::fs::File::from(fd)
+    open(root, name)?
         .take(MAX_BYTES)
         .read_to_end(&mut content)
         .ok()?;
     Some(content)
+}
+
+/// Whether the shared file `name` holds `content`, read no further than where it differs.
+fn holds(root: &Path, name: &str, content: &[u8]) -> bool {
+    let Some(mut file) = open(root, name) else {
+        return false;
+    };
+    let mut rest = content;
+    let mut chunk = vec![0; 1 << 16];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => return rest.is_empty(),
+            Ok(count) => match rest.strip_prefix(&chunk[..count]) {
+                Some(after) => rest = after,
+                None => return false,
+            },
+            Err(_) => return false,
+        }
+    }
 }
 
 fn tag_of(value: Option<&Value>) -> Option<&str> {
@@ -305,6 +329,18 @@ fn sync_now(app: &App, username: &str, root: &Path, send: bool) -> io::Result<bo
             }
             Err(Trouble::Failed(error)) => return Err(error),
         };
+        // A node that lost its manifest takes every file for changed: one that holds what the
+        // store does is current.
+        if let Some((size, mtime)) = local.get(name)
+            && *size == content.len() as u64
+            && holds(root, name, &content)
+        {
+            manifest.insert(
+                name.clone(),
+                json!({ "etag": found_tag, "size": size, "mtime": mtime }),
+            );
+            continue;
+        }
         let keep_as = if changed_here(&manifest, name) {
             format!(".conflict-{}", app.node_id)
         } else {
