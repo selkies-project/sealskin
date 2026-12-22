@@ -1552,7 +1552,8 @@ pub(in crate::api) async fn ensure_container_for_session(
     Ok(entry)
 }
 
-/// Start a new session for a user on this node: `{"session_url", "session_id"}`.
+/// Start a new session for a user on this node: `{"session_url", "session_id", "own_origin"}`,
+/// the last whether only an origin apart from the web app's serves it.
 #[expect(
     clippy::too_many_lines,
     reason = "one launch, as the Python server runs it"
@@ -1886,7 +1887,8 @@ pub(in crate::api) async fn launch_application(
             }
         },
     });
-    if native && app.settings.session_isolation {
+    let own_origin = native && app.settings.session_isolation;
+    if own_origin {
         session["own_origin"] = json!(true);
     }
     if room {
@@ -1920,6 +1922,7 @@ pub(in crate::api) async fn launch_application(
     let mut result = Map::new();
     result.insert("session_url".into(), json!(url));
     result.insert("session_id".into(), json!(session_id));
+    result.insert("own_origin".into(), json!(own_origin));
     app.running.finish(followed, result, "");
     crate::audit::record(
         &app.settings.node_state_path,
@@ -1948,6 +1951,7 @@ pub(in crate::api) async fn launch_application(
     Ok(json!({
         "session_url": session_url_for(&session_id, &access_token, if room { controller.as_deref() } else { None }),
         "session_id": session_id,
+        "own_origin": own_origin,
     }))
 }
 

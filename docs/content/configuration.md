@@ -125,8 +125,8 @@ and `SEALSKIN_WEB_CLIENT_PATH`), and the container answers the session's API
 alone. The copies live under `<node state>/web/`, one directory per image
 digest, and go when no installed application runs the image any more.
 
-By default (`SEALSKIN_SESSION_ISOLATION`, on unless set to `false`), a session of a [web sign-in](signin.md)
-opens on an origin of its own instead, `<session id>.<name>`, so its pages
+By default (`SEALSKIN_SESSION_ISOLATION`, on unless set to `false`), a session of a [web sign-in](signin.md),
+or of an [application key](signin.md#application-keys), opens on an origin of its own instead, `<session id>.<name>`, so its pages
 share no storage, cookies, or service workers with the web app or with other
 sessions. The certificate has to cover such names and be trusted by the
 browser, and DNS has to resolve them to the server: `*.<server name>`, or,

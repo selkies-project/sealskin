@@ -24,7 +24,7 @@
 import type { FetchOptions } from '../lib/bridge.ts';
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
-import { namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
+import { hasNamesUnder, namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
 import { sessionAddress, webAddress } from '../lib/tab-address.ts';
 import { detectPlatform } from '../lib/platform.ts';
 import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
@@ -36,7 +36,7 @@ import { contextMenuTitles } from 'sealskin-i18n/context-menu';
 const WEB = typeof __SHELL_TARGET__ !== 'undefined' && __SHELL_TARGET__ === 'ui';
 // What this shell calls itself to the server when it signs in with an application key.
 const CLIENT = detectPlatform(typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension');
-// Thrown where the web app cannot reach a session's own origin; the pages translate it.
+// Thrown where a session's own origin cannot be reached; the pages translate it.
 const NO_SESSION_ORIGIN = 'noSessionOrigin';
 
 const isServiceWorker = typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope;
@@ -426,8 +426,8 @@ const opensOnOwnOrigin = (sessionUrl: string): boolean => SESSION_PATH.test(sess
 // The web app keeps the names sessions open on in memory: pages on its origin can rewrite its storage.
 let webSessionNames = '';
 // Whether the server serves a web sign-in's sessions on origins of their own (`session_isolation`).
-// A key-file or application-key client's session is served from the server's origin either way,
-// however the server is named, so the extension and the apps open their launches there.
+// The extension and the apps go by what the server says of each session (`own_origin`): one of an
+// application key is served as a web sign-in's is, one of a key file from the server's own origin.
 let webSessionIsolation = false;
 
 /** Keep the names the server's status gives sessions, which the probe tries first, and whether sessions have their own origins. */
@@ -517,6 +517,29 @@ async function takePendingContext(): Promise<unknown> {
 
 /** What answers one type of message, from its payload. */
 type Handler = (payload: Fields) => Promise<unknown>;
+
+/**
+ * Open a session in a tab of its own, at the origin that serves it, and remember the tab.
+ * @param sess The session: `session_id`, `session_url`, and `own_origin`, which the web app does without.
+ * @throws Error `noSessionOrigin` where there is no name to open it under.
+ */
+async function openSessionTab(sess: Fields): Promise<void> {
+  const config = await getConfig();
+  if (!config) throw new Error('Extension is not configured.');
+  const own = WEB ? webSessionIsolation && opensOnOwnOrigin(String(sess.session_url)) : sess.own_origin;
+  let names = own ? await sessionOriginNames(config) : null;
+  if (own && !names) {
+    // The server serves such a session on its own origin alone. A tab there still says what is in the way, a certificate say.
+    if (WEB || !hasNamesUnder(String(config.serverIp))) throw new Error(NO_SESSION_ORIGIN);
+    names = `*.${String(config.serverIp)}`;
+  }
+  const newTab = await chrome.tabs.create({ url: sessionHref(config, sess.session_id, sess.session_url, names) });
+  if (newTab && newTab.id) {
+    const map = await getSessionTabMap();
+    map[String(sess.session_id)] = newTab.id;
+    await saveSessionTabMap(map);
+  }
+}
 
 const handlers: Record<string, Handler | undefined> = {
   async secureFetch(payload) {
@@ -643,18 +666,7 @@ const handlers: Record<string, Handler | undefined> = {
   },
 
   async createTabAndTrack({ sessionId, session_url }) {
-    const config = await getConfig();
-    if (!config) throw new Error('Extension is not configured.');
-    const own = WEB && webSessionIsolation && opensOnOwnOrigin(String(session_url));
-    const names = own ? await sessionOriginNames(config) : null;
-    // The server serves a web sign-in's session on its own origin alone.
-    if (WEB && own && !names) throw new Error(NO_SESSION_ORIGIN);
-    const newTab = await chrome.tabs.create({ url: sessionHref(config, sessionId, session_url, names) });
-    const map = await getSessionTabMap();
-    if (newTab && newTab.id) {
-      map[String(sessionId)] = newTab.id;
-      await saveSessionTabMap(map);
-    }
+    await openSessionTab({ session_id: sessionId, session_url });
     return {};
   },
 
@@ -678,17 +690,7 @@ const handlers: Record<string, Handler | undefined> = {
       }
     }
 
-    const config = await getConfig();
-    if (!config) throw new Error('Extension is not configured.');
-    const own = WEB ? webSessionIsolation && opensOnOwnOrigin(String(sess.session_url)) : sess.own_origin;
-    const probed = own ? await sessionOriginNames(config) : null;
-    if (WEB && own && !probed) throw new Error(NO_SESSION_ORIGIN);
-    const names = own ? probed || `*.${String(config.serverIp)}` : null;
-    const newTab = await chrome.tabs.create({ url: sessionHref(config, sess.session_id, sess.session_url, names) });
-    if (newTab && newTab.id) {
-      map[sessionId] = newTab.id;
-      await saveSessionTabMap(map);
-    }
+    await openSessionTab(sess);
     return {};
   },
 

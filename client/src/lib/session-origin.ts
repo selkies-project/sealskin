@@ -32,6 +32,9 @@ async function reaches(names: string, port: string | number): Promise<boolean> {
   }
 }
 
+/** Whether a host can have names under it, as an IP address has none. */
+export const hasNamesUnder = (host: string): boolean => host !== '' && !host.includes(':') && !/^[\d.]+$/.test(host);
+
 /**
  * Probe the candidate names at once and take the first, in order, that
  * answers: those the server names, those under its own name, then those under
@@ -46,7 +49,7 @@ async function reaches(names: string, port: string | number): Promise<boolean> {
  */
 export async function reachableSessionOrigin(host: string, port: string | number, given = ''): Promise<string | null> {
   if (given && !given.startsWith('*.')) return (await reaches(given, port)) ? given : null;
-  const named = host && !host.includes(':') && !/^[\d.]+$/.test(host);
+  const named = hasNamesUnder(host);
   const labels = named ? host.split('.') : [];
   const under = named ? (labels.length > 2 ? [host, labels.slice(1).join('.')] : [host]) : [];
   const candidates = [...new Set([given, ...under.map((name) => `*.${name}`)].filter(Boolean))];

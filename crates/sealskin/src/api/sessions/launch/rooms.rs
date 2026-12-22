@@ -409,6 +409,12 @@ async fn timed(app: &Shared, template: Value) {
 
 /// Start the Kiosk app as `username`, and the session's id.
 async fn launch_kiosk(app: &Shared, username: &str) -> String {
+    let started = kiosk_answer(app, username, "key").await;
+    started["session_id"].as_str().expect("an id").to_owned()
+}
+
+/// What the launch of the Kiosk app answers `username`, signed in by `via`.
+async fn kiosk_answer(app: &Shared, username: &str, via: &str) -> Value {
     let (effective, is_admin) = {
         let users = app.users.read().expect("not poisoned");
         let user = users.get(username).expect("a user");
@@ -421,7 +427,7 @@ async fn launch_kiosk(app: &Shared, username: &str) -> String {
         effective,
         groups: Vec::new(),
         provider_groups: Vec::new(),
-        via: "key".into(),
+        via: via.into(),
         expires: None,
         sid: None,
         key_id: None,
@@ -431,10 +437,9 @@ async fn launch_kiosk(app: &Shared, username: &str) -> String {
         application_id: "kiosk".into(),
         ..LaunchRequest::default()
     };
-    let started = launch_application(app, request, &user, None)
+    launch_application(app, request, &user, None)
         .await
-        .expect("started");
-    started["session_id"].as_str().expect("an id").to_owned()
+        .expect("started")
 }
 
 fn limits_of(app: &Shared, session_id: &str) -> Value {
@@ -528,4 +533,19 @@ async fn a_session_keeps_the_limits_its_template_held_when_it_started() {
             "it reached the session length of 1.0 hour(s)".to_owned()
         )]
     );
+}
+
+#[tokio::test]
+async fn a_launch_says_whether_only_an_origin_apart_serves_its_session() {
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    timed(&app, json!({})).await;
+    for (via, own) in [("key", false), ("app_key", true), ("oidc", true)] {
+        let answer = kiosk_answer(&app, "ann", via).await;
+        assert_eq!(answer["own_origin"], json!(own), "{via}");
+        let session = answer["session_id"].as_str().expect("an id");
+        let sessions = app.sessions.read().expect("not poisoned");
+        let kept = crate::users::truthy(sessions[session].get("own_origin"));
+        assert_eq!(kept, own, "{via}");
+    }
 }

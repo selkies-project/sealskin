@@ -15,7 +15,7 @@
  * @module
  */
 
-import { isRecord, stringOr } from './narrow.ts';
+import { isRecord, stringOr, type Fields } from './narrow.ts';
 import type { Platform } from './platform.ts';
 
 export const BRIDGE_VERSION = 1;
@@ -309,8 +309,17 @@ export const bridge = {
     return request('fetchBlob', { url }, { timeout: 0 });
   },
 
-  openSession(sessionId: string, sessionUrl: string): Promise<unknown> {
-    return request('openSession', { sessionId, sessionUrl });
+  /**
+   * Open a launched session in a tab.
+   * @param launched The launch's answer: `session_id`, `session_url`, and `own_origin`.
+   * @returns The host's answer, once the tab is open.
+   */
+  openSession(launched: Fields): Promise<unknown> {
+    const { session_id, session_url, own_origin } = launched;
+    // `openSession` opens at the server's own origin in the extension and the apps; what opens a
+    // listed session goes by `own_origin`, in those released before a launch answered it too.
+    if (own_origin === true) return this.focusSession({ session_id, session_url, own_origin });
+    return request('openSession', { sessionId: String(session_id), sessionUrl: String(session_url) });
   },
 
   /**

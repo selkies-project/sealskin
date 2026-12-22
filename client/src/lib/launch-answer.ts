@@ -39,7 +39,7 @@ export interface LaunchPayload {
  * @param endpoint The launch route.
  * @param payload The request body.
  * @param fetcher What makes the calls.
- * @returns The launch's answer: its `session_id` and `session_url`.
+ * @returns The launch's answer: its `session_id`, `session_url`, and `own_origin`.
  * @throws Error The request's own error, or the reason the server's progress gives.
  */
 export async function postLaunch(endpoint: string, payload: LaunchPayload, fetcher: Fetcher = secureFetch): Promise<unknown> {
@@ -61,7 +61,7 @@ export async function postLaunch(endpoint: string, payload: LaunchPayload, fetch
       if (progress) {
         seen = Date.now();
         const reached = fields(progress);
-        if (reached.stage === 'ready') return { session_id: reached.session_id, session_url: reached.session_url };
+        if (reached.stage === 'ready') return { session_id: reached.session_id, session_url: reached.session_url, own_origin: reached.own_origin };
         if (reached.stage === 'failed') {
           const reason = reached.error || fields(error).message;
           throw Object.assign(new Error(reason === undefined ? undefined : String(reason)), { status: 500 });

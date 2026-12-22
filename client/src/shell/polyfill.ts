@@ -88,6 +88,8 @@ export function installPolyfill(hooks: PolyfillHooks) {
   const tabs = {
     async create(props: { url: string }): Promise<ChromeTab> {
       await hooks.openExternal(props.url);
+      // A tab the shell cannot reach again is not remembered: its session opens at an address made anew.
+      if (!hooks.closeExternal) return {};
       const id = Date.now();
       tabUrls.set(id, props.url);
       return { id };

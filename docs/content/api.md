@@ -131,10 +131,12 @@ proxy's: a key, or a key-file client, cannot manage keys.
 | `POST /api/launch/url` | encrypted, user | As above plus `url`; the container receives `SEALSKIN_URL`. |
 | `POST /api/launch/file` | encrypted, user | As above plus `filename`, `upload_id`, `total_chunks`, `open_file_on_launch?`; the uploaded file is placed in `Desktop/files` and, if requested, `SEALSKIN_FILE` points at it. |
 | `POST /api/launch/file_path` | encrypted, user, persistent storage | Launch with a file already in the caller's shared files (`filename`). |
-| `GET /api/launch/progress/{launch_id}` | encrypted, user | Where a launch is. Any launch request may carry `launch_id`, a UUID the client makes up; this answers `stage` (`placing`, `forwarding`, `storage`, `files`, `baking`, `image`, `starting`, `waiting`, `ready`, or `failed`), `detail` (`node`, `image`), `elapsed`, and, at the end, `session_url` and `session_id` or `error`. |
+| `GET /api/launch/progress/{launch_id}` | encrypted, user | Where a launch is. Any launch request may carry `launch_id`, a UUID the client makes up; this answers `stage` (`placing`, `forwarding`, `storage`, `files`, `baking`, `image`, `starting`, `waiting`, `ready`, or `failed`), `detail` (`node`, `image`), `elapsed`, and, at the end, `session_url`, `session_id`, and `own_origin`, or `error`. |
 
-A launch returns `{"session_url", "session_id"}`; `session_url` is relative
-to the session port and contains the one-time access token.
+A launch returns `{"session_url", "session_id", "own_origin"}`; `session_url`
+is relative to the session port and contains the one-time access token, and
+`own_origin` says whether only an [origin of its own](configuration.md)
+serves the session.
 
 | Method and path | Auth | Purpose |
 | --- | --- | --- |

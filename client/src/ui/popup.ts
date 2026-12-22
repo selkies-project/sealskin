@@ -759,7 +759,7 @@ async function handleLaunch(): Promise<void> {
     // The server answers once the session runs, which a first image pull can delay for minutes.
     const data = fields(await postLaunch(endpoint, payload));
 
-    await bridge.openSession(String(data.session_id), String(data.session_url));
+    await bridge.openSession(data);
 
     if (inFrame()) {
       window.location.reload();

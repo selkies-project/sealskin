@@ -1018,8 +1018,8 @@ function initializeAppLaboratoryTab(): void {
 
       const sessionId = sessionUrl.substring(1).split('/?')[0];
       labState.currentSessionId = sessionId;
-      if (info.shell === 'web') {
-        await bridge.openSession(sessionId, sessionUrl);
+      if (info.shell === 'web' || launchResponse.own_origin === true) {
+        await bridge.openSession({ ...launchResponse, session_id: sessionId });
       } else {
         sessionFrame.src = frameUrl;
         sessionFrame.style.display = 'block';
