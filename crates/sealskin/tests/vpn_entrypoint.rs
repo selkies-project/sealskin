@@ -389,7 +389,10 @@ fn a_gateway_forwards_each_sessions_network_into_its_tunnel_and_none_to_another(
     let sessions = r#"{ "eth0", "wg0", "lo" }"#;
     for rule in [
         format!(r#"iifname != {sessions} udp dport 53 accept"#),
-        format!(r#"iifname != {sessions} oifname "wg0" accept"#),
+        format!(
+            "iifname != {sessions} oifname \"wg0\" tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n    \
+             iifname != {sessions} oifname \"wg0\" accept"
+        ),
         format!(r#"iifname "wg0" oifname != {sessions} ct state established,related accept"#),
         format!(r#"oifname != {sessions} accept"#),
         format!(r#"meta nfproto ipv4 iifname != {sessions} fib saddr . iif oif missing drop"#),

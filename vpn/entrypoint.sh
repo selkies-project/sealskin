@@ -489,6 +489,9 @@ table inet sealskin {
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
+    # A session's own link is wider than the tunnel, and the far end learns the difference only
+    # from ICMP that firewalls drop, so each connection is told the size that fits.
+    $FROM_SESSIONS oifname "$TUN" tcp flags syn / syn,rst tcp option maxseg size set rt mtu
     $FROM_SESSIONS oifname "$TUN" accept
     iifname "$TUN" $TO_SESSIONS ct state established,related accept
     $SESSIONS_OUT
