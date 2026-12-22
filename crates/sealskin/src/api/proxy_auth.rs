@@ -44,6 +44,9 @@ pub const CHECK_PATH: &str = "/api/auth/proxy";
 pub const MARK: &str = "proxy-check";
 /// What a check request holds in the sign-in headers; no user or group has this name.
 pub const FORGED: &str = "sealskin forged";
+/// What a node's own check sends in them: its answer is the check's result, on whichever node it
+/// arrives, and not a browser's finding to keep for [`FORGED_SECONDS`].
+const ASKED: &str = "sealskin forged by the node";
 /// How long a `guarded` result is kept before it is renewed.
 pub const GUARDED_SECONDS: f64 = 60.0;
 /// How old a `guarded` result may be for a request to count on it while it is renewed.
@@ -124,7 +127,10 @@ pub fn answer(app: &App, request: &HeaderMap) -> Value {
         .filter(|name| header_text(request, name).is_some_and(|value| value.contains(FORGED)))
         .cloned()
         .collect();
-    if trusted && !forged.is_empty() {
+    let own = names
+        .iter()
+        .any(|name| header_text(request, name).is_some_and(|value| value.contains(ASKED)));
+    if trusted && !own && !forged.is_empty() {
         if recent(app, FORGED_SECONDS).is_empty() {
             log::error!(
                 "The reverse proxy passed on a forged {} header: header sign-ins are refused.",
@@ -346,7 +352,7 @@ async fn probe(app: &App, cookies: &str) -> (String, String) {
     let mut sent: Vec<(&str, String)> = Vec::new();
     let names = headers(app);
     for name in &names {
-        sent.push((name.as_str(), FORGED.to_owned()));
+        sent.push((name.as_str(), ASKED.to_owned()));
     }
     sent.push(("accept", "application/json".to_owned()));
     let mut failure = "no public URL".to_owned();
@@ -887,6 +893,43 @@ mod tests {
             Some("unreachable")
         );
         assert_eq!(seen.lock().expect("seen").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_put_right_is_believed_at_the_next_check() {
+        let (port, seen) = entrance("passes_on").await;
+        let state = tempfile::tempdir().expect("a directory");
+        let app = node(state.path(), port, &[]);
+        assert_eq!(status(&app, &named(&app)).await.0, StatusCode::UNAUTHORIZED);
+        // The check the proxy passed on arrives here with what it was sent with.
+        let sent = seen.lock().expect("seen")[0].clone();
+        let mut arrived = vec![
+            ("x-sealskin-secret", app.proxy_secret.clone()),
+            ("x-sealskin-remote", "10.1.2.3".to_owned()),
+        ];
+        for name in ["remote-user", "remote-groups"] {
+            let value = sent
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+                .expect("sent");
+            arrived.push((name, value.to_owned()));
+        }
+        let (_, _, answer) = call_full(&app, "GET", CHECK_PATH, &arrived, "").await;
+        assert_eq!(answer["forged"], json!(["Remote-User", "Remote-Groups"]));
+        // The proxy is put right, and the failing result is old enough to ask again.
+        let (mended, _) = entrance("signs_in").await;
+        let mended = node(state.path(), mended, &[]);
+        {
+            let mut kept = mended.proxy_check.kept();
+            kept.forged = app.proxy_check.kept().forged.clone();
+            kept.result = Some(Outcome {
+                key: settings_key(&mended),
+                state: "open".into(),
+                detail: String::new(),
+                checked: now() - RETRY_SECONDS - 1.0,
+            });
+        }
+        assert_eq!(status(&mended, &named(&mended)).await.0, StatusCode::OK);
     }
 
     #[tokio::test]
