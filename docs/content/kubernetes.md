@@ -465,7 +465,7 @@ Uncomment the four settings in `sealskin.yml`:
 | Setting | Value |
 | --- | --- |
 | `SEALSKIN_PUBLIC_URL` | The web app's address, `https://sealskin.example.com`. Set `HOST_URL` to the same host, with the port when it is not 443. |
-| `SEALSKIN_SESSION_DOMAIN` | With session isolation, the domain sessions open under: `example.com` gives `<session id>.example.com`. |
+| `SEALSKIN_SESSION_DOMAIN` | With session isolation, the domain sessions open under: `example.com` gives `<session id>.example.com`. Or `SEALSKIN_SESSION_HOST`, [one name](reverse-proxy/index.md#one-name-for-all-sessions) for all of them without a wildcard. |
 | `SEALSKIN_TRUSTED_PROXIES` | Where the controller's requests come from: the pod network (`10.244.0.0/16` on many clusters), or the node network for a controller on the host network. |
 | `SEALSKIN_HTTP_PORT` | `8080`, the Service's `proxied` port. |
 
@@ -482,7 +482,8 @@ name and the wildcard `*.example.com` that every session's name falls
 under with [session isolation](reverse-proxy/index.md#session-isolation),
 and, commented, the same as a Gateway and an HTTPRoute. Without session
 isolation the wildcard host may go, and the certificate need cover the web
-app's name alone; with it, the certificate in the secret has to cover both
+app's name alone. With `SEALSKIN_SESSION_HOST` that name takes the wildcard
+host's place in both. Otherwise the certificate in the secret has to cover both
 hosts, so it is a wildcard one, which cert-manager issues over a DNS-01
 challenge. A wildcard host takes the names one label under the domain that
 no other Ingress or route names, so other applications on the domain keep

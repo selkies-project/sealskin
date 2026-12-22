@@ -34,14 +34,14 @@ terminates TLS, and not through one that asks for a sign-in of its own.
 
 1. Point the web app's DNS name, `sealskin.example.com`, at the proxy; with
    [session isolation](#session-isolation), a wildcard for the sessions too,
-   `*.example.com`.
-2. Get the proxy a certificate for the name; a wildcard one, which takes a
-   DNS challenge, with session isolation.
+   `*.example.com`, or [one more name](#one-name-for-all-sessions).
+2. Get the proxy a certificate for each name; a wildcard one, which takes a
+   DNS challenge, for a wildcard.
 3. Give the proxy the rule from its page: the name to SealSkin, with
    WebSockets.
 4. Set `SEALSKIN_PUBLIC_URL` and `SEALSKIN_TRUSTED_PROXIES` on SealSkin, and
-   `SEALSKIN_SESSION_DOMAIN` with session isolation, and take its published
-   ports away.
+   `SEALSKIN_SESSION_DOMAIN` or `SEALSKIN_SESSION_HOST` with session
+   isolation, and take its published ports away.
 5. Open the web app, sign in with the
    [root's application key](../signin.md#the-built-in-administrator), and look at
    **Settings → Sign In → Reaching This Server**. It shows the address the
@@ -57,8 +57,9 @@ terminates TLS, and not through one that asks for a sign-in of its own.
 
 * **Serve the web app's name**, `sealskin.example.com`, where sessions open
   too, at `/<session id>/`.
-* **Serve the session names as well, with session isolation.** Where
-  `SEALSKIN_SESSION_ISOLATION` is on, every session of a web sign-in opens
+* **Serve the session names as well, with session isolation.** Unless
+  `SEALSKIN_SESSION_ISOLATION` is off or `SEALSKIN_SESSION_HOST` names one
+  name for them all, every session of a web sign-in opens
   on a name of its own, `<session id>.<session domain>`. The proxy sends
   those to SealSkin too, which takes DNS for `*.<session domain>` and a
   certificate that covers it: a wildcard certificate, which a certificate
@@ -82,18 +83,44 @@ terminates TLS, and not through one that asks for a sign-in of its own.
 
 ## Session isolation
 
-By default a session is served at `/<session id>/` on the web app's name by
-SealSkin's own copy of the application's web client, which it takes out of
-the image, and the container answers the session's API alone (see
-[the web sign-in](../signin.md#what-the-web-sign-in-needs)). One name, one
-certificate, and the proxy's one rule are all it takes.
+By default every session of a web sign-in is served on a name of its own,
+`<session id>.<session domain>`, so that it shares no storage, cookies, or
+service workers with the web app or with other sessions. That is what the
+wildcard name, the wildcard certificate, and the session rule on each proxy
+page are for.
 
-`SEALSKIN_SESSION_ISOLATION=true` serves every session of a web sign-in on a
-name of its own instead, `<session id>.<session domain>`, so that it shares
-no storage, cookies, or service workers with the web app or with other
-sessions. It is the setting for a server running images it does not vouch
-for, and it is what the wildcard name, the wildcard certificate, and the
-session rule on each proxy page are for.
+| | Needs | Keeps a session's page apart from |
+| --- | --- | --- |
+| A name for each session, the default | Wildcard DNS and a wildcard certificate | the web app and every other session |
+| [One name for all sessions](#one-name-for-all-sessions), `SEALSKIN_SESSION_HOST` | One more DNS name and an ordinary certificate | the web app |
+| `SEALSKIN_SESSION_ISOLATION=false` | Nothing more | nothing |
+
+With isolation off a session is served at `/<session id>/` on the web app's
+name by SealSkin's own copy of the application's web client, which it takes
+out of the image, and the container answers the session's API alone (see
+[the web sign-in](../signin.md#what-the-web-sign-in-needs)). The script of
+that client then runs with the viewer's sign-in, so it is the setting for a
+server that trusts the publisher of every image it runs.
+
+### One name for all sessions
+
+```yaml
+      - SEALSKIN_SESSION_HOST=sealskin-sessions.example.com
+```
+
+Every session of a web sign-in then opens at `/<session id>/` on that name.
+Point its DNS record at the proxy, give it a certificate, and send it to
+SealSkin with the same rule as the web app's name; there is no wildcard, and
+no name to look up for each new session. `SEALSKIN_SESSION_DOMAIN` is not
+used with it.
+
+The name has to be another one than the web app's. SealSkin answers there
+with sessions and their collaboration rooms alone: the web app's API and its
+sign-in are not on it, and the sign-in's cookie is not sent to it. Sessions
+open in one browser share the name's storage with each other, so their pages
+are SealSkin's own copy of each application's client, as with isolation off,
+and never the container's. Where users run images that should not be trusted
+with each other's sessions, give each session its own name.
 
 ## Telling SealSkin
 
@@ -117,7 +144,8 @@ services:
 | Setting | Meaning |
 | --- | --- |
 | `SEALSKIN_PUBLIC_URL` | The web app's address as browsers type it, with the port when it is not 443. Identity provider redirects are built from it. |
-| `SEALSKIN_SESSION_ISOLATION` | `true` opens every session of a web sign-in on a name of its own, which the proxy then serves too (see [session isolation](#session-isolation)). Off, the default, sessions open on the web app's name. |
+| `SEALSKIN_SESSION_ISOLATION` | On, the default, sessions of a web sign-in open on names apart from the web app's, which the proxy then serves too (see [session isolation](#session-isolation)). `false` opens them on the web app's name. |
+| `SEALSKIN_SESSION_HOST` | With session isolation, the [one name](#one-name-for-all-sessions) all sessions open on, in place of a wildcard. |
 | `SEALSKIN_SESSION_DOMAIN` | With session isolation, the domain sessions open under: `example.com` gives `<session id>.example.com`. Empty leaves the web app to try its own name and its parent's. Name it whenever the proxy signs users in on the session names too. |
 | `SEALSKIN_TRUSTED_PROXIES` | The proxy's address on the network it reaches SealSkin over. From that address the server takes the browser's address out of `X-Forwarded-For`, serves the [plain HTTP listener](#the-plain-http-listener), and believes a [sign-in header](sign-in.md). |
 

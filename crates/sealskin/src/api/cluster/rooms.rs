@@ -23,7 +23,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Map, Value, json};
 use tokio_websockets::{CloseCode, Message, ServerBuilder};
 
-use super::super::{HttpError, Shared, header_text};
+use super::super::{HttpError, Shared};
 use crate::collaboration::{
     self, Connection, Out, action_allowed, gamepads_text, held_slots, rules_of, slot_value,
     valid_slot,
@@ -32,7 +32,7 @@ use crate::running::is_uuid;
 use crate::users::truthy;
 
 /// What a web sign-in's room answers away from its own origin.
-const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
+const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on an origin apart from the web app: <session id>.<domain>, which needs wildcard DNS and a certificate for it, or the one name of SEALSKIN_SESSION_HOST, which does not. The browser reached this server on neither (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
 
 fn now_ms() -> i64 {
     (crate::cluster::now() * 1000.0) as i64
@@ -258,12 +258,7 @@ async fn page(
     let mut data = session(app, session_id)
         .filter(|data| truthy(data.get("is_collaboration")))
         .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "Collaboration room not found."))?;
-    let on_own_origin = header_text(headers, "host")
-        .unwrap_or_default()
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .eq_ignore_ascii_case(session_id);
+    let on_own_origin = super::super::sessions::on_session_origin(app, headers, session_id);
     if app.settings.session_isolation && truthy(data.get("native")) && !on_own_origin {
         return Err(HttpError::new(StatusCode::FORBIDDEN, OWN_ORIGIN_NEEDED));
     }

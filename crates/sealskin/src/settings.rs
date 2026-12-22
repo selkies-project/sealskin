@@ -490,9 +490,17 @@ settings_table! {
     /// apart from the web app. Needs wildcard DNS and a certificate for `*.<domain>`; empty takes
     /// the host of `public_url`.
     session_domain: Str = "";
+    /// One host name that reaches this node besides the web app's, `sessions.example.com`: with
+    /// `session_isolation`, a session of a signed-in web user opens at `/<session id>/` on it
+    /// instead of on a name of its own, so one more DNS record and an ordinary certificate do in
+    /// place of the wildcards. Sessions stay apart from the web app and its sign-in, but share
+    /// this name's browser storage with each other, so this node serves the application's web
+    /// client itself, as with isolation off. Takes the place of `session_domain`.
+    session_host: Str = "";
     /// Serve each session of a signed-in web user on an origin of its own, `<session
     /// id>.<session_domain>`, apart from the web app and the other sessions, which needs wildcard
-    /// DNS and a certificate for every such name; a session that cannot reach one does not open.
+    /// DNS and a certificate for every such name, or on the one name of `session_host`, which
+    /// does not; a session that cannot reach its name does not open.
     /// Off serves sessions at `/<session id>/` on the web app's origin, where this node serves the
     /// application's web client itself and the container answers its API alone: the script of that
     /// client, which the image's publisher wrote, then runs with the viewer's sign-in to the web
@@ -560,6 +568,25 @@ settings_table! {
 }
 
 impl Settings {
+    /// The name `session_host` gives sessions, in lower case: none where it is unset, is no host
+    /// name, or is the web app's own, which would put sessions back beside its sign-in.
+    #[must_use]
+    pub fn session_host(&self) -> Option<String> {
+        let host = self.session_host.trim().to_ascii_lowercase();
+        let labels = host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        });
+        let public = crate::server::public_url(self).to_ascii_lowercase();
+        let web_app = public.split_once("://").map_or(&*public, |(_, rest)| rest);
+        let web_app = web_app.split(['/', ':']).next().unwrap_or_default();
+        (labels && host != web_app).then_some(host)
+    }
+
     /// Read every setting from this process's environment.
     #[must_use]
     pub fn from_env() -> Self {
@@ -716,6 +743,34 @@ impl std::ops::Deref for Live {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn the_name_sessions_share_is_a_host_name_apart_from_the_web_apps() {
+        let host = |host: &str| {
+            Settings::read(|name| match name {
+                "session_host" => Some(host.to_owned()),
+                "public_url" => Some("https://SealSkin.example.com:8443/".to_owned()),
+                _ => None,
+            })
+            .session_host()
+        };
+        assert_eq!(
+            host(" Sessions.example.com "),
+            Some("sessions.example.com".to_owned())
+        );
+        for refused in [
+            "",
+            "sealskin.example.com",
+            "*.example.com",
+            "sessions.example.com:8443",
+            "https://sessions.example.com",
+            "sessions..example.com",
+            "a b",
+            "x)|.*",
+        ] {
+            assert_eq!(host(refused), None, "{refused:?}");
+        }
+    }
 
     /// The Settings Reference page's opening, above the table.
     const REFERENCE_HEAD: &str = "---

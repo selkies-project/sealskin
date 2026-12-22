@@ -64,6 +64,31 @@ const HTTP_SITE: &str = r#"http://:{port} {
 }
 "#;
 
+/// What the entrance answers on the name of `session_host`: the sessions and their rooms, whose
+/// pages load the UI's assets, and the probe the shells send before opening a session there. The
+/// web app's API, and with it the sign-in, is not on that name.
+const SESSION_HOST_ROUTES: &str = r#"@session_host_other {
+                header_regexp Host (?i)^{host}(:[0-9]+)?$
+                not path_regexp ^/(?:(?:ws/)?room/)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/.*)?$
+                not path /ui/*
+        }
+        handle @session_host_other {
+                handle /sealskin-origin {
+                        respond "sealskin"
+                }
+                handle {
+                        respond 404
+                }
+        }
+"#;
+
+/// The routes of the name sessions share, where `session_host` gives one.
+pub(crate) fn session_host_routes(host: Option<&str>) -> String {
+    host.map_or_else(String::new, |host| {
+        SESSION_HOST_ROUTES.replace("{host}", &host.replace('.', "\\."))
+    })
+}
+
 /// A GPU sessions may request, as the provider offers it.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Gpu {
@@ -374,6 +399,14 @@ pub fn caddyfile(settings: &Settings, proxy_secret: &str, pq_tls: &str) -> Strin
         }
         String::new()
     };
+    let session_host = settings.session_host();
+    if session_host.is_none() && !settings.session_host.trim().is_empty() {
+        crate::log_as!(
+            "app.main",
+            error,
+            "SEALSKIN_SESSION_HOST is no host name, or is the web app's own: sessions do not open on it."
+        );
+    }
     let state = Path::new(&settings.node_state_path);
     let path = |name: &str| state.join(name).to_string_lossy().into_owned();
     let mut text = CADDYFILE_TEMPLATE.to_owned();
@@ -390,6 +423,10 @@ pub fn caddyfile(settings: &Settings, proxy_secret: &str, pq_tls: &str) -> Strin
         ("{{PROXY_SECRET}}", proxy_secret.to_owned()),
         ("{{TRUSTED_PROXIES}}", trusted),
         ("{{HTTP_SITE}}", http_site),
+        (
+            "{{SESSION_HOST_ROUTES}}",
+            session_host_routes(session_host.as_deref()),
+        ),
     ] {
         text = text.replace(placeholder, &value);
     }

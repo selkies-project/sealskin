@@ -11,6 +11,10 @@ The session names, and the wildcard certificate that covers them, are for
 name is all SealSkin needs, and the rule for the session names is harmless
 and may be left out.
 
+[One name for all sessions](index.md#one-name-for-all-sessions) keeps the
+isolation from the web app without a wildcard: add it to the first block's names,
+`server_name sealskin.* sealskin-sessions.*;`, and leave the second block out.
+
 ## Certificate
 
 With session isolation, sessions need a wildcard certificate, which SWAG

@@ -15,7 +15,7 @@ import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.
 import { browserTimezone } from '../lib/timezone.ts';
 import { supportedLangs } from '../lib/languages.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
-import { reachableSessionOrigin } from '../lib/session-origin.ts';
+import { namedBy, reachableSessionOrigin, sessionHost } from '../lib/session-origin.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
@@ -1436,6 +1436,7 @@ interface AdminCluster {
   public_url: unknown;
   kubernetes: unknown;
   session_domain: unknown;
+  session_host: unknown;
   session_isolation: unknown;
   signin: SignInState | null;
 }
@@ -1458,6 +1459,7 @@ function adminClusterOf(value: unknown): AdminCluster {
     public_url: data.public_url,
     kubernetes: data.kubernetes,
     session_domain: data.session_domain,
+    session_host: data.session_host,
     session_isolation: data.session_isolation,
     signin: isRecord(signin) ? { ...signin, enabled: fields(signin.enabled), urls: fields(signin.urls) } : null,
   };
@@ -1632,7 +1634,7 @@ function renderClusterStore(): void {
   $('cluster-store-reachable').textContent = t(store.reachable ? 'options.cluster.reachable' : 'options.cluster.unreachable');
   $('cluster-public-url').textContent = textOf(data.public_url || t('common.na'));
   $('cluster-session-domain').textContent = !data.session_isolation ? t('options.cluster.sessionDomainOff')
-    : textOf(data.session_domain || t('options.cluster.sessionDomainUnset'));
+    : textOf(data.session_host || data.session_domain || t('options.cluster.sessionDomainUnset'));
 }
 
 async function refreshClusterUsage(): Promise<void> {
@@ -2106,7 +2108,7 @@ function reachCard(signin: SignInState): string {
   const shared = !data.session_isolation;
   const sessionRows = shared
     ? row('options.signin.reach.sessionNames', `${(publicUrl || location.origin).replace(/\/$/, '')}/<session id>/`, t('options.signin.reach.sessionNamesShared'))
-    : `${row('options.signin.reach.sessionDomain', data.session_domain || t('options.cluster.sessionDomainUnset'))}
+    : `${row('options.signin.reach.sessionDomain', data.session_host || data.session_domain || t('options.cluster.sessionDomainUnset'))}
             <div class="copy-row">
                 <span>${escapeHtml(t('options.signin.reach.sessionNames'))}</span>
                 <code id="reach-session-names">${escapeHtml(t('options.signin.testing'))}</code>
@@ -2138,14 +2140,19 @@ async function testSessionNames(): Promise<void> {
     if (row instanceof HTMLElement) row.hidden = true;
     return;
   }
-  const named = String(theCluster().session_domain || '');
+  const cluster = theCluster();
+  const named = namedBy({ ...cluster });
+  const said = {
+    domain: String(cluster.session_host || cluster.session_domain || ''),
+    setting: cluster.session_host ? 'SEALSKIN_SESSION_HOST' : 'SEALSKIN_SESSION_DOMAIN',
+  };
   const found = await reachableSessionOrigin(location.hostname, location.port || '443', named);
   const note = findById('reach-session-note');
   if (!document.body.contains(target) || !note) return;
   if (found) {
-    target.textContent = `<session id>.${found}${location.port ? `:${location.port}` : ''}`;
+    target.textContent = `${sessionHost(found, '<session id>')}${location.port ? `:${location.port}` : ''}${found.startsWith('*.') ? '' : '/<session id>/'}`;
     if (named && named !== found) {
-      note.textContent = t('options.signin.reach.sessionNamesOther', { domain: named });
+      note.textContent = t('options.signin.reach.sessionNamesOther', said);
       note.className = 'description reach-bad';
       note.hidden = false;
     }
@@ -2153,7 +2160,7 @@ async function testSessionNames(): Promise<void> {
   }
   // A proxy that signs users in on the session names turns this test away and lets a real session through.
   target.textContent = t('options.signin.reach.sessionNamesNone');
-  note.textContent = t(named ? 'options.signin.reach.sessionNamesGuarded' : 'options.signin.reach.sessionNamesHelp', { domain: named });
+  note.textContent = t(named ? 'options.signin.reach.sessionNamesGuarded' : 'options.signin.reach.sessionNamesHelp', said);
   note.className = named ? 'description' : 'description reach-bad';
   note.hidden = false;
 }

@@ -216,6 +216,7 @@
                 }
         }
 
+        {{SESSION_HOST_ROUTES}}
         # forward_auth reaches /internal/* directly on the loopback API port, and nodes reach
         # /peer/* on the peer listener; never expose either to clients.
         handle /internal/* {

@@ -251,6 +251,7 @@ async fn overview(
             "public_url": base,
             "kubernetes": !crate::docker::is_docker_provider(&app.settings.default_provider),
             "session_domain": app.settings.session_domain,
+            "session_host": app.settings.session_host().unwrap_or_default(),
             "session_isolation": app.settings.session_isolation,
             "signin": {
                 "enabled": crate::sso::enabled(&app.settings),

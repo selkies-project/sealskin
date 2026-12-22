@@ -11,6 +11,11 @@ The session names, and the wildcard certificate that covers them, are for
 name is all SealSkin needs, and the rule for the session names is harmless
 and may be left out.
 
+[One name for all sessions](index.md#one-name-for-all-sessions) keeps the
+isolation from the web app without a wildcard: add it to the first router's rule,
+``Host(`sealskin.example.com`) || Host(`sealskin-sessions.example.com`)``, and
+leave the second router out.
+
 ## Labels
 
 Two routers share one service: the web app's name, and every name that

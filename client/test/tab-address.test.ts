@@ -17,7 +17,11 @@ void test('a session opens at its path on the session port', () => {
 });
 
 void test('a session on its own origin opens under its id', () => {
-  assert.equal(sessionAddress('10.0.0.5', 8443, ID, `/${ID}/?access_token=t`, 'sessions.example.org'), `https://${ID}.sessions.example.org:8443/${ID}/?access_token=t`);
+  assert.equal(sessionAddress('10.0.0.5', 8443, ID, `/${ID}/?access_token=t`, '*.sessions.example.org'), `https://${ID}.sessions.example.org:8443/${ID}/?access_token=t`);
+});
+
+void test('a session opens on the one name sessions share', () => {
+  assert.equal(sessionAddress('10.0.0.5', 8443, ID, `/${ID}/?access_token=t`, 'sessions.example.org'), `https://sessions.example.org:8443/${ID}/?access_token=t`);
 });
 
 void test('a session path that would leave the origin is refused', () => {
@@ -35,7 +39,7 @@ void test('a session path that would leave the origin is refused', () => {
 
 void test('a session id that is not one is refused where it names the origin', () => {
   for (const id of ['evil.example/#', 'evil.example:1@x', `${ID}.evil.example/`, '']) {
-    assert.throws(() => sessionAddress('10.0.0.5', 8443, id, `/${ID}/`, 'sessions.example.org'), id);
+    assert.throws(() => sessionAddress('10.0.0.5', 8443, id, `/${ID}/`, '*.sessions.example.org'), id);
   }
 });
 

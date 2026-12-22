@@ -562,6 +562,7 @@
           "key_files": true,
           "sign_out_url": "",
           "session_domain": "",
+          "session_host": "",
           "session_isolation": true,
           "clustered": false,
           "node_id": "parity",

@@ -26,9 +26,10 @@ use crate::provider::host_port;
 use crate::running::is_uuid;
 
 /// What a web sign-in's session answers, with session isolation, anywhere but its own origin.
-const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
-/// What a web sign-in's session answers on the web app's origin with no copy of its web client.
-const WEB_CLIENT_NEEDED: &str = "A session of a web sign-in on the web app's origin is served by the server's copy of the application's web client, which this server could not export from the image (see SEALSKIN_WEB_CLIENT_PATH).";
+const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on an origin apart from the web app: <session id>.<domain>, which needs wildcard DNS and a certificate for it, or the one name of SEALSKIN_SESSION_HOST, which does not. The browser reached this server on neither (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
+/// What a session answers on the web app's origin, or the one sessions share, with no copy of its
+/// web client.
+const WEB_CLIENT_NEEDED: &str = "A session of a web sign-in on the web app's origin, or on the name sessions share, is served by the server's copy of the application's web client, which this server could not export from the image (see SEALSKIN_WEB_CLIENT_PATH).";
 /// What a session its container serves on the web app's origin answers a signed-in browser.
 const SIGNED_IN_VISITOR: &str = "This session's page is served by its own container, so it does not open in a browser signed in to this server on the web: open it in a private window or another browser profile.";
 /// The page a stopped session's tab loads next, which closes the tab.
@@ -89,15 +90,29 @@ pub(in crate::api) fn token_matches(given: Option<&str>, expected: Option<&str>)
     }
 }
 
-/// Whether a request reached a session on the session's own origin, whose name starts with its id.
-fn on_session_origin(headers: &HeaderMap, session_id: &str) -> bool {
+/// Whether a request came on the one name sessions share, of `session_host`.
+fn on_session_host(app: &Shared, headers: &HeaderMap) -> bool {
+    let host = header_text(headers, "host").unwrap_or_default();
+    let name = host.split(':').next().unwrap_or_default();
+    app.settings
+        .session_host()
+        .is_some_and(|shared| name.eq_ignore_ascii_case(&shared))
+}
+
+/// Whether a request reached a session on an origin apart from the web app's: the session's own,
+/// whose name starts with its id, or the one sessions share.
+pub(in crate::api) fn on_session_origin(
+    app: &Shared,
+    headers: &HeaderMap,
+    session_id: &str,
+) -> bool {
     header_text(headers, "host")
         .unwrap_or_default()
         .split('.')
         .next()
         .unwrap_or_default()
-        .to_lowercase()
-        == session_id
+        .eq_ignore_ascii_case(session_id)
+        || on_session_host(app, headers)
 }
 
 fn session(app: &Shared, session_id: &str) -> Option<Map<String, Value>> {
@@ -281,8 +296,12 @@ async fn exchange(
         return Err(invalid());
     }
     let token = text(&data, "access_token").unwrap_or_default().to_owned();
-    let own_origin = on_session_origin(headers, session_id);
+    let own_origin = on_session_origin(app, headers, session_id);
     let truthy = |name: &str| crate::users::truthy(data.get(name));
+    // A page its container serves would run beside the other sessions' on the name they share.
+    if on_session_host(app, headers) && !truthy("web_root") {
+        return Err(HttpError::new(StatusCode::FORBIDDEN, WEB_CLIENT_NEEDED));
+    }
     if truthy("native") && !own_origin {
         if app.settings.session_isolation {
             return Err(HttpError::new(StatusCode::FORBIDDEN, OWN_ORIGIN_NEEDED));
@@ -499,7 +518,7 @@ async fn resolve_session(
             "Forbidden: Invalid session or token.",
         ));
     }
-    let own_origin = on_session_origin(&headers, &session_id);
+    let own_origin = on_session_origin(&app, &headers, &session_id);
     if truthy("own_origin") != own_origin {
         return Err(HttpError::new(
             StatusCode::FORBIDDEN,
@@ -517,6 +536,8 @@ async fn resolve_session(
         if let Ok(value) = HeaderValue::from_str(web_root) {
             response.headers_mut().insert("x-web-root", value);
         }
+    } else if on_session_host(&app, &headers) {
+        return Err(HttpError::new(StatusCode::FORBIDDEN, WEB_CLIENT_NEEDED));
     } else if !own_origin {
         // The container would serve its own pages on the web app's origin, where a web sign-in is ambient.
         if truthy("native") {

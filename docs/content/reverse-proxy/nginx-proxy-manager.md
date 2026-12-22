@@ -12,6 +12,10 @@ The session names, and the wildcard certificate that covers them, are for
 name is all SealSkin needs, and the rule for the session names is harmless
 and may be left out.
 
+[One name for all sessions](index.md#one-name-for-all-sessions) keeps the
+isolation from the web app without a wildcard: add it to the first
+host's **Domain Names**, and leave the second host out.
+
 ## Certificate
 
 Under **SSL Certificates**, add a Let's Encrypt certificate for
@@ -40,6 +44,10 @@ in both hosts.
 
 The wildcard host takes every name under the domain that no other proxy
 host names, so your other hosts keep working: nginx prefers an exact name.
+A hand-written nginx server named `app.*` is the exception, as nginx takes
+`*.example.com` before it: match the session names alone, as the
+[SWAG page](swag.md#the-proxy-configuration) does, or use one name for all
+sessions.
 A name that is neither a session's nor another host's reaches SealSkin too,
 which answers there as it does on its own name.
 

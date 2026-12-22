@@ -544,7 +544,8 @@ async fn the_first_exchange_settles_the_origin_and_a_room_stays_on_the_shared_on
     );
 }
 
-const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
+const WEB_CLIENT_NEEDED: &str = "A session of a web sign-in on the web app's origin, or on the name sessions share, is served by the server's copy of the application's web client, which this server could not export from the image (see SEALSKIN_WEB_CLIENT_PATH).";
+const OWN_ORIGIN_NEEDED: &str = "A session of a web sign-in opens on an origin apart from the web app: <session id>.<domain>, which needs wildcard DNS and a certificate for it, or the one name of SEALSKIN_SESSION_HOST, which does not. The browser reached this server on neither (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION).";
 
 /// The test's session: its proxy's own credentials, with `extra` fields beside them.
 fn origin_session(state: &Path, extra: &Value) -> Value {
@@ -635,6 +636,70 @@ async fn a_web_sign_in_session_needs_the_exported_client_on_the_shared_origin() 
 }
 
 #[tokio::test]
+async fn sessions_open_on_the_one_name_they_share_from_the_nodes_client_alone() {
+    let state = tempfile::tempdir().expect("a directory");
+    origin_session(state.path(), &json!({ "native": true }));
+    let app = start_with(state.path(), &[("session_host", "Sessions.example")]);
+    let (web_app, sessions) = ("sealskin.example:8443", "sessions.example:8443");
+    let exchange = format!("/{SID}/?access_token=tok");
+    let resolve = format!("/internal/resolve_session/{SID}");
+    let cookie = format!("sealskin_session_token_{SID}=tok");
+    let ask = |path: String, host: &'static str, cookie: Option<String>| {
+        let app = app.clone();
+        async move {
+            call_full(
+                &app,
+                "GET",
+                &path,
+                &proxied(&app, host, cookie.as_deref()),
+                "",
+            )
+            .await
+        }
+    };
+    let edit = |fields: Value| {
+        if let Some(Value::Object(record)) =
+            app.sessions.write().expect("the sessions").get_mut(SID)
+        {
+            record.extend(fields.as_object().cloned().unwrap_or_default());
+        }
+    };
+    // Without the exported client the container's own page would run beside the other sessions.
+    let (status, _, refused) = ask(exchange.clone(), sessions, None).await;
+    assert_eq!(
+        (status, &refused["detail"]),
+        (StatusCode::FORBIDDEN, &json!(WEB_CLIENT_NEEDED))
+    );
+    let root = web_client(state.path());
+    edit(json!({ "web_root": root }));
+    let (status, _, refused) = ask(exchange.clone(), web_app, None).await;
+    assert_eq!(
+        (status, &refused["detail"]),
+        (StatusCode::FORBIDDEN, &json!(OWN_ORIGIN_NEEDED))
+    );
+    let (status, headers, _) = ask(exchange, sessions, None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let set = headers
+        .get("set-cookie")
+        .and_then(|value| value.to_str().ok());
+    assert!(
+        set.is_some_and(|set| set.contains(&format!("Path=/{SID};")) && !set.contains("Domain")),
+        "{set:?}"
+    );
+    let (status, headers, _) = ask(resolve.clone(), sessions, Some(cookie.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.contains_key("x-web-root"));
+    let (status, _, _) = ask(resolve.clone(), web_app, Some(cookie.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Whoever launched it, a session whose client is gone is not handed to its container there.
+    for native in [true, false] {
+        edit(json!({ "native": native, "web_root": "/nowhere" }));
+        let (status, _, _) = ask(resolve.clone(), sessions, Some(cookie.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "native {native}");
+    }
+}
+
+#[tokio::test]
 async fn a_container_served_session_does_not_open_for_a_web_sign_in_on_the_shared_origin() {
     let state = tempfile::tempdir().expect("a directory");
     origin_session(state.path(), &json!({}));
@@ -709,7 +774,7 @@ async fn with_isolation_a_web_sign_in_session_stays_off_the_shared_origin() {
     assert!(
         refused["detail"]
             .as_str()
-            .is_some_and(|detail| detail.contains("own origin")),
+            .is_some_and(|detail| detail.contains("an origin apart from the web app")),
         "{refused}"
     );
     let (status, _, _) = call_full(&app, "GET", &exchange, &proxied(&app, &own, None), "").await;

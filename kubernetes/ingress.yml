@@ -10,7 +10,8 @@
 #
 # With SEALSKIN_SESSION_ISOLATION, on by default, every session of a web sign-in
 # opens on a name of its own, <session id>.<session domain>, so the second host and
-# the wildcard in the certificate are for that; with it set to false the web app and
+# the wildcard in the certificate are for that. SEALSKIN_SESSION_HOST, one name for all
+# sessions, goes in the wildcard's place in both; with isolation set to false the web app and
 # its sessions live on one name, and they can go.
 
 apiVersion: networking.k8s.io/v1

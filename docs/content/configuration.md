@@ -132,7 +132,9 @@ sessions. The certificate has to cover such names and be trusted by the
 browser, and DNS has to resolve them to the server: `*.<server name>`, or,
 as the installer's Duck DNS certificate does, `*.<parent name>`, which covers
 the server's own name and its siblings (Duck DNS resolves every name under a
-domain). The web app probes a random name under each, and under
+domain). Where there is no wildcard, `SEALSKIN_SESSION_HOST` gives all
+sessions [one more name](reverse-proxy/index.md#one-name-for-all-sessions)
+instead, apart from the web app but not from each other. The web app probes a random name under each, and under
 `SEALSKIN_SESSION_DOMAIN` when it is set, before opening a session, and a
 session of a web sign-in is then served on its own origin or not at all. A
 key-file client's session, a collaboration room of one, and the extension's

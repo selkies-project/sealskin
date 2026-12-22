@@ -7,10 +7,10 @@
  * tab to the session: on this origin, or, with session isolation, on the
  * session's own origin. The pages that started the launch talk to it over a
  * BroadcastChannel named by the launch id: the web app posts the app's logo
- * and where sessions open (the session-origin suffix, or that they open on
+ * and where sessions open (the names they open on, or that they open on
  * this origin), and the home page a failure the server never saw. Left
  * without an answer, it asks the server itself. Neither the logo nor the
- * suffix is ever taken from this page's address, where a link made
+ * names are ever taken from this page's address, where a link made
  * elsewhere could name an image to load or a host to send the session, and
  * the access token its URL carries, to.
  * @module
@@ -20,7 +20,7 @@ import { byId as $ } from '../lib/elements.ts';
 import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
 import { fields, isRecord, stringOr, type Fields } from '../lib/narrow.ts';
-import { probeSessionOrigin } from '../lib/session-origin.ts';
+import { namedBy, probeSessionOrigin, sessionHost } from '../lib/session-origin.ts';
 
 const POLL_MS = 600;
 const POLL_SLOW_MS = 1500;
@@ -37,15 +37,15 @@ const named = params.get('id') || '';
 const id = UUID.test(named) ? named : '';
 const started = Date.now();
 
-/** Where sessions open: under a suffix on origins of their own, or on this one. */
+/** Where sessions open: on names apart from the web app's, or on this origin. */
 interface SessionOrigin {
-  suffix?: unknown;
+  names?: string;
   shared?: boolean;
 }
 
 let t: Translator = (key) => key;
 let view: LaunchView;
-// Where sessions open: `{suffix}` for their own origins, `{shared: true}` for this one, null until known.
+// Where sessions open: `{names}` apart from the web app, `{shared: true}` for this one, null until known.
 let origin: SessionOrigin | null = null;
 let logoShown = false;
 let ownProbe: Promise<SessionOrigin | null> | null = null;
@@ -68,8 +68,8 @@ async function sessionOrigin(): Promise<SessionOrigin | null> {
       });
       const status = fields(response.ok ? await response.json() : {});
       if (!status.session_isolation) return { shared: true };
-      const suffix = await probeSessionOrigin(location.hostname, location.port || '443', stringOr(status.session_domain) || '');
-      return suffix ? { suffix } : null;
+      const names = await probeSessionOrigin(location.hostname, location.port || '443', namedBy(status));
+      return names ? { names } : null;
     })().catch(() => null);
   }
   return origin || ownProbe;
@@ -82,17 +82,17 @@ async function enter(progress: Fields): Promise<void> {
     fail('noSessionOrigin');
     return;
   }
-  // The session opens at the path the server names: on this origin, or on the session's own, `<id>.<suffix>`.
+  // The session opens at the path the server names: on this origin, or on the names given.
   const sessionId = String(progress.session_id);
   let home: URL | null = null;
   let target: URL | null = null;
   try {
     const port = location.port ? `:${location.port}` : '';
     if (found.shared) home = new URL(location.origin);
-    else if (UUID.test(sessionId)) home = new URL(`https://${sessionId}.${found.suffix}${port}`);
+    else if (found.names && UUID.test(sessionId)) home = new URL(`https://${sessionHost(found.names, sessionId)}${port}`);
     if (home) target = new URL(String(progress.session_url), home);
   } catch (e) { /* no address to go to */ }
-  if (!home || !target || target.origin !== home.origin || !(found.shared || home.hostname.startsWith(`${sessionId.toLowerCase()}.`))) {
+  if (!home || !target || target.origin !== home.origin || !(found.shared || home.hostname === sessionHost(found.names ?? '', sessionId).toLowerCase())) {
     fail(t('web.launch.failed'));
     return;
   }
@@ -151,7 +151,7 @@ async function start(): Promise<void> {
       logoShown = true;
       view.showLogo(data.logo).catch(() => {});
     }
-    if (data.suffix) origin = { suffix: data.suffix };
+    if (typeof data.names === 'string' && data.names) origin = { names: data.names };
     if (data.shared) origin = { shared: true };
     if (data.uploading) {
       lastSign = Date.now();

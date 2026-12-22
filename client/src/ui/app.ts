@@ -25,7 +25,7 @@
  * launcher asked for a tab of its own: then a launch opens `launching.html`
  * in a tab at the click, and that page shows the launch's progress and takes
  * itself to the session. With session isolation a session has an origin of
- * its own, whose suffix this page probes for ahead of time and hands it.
+ * its own, whose name this page probes for ahead of time and hands it.
  *
  * `?next=/app/<app id>/...` is an application's address that sent the
  * browser here to sign in; it is kept through the provider's round trip and
@@ -487,24 +487,24 @@ function bindShell(): void {
   });
 }
 
-/** Ask the background for the session-origin suffix, which it probes for once. */
+/** Ask the background for the names sessions open on, which it probes for once. */
 const sessionOrigin = (): Promise<unknown> => callBackground(pageTransport, 'sessionOrigin').catch(() => null);
-// The suffix once the probe has answered: undefined before, null when no origin is reachable.
-let knownSuffix: unknown;
+// The names once the probe has answered: undefined before, null when no origin is reachable.
+let knownNames: unknown;
 
 async function warmSessionOrigin(): Promise<unknown> {
   if (!isolated) {
-    knownSuffix = null;
+    knownNames = null;
     return null;
   }
-  knownSuffix = undefined;
-  knownSuffix = await sessionOrigin();
-  return knownSuffix;
+  knownNames = undefined;
+  knownNames = await sessionOrigin();
+  return knownNames;
 }
 
 /**
  * Take the tab of a launch at its click and show the launching page in it,
- * which is told the session-origin suffix here or once the probe answers.
+ * which is told the names sessions open on here or once the probe answers.
  * @param reserve Whether to take the tab, or to let a taken one go.
  * @param given The launch, `{id, app, logo, room}`; none for a blank tab.
  * @throws Error `noSessionOrigin` or `popupBlocked`, before anything is launched.
@@ -515,11 +515,11 @@ function reserveLaunchTab(reserve: boolean, given?: unknown): void {
     return;
   }
   const launch = fields(given);
-  if (isolated && knownSuffix === null) {
+  if (isolated && knownNames === null) {
     void warmSessionOrigin();
     throw new Error('noSessionOrigin');
   }
-  // The logo and the suffix go over the channel, never in the page's address (see launching.ts).
+  // The logo and the names go over the channel, never in the page's address (see launching.ts).
   const params = new URLSearchParams({ id: String(launch.id), app: String(launch.app || ''), room: launch.room ? '1' : '0' });
   if (!openLaunchTab(launch.id, `launching.html?${params}`)) throw new Error('popupBlocked');
   const channel = new BroadcastChannel(`sealskin-launch-${launch.id}`);
@@ -529,8 +529,8 @@ function reserveLaunchTab(reserve: boolean, given?: unknown): void {
       channel.postMessage({ shared: true });
       return;
     }
-    const suffix = knownSuffix === undefined ? await warmSessionOrigin() : knownSuffix;
-    channel.postMessage(suffix ? { suffix } : { error: 'noSessionOrigin' });
+    const names = knownNames === undefined ? await warmSessionOrigin() : knownNames;
+    channel.postMessage(names ? { names } : { error: 'noSessionOrigin' });
   };
   channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello) void tell(); };
   setTimeout(() => channel.close(), LAUNCH_CHANNEL_MS);

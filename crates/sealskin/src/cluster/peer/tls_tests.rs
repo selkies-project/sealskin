@@ -286,6 +286,10 @@ async fn proxy(caddy: &Path) -> Proxy {
             "        admin off\n        default_bind 127.0.0.1\n        servers {\n                protocols h1 h2\n        }".to_owned(),
         ),
         ("{{HTTP_SITE}}", String::new()),
+        (
+            "{{SESSION_HOST_ROUTES}}",
+            crate::server::session_host_routes(Some("sessions.example.com")),
+        ),
     ] {
         config = config.replace(placeholder, &value);
     }

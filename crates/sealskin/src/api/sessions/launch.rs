@@ -12,8 +12,8 @@
 //! cleanroom storage the launch made goes with it.
 //!
 //! The image's web client is exported once per digest ([`crate::webclient`]) and the session
-//! served from this node's copy; a web sign-in's session without `session_isolation` is refused
-//! where there is none.
+//! served from this node's copy; a web sign-in's session without `session_isolation`, or on the
+//! name of `session_host`, is refused where there is none.
 //!
 //! A launch through a VPN profile acquires the profile's gateway for the endpoint
 //! ([`crate::vpn::gateways`]) and holds it until the session is registered; a launch that fails
@@ -1790,7 +1790,8 @@ pub(in crate::api) async fn launch_application(
         let instance =
             start_instance(app, &session_id, &built, room, gateway.as_ref(), &step).await?;
         app.running.step(followed, "client", &[]);
-        let required = native && !app.settings.session_isolation;
+        let required = native
+            && (!app.settings.session_isolation || app.settings.session_host().is_some());
         match crate::webclient::root_for_session(app, image, &built.env, required).await {
             Ok(root) => Ok((instance, root)),
             Err(detail) => {

@@ -24,7 +24,7 @@
 import type { FetchOptions } from '../lib/bridge.ts';
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
-import { probeSessionOrigin } from '../lib/session-origin.ts';
+import { namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
 import { sessionAddress, webAddress } from '../lib/tab-address.ts';
 import { detectPlatform } from '../lib/platform.ts';
 import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
@@ -423,52 +423,52 @@ const ROOM_PATH = /^\/room\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:[/?]|$
 // A web sign-in's collaboration room is served on its session's own origin too.
 const opensOnOwnOrigin = (sessionUrl: string): boolean => SESSION_PATH.test(sessionUrl) || (WEB && ROOM_PATH.test(sessionUrl));
 
-// The web app keeps the session domain in memory: pages on its origin can rewrite its storage.
-let webSessionDomain = '';
+// The web app keeps the names sessions open on in memory: pages on its origin can rewrite its storage.
+let webSessionNames = '';
 // Whether the server serves a web sign-in's sessions on origins of their own (`session_isolation`).
 // A key-file or application-key client's session is served from the server's origin either way,
 // however the server is named, so the extension and the apps open their launches there.
 let webSessionIsolation = false;
 
-/** Keep the session domain the server's status names, which the probe tries first, and whether sessions have their own origins. */
-async function noteSessionDomain(status: unknown): Promise<void> {
+/** Keep the names the server's status gives sessions, which the probe tries first, and whether sessions have their own origins. */
+async function noteSessionNames(status: unknown): Promise<void> {
   if (!isRecord(status) || typeof status.session_domain !== 'string') return;
   if (WEB) {
-    webSessionDomain = status.session_domain;
+    webSessionNames = namedBy(status);
     webSessionIsolation = Boolean(status.session_isolation);
     return;
   }
-  const { sealskinSessionDomain } = await chrome.storage.local.get('sealskinSessionDomain');
-  if (sealskinSessionDomain !== status.session_domain) await chrome.storage.local.set({ sealskinSessionDomain: status.session_domain });
+  const names = namedBy(status);
+  const { sealskinSessionNames } = await chrome.storage.local.get('sealskinSessionNames');
+  if (sealskinSessionNames !== names) await chrome.storage.local.set({ sealskinSessionNames: names });
 }
 
-async function sessionDomain(): Promise<string> {
-  if (WEB) return webSessionDomain;
-  const { sealskinSessionDomain } = await chrome.storage.local.get('sealskinSessionDomain');
-  return stringOr(sealskinSessionDomain) || '';
+async function sessionNames(): Promise<string> {
+  if (WEB) return webSessionNames;
+  const { sealskinSessionNames } = await chrome.storage.local.get('sealskinSessionNames');
+  return stringOr(sealskinSessionNames) || '';
 }
 const sessionOriginProbes = new Map<string, Promise<string | null>>();
 
 /**
- * The name under which this browser reaches a session's own origin,
- * `<session id>.<suffix>` (see `probeSessionOrigin`), probed once per server
- * and session domain; a probe that found none runs again at the next ask. A
- * session opened on its own origin shares no storage, cookies, or service
- * workers with the web app or other sessions, and one opened on the shared
+ * The names under which this browser reaches sessions apart from the web app
+ * (see `probeSessionOrigin`), probed once per server and the names it gives; a probe that found none runs again at the next ask. A
+ * session opened there shares no storage, cookies, or service workers with
+ * the web app, nor with other sessions on a name of its own, and one opened on the shared
  * origin is served as it always was; the web app opens a session on its own
  * origin or not at all.
  * @param config The stored connection.
- * @returns The suffix, or null for the shared origin.
+ * @returns The names, or null for the shared origin.
  */
-async function sessionOriginSuffix(config: Config | null): Promise<string | null> {
+async function sessionOriginNames(config: Config | null): Promise<string | null> {
   const { serverIp: host, sessionPort: port } = config || {};
   if (typeof host !== 'string' || !host || !isPort(port) || !port) return null;
-  const key = `${host}:${port}|${await sessionDomain()}`;
+  const key = `${host}:${port}|${await sessionNames()}`;
   let probe = sessionOriginProbes.get(key);
   if (!probe) {
     probe = probeSessionOrigin(host, port, key.split('|')[1]);
     sessionOriginProbes.set(key, probe);
-    void probe.then((suffix) => { if (!suffix) sessionOriginProbes.delete(key); });
+    void probe.then((names) => { if (!names) sessionOriginProbes.delete(key); });
   }
   return probe;
 }
@@ -478,8 +478,8 @@ function isPort(value: unknown): value is string | number {
   return typeof value === 'string' || typeof value === 'number';
 }
 
-function sessionHref(config: Config, sessionId: unknown, sessionUrl: unknown, suffix: unknown): string {
-  return sessionAddress(config.serverIp, config.sessionPort, sessionId, sessionUrl, suffix);
+function sessionHref(config: Config, sessionId: unknown, sessionUrl: unknown, names: unknown): string {
+  return sessionAddress(config.serverIp, config.sessionPort, sessionId, sessionUrl, names);
 }
 
 // --- Pending launch context ---------------------------------------------------
@@ -523,9 +523,9 @@ const handlers: Record<string, Handler | undefined> = {
     const url = String(payload.url);
     const data = await secureFetchInBackground(url, fetchOptions(payload.options));
     if (url.split('?')[0] === '/api/admin/status') {
-      await noteSessionDomain(data);
+      await noteSessionNames(data);
       // Probed while the user picks an application, the session origin is known by the launch.
-      if (WEB && webSessionIsolation) getConfig().then(sessionOriginSuffix).catch(() => {});
+      if (WEB && webSessionIsolation) getConfig().then(sessionOriginNames).catch(() => {});
     }
     return data;
   },
@@ -552,7 +552,7 @@ const handlers: Record<string, Handler | undefined> = {
 
   // The web app asks ahead of a launch, so the answer is known by the click.
   async sessionOrigin() {
-    return sessionOriginSuffix(await getConfig());
+    return sessionOriginNames(await getConfig());
   },
 
   async getPublicConfig() {
@@ -646,10 +646,10 @@ const handlers: Record<string, Handler | undefined> = {
     const config = await getConfig();
     if (!config) throw new Error('Extension is not configured.');
     const own = WEB && webSessionIsolation && opensOnOwnOrigin(String(session_url));
-    const suffix = own ? await sessionOriginSuffix(config) : null;
+    const names = own ? await sessionOriginNames(config) : null;
     // The server serves a web sign-in's session on its own origin alone.
-    if (WEB && own && !suffix) throw new Error(NO_SESSION_ORIGIN);
-    const newTab = await chrome.tabs.create({ url: sessionHref(config, sessionId, session_url, suffix) });
+    if (WEB && own && !names) throw new Error(NO_SESSION_ORIGIN);
+    const newTab = await chrome.tabs.create({ url: sessionHref(config, sessionId, session_url, names) });
     const map = await getSessionTabMap();
     if (newTab && newTab.id) {
       map[String(sessionId)] = newTab.id;
@@ -681,10 +681,10 @@ const handlers: Record<string, Handler | undefined> = {
     const config = await getConfig();
     if (!config) throw new Error('Extension is not configured.');
     const own = WEB ? webSessionIsolation && opensOnOwnOrigin(String(sess.session_url)) : sess.own_origin;
-    const probed = own ? await sessionOriginSuffix(config) : null;
+    const probed = own ? await sessionOriginNames(config) : null;
     if (WEB && own && !probed) throw new Error(NO_SESSION_ORIGIN);
-    const suffix = own ? probed || config.serverIp : null;
-    const newTab = await chrome.tabs.create({ url: sessionHref(config, sess.session_id, sess.session_url, suffix) });
+    const names = own ? probed || `*.${String(config.serverIp)}` : null;
+    const newTab = await chrome.tabs.create({ url: sessionHref(config, sess.session_id, sess.session_url, names) });
     if (newTab && newTab.id) {
       map[sessionId] = newTab.id;
       await saveSessionTabMap(map);

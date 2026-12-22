@@ -48,8 +48,10 @@ cookies, or service workers with the web app or with other sessions. That
 takes DNS resolving every such name to the server and a certificate covering
 them, `*.<session domain>`, which a certificate authority issues over a DNS
 challenge; `SEALSKIN_SESSION_DOMAIN` names the domain when sessions live
-under another one than the web app. Without them a web sign-in's session
-does not open, and the web app says what it needs. A collaboration room of a
+under another one than the web app. `SEALSKIN_SESSION_HOST` serves them all
+on [one more name](reverse-proxy/index.md#one-name-for-all-sessions) instead,
+which takes no wildcard and keeps them apart from the web app, though not
+from each other. Without either a web sign-in's session does not open, and the web app says what it needs. A collaboration room of a
 web sign-in opens on its session's origin too. Turning isolation off serves
 those sessions on the web app's origin, which trusts the publisher of every
 installed image with its viewers' sign-ins.

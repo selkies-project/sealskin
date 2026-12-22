@@ -249,11 +249,10 @@ not, or launches one. Bookmark it, or install it from the browser's menu as
 an app of its own, one per application; a session's own page offers the
 same install, for the session's options.
 
-Where the administrator turned session isolation on, a session has an
-address of its own (`<session id>.<session domain>`) and opens in a tab of
-its own. If the launcher then says the server has no such name the browser
-reaches, the administrator has to give it wildcard DNS and a certificate for
-it.
+Unless the administrator turned session isolation off, a session has an
+address apart from the web app's and opens in a tab of its own. If the
+launcher then says the browser cannot reach it, the administrator has to
+give the server [names for sessions](reverse-proxy/index.md#session-isolation).
 
 On a [cluster](cluster.md) the launcher has a **Where** choice: leave it on
 **Automatic**, or pick a pool or a node. Each home directory shows the node

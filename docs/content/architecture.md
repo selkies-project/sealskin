@@ -78,7 +78,8 @@ A cookie travels with any request the browser
 makes to the origin, so each of these routes also asks the browser's own
 account of where the request came from (`Sec-Fetch-Site`, else `Origin`) and
 refuses anything but the web app's pages; and a web sign-in's session is
-served on an origin of its own (`session_isolation`, on by default), so the
+served on an origin of its own (`session_isolation`, on by default), or on
+the one all sessions share (`session_host`), so the
 web client its image carries, the image publisher's code, never runs on the
 origin that holds the cookie. With isolation turned off the page is the
 server's own copy of that client (`webclient`), never the container's,

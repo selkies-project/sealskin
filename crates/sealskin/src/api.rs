@@ -1880,6 +1880,7 @@ async fn admin_status(
             "key_files": app.settings.legacy_auth,
             "sign_out_url": sign_out_url,
             "session_domain": app.settings.session_domain,
+            "session_host": app.settings.session_host().unwrap_or_default(),
             "session_isolation": app.settings.session_isolation,
             "clustered": false,
             "node_id": app.node_id,

@@ -473,7 +473,7 @@
           "content-type": "application/json"
         },
         "body": {
-          "detail": "A session of a web sign-in opens on its own origin, <session id>.<domain>, apart from the web app. This server has no such name the browser reaches: it needs wildcard DNS and a certificate for it (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION)."
+          "detail": "A session of a web sign-in opens on an origin apart from the web app: <session id>.<domain>, which needs wildcard DNS and a certificate for it, or the one name of SEALSKIN_SESSION_HOST, which does not. The browser reached this server on neither (see SEALSKIN_SESSION_DOMAIN and SEALSKIN_SESSION_ISOLATION)."
         }
       }
     },
@@ -750,7 +750,7 @@
           "content-type": "application/json"
         },
         "body": {
-          "detail": "A session of a web sign-in on the web app's origin is served by the server's copy of the application's web client, which this server could not export from the image (see SEALSKIN_WEB_CLIENT_PATH)."
+          "detail": "A session of a web sign-in on the web app's origin, or on the name sessions share, is served by the server's copy of the application's web client, which this server could not export from the image (see SEALSKIN_WEB_CLIENT_PATH)."
         }
       }
     },

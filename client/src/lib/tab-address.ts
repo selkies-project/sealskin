@@ -5,25 +5,27 @@
  * @module
  */
 
+import { sessionHost } from './session-origin.ts';
+
 const SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /**
  * The address of a session's tab: `sessionUrl` under `https://<server>:<port>`,
- * or under the session's own origin `https://<session id>.<suffix>:<port>`
- * where `suffix` is given.
+ * or on the name sessions open on apart from the web app where `names` is
+ * given: `*.<domain>`, the star being the session's id, or one they share.
  * @param server The server's address the shell was connected to.
  * @param port The session port.
  * @param sessionId The session's id, a UUID.
  * @param sessionUrl The session's path on that origin, from its root.
- * @param suffix The name under which this browser reaches a session's own origin.
+ * @param names The names under which this browser reaches the sessions (`probeSessionOrigin`).
  * @returns The address, normalized.
  * @throws Error Where no server or port is configured, for an id that is no
  *   session's, or for a path that leaves the origin.
  */
-export function sessionAddress(server: unknown, port: unknown, sessionId: unknown, sessionUrl: unknown, suffix: unknown): string {
-  if (!port || (!suffix && !server)) throw new Error('No session address is configured.');
-  if (suffix && !SESSION_ID.test(String(sessionId))) throw new Error('Not a session id.');
-  const origin = new URL(suffix ? `https://${String(sessionId)}.${String(suffix)}:${String(port)}` : `https://${String(server)}:${String(port)}`).origin;
+export function sessionAddress(server: unknown, port: unknown, sessionId: unknown, sessionUrl: unknown, names: unknown): string {
+  if (!port || (!names && !server)) throw new Error('No session address is configured.');
+  if (names && !SESSION_ID.test(String(sessionId))) throw new Error('Not a session id.');
+  const origin = new URL(names ? `https://${sessionHost(String(names), String(sessionId))}:${String(port)}` : `https://${String(server)}:${String(port)}`).origin;
   const path = String(sessionUrl);
   const target = path.startsWith('/') ? new URL(origin + path) : null;
   if (!target || target.origin !== origin) throw new Error('A session opens under its own origin only.');

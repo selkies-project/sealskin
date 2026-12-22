@@ -36,7 +36,7 @@ mod tests;
 
 #[cfg(test)]
 pub(super) use launch::{gpu_kinds, place};
-pub(super) use pages::token_matches;
+pub(super) use pages::{on_session_origin, token_matches};
 pub(super) use shares::forget_owner;
 pub(super) use uploads::upload_path;
 pub(super) use uploads::{reassemble, take_reassembled};

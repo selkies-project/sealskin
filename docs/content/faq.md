@@ -158,7 +158,9 @@ container's `TZ` follows it; failing that, the server's own `TZ` applies. Set
 Yes. The proxy terminates TLS for the web app's name and passes WebSockets;
 SealSkin's own Caddy stays behind it and keeps routing and authenticating
 every session request. With session isolation it also serves the session
-names, `<session id>.<domain>`, which takes a wildcard certificate. The
+names, `<session id>.<domain>`, which takes a wildcard certificate, or
+[one more name](reverse-proxy/index.md#one-name-for-all-sessions) for them
+all, which does not. The
 proxy can also sign users in.
 [Behind a reverse proxy](reverse-proxy/index.md) has configurations for
 SWAG, Traefik, Nginx Proxy Manager, and Caddy, with Authelia and Authentik.

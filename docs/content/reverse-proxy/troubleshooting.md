@@ -10,7 +10,7 @@ signing in, the dashboard under **Sign In**.
 
 | What you see | Cause |
 | --- | --- |
-| "This browser cannot reach an address of the session's own" | With session isolation, the session names do not reach SealSkin. Check that `<anything>.<session domain>` resolves to the proxy, that the certificate covers `*.<session domain>`, and that the proxy has the rule for the session names. `curl https://00000000-0000-4000-8000-000000000000.<session domain>/sealskin-origin` answers `sealskin` when all three hold. |
+| "This browser cannot reach an address of the session's own" | With session isolation, the session names do not reach SealSkin. Check that `<anything>.<session domain>` resolves to the proxy, that the certificate covers `*.<session domain>`, and that the proxy has the rule for the session names. `curl https://00000000-0000-4000-8000-000000000000.<session domain>/sealskin-origin` answers `sealskin` when all three hold. With `SEALSKIN_SESSION_HOST`, `curl https://<that name>/sealskin-origin` does; it also has to be another name than the web app's. |
 | The same, with the proxy signing users in on the session names | Set `SEALSKIN_SESSION_DOMAIN`. The web app's test of a session name carries no sign-in, so a guarded name refuses it, and the web app takes the domain the server names. |
 | The session tab opens and stays blank or keeps reconnecting | WebSockets do not pass. Turn on the proxy's WebSocket support for both the web app's name and the session names. |
 | The session tab shows 403 | The proxy changed `Host` or `Origin`. A session answers only on the name it opened on, and only requests its own page makes. |
