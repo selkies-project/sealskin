@@ -53,11 +53,15 @@ For the session port over HTTPS instead:
 
 ```caddyfile
 		reverse_proxy https://sealskin:8443 {
+			header_up Host {hostport}
 			transport http {
 				tls_insecure_skip_verify
 			}
 		}
 ```
+
+Without the `header_up` line, Caddy 2.11 sends an HTTPS upstream its own name
+as `Host`, and SealSkin does not recognize the session names.
 
 ## Forward-auth
 
