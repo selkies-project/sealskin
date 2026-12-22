@@ -27,6 +27,9 @@ jobs:
   prerelease:
     name: Pre-release
     needs: [mobile, server-binaries]
+    # The iOS app needs a macOS runner, which GitHub does not always have: a pre-release goes out
+    # without it, and running the failed job again adds it.
+    if: ${{ !cancelled() && needs.server-binaries.result == 'success' }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -85,6 +88,14 @@ jobs:
           merge-multiple: true
           path: mobile-dist
 
+      - name: Check the mobile builds
+        id: mobile
+        run: |
+          ls mobile-dist/sealskin-v*.apk
+          if ls mobile-dist/sealskin-v*.ipa; then missing=""; else
+            missing="This pre-release has no iOS app: its build did not finish."; fi
+          echo "missing=${missing}" >> "$GITHUB_OUTPUT"
+
       - name: Short SHA
         id: sha
         run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
@@ -98,7 +109,10 @@ jobs:
           # time the builds have finished.
           target_commitish: ${{ github.sha }}
           # Followed by GitHub's generated notes
-          body: ${{ env.PRERELEASE_NOTICE }}
+          body: |
+            ${{ env.PRERELEASE_NOTICE }}
+
+            ${{ steps.mobile.outputs.missing }}
           prerelease: true
           generate_release_notes: true
           files: |
