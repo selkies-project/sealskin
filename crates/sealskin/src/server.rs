@@ -1163,6 +1163,8 @@ impl App {
             .await
             .map_err(StartError)?;
         set_discovered_ports(&self.settings, api, session);
+        // The start wrote this node's record before the published ports were known.
+        crate::cluster::register_self(self);
         *self
             .running
             .host
