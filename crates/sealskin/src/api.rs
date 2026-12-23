@@ -1930,7 +1930,7 @@ async fn admin_status(
             "session_domain": app.settings.session_domain,
             "session_host": app.settings.session_host().unwrap_or_default(),
             "session_isolation": app.settings.session_isolation,
-            "clustered": false,
+            "clustered": app.cluster.is_clustered(),
             "node_id": app.node_id,
             "allowance": quota::allowance(
                 &app,

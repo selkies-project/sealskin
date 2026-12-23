@@ -1242,6 +1242,25 @@ async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
 }
 
 #[tokio::test]
+async fn the_status_says_whether_the_server_is_a_node_of_a_cluster() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (cookie, _) = sign_in(&app, &root_key(state.path())).await;
+    let mut headers = web(&app);
+    headers.push(("cookie", cookie));
+    for clustered in [false, true] {
+        if clustered {
+            other_node(&app, "bravo", &["runtime"], true);
+        }
+        // The pages offer nodes, pools, and moves of home directories by it.
+        let (status, _, answer) =
+            call_full(&app, "POST", "/api/admin/status", &headers, "{}").await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["clustered"], json!(clustered));
+    }
+}
+
+#[tokio::test]
 async fn the_session_limit_counts_sessions_on_every_node() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());
