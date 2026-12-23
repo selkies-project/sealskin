@@ -366,32 +366,42 @@ async fn delete(
     ))
 }
 
-/// `GET /api/files/delete_status/{task_id}`: where a deletion is; one that ended is forgotten
-/// once told.
+/// `GET /api/files/delete_status/{task_id}`: where a deletion is, here or on the node of the home
+/// it is of; one that ended is forgotten once told.
 async fn delete_status(
     State(app): State<Shared>,
     WithStorage(_): WithStorage,
     user: SignedIn,
     Param(task_id): Param<String>,
+    axum::Extension(target): axum::Extension<super::super::RawTarget>,
 ) -> Result<Response, HttpError> {
+    if let Some(told) = deletion_here(&app, &user.username, &task_id) {
+        return Ok(answer(StatusCode::OK, &told));
+    }
+    let limit = Some(std::time::Duration::from_secs(5));
+    let method = axum::http::Method::GET;
+    super::super::cluster::gather_within(&app, &method, &target.0, &user, limit)
+        .await
+        .first()
+        .map(|told| answer(StatusCode::OK, told))
+        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "Task not found."))
+}
+
+fn deletion_here(app: &Shared, username: &str, task_id: &str) -> Option<Value> {
     let mut tasks = app
         .running
         .deletions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let task = tasks
-        .get(&task_id)
-        .filter(|task| task.get("username").and_then(Value::as_str) == Some(&user.username))
-        .cloned()
-        .ok_or_else(|| HttpError::new(StatusCode::NOT_FOUND, "Task not found."))?;
+        .get(task_id)
+        .filter(|task| task.get("username").and_then(Value::as_str) == Some(username))
+        .cloned()?;
     let status = task.get("status").cloned().unwrap_or(Value::Null);
     if matches!(status.as_str(), Some("completed" | "error")) {
-        tasks.remove(&task_id);
+        tasks.remove(task_id);
     }
-    Ok(answer(
-        StatusCode::OK,
-        &json!({ "status": status, "message": task.get("message") }),
-    ))
+    Some(json!({ "status": status, "message": task.get("message") }))
 }
 
 /// `GET /api/files/list/{home_dir}`: a directory, a page at a time, folders first.

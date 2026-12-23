@@ -132,6 +132,22 @@ async fn create(
     )?;
     let username = user.username.clone();
     let home = text(&taken, "home_dir");
+    if !super::super::cluster::stays_here(&app, &user)
+        && let Some(node) = app
+            .cluster
+            .node_of_home(&username, home)
+            .filter(|node| *node != app.cluster.node_id)
+            .and_then(|node| app.cluster.node(&node))
+    {
+        let node = node.get("name").map(crate::yaml::python_str);
+        return Err(HttpError::new(
+            StatusCode::CONFLICT,
+            &format!(
+                "The home directory '{home}' is on node '{}'. A file can be shared only from the node that holds it.",
+                node.unwrap_or_default()
+            ),
+        ));
+    }
     let source = validated_path(&app, &username, home, text(&taken, "path"), true)?;
     let not_a_file = || HttpError::new(StatusCode::BAD_REQUEST, "Path does not point to a file.");
     if !source.is_file() {

@@ -2209,3 +2209,37 @@ async fn other_nodes_are_asked_at_once_and_a_slow_one_holds_no_page_up() {
     assert!((2.5..4.5).contains(&took), "{took}");
     assert_eq!(called(&nodes[3]).len(), 1);
 }
+
+#[tokio::test]
+async fn a_deletion_is_followed_on_the_node_of_its_home_and_a_file_there_is_not_shared_here() {
+    use cluster::peer::tests::answer_calls;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status(&app, &bravo, Vec::new());
+    let done = json!({ "status": "completed", "message": "Deleted." });
+    answer_calls([(
+        (
+            bravo.clone(),
+            "GET /api/files/delete_status/there".to_owned(),
+        ),
+        (std::time::Duration::ZERO, StatusCode::OK, done.clone()),
+    )]);
+    let ask = async |method: &str, path: &str, body: &str| {
+        let headers = as_root(&app, state.path()).await;
+        let (code, _, body) = call_full(&app, method, path, &headers, body).await;
+        (code, body)
+    };
+    let followed = ask("GET", "/api/files/delete_status/there", "").await;
+    assert_eq!(followed, (StatusCode::OK, done));
+    let (code, _) = ask("GET", "/api/files/delete_status/nowhere", "").await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+
+    let records = Path::new(&app.settings.cluster_path);
+    crate::homes::record_home(records, "admin", "work", Some(&bravo)).expect("recorded");
+    let share = json!({ "home_dir": "work", "path": "/a.txt" }).to_string();
+    let (code, refused) = ask("POST", "/api/files/share", &share).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    let detail = refused["detail"].as_str().expect("a reason");
+    assert!(detail.contains("'work' is on node 'bravo'"), "{detail}");
+}
