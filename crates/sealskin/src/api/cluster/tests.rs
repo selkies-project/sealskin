@@ -75,6 +75,14 @@ fn signed(
     format!("SealSkin-Node {token}")
 }
 
+/// What the web app sends for the administrator signed in with the root key.
+async fn as_root(app: &Shared, state: &Path) -> Vec<(&'static str, String)> {
+    let (cookie, _) = sign_in(app, &root_key(state)).await;
+    let mut headers = web(app);
+    headers.push(("cookie", cookie));
+    headers
+}
+
 /// What the proxy's peer listener marks a request with, and a signature.
 fn on_peer(app: &Shared, authorization: String) -> Vec<(&'static str, String)> {
     vec![
@@ -1147,6 +1155,114 @@ fn effective(extra: Value) -> Map<String, Value> {
 }
 
 #[tokio::test]
+async fn launches_under_way_count_where_they_were_placed() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    let (charlie, _) = other_node(&app, "charlie", &["runtime"], true);
+    for node in [&bravo, &charlie] {
+        let mut record = app.cluster.node(node).expect("its record");
+        record.insert("pool".into(), json!("others"));
+        persistence::write_yaml(
+            &app.cluster.node_file(node).expect("a record path"),
+            &Value::Object(record),
+        )
+        .expect("written");
+    }
+    cluster::apply_registry(&app);
+    let told = |sessions: usize, launching: usize, gpus: Value| {
+        json!({ "roles": ["runtime"], "cpus": 4, "gpus": gpus, "max_sessions": 4,
+            "sessions": vec![json!({ "session_id": "s", "username": "x" }); sessions],
+            "launching": vec![json!({ "gpu": false }); launching] })
+    };
+    let gpu = json!([{ "device": "/dev/dri/renderD128", "type": "nvidia" }]);
+    cluster::peer::tests::answer_polls(
+        [
+            (bravo.clone(), told(0, 0, gpu.clone())),
+            (charlie.clone(), told(0, 0, gpu)),
+        ]
+        .into(),
+    );
+    for node in [&bravo, &charlie] {
+        status(&app, node, Vec::new());
+        app.cluster.peers().get_mut(node).expect("heard").seen -= 9.0;
+    }
+    cluster::peer::refresh_counts(&app).await;
+    cluster::peer::refresh_counts(&app).await;
+    let mut asked = cluster::peer::tests::polls();
+    asked.sort();
+    assert_eq!(asked, [bravo.clone(), charlie.clone()], "once a moment");
+
+    let plain = effective(json!({}));
+    let place = |gpu: Option<&[String]>, user: &Map<String, Value>| {
+        cluster::place(
+            &app,
+            ("alice", false, user),
+            None,
+            Some("others"),
+            None,
+            gpu,
+        )
+    };
+    let (first, one) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    let (second, _two) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    let (third, _three) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    assert_eq!([&first, &second, &third], [&bravo, &charlie, &bravo]);
+    drop(one);
+    let (fourth, _four) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    assert_eq!(fourth, bravo, "one that ended is counted no more");
+    // What another frontend placed there, which the node tells of, and its room.
+    let mut peers = app.cluster.peers();
+    peers.get_mut(&bravo).expect("heard").status = Some(told(1, 2, json!([])));
+    drop(peers);
+    let (fifth, _five) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    assert_eq!(fifth, charlie);
+    // A GPU promised to a launch alone is not free for the next.
+    let alone = effective(json!({ "gpu_share": false }));
+    let (sixth, _six) = place(Some(&[]), &alone).unwrap_or_else(|_| panic!("placed"));
+    assert_eq!(sixth, charlie);
+    assert!(place(Some(&[]), &plain).is_err());
+    assert!(cluster::local_status(&app).get("launching").is_none());
+    let _here = cluster::Launching::on(&app, &app.cluster.node_id, true, false);
+    assert_eq!(cluster::local_status(&app)["launching"][0]["gpu"], true);
+}
+
+#[tokio::test]
+async fn a_launch_counts_on_its_node_until_it_ends_there_too() {
+    use cluster::peer::tests::{answer_calls, called};
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status(&app, &bravo, Vec::new());
+    let ask = async |name: &str| {
+        let body = json!({ "application_id": "none", "node": name });
+        let headers = as_root(&app, state.path()).await;
+        call_full(
+            &app,
+            "POST",
+            "/api/launch/simple",
+            &headers,
+            &body.to_string(),
+        )
+        .await
+    };
+    // The answer comes after a while: the launch is under way meanwhile.
+    let slow = std::time::Duration::from_millis(400);
+    answer_calls([(
+        (bravo.clone(), "POST /api/launch/simple".to_owned()),
+        (slow, StatusCode::OK, json!({ "session_id": "s" })),
+    )]);
+    let watch = async {
+        tokio::time::sleep(slow / 2).await;
+        app.cluster.launching_on(&bravo).len()
+    };
+    let ((code, _, _), under_way) = tokio::join!(ask(&bravo), watch);
+    assert_eq!((code, under_way), (StatusCode::OK, 1));
+    assert_eq!(called(&bravo), ["POST /api/launch/simple"]);
+    assert!(app.cluster.launching_on(&bravo).is_empty());
+}
+
+#[tokio::test]
 async fn placement_follows_the_home_then_pool_access_then_room_and_load() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());
@@ -1567,6 +1683,7 @@ async fn placed(app: &Shared, body: Value) -> Option<(String, Value)> {
     super::super::sessions::place(app, &launching(json!({})), &body)
         .await
         .expect("placed")
+        .0
         .map(|(node, sent)| (node, sent.get("selected_gpu").cloned().unwrap_or_default()))
 }
 

@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use serde_json::{Map, Value, json};
 
@@ -120,9 +120,75 @@ pub struct Cluster {
     pub proxy: Mutex<Option<u32>>,
     /// Woken to have the store's watcher look at once, as when another node announces a change.
     pub store_wake: tokio::sync::Notify,
+    /// The launches under way that this node placed or runs.
+    launching: Mutex<Launches>,
+    /// Held from a choice of node until its launch is counted.
+    choosing: Mutex<()>,
+}
+
+/// Launches under way, each with its number, its node, and what the session will be to a count,
+/// as a status gives it.
+#[derive(Default)]
+struct Launches {
+    last: u64,
+    held: Vec<(u64, String, Value)>,
+}
+
+/// A launch counted on the node it was placed on until this is dropped, however it ends.
+pub struct Launching {
+    app: Arc<App>,
+    number: u64,
+}
+
+impl Launching {
+    /// Count a launch on `node_id`: one that asks for a GPU where `gpu`, for itself alone where
+    /// `exclusive`.
+    #[must_use]
+    pub fn on(app: &Arc<App>, node_id: &str, gpu: bool, exclusive: bool) -> Self {
+        let mut held = app.cluster.launches();
+        held.last += 1;
+        let number = held.last;
+        held.held.push((
+            number,
+            node_id.to_owned(),
+            json!({ "gpu": gpu, "gpu_exclusive": gpu && exclusive }),
+        ));
+        drop(held);
+        Self {
+            app: app.clone(),
+            number,
+        }
+    }
+}
+
+impl Drop for Launching {
+    fn drop(&mut self) {
+        let number = self.number;
+        self.app
+            .cluster
+            .launches()
+            .held
+            .retain(|(held, _, _)| *held != number);
+    }
 }
 
 impl Cluster {
+    fn launches(&self) -> std::sync::MutexGuard<'_, Launches> {
+        self.launching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The launches this node knows under way on a node.
+    pub(crate) fn launching_on(&self, node_id: &str) -> Vec<Value> {
+        self.launches()
+            .held
+            .iter()
+            .filter(|(_, node, _)| node == node_id)
+            .map(|(_, _, launch)| launch.clone())
+            .collect()
+    }
+
     /// This node's id and certificates; the registry is read by [`apply_registry`].
     #[must_use]
     pub fn new(node_id: String, settings: &crate::settings::Settings) -> Self {
@@ -136,6 +202,8 @@ impl Cluster {
             client: Mutex::new(None),
             proxy: Mutex::new(None),
             store_wake: tokio::sync::Notify::new(),
+            launching: Mutex::default(),
+            choosing: Mutex::default(),
         }
     }
 
@@ -849,6 +917,10 @@ pub fn local_status(app: &App) -> Value {
     if !gpu_note.is_empty() {
         status["gpu_note"] = json!(gpu_note);
     }
+    let launching = app.cluster.launching_on(&app.node_id);
+    if !launching.is_empty() {
+        status["launching"] = json!(launching);
+    }
     status
 }
 
@@ -998,10 +1070,57 @@ fn gpu_room(status: &Value, exclusive: bool, kinds: &[String]) -> bool {
     })
 }
 
+/// The sessions on a node and the launches under way there: those its status tells of, or those
+/// this node placed there where they are more, since the last of them may not have reached it.
+fn taken(app: &App, node_id: &str, status: &Value) -> Vec<Value> {
+    let listed = |name: &str| {
+        status
+            .get(name)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (told, placed) = (listed("launching"), app.cluster.launching_on(node_id));
+    let mut sessions = listed("sessions");
+    sessions.extend(if placed.len() > told.len() {
+        placed
+    } else {
+        told
+    });
+    sessions
+}
+
+/// [`choose_node`], with the launch counted on the node it names before another is placed.
+///
+/// # Errors
+///
+/// As [`choose_node`].
+pub fn place(
+    app: &Arc<App>,
+    user: (&str, bool, &Map<String, Value>),
+    home_name: Option<&str>,
+    pool: Option<&str>,
+    node: Option<&str>,
+    gpu: Option<&[String]>,
+) -> Result<(String, Launching), Unplaced> {
+    let _turn = app
+        .cluster
+        .choosing
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let chosen = choose_node(app, user, home_name, pool, node, gpu)?;
+    let shares = user
+        .2
+        .get("gpu_share")
+        .is_none_or(|share| users::truthy(Some(share)));
+    let launching = Launching::on(app, &chosen, gpu.is_some(), !shares);
+    Ok((chosen, launching))
+}
+
 /// The node a new session of a user starts on: the node a named home directory is on, else the
 /// answering runtime node of a pool open to the user with room for the session, and where `gpu`
 /// names the kinds of GPU it can use (any where it names none) a free GPU of one of them, with the
-/// least load per CPU, this one on a tie.
+/// fewest sessions and launches under way per CPU, this one on a tie.
 ///
 /// # Errors
 ///
@@ -1065,11 +1184,10 @@ pub fn choose_node(
         {
             continue;
         }
-        let status = status_of(app, &node_id).unwrap_or(Value::Null);
-        let running = status
-            .get("sessions")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
+        let mut status = status_of(app, &node_id).unwrap_or(json!({}));
+        let sessions = taken(app, &node_id, &status);
+        let running = sessions.len();
+        status["sessions"] = json!(sessions);
         let most = status
             .get("max_sessions")
             .and_then(Value::as_u64)

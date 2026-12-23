@@ -299,14 +299,21 @@ fn of_earlier_version(app: &Shared, node_id: &str) -> bool {
     !gpus.is_empty() && !gpus.iter().any(|gpu| truthy(gpu.get("type")))
 }
 
+/// The node a launch is sent to with the body sent there, none for this one, and its count.
+pub(in crate::api) type Placed = (
+    Option<(String, Map<String, Value>)>,
+    Option<crate::cluster::Launching>,
+);
+
 /// `routing._place`: a launch checked against the node's standing and the user's limits, and
 /// placed: none where this node runs it, else the node it is sent to and the body sent there, its
-/// GPU asked for as a kind (`auto:<kind>`) where the device it named is not that node's.
+/// GPU asked for as a kind (`auto:<kind>`) where the device it named is not that node's. In a
+/// cluster the launch counts on that node until what comes with it is dropped.
 pub(in crate::api) async fn place(
     app: &Shared,
     user: &SignedIn,
     body: &Map<String, Value>,
-) -> Result<Option<(String, Map<String, Value>)>, HttpError> {
+) -> Result<Placed, HttpError> {
     if !app.cluster.is_approved(None) {
         return Err(HttpError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -333,7 +340,7 @@ pub(in crate::api) async fn place(
                 "This node runs no sessions.",
             ));
         }
-        return Ok(None);
+        return Ok((None, clustered.then(|| launching_here(app, body, user))));
     }
     let given = |name: &str| {
         body.get(name)
@@ -342,7 +349,13 @@ pub(in crate::api) async fn place(
     };
     let (kinds, device_kind) = gpu_kinds(app, body, user).await;
     let home = launch_home(app, body, user).await;
-    let chosen = crate::cluster::choose_node(
+    let held = home
+        .as_deref()
+        .and_then(|home| app.cluster.node_of_home(&user.username, home));
+    if given("node").is_none() && held.is_none() {
+        crate::cluster::peer::refresh_counts(app).await;
+    }
+    let (chosen, launching) = crate::cluster::place(
         app,
         (&user.username, user.is_admin, &user.effective),
         home.as_deref(),
@@ -357,7 +370,7 @@ pub(in crate::api) async fn place(
         )
     })?;
     if chosen == app.cluster.node_id {
-        return Ok(None);
+        return Ok((None, Some(launching)));
     }
     let mut sent = body.clone();
     if let Some(kind) = device_kind
@@ -379,7 +392,21 @@ pub(in crate::api) async fn place(
         // A node of an earlier version refuses `auto:<kind>` for a device it does not have.
         sent.insert("selected_gpu".into(), json!("auto"));
     }
-    Ok(Some((chosen, sent)))
+    Ok((Some((chosen, sent)), Some(launching)))
+}
+
+/// A launch this node runs without placing it, counted here until it ends.
+fn launching_here(
+    app: &Shared,
+    body: &Map<String, Value>,
+    user: &SignedIn,
+) -> crate::cluster::Launching {
+    let gpu = truthy(body.get("selected_gpu")) && truthy(user.effective.get("gpu"));
+    let shares = user
+        .effective
+        .get("gpu_share")
+        .is_none_or(|share| truthy(Some(share)));
+    crate::cluster::Launching::on(app, &app.cluster.node_id, gpu, !shares)
 }
 
 /// How long a session whose client left during its launch waits for somebody to open it.
@@ -491,9 +518,14 @@ where
         })?)
     };
     let placement = if user.forwarded {
-        Ok(None)
+        Ok((None, Some(launching_here(&app, &body, &user))))
     } else {
         place(&app, &user, &body).await
+    };
+    // Counted where it goes until the launch ended, there too.
+    let (placement, _launching) = match placement {
+        Ok((placement, launching)) => (Ok(placement), launching),
+        Err(refused) => (Err(refused), None),
     };
     let outcome = match placement {
         Ok(None) => handler(app.clone(), body, user, followed.clone())

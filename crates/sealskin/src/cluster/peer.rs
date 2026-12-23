@@ -485,6 +485,10 @@ pub async fn call(
     call: Call,
     timeout: Duration,
 ) -> Result<Answer, String> {
+    #[cfg(test)]
+    if let Some(answered) = tests::answered(node_id, &format!("{method} {path}")).await {
+        return answered;
+    }
     let address = app
         .cluster
         .node(node_id)
@@ -722,6 +726,26 @@ pub async fn refresh_peers(app: &App, timeout: Duration, alive: bool) {
     futures_util::future::join_all(others.iter().map(|id| poll_one(app, id, timeout))).await;
 }
 
+/// How old another node's status may be to place a launch by.
+const COUNTED: f64 = 1.0;
+
+/// Ask the answering nodes that run sessions for theirs before a launch is placed among them, but
+/// for those that told a moment ago.
+pub async fn refresh_counts(app: &App) {
+    let others: Vec<String> = super::members(app, Some("runtime"), true)
+        .into_iter()
+        .filter(|id| *id != app.cluster.node_id)
+        .filter(|id| {
+            app.cluster
+                .peers()
+                .get(id)
+                .is_none_or(|peer| now() - peer.seen > COUNTED)
+        })
+        .collect();
+    let timeout = Duration::from_secs(2);
+    futures_util::future::join_all(others.iter().map(|id| poll_one(app, id, timeout))).await;
+}
+
 /// Tell the other nodes the shared records changed, so they look now instead of at their next
 /// poll.
 pub async fn announce(app: &App) {
@@ -843,6 +867,60 @@ pub(crate) mod tests {
                 .map(|polls| polls.asked.clone())
                 .unwrap_or_default()
         })
+    }
+
+    /// What a call to a node answers, after how long, by the node and `METHOD path`.
+    type Calls = HashMap<(String, String), (Duration, StatusCode, Value)>;
+
+    /// The answers to this thread's case's calls, and the calls made.
+    struct Answered {
+        answers: Calls,
+        made: Vec<(String, String)>,
+    }
+
+    thread_local! {
+        static CALLS: std::cell::RefCell<Option<Answered>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Have the other nodes answer the calls of this thread's case from `calls`; one not there is
+    /// answered 404.
+    pub(crate) fn answer_calls(
+        calls: impl IntoIterator<Item = ((String, String), (Duration, StatusCode, Value))>,
+    ) {
+        CALLS.set(Some(Answered {
+            answers: calls.into_iter().collect(),
+            made: Vec::new(),
+        }));
+    }
+
+    /// The calls made to a node, as `METHOD path`.
+    pub(crate) fn called(node_id: &str) -> Vec<String> {
+        CALLS.with_borrow(|calls| {
+            let made = calls.as_ref().map(|calls| calls.made.as_slice());
+            let made = made.unwrap_or_default().iter();
+            made.filter(|(node, _)| node == node_id)
+                .map(|(_, call)| call.clone())
+                .collect()
+        })
+    }
+
+    pub(super) async fn answered(node_id: &str, call: &str) -> Option<Result<Answer, String>> {
+        let (wait, status, body) = CALLS.with_borrow_mut(|calls| {
+            let Answered { answers, made } = calls.as_mut()?;
+            let key = (node_id.to_owned(), call.to_owned());
+            made.push(key.clone());
+            Some(answers.get(&key).cloned().unwrap_or((
+                Duration::ZERO,
+                StatusCode::NOT_FOUND,
+                json!({ "detail": "Not Found" }),
+            )))
+        })?;
+        tokio::time::sleep(wait).await;
+        Some(Ok(Answer {
+            status,
+            headers: HeaderMap::new(),
+            body: Bytes::from(body.to_string()),
+        }))
     }
 
     pub(super) fn polled(node_id: &str) -> Option<Result<Answer, String>> {
