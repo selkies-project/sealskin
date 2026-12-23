@@ -1220,9 +1220,13 @@ async fn launches_under_way_count_where_they_were_placed() {
     let (fourth, _four) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
     assert_eq!(fourth, bravo, "one that ended is counted no more");
     // What another frontend placed there, which the node tells of, and its room.
-    let mut peers = app.cluster.peers();
-    peers.get_mut(&bravo).expect("heard").status = Some(told(1, 2, json!([])));
-    drop(peers);
+    let tell = |status: Value, later: f64| {
+        let mut peers = app.cluster.peers();
+        let peer = peers.get_mut(&bravo).expect("heard");
+        peer.status = Some(status);
+        peer.seen = cluster::now() + later;
+    };
+    tell(told(1, 2, json!([])), 0.0);
     let (fifth, _five) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
     assert_eq!(fifth, charlie);
     // A GPU promised to a launch alone is not free for the next.
@@ -1230,7 +1234,21 @@ async fn launches_under_way_count_where_they_were_placed() {
     let (sixth, _six) = place(Some(&[]), &alone).unwrap_or_else(|_| panic!("placed"));
     assert_eq!(sixth, charlie);
     assert!(place(Some(&[]), &plain).is_err());
-    assert!(cluster::local_status(&app).get("launching").is_none());
+    // A node that told since of what runs there is believed, as where the answer to a launch is
+    // lost, and one of an earlier version, which tells of no launch, is not.
+    assert_eq!(app.cluster.launching_on(&bravo).len(), 2);
+    let mut idle = told(2, 0, json!([]));
+    tell(idle.clone(), 5.0);
+    let (seventh, _seven) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    assert_eq!(seventh, bravo);
+    idle.as_object_mut()
+        .expect("a status")
+        .shift_remove("launching");
+    idle["max_sessions"] = json!(3);
+    tell(idle, 5.0);
+    let (eighth, _eight) = place(None, &plain).unwrap_or_else(|_| panic!("placed"));
+    assert_eq!(eighth, charlie);
+    assert_eq!(cluster::local_status(&app)["launching"], json!([]));
     let _here = cluster::Launching::on(&app, &app.cluster.node_id, true, false);
     assert_eq!(cluster::local_status(&app)["launching"][0]["gpu"], true);
 }

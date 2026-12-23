@@ -126,12 +126,20 @@ pub struct Cluster {
     choosing: Mutex<()>,
 }
 
-/// Launches under way, each with its number, its node, and what the session will be to a count,
-/// as a status gives it.
+/// Launches under way.
 #[derive(Default)]
 struct Launches {
     last: u64,
-    held: Vec<(u64, String, Value)>,
+    held: Vec<UnderWay>,
+}
+
+/// One of them: its number, its node, when it was placed there, and what the session will be to a
+/// count, as a status gives it.
+struct UnderWay {
+    number: u64,
+    node: String,
+    since: f64,
+    launch: Value,
 }
 
 /// A launch counted on the node it was placed on until this is dropped, however it ends.
@@ -148,11 +156,12 @@ impl Launching {
         let mut held = app.cluster.launches();
         held.last += 1;
         let number = held.last;
-        held.held.push((
+        held.held.push(UnderWay {
             number,
-            node_id.to_owned(),
-            json!({ "gpu": gpu, "gpu_exclusive": gpu && exclusive }),
-        ));
+            node: node_id.to_owned(),
+            since: now(),
+            launch: json!({ "gpu": gpu, "gpu_exclusive": gpu && exclusive }),
+        });
         drop(held);
         Self {
             app: app.clone(),
@@ -168,7 +177,7 @@ impl Drop for Launching {
             .cluster
             .launches()
             .held
-            .retain(|(held, _, _)| *held != number);
+            .retain(|held| held.number != number);
     }
 }
 
@@ -184,8 +193,8 @@ impl Cluster {
         self.launches()
             .held
             .iter()
-            .filter(|(_, node, _)| node == node_id)
-            .map(|(_, _, launch)| launch.clone())
+            .filter(|held| held.node == node_id)
+            .map(|held| held.launch.clone())
             .collect()
     }
 
@@ -917,10 +926,7 @@ pub fn local_status(app: &App) -> Value {
     if !gpu_note.is_empty() {
         status["gpu_note"] = json!(gpu_note);
     }
-    let launching = app.cluster.launching_on(&app.node_id);
-    if !launching.is_empty() {
-        status["launching"] = json!(launching);
-    }
+    status["launching"] = json!(app.cluster.launching_on(&app.node_id));
     status
 }
 
@@ -1070,8 +1076,12 @@ fn gpu_room(status: &Value, exclusive: bool, kinds: &[String]) -> bool {
     })
 }
 
-/// The sessions on a node and the launches under way there: those its status tells of, or those
-/// this node placed there where they are more, since the last of them may not have reached it.
+/// Seconds a launch this node placed may take to show in the status of the node it went to.
+const REACHED: f64 = 0.5;
+
+/// The sessions on a node and the launches under way there: those its status tells of, and those
+/// this node placed there since. A node of an earlier version tells of none, so all that are
+/// under way from here count there.
 fn taken(app: &App, node_id: &str, status: &Value) -> Vec<Value> {
     let listed = |name: &str| {
         status
@@ -1080,13 +1090,22 @@ fn taken(app: &App, node_id: &str, status: &Value) -> Vec<Value> {
             .cloned()
             .unwrap_or_default()
     };
-    let (told, placed) = (listed("launching"), app.cluster.launching_on(node_id));
     let mut sessions = listed("sessions");
-    sessions.extend(if placed.len() > told.len() {
-        placed
-    } else {
-        told
-    });
+    sessions.extend(listed("launching"));
+    if node_id != app.cluster.node_id {
+        let told = status.get("launching").and_then(|_| {
+            let peers = app.cluster.peers();
+            peers.get(node_id).map(|peer| peer.seen - REACHED)
+        });
+        let placed = app.cluster.launches();
+        sessions.extend(
+            placed
+                .held
+                .iter()
+                .filter(|held| held.node == node_id && told.is_none_or(|told| held.since > told))
+                .map(|held| held.launch.clone()),
+        );
+    }
     sessions
 }
 
