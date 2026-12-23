@@ -259,6 +259,11 @@ pub(super) async fn list_recipes(
     others.sort_by_key(|other| other["node"].as_str().unwrap_or_default().to_lowercase());
     recipes.sort_by_key(|view| view["name"].as_str().unwrap_or_default().to_lowercase());
     apps.sort_by_key(|view| view["app_name"].as_str().unwrap_or_default().to_lowercase());
+    if admin.forwarded {
+        // A node of 0.5.3 reads each image's state from `recipes`, by an `app_id` that a recipe
+        // of the library has none of, and shows no list at all where one is missing.
+        recipes.clone_from(&apps);
+    }
     answer(
         StatusCode::OK,
         &json!({

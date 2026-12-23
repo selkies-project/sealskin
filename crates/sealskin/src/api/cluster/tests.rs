@@ -2269,3 +2269,32 @@ async fn a_deletion_is_followed_on_the_node_of_its_home_and_a_file_there_is_not_
     let detail = refused["detail"].as_str().expect("a reason");
     assert!(detail.contains("'work' is on node 'bravo'"), "{detail}");
 }
+
+#[tokio::test]
+async fn another_node_is_told_the_state_of_each_image_as_0_5_3_reads_it_too() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    {
+        let mut kept = app.bakery.write();
+        let recipe = json!({ "id": "r", "name": "Tools", "base_app_id": "base", "versions": [] });
+        kept.recipes.insert("r".into(), recipe);
+        let bake = json!({ "app_id": "baked", "recipe_id": "r", "mode": "guided", "steps": [] });
+        kept.bakes.insert("baked".into(), bake);
+    }
+    let (front, front_key) = other_node(&app, "bravo", &["frontend"], true);
+    let act =
+        json!({ "username": "admin", "provider_groups": [], "is_admin": true, "via": "root" });
+    let path = "/api/admin/bakery";
+    let token = signed(&app, &front, &front_key, "GET", path, b"", Some(act));
+    let (code, _, told) = call_full(&app, "GET", path, &on_peer(&app, token), "").await;
+    assert_eq!(code, StatusCode::OK, "{told}");
+    for list in ["recipes", "apps"] {
+        let images = told[list].as_array().expect("a list");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0]["app_id"], "baked");
+        assert_eq!(images[0]["status"]["state"], "pending");
+    }
+    let headers = as_root(&app, state.path()).await;
+    let (_, _, own) = call_full(&app, "GET", path, &headers, "").await;
+    assert_eq!(own["recipes"][0]["id"], "r");
+}
