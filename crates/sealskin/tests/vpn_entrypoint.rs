@@ -430,6 +430,35 @@ fn a_gateway_forwards_each_sessions_network_into_its_tunnel_and_none_to_another(
 }
 
 #[test]
+fn a_hub_that_stops_before_its_rules_are_in_forwards_nothing() {
+    let hub = Gateway::new();
+    hub.write("env", "KIND=wireguard\nENDPOINT_HOST=vpn.example\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\nHUB_ADDRESS=10.231.0.1/16\n");
+    hub.write("hub.key", "a-key\n");
+    hub.fake(
+        "cat",
+        "#!/bin/sh\n[ \"$*\" != /proc/sys/net/ipv4/ip_forward ] || { echo 1; exit; }\nexec /bin/cat \"$@\"\n",
+    );
+    hub.fake("getent", "#!/bin/sh\nexit 2\n");
+    hub.fake(
+        "nft",
+        "#!/bin/sh\ngrep -E \"^table|^flush|hook forward\" >> \"$LOG\"\n",
+    );
+    hub.fake("ip", "#!/bin/sh\n[ \"$*\" != \"-4 route show default\" ] || echo \"default via 10.0.0.1 dev eth0\"\n[ \"$1 $2\" != \"link add\" ] || echo \"ip $*\" >> \"$LOG\"\n");
+    let done = hub.run(&["hub"], "", &[]);
+    assert!(done.output.contains("cannot resolve"), "{}", done.output);
+    let calls: Vec<&str> = done.calls.iter().map(|call| call.trim()).collect();
+    assert_eq!(
+        calls[..3],
+        [
+            "table inet sealskin_hold {",
+            "type filter hook forward priority -10; policy drop;",
+            "ip link add hub0 type wireguard",
+        ]
+    );
+    assert!(!calls.contains(&"flush ruleset"), "{calls:?}");
+}
+
+#[test]
 fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_answers() {
     let router = Gateway::new();
     router.fake("dnsmasq", DNSMASQ);

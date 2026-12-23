@@ -333,6 +333,15 @@ if [ "$MODE" = hub ]; then
   : "${HUB_ADDRESS:?}" "${HUB_PORT:=51820}"
   SESSIONS_IF=hub0
   SESSIONS_IP=${HUB_ADDRESS%/*}
+  # Nothing is forwarded until the ruleset below replaces this one: the sessions' spokes connect as
+  # soon as the interface is there, and it stays in the pod where this script stops before that.
+  nft -f - <<RULES
+table inet sealskin_hold {
+  chain forward {
+    type filter hook forward priority -10; policy drop;
+  }
+}
+RULES
   ip link del hub0 2>/dev/null || true
   ip link add hub0 type wireguard
   key=$(key_file hub-key < "$CONF/hub.key")
