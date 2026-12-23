@@ -38,11 +38,25 @@ APK_FILENAME="sealskin-v${VERSION}.apk"
 AAB_FILENAME="sealskin-v${VERSION}.aab"
 rm -f "$APK_FILENAME" "$AAB_FILENAME"
 
+# Run Gradle in the generated project, again after a wait where a download failed: Maven Central
+# turns shared runners away with 429 for minutes at a time, and what did arrive is kept.
+gradle_run() {
+    local wait
+    for wait in 60 180 300 0; do
+        if (cd android && ./gradlew "$@") 2>&1 | tee android/gradle-run.log; then
+            return 0
+        fi
+        [[ "$wait" != 0 ]] && grep -qE "Could not (GET|HEAD) '" android/gradle-run.log || return 1
+        echo "A download failed; trying again in ${wait} s"
+        sleep "$wait"
+    done
+}
+
 if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
     echo "Building release APK signed with provided keystore"
     KEYSTORE=$(mktemp)
     echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
-    (cd android && ./gradlew assembleRelease bundleRelease)
+    gradle_run assembleRelease bundleRelease
     SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
     BUILD_TOOLS=$(ls -d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)
     "${BUILD_TOOLS}/apksigner" sign \
@@ -62,7 +76,7 @@ if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
     rm -f "$KEYSTORE"
 else
     echo "ANDROID_KEYSTORE_BASE64 not set, building debug-signed APK"
-    (cd android && ./gradlew assembleDebug)
+    gradle_run assembleDebug
     cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_FILENAME"
 fi
 
