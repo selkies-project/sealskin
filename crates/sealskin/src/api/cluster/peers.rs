@@ -127,6 +127,8 @@ pub(super) async fn join(
     })?;
     cluster::apply_registry(&app);
     app.cluster.store_wake.notify_one();
+    // The new node asks the others at once; those that have not heard of it refuse it.
+    let _ = tokio::time::timeout(Duration::from_secs(2), peer::announce(&app)).await;
     Ok(answer(StatusCode::OK, &admitted))
 }
 

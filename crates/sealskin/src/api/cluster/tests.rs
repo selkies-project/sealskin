@@ -299,7 +299,15 @@ async fn a_join_code_admits_one_node_that_proves_it() {
             .0,
         StatusCode::NOT_FOUND
     );
+    let (charlie, _) = other_node(&app, "charlie", &["runtime"], true);
+    self::status(&app, &charlie, Vec::new());
+    peer::tests::answer_calls([]);
     let (status, _, admitted) = call_full(&app, "POST", "/peer/join", &marks, &body(&proof)).await;
+    assert_eq!(
+        peer::tests::called(&charlie),
+        ["POST /peer/notify"],
+        "the others hear of it before it asks them"
+    );
     assert_eq!(status, StatusCode::OK, "{admitted}");
     assert_eq!(admitted["store_node"]["id"], json!("east"));
     assert_eq!(
