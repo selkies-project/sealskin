@@ -83,6 +83,7 @@ fn the_gateways_healthcheck_is_the_one_its_dockerfile_declares() {
             "Interval": seconds("interval"),
             "Timeout": seconds("timeout"),
             "StartPeriod": seconds("start-period"),
+            "StartInterval": seconds("start-interval"),
             "Retries": flag("retries").parse::<u64>().unwrap(),
         })
     );

@@ -83,6 +83,7 @@ fn healthcheck() -> Value {
         "Interval": 15_000_000_000_u64,
         "Timeout": 5_000_000_000_u64,
         "StartPeriod": 90_000_000_000_u64,
+        "StartInterval": 1_000_000_000_u64,
         "Retries": 3,
     })
 }
