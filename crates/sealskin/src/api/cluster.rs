@@ -30,7 +30,7 @@ mod peers;
 mod rooms;
 
 pub(super) use moves::{Asked as Sent, find_session, home_elsewhere, send_on};
-pub(super) use peers::{gather, read_again, reload, send};
+pub(super) use peers::{gather, gather_within, read_again, reload, send};
 pub(super) use rooms::notify_session_ended;
 #[cfg(test)]
 pub(super) use rooms::stop_container_in_session;

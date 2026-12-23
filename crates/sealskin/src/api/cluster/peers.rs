@@ -724,32 +724,48 @@ pub(in crate::api) async fn forward(
     Ok(response)
 }
 
-/// The JSON answers of every other answering node to the caller's request; a node that fails to
-/// answer is left out.
+/// The JSON answers of every other answering node to the caller's request, all asked at once; a
+/// node that fails to answer is left out.
 pub(in crate::api) async fn gather(
     app: &Shared,
     method: &Method,
     target: &str,
     user: &SignedIn,
 ) -> Vec<Value> {
+    gather_within(app, method, target, user, None).await
+}
+
+/// [`gather`], leaving out a node that takes longer than `limit`.
+pub(in crate::api) async fn gather_within(
+    app: &Shared,
+    method: &Method,
+    target: &str,
+    user: &SignedIn,
+    limit: Option<Duration>,
+) -> Vec<Value> {
     if user.forwarded || user.via == "key" || !app.cluster.is_clustered() {
         return Vec::new();
     }
-    let mut answers = Vec::new();
-    for node_id in cluster::members(app, None, true) {
-        if node_id == app.cluster.node_id {
-            continue;
-        }
-        let Ok(answer) = forward(app, method, target, None, Vec::new(), &node_id, user).await
-        else {
-            continue;
+    let ask = |node_id: String| async move {
+        let asked = async {
+            let answer = forward(app, method, target, None, Vec::new(), &node_id, user)
+                .await
+                .ok()
+                .filter(|answer| answer.status() == StatusCode::OK)?;
+            let body = to_bytes(answer.into_body(), usize::MAX).await.ok()?;
+            serde_json::from_slice::<Value>(&body).ok()
         };
-        if answer.status() == StatusCode::OK
-            && let Ok(body) = to_bytes(answer.into_body(), usize::MAX).await
-            && let Ok(document) = serde_json::from_slice::<Value>(&body)
-        {
-            answers.push(document);
+        match limit {
+            Some(limit) => tokio::time::timeout(limit, asked).await.ok().flatten(),
+            None => asked.await,
         }
-    }
-    answers
+    };
+    let others = cluster::members(app, None, true)
+        .into_iter()
+        .filter(|id| *id != app.cluster.node_id);
+    futures_util::future::join_all(others.map(ask))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }

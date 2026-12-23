@@ -205,9 +205,31 @@ fn records(map: &Map<String, Value>) -> Vec<Map<String, Value>> {
     map.values().filter_map(Value::as_object).cloned().collect()
 }
 
+/// How long the page waits for what other nodes tell of their images.
+const OTHERS_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Another node's answer as `others` lists it: its name and the state of each image there by
+/// application; a node of 0.5.3 lists them under `recipes`.
+fn elsewhere(answer: &Value) -> Value {
+    let images = answer.get("apps").or_else(|| answer.get("recipes"));
+    let status: Map<String, Value> = images
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| Some((item["app_id"].as_str()?.to_owned(), item["status"].clone())))
+        .collect();
+    json!({ "node": answer["node"], "status": status })
+}
+
 /// `GET /api/admin/bakery`: the recipes by name and the applications baked from them by theirs,
-/// with this node's state of each image, and the families a step renders for.
-pub(super) async fn list_recipes(State(app): State<Shared>, Admin(_): Admin) -> Response {
+/// with this node's state of each image and that of every other node that answers within
+/// [`OTHERS_WAIT`], and the families a step renders for.
+pub(super) async fn list_recipes(
+    State(app): State<Shared>,
+    Admin(admin): Admin,
+    method: axum::http::Method,
+    axum::Extension(target): axum::Extension<super::RawTarget>,
+) -> Response {
     let (recipes, bakes) = {
         let kept = app.bakery.read();
         (records(&kept.recipes), records(&kept.bakes))
@@ -228,6 +250,13 @@ pub(super) async fn list_recipes(State(app): State<Shared>, Admin(_): Admin) -> 
         })
         .collect();
     drop(catalog);
+    let mut others: Vec<Value> =
+        super::cluster::gather_within(&app, &method, &target.0, &admin, Some(OTHERS_WAIT))
+            .await
+            .iter()
+            .map(elsewhere)
+            .collect();
+    others.sort_by_key(|other| other["node"].as_str().unwrap_or_default().to_lowercase());
     recipes.sort_by_key(|view| view["name"].as_str().unwrap_or_default().to_lowercase());
     apps.sort_by_key(|view| view["app_name"].as_str().unwrap_or_default().to_lowercase());
     answer(
@@ -238,7 +267,7 @@ pub(super) async fn list_recipes(State(app): State<Shared>, Admin(_): Admin) -> 
             "recipes": recipes,
             "apps": apps,
             "families": bakery::families(),
-            "others": [],
+            "others": others,
         }),
     )
 }

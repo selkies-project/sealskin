@@ -2148,3 +2148,64 @@ async fn a_pool_name_reaches_nothing_outside_the_pools() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(outside.exists());
 }
+
+#[tokio::test]
+async fn other_nodes_are_asked_at_once_and_a_slow_one_holds_no_page_up() {
+    use cluster::peer::tests::{answer_calls, called};
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let nodes: Vec<String> = ["Zulu", "bravo", "python", "slow"]
+        .iter()
+        .map(|name| other_node(&app, name, &["runtime"], true).0)
+        .collect();
+    for node in &nodes {
+        status(&app, node, Vec::new());
+    }
+    let ready = json!({ "state": "ready" });
+    let page = "GET /api/admin/bakery".to_owned();
+    let answered = |node: usize, seconds: u64, body: Value| {
+        (
+            (nodes[node].clone(), page.clone()),
+            (
+                std::time::Duration::from_secs(seconds),
+                StatusCode::OK,
+                body,
+            ),
+        )
+    };
+    answer_calls([
+        answered(
+            0,
+            1,
+            json!({ "node": "Zulu", "apps": [{ "app_id": "a", "status": ready }], "recipes": [{ "id": "r" }] }),
+        ),
+        answered(1, 1, json!({ "node": "bravo", "apps": [] })),
+        answered(
+            2,
+            1,
+            json!({ "node": "python", "recipes": [{ "app_id": "b", "status": ready }] }),
+        ),
+        answered(3, 60, json!({ "node": "slow", "apps": [] })),
+    ]);
+    let began = std::time::Instant::now();
+    let (code, _, body) = call_full(
+        &app,
+        "GET",
+        "/api/admin/bakery",
+        &as_root(&app, state.path()).await,
+        "",
+    )
+    .await;
+    let took = began.elapsed().as_secs_f64();
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(
+        body["others"],
+        json!([
+            { "node": "bravo", "status": {} },
+            { "node": "python", "status": { "b": ready } },
+            { "node": "Zulu", "status": { "a": ready } },
+        ])
+    );
+    assert!((2.5..4.5).contains(&took), "{took}");
+    assert_eq!(called(&nodes[3]).len(), 1);
+}
