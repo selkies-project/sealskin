@@ -190,7 +190,7 @@ All paths are relative to the named home directory (or `_sealskin_shared_files`)
 | `GET /api/files/list/{home_dir}?path=&page=&per_page=&search=` | encrypted, user, persistent storage | A page of directory entries. |
 | `POST /api/files/create_folder/{home_dir}` | encrypted, user, persistent storage | `{"path", "folder_name"}`. |
 | `POST /api/files/delete/{home_dir}` | encrypted, user, persistent storage | `{"paths": [...]}` → a task id; deletion runs in the background. |
-| `GET /api/files/delete_status/{task_id}` | encrypted, user | Progress of a deletion. |
+| `GET /api/files/delete_status/{task_id}` | encrypted, user | Progress of a deletion, on whichever node it runs. |
 | `GET /api/files/download/chunk/{home_dir}?path=&chunk_index=` | encrypted, user, persistent storage | One chunk of a file, base64, with `is_last_chunk`. |
 | `POST /api/files/upload_to_dir/{home_dir}` | encrypted, user, persistent storage | Finalise an upload into a directory (`path`, `filename`, `upload_id`, `total_chunks`). |
 | `POST /api/files/launch_from_storage` | encrypted, user, persistent storage | Returns a launch context for a server-side file; the client opens the launcher with it. |
@@ -199,7 +199,7 @@ All paths are relative to the named home directory (or `_sealskin_shared_files`)
 
 | Method and path | Auth | Purpose |
 | --- | --- | --- |
-| `POST /api/files/share` | encrypted, user, public sharing | `{"home_dir", "path", "password"?, "expiry_hours"?}` → share info including its URL. |
+| `POST /api/files/share` | encrypted, user, public sharing | `{"home_dir", "path", "password"?, "expiry_hours"?}` → share info including its URL; `409` for a home directory on another node. |
 | `GET /api/files/shares` | encrypted, user, public sharing | The caller's shares. |
 | `DELETE /api/files/share/{share_id}` | encrypted, user, public sharing | Revoke a share. |
 | `GET /public/{share_id}` | none | The file, or a password form. |

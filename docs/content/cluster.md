@@ -177,8 +177,8 @@ A launch goes to one node:
 2. Otherwise the candidates are the answering `runtime` nodes in pools open
    to the user, under their session cap (`SEALSKIN_NODE_MAX_SESSIONS`), and,
    for a GPU session, with a GPU free of a kind the session can use.
-3. The one with the fewest sessions per CPU wins, the node the user is signed
-   in at on a tie. The launcher can name a pool or a node instead.
+3. The one with the fewest sessions per CPU wins, launches under way counted,
+   the node the user is signed in at on a tie. The launcher can name a pool or a node instead.
 
 The frontend forwards the launch to that node and proxies the session from
 it. The session's credentials never leave the node that runs it.
@@ -226,8 +226,9 @@ The server warns at startup of a kind it does not know and of a device in
 
 A home directory lives on one node. The cluster records which
 (`cluster/homes/<user>.yml`), sessions that mount it start there, and the file
-manager reaches it through any frontend. A new home directory is created on
-the node placement picks.
+manager reaches it through any frontend. A public link to a file in it is
+made and served by that node alone: sign in there to share one. A new home
+directory is created on the node placement picks.
 
 **Moving** a home directory sends it to another node: stop the sessions using
 it, then choose **Move** beside it, in the dashboard for any user or in the
