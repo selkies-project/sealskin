@@ -517,6 +517,9 @@ mod tests {
     struct Engine {
         /// Inspections of a router just made that find its health check still running.
         slow_router: usize,
+        /// Refusals of the router's name, which a request without an answer holds, until the
+        /// engine shows the container that one made.
+        router_held: usize,
         /// The router ends as soon as it starts, and the engine starts it again.
         falling_router: bool,
         /// Looks at a falling router on an engine that takes long to start it, so that every other
@@ -732,6 +735,16 @@ mod tests {
                         "Config": { "Image": body["Image"], "Labels": body["Labels"] },
                         "NetworkSettings": { "Networks": { served: { "IPAddress": "172.18.0.9" } } },
                     });
+                    if engine.router_held > 0 {
+                        engine.router_held -= 1;
+                        if engine.router_held == 0 {
+                            engine.routers.insert(name.clone(), router);
+                        }
+                        let message = format!(
+                            "Conflict. The container name \"/{name}\" is already in use by container \"c3bc\"."
+                        );
+                        return Some(Reply::Json(409, json!({ "message": message })));
+                    }
                     engine.routers.insert(name.clone(), router);
                     if let Some(network) = mode.and_then(|mode| engine.networks.get_mut(&mode)) {
                         network["Containers"][&name] = json!({ "Name": name });
@@ -1670,6 +1683,27 @@ mod tests {
         drop(launched);
         let owned = managed_instances("sealskin").await.expect("listed");
         assert_eq!(owned.len(), 1, "the session's alone: {owned:?}");
+    }
+
+    #[tokio::test]
+    async fn a_router_the_engine_still_makes_for_an_earlier_launch_is_waited_for() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let port = free_port();
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.router_held = 2;
+            engine.serve_port = Some(port);
+        }
+        let _engine = engine_stand(&engine).await;
+        let spec = spec(port, json!({}), None);
+        let launched = launched_from(SESSION, &spec, container_host(), "10.232.0.0/16").await;
+        if let Err(LaunchError::Refused(_, why) | LaunchError::Failed(why)) = &launched {
+            panic!("{why}");
+        }
+        let engine = engine.lock().expect("not poisoned");
+        assert_eq!(engine.routers.len(), 1);
+        assert!(!engine.removed.iter().any(|path| path.contains("router")));
     }
 
     #[tokio::test]

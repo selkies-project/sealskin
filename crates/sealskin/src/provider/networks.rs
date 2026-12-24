@@ -696,10 +696,40 @@ async fn infrastructure(
             options.insert("environment".into(), json!({ "SESSIONS_NET": router.pool }));
             options.insert("network".into(), json!(served_network(host)));
             options.insert("restart_policy".into(), json!({ "Name": "unless-stopped" }));
-            super::run_container(client, &options).await?
+            made_once(client, name, &options).await?
         }
     };
     up(client, &id, name, router.image).await
+}
+
+/// Make and start the container `name`, or take the one the engine is still making for a request
+/// it left unanswered (one that took longer than a call may, or a server that ended meanwhile): it
+/// refuses the name, and shows no container of it, until that one is made or given up.
+async fn made_once(
+    client: &Client,
+    name: &str,
+    options: &Map<String, Value>,
+) -> Result<String, Failure> {
+    for _ in 0..ROUTER_SECONDS {
+        match super::run_container(client, options).await {
+            Err(failure)
+                if failure.status == Some(StatusCode::CONFLICT)
+                    && failure.message.contains("already in use") => {}
+            other => return other,
+        }
+        if let Some(found) = inspect(client, "containers", name).await?
+            && let Some(id) = start_again(client, name, &found).await?
+        {
+            return Ok(id);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    Err(Failure {
+        status: None,
+        message: format!(
+            "Docker is still making {name} for an earlier launch; try again in a minute."
+        ),
+    })
 }
 
 /// The address of the session's resolver for `servers` on its network `network`, made and joined
