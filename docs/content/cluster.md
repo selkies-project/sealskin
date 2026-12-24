@@ -234,7 +234,9 @@ directory is created on the node placement picks.
 it, then choose **Move** beside it, in the dashboard for any user or in the
 launcher for your own where the switch **Allow Moving Home Directories Between
 Nodes** allows. The directory is streamed over the peer listener, and only when the other node
-has all of it does the record change and the original go.
+has all of it does the record change and the original go. Until then launches
+into it and changes to its files are refused, and closing the page does not
+stop the move.
 
 ## Shared files
 

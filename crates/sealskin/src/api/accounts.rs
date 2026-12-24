@@ -646,6 +646,7 @@ async fn home_elsewhere(
 
 /// Delete a home directory this node holds.
 fn remove_home(app: &Shared, username: &str, home: &str) -> Result<Response, HttpError> {
+    let _held = super::cluster::InUse::of(username, home)?;
     users::delete_home_dir(storage(app), username, home).map_err(refusal(StatusCode::NOT_FOUND))?;
     app.storage_usage
         .changed(&storage(app).join(username).join(home));

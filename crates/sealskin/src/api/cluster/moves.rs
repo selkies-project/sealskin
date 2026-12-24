@@ -8,9 +8,9 @@
 //! that node has unpacked all of it records the new location and deletes its own copy. A request
 //! about a home another node holds is sent on to that node.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -31,8 +31,89 @@ use crate::{fsutil, users};
 /// Bytes read from tar at a time.
 const CHUNK: usize = 1024 * 1024;
 
-/// The homes being moved, by user and name.
-static MOVING: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Mutex::default);
+/// A home directory, by user and name.
+type Home = (String, String);
+
+/// The homes being moved, and how many launches and requests use each of the others.
+#[derive(Default)]
+struct Busy {
+    moving: HashSet<Home>,
+    used: HashMap<Home, usize>,
+}
+
+static BUSY: LazyLock<Mutex<Busy>> = LazyLock::new(Mutex::default);
+
+fn busy() -> MutexGuard<'static, Busy> {
+    BUSY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A home directory in use by a launch or a request until dropped: no move of it starts.
+#[derive(Debug)]
+pub(in crate::api) struct InUse(Home);
+
+impl InUse {
+    /// # Errors
+    ///
+    /// 409 while the home is being moved: what is written to it then would go with this copy.
+    pub(in crate::api) fn of(username: &str, home: &str) -> Result<Self, HttpError> {
+        let key = (username.to_owned(), home.to_owned());
+        let mut busy = busy();
+        if busy.moving.contains(&key) {
+            return Err(being_moved());
+        }
+        *busy.used.entry(key.clone()).or_default() += 1;
+        Ok(Self(key))
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let mut busy = busy();
+        if let Some(count) = busy.used.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                busy.used.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// A move under way until dropped, however it ends.
+struct Moving(Home);
+
+impl Moving {
+    fn of(username: &str, home: &str) -> Result<Self, HttpError> {
+        let key = (username.to_owned(), home.to_owned());
+        let mut busy = busy();
+        if busy.used.contains_key(&key) {
+            return Err(in_use());
+        }
+        if !busy.moving.insert(key.clone()) {
+            return Err(being_moved());
+        }
+        Ok(Self(key))
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        busy().moving.remove(&self.0);
+    }
+}
+
+fn being_moved() -> HttpError {
+    HttpError::new(
+        StatusCode::CONFLICT,
+        "This home directory is being moved already.",
+    )
+}
+
+fn in_use() -> HttpError {
+    HttpError::new(
+        StatusCode::CONFLICT,
+        "Stop the sessions using this home directory first.",
+    )
+}
 
 /// The directory of a user's home on this node.
 fn home_path(app: &Shared, username: &str, home: &str) -> Result<PathBuf, HttpError> {
@@ -159,29 +240,13 @@ async fn migrate(
             "That node runs no sessions or is not answering.",
         ));
     }
+    // Claimed before the look at the sessions: a launch either holds the home by then, or is refused.
+    let moving = Moving::of(username, home)?;
     if is_mounted(app, &path) {
-        return Err(HttpError::new(
-            StatusCode::CONFLICT,
-            "Stop the sessions using this home directory first.",
-        ));
+        return Err(in_use());
     }
-    let key = (username.to_owned(), home.to_owned());
-    if !MOVING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key.clone())
-    {
-        return Err(HttpError::new(
-            StatusCode::CONFLICT,
-            "This home directory is being moved already.",
-        ));
-    }
-    let moved = transfer(app, username, home, target, &path).await;
-    MOVING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&key);
-    moved?;
+    transfer(app, username, home, target, &path).await?;
+    drop(moving);
     Ok(answer(
         StatusCode::OK,
         &json!({ "status": "success", "node": target }),
@@ -649,6 +714,16 @@ fn about(method: &axum::http::Method, path: &str) -> Option<About> {
     })
 }
 
+/// The home directory a request is about: the one its path names, else its body's `home_name`.
+fn home_named(named: Option<&str>, document: &Value) -> Option<String> {
+    named.map(str::to_owned).or_else(|| {
+        document
+            .get("home_name")
+            .filter(|home| users::truthy(Some(home)))
+            .map(crate::yaml::python_str)
+    })
+}
+
 /// Where a request about a session or home directory is answered: the node that runs the
 /// session, holds the home, or placement picks for a new one; none for this node.
 async fn node_for(
@@ -661,12 +736,7 @@ async fn node_for(
     Ok(match about {
         About::Session(session_id) => elsewhere(find_session(app, &session_id).await),
         About::Home(named) => {
-            let home = named.or_else(|| {
-                document
-                    .get("home_name")
-                    .filter(|home| users::truthy(Some(home)))
-                    .map(crate::yaml::python_str)
-            });
+            let home = home_named(named.as_deref(), document);
             elsewhere(home.and_then(|home| app.cluster.node_of_home(&user.username, &home)))
         }
         About::NewHome(owner) => {
@@ -740,19 +810,40 @@ pub(in crate::api) async fn send_on(
     // sent anywhere; the user's shared files are answered here.
     let own_home = matches!(&about, About::Home(_) | About::NewHome(None));
     let shared_files = matches!(&about, About::Home(Some(name)) if name == SHARED_FILES);
+    let document: Value =
+        serde_json::from_slice(if body.is_empty() { b"{}" } else { &body }).unwrap_or(Value::Null);
+    // Held while the request changes it here, so that nothing is written behind a move's copy.
+    let changed = match &about {
+        About::Home(named) if parts.method != axum::http::Method::GET && !shared_files => {
+            home_named(named.as_deref(), &document)
+        }
+        _ => None,
+    };
+    let hold = || {
+        changed
+            .as_deref()
+            .map(|home| InUse::of(&user.username, home))
+            .transpose()
+    };
     if stays_here(&app, &user)
         || shared_files
         || (own_home && !users::truthy(user.effective.get("persistent_storage")))
     {
+        let _held = match hold() {
+            Ok(held) => held,
+            Err(refused) => return refused.into_response(),
+        };
         return next
             .run(Request::from_parts(parts, axum::body::Body::from(body)))
             .await;
     }
-    let document: Value =
-        serde_json::from_slice(if body.is_empty() { b"{}" } else { &body }).unwrap_or(Value::Null);
     let node_id = match node_for(&app, about, &document, &user).await {
         Ok(Some(node_id)) => node_id,
         Ok(None) => {
+            let _held = match hold() {
+                Ok(held) => held,
+                Err(refused) => return refused.into_response(),
+            };
             return next
                 .run(Request::from_parts(parts, axum::body::Body::from(body)))
                 .await;

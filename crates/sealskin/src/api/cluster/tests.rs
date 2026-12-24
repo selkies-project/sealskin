@@ -746,6 +746,62 @@ async fn a_home_sent_whole_is_unpacked_in_place_and_one_that_is_not_leaves_nothi
 }
 
 #[tokio::test]
+async fn a_home_on_its_way_is_neither_launched_into_nor_changed_nor_deleted() {
+    use cluster::peer::tests::answer_calls;
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    status(&app, &bravo, Vec::new());
+    let home = Path::new(&app.settings.storage_path).join("admin/voyage");
+    std::fs::create_dir_all(&home).expect("a home");
+    let records = Path::new(&app.settings.cluster_path);
+    crate::homes::record_home(records, "admin", "voyage", Some(&app.cluster.node_id))
+        .expect("recorded");
+    answer_calls([(
+        (bravo.clone(), "PUT /peer/homes/admin/voyage".to_owned()),
+        (
+            std::time::Duration::from_millis(1500),
+            StatusCode::OK,
+            json!({ "status": "success" }),
+        ),
+    )]);
+    let headers = as_root(&app, state.path()).await;
+    let to = json!({ "node": bravo }).to_string();
+    let path = "/api/cluster/homedirs/voyage/move";
+    let folder = "/api/files/create_folder/voyage";
+    let named = json!({ "path": "/", "folder_name": "late" }).to_string();
+    {
+        let _launch = super::moves::InUse::of("admin", "voyage").expect("free");
+        let (code, _, _) = call_full(&app, "POST", path, &headers, &to).await;
+        assert_eq!(code, StatusCode::CONFLICT, "a launch is mounting it");
+    }
+    let meanwhile = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            super::moves::InUse::of("admin", "voyage").is_err(),
+            "no launch now"
+        );
+        let (code, _, body) = call_full(&app, "POST", folder, &headers, &named).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        let (code, _, body) = call_full(&app, "DELETE", "/api/homedirs/voyage", &headers, "").await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        assert!(home.is_dir() && !home.join("late").exists());
+    };
+    let ((code, _, body), ()) =
+        tokio::join!(call_full(&app, "POST", path, &headers, &to), meanwhile);
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(
+        app.cluster.node_of_home("admin", "voyage").as_deref(),
+        Some(bravo.as_str())
+    );
+    assert!(!home.exists());
+    assert!(
+        super::moves::InUse::of("admin", "voyage").is_ok(),
+        "and let go"
+    );
+}
+
+#[tokio::test]
 async fn the_audit_log_is_searched_and_paged_newest_first() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());

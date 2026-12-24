@@ -37,6 +37,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use serde_json::{Map, Value, json};
 
+use super::super::cluster::InUse;
 use super::super::{Document, HttpError, Shared, SignedIn, answer};
 use super::{check_storage, ephemeral_base, model, save_sessions, text};
 use crate::form::{Field, Kind};
@@ -855,7 +856,8 @@ fn new_ephemeral_dir(app: &Shared, suffix: &str) -> PathBuf {
     path
 }
 
-/// The home and shared files of a new session.
+/// The home and shared files of a new session, and what holds a home of the user's where it is
+/// until the session is recorded.
 async fn resolve_storage(
     app: &Shared,
     installed: &Map<String, Value>,
@@ -864,11 +866,11 @@ async fn resolve_storage(
     effective: &Map<String, Value>,
     home_name: Option<&str>,
     forced: Option<&Path>,
-) -> Result<(PathBuf, Option<PathBuf>), HttpError> {
+) -> Result<(PathBuf, Option<PathBuf>, Option<InUse>), HttpError> {
     let persistent_allowed = truthy(effective.get("persistent_storage"));
     if let Some(forced) = forced {
         let _ = fsutil::make_dirs(forced.to_path_buf(), 0o700).await;
-        return Ok((forced.to_path_buf(), None));
+        return Ok((forced.to_path_buf(), None, None));
     }
     let storage = Path::new(&app.settings.storage_path);
     let name = installed["name"].as_str().unwrap_or_default();
@@ -893,11 +895,9 @@ async fn resolve_storage(
             persistent_allowed && home_name.is_none_or(|home| home.to_lowercase() != "cleanroom");
         if persistent {
             let invalid = || HttpError::new(StatusCode::BAD_REQUEST, "Invalid user storage path.");
-            let home = fsutil::safe_join(
-                storage,
-                &[username, &format!("auto-{}", sanitize_for_filename(name))],
-            )
-            .ok_or_else(invalid)?;
+            let own = format!("auto-{}", sanitize_for_filename(name));
+            let in_use = InUse::of(username, &own)?;
+            let home = fsutil::safe_join(storage, &[username, &own]).ok_or_else(invalid)?;
             let shared = fsutil::safe_join(storage, &[username, users::SHARED_FILES_DIR])
                 .ok_or_else(invalid)?;
             if !home.exists() {
@@ -908,7 +908,7 @@ async fn resolve_storage(
                 let _ = tokio::task::spawn_blocking(move || copytree(&from, &to)).await;
                 app.storage_usage.changed(&home);
             }
-            return Ok((home, Some(shared)));
+            return Ok((home, Some(shared), Some(in_use)));
         }
         let home = ephemeral_base(app).join(crate::catalog::random_uuid());
         log::info!(
@@ -916,7 +916,7 @@ async fn resolve_storage(
         );
         let to = home.clone();
         let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
-        return Ok((home, Some(new_ephemeral_dir(app, "_shared"))));
+        return Ok((home, Some(new_ephemeral_dir(app, "_shared")), None));
     }
     let persistent = persistent_allowed && truthy(installed.get("home_directories"));
     let home_name = if persistent {
@@ -936,17 +936,19 @@ async fn resolve_storage(
         if !users::is_plain_name(home_name) || home_name == users::SHARED_FILES_DIR {
             return Err(missing());
         }
+        let in_use = InUse::of(username, home_name)?;
         let own = fsutil::safe_join(storage, &[username]).ok_or_else(missing)?;
         let home = fsutil::safe_join(&own, &[home_name]).ok_or_else(missing)?;
         let shared = fsutil::safe_join(&own, &[users::SHARED_FILES_DIR]).ok_or_else(missing)?;
         if !home.is_dir() {
             return Err(missing());
         }
-        return Ok((home, Some(shared)));
+        return Ok((home, Some(shared), Some(in_use)));
     }
     Ok((
         new_ephemeral_dir(app, ""),
         Some(new_ephemeral_dir(app, "_shared")),
+        None,
     ))
 }
 
@@ -1729,7 +1731,8 @@ pub(in crate::api) async fn launch_application(
     let password = crate::catalog::random_uuid();
     let timezone = spec::resolve_timezone(&[timezone.as_deref()]);
     app.running.step(followed, "storage", &[]);
-    let (home, shared) = resolve_storage(
+    // Held until the session is recorded, which is what a move looks at.
+    let (home, shared, _in_use) = resolve_storage(
         app,
         &installed,
         &session_id,
@@ -2404,7 +2407,7 @@ mod tests {
                 resolve_storage(&app, &app_1, "s1", "attacker", &allowed, Some(home), None).await
             }
         };
-        let (own, _) = resolve("work").await.expect("its home");
+        let (own, ..) = resolve("work").await.expect("its home");
         assert_eq!(
             own,
             std::fs::canonicalize(storage.join("attacker/work")).expect("real")
