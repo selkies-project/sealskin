@@ -48,23 +48,14 @@ fn comparable(value: &Value) -> Value {
     serde_json::from_str(&value.to_string()).expect("JSON")
 }
 
-/// The document with the strings that hold a line break YAML 1.1 has and YAML 1.2 has not taken out.
-fn without_old_breaks(value: &Value) -> Value {
+/// The document with U+0085 as PyYAML reads back the one it wrote: a space.
+fn without_next_line(value: &Value) -> Value {
     match value {
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .filter(|item| {
-                    !item
-                        .as_str()
-                        .is_some_and(|text| text.contains(['\u{85}', '\u{2028}', '\u{2029}']))
-                })
-                .map(without_old_breaks)
-                .collect(),
-        ),
+        Value::String(text) => Value::String(text.replace('\u{85}', " ")),
+        Value::Array(items) => Value::Array(items.iter().map(without_next_line).collect()),
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, item)| (key.clone(), without_old_breaks(item)))
+                .map(|(key, item)| (key.clone(), without_next_line(item)))
                 .collect(),
         ),
         other => other.clone(),
@@ -74,10 +65,10 @@ fn without_old_breaks(value: &Value) -> Value {
 #[test]
 fn what_pyyaml_wrote_reads_back_as_the_document() {
     for (name, document, unicode, ascii) in cases() {
-        let document = without_old_breaks(&document);
+        let document = without_next_line(&document);
         let (unicode, ascii) = (
-            without_old_breaks(&parse(&unicode).expect("YAML")),
-            without_old_breaks(&parse(&ascii).expect("YAML")),
+            without_next_line(&parse(&unicode).expect("YAML")),
+            without_next_line(&parse(&ascii).expect("YAML")),
         );
         assert_eq!(comparable(&unicode), document, "{name}.yml");
         assert_eq!(comparable(&ascii), document, "{name}.ascii.yml");
@@ -136,14 +127,29 @@ fn comments_are_passed_over() {
 }
 
 #[test]
-fn an_integer_past_64_bits_is_a_float() {
+fn a_text_with_a_unicode_line_break_reads_back_as_it_was_written() {
+    for text in [
+        "a\u{2028}b",
+        "\u{2029}",
+        "a\u{2028}",
+        "a\u{2028}\nb",
+        "a\n\u{2028}b",
+        "it's\u{2028}\u{2028}so",
+    ] {
+        for document in [
+            Value::from(text),
+            serde_json::json!({ "note": [text], text: 1 }),
+        ] {
+            let written = dump(&document, true);
+            assert_eq!(parse(&written).expect("YAML"), document, "{written:?}");
+        }
+    }
+    // As PyYAML reads them.
     assert_eq!(
-        parse("[99999999999999999999, -99999999999999999999, 18446744073709551615, 0xFFFFFFFFFFFFFFFFF]")
+        parse("- 'a \u{85}  b'\n- 'a \u{2028} \u{85} b'\n- 'a\r\n\r\n  b\u{2029}'\n")
             .expect("YAML"),
-        serde_json::json!([1e20, -1e20, u64::MAX, 295_147_905_179_352_830_000.0])
+        serde_json::json!(["a b", "a\u{2028}\nb", "a\nb\u{2029}"])
     );
-    let decimal = format!("1{}", "0".repeat(60));
-    assert_eq!(parse(&decimal).expect("YAML"), serde_json::json!(1e60));
 }
 
 #[test]
@@ -161,4 +167,15 @@ fn what_follows_the_document_is_an_error() {
         parse("---\na: 1\n...\n# the end\n").expect("YAML"),
         serde_json::json!({"a": 1})
     );
+}
+
+#[test]
+fn an_integer_past_64_bits_is_a_float() {
+    assert_eq!(
+        parse("[99999999999999999999, -99999999999999999999, 18446744073709551615, 0xFFFFFFFFFFFFFFFFF]")
+            .expect("YAML"),
+        serde_json::json!([1e20, -1e20, u64::MAX, 295_147_905_179_352_830_000.0])
+    );
+    let decimal = format!("1{}", "0".repeat(60));
+    assert_eq!(parse(&decimal).expect("YAML"), serde_json::json!(1e60));
 }

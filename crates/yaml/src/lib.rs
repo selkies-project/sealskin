@@ -9,8 +9,10 @@
 //! 1.1 rules PyYAML resolves by (`yes` and `off` are flags, `017` is octal, `1e5` is text, `1:30` is
 //! sexagesimal), where a YAML 1.2 reader would read some of what PyYAML writes unquoted as another
 //! type. A date or time stays its text, a decimal integer past 64 bits is read as a float, and an
-//! infinite or undefined float, which JSON cannot hold, is read as null. U+0085, U+2028, and U+2029, line breaks to YAML 1.1 and text to the parser,
-//! are read as text where a quoted scalar folds at one. A text of more than one document is refused.
+//! infinite or undefined float, which JSON cannot hold, is read as null. U+0085, U+2028, and U+2029,
+//! line breaks to YAML 1.1 and text to the parser, are folded as PyYAML folds them in a
+//! single-quoted scalar, the one place it writes them bare, and are text anywhere else. A text of
+//! more than one document is refused.
 //!
 //! Writing is PyYAML's `safe_dump` with `sort_keys=False`, reproduced byte for byte: block
 //! collections with two-space indentation and the sequences of a mapping not indented under its
@@ -24,7 +26,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
-use granit_parser::{Event, Parser};
+use granit_parser::{Event, Parser, Span};
 use regex::Regex;
 pub use serde_json::Value;
 use serde_json::{Map, Number};
@@ -57,6 +59,7 @@ impl Error {
 /// tag PyYAML's safe loader refuses.
 pub fn parse(text: &str) -> Result<Value, Error> {
     let mut loader = Loader {
+        text,
         events: Parser::new_from_str(text),
         anchors: HashMap::new(),
     };
@@ -64,14 +67,14 @@ pub fn parse(text: &str) -> Result<Value, Error> {
     // To the end: what follows the document is an error to report, not values to lose.
     loop {
         match loader.next()? {
-            None | Some(Event::StreamEnd { .. }) => return Ok(document.unwrap_or_default()),
-            Some(Event::DocumentStart { .. }) if document.is_some() => {
+            None | Some((Event::StreamEnd { .. }, _)) => return Ok(document.unwrap_or_default()),
+            Some((Event::DocumentStart { .. }, _)) if document.is_some() => {
                 return Err(Error("a text of more than one document".into()));
             }
-            Some(Event::DocumentStart { .. }) => {
+            Some((Event::DocumentStart { .. }, _)) => {
                 document = Some(match loader.next()? {
-                    None | Some(Event::DocumentEnd { .. }) => Value::Null,
-                    Some(event) => loader.node(event)?,
+                    None | Some((Event::DocumentEnd { .. }, _)) => Value::Null,
+                    Some((event, span)) => loader.node(event, &span)?,
                 });
             }
             Some(_) => {}
@@ -80,24 +83,25 @@ pub fn parse(text: &str) -> Result<Value, Error> {
 }
 
 struct Loader<'input> {
+    text: &'input str,
     events: Parser<'input, granit_parser::StrInput<'input>>,
     anchors: HashMap<usize, Value>,
 }
 
 impl<'input> Loader<'input> {
     /// The next event that is not a comment, which loading passes over.
-    fn next(&mut self) -> Result<Option<Event<'input>>, Error> {
+    fn next(&mut self) -> Result<Option<(Event<'input>, Span)>, Error> {
         loop {
             match self.events.next() {
                 None => return Ok(None),
                 Some(Ok((Event::Comment { .. }, _))) => {}
-                Some(Ok((event, _))) => return Ok(Some(event)),
+                Some(Ok(event)) => return Ok(Some(event)),
                 Some(Err(error)) => return Err(Error(error.to_string())),
             }
         }
     }
 
-    fn node(&mut self, event: Event<'input>) -> Result<Value, Error> {
+    fn node(&mut self, event: Event<'input>, span: &Span) -> Result<Value, Error> {
         let (value, anchor) = match event {
             Event::Alias { anchor_id, .. } => {
                 return self
@@ -114,14 +118,21 @@ impl<'input> Loader<'input> {
                 ..
             } => {
                 let tag = tag.map(|tag| (tag.is_yaml_core_schema(), tag.suffix().to_owned()));
-                (scalar(&value, style.is_plain(), tag)?, anchor_id)
+                let folded = style
+                    .is_single_quoted()
+                    .then(|| span.slice(self.text))
+                    .flatten()
+                    .filter(|raw| raw.contains(['\u{85}', '\u{2028}', '\u{2029}']))
+                    .map(single_quoted);
+                let text = folded.as_deref().unwrap_or(&value);
+                (scalar(text, style.is_plain(), tag)?, anchor_id)
             }
             Event::SequenceStart { anchor_id, .. } => {
                 let mut items = Vec::new();
                 loop {
                     match self.next()? {
-                        Some(Event::SequenceEnd { .. }) | None => break,
-                        Some(event) => items.push(self.node(event)?),
+                        Some((Event::SequenceEnd { .. }, _)) | None => break,
+                        Some((event, span)) => items.push(self.node(event, &span)?),
                     }
                 }
                 (Value::Array(items), anchor_id)
@@ -140,14 +151,14 @@ impl<'input> Loader<'input> {
         let mut merged = Map::new();
         let mut own = Map::new();
         loop {
-            let key = match self.next()? {
-                Some(Event::MappingEnd { .. }) | None => break,
+            let (key, span) = match self.next()? {
+                Some((Event::MappingEnd { .. }, _)) | None => break,
                 Some(event) => event,
             };
             let merge = matches!(&key, Event::Scalar { value, style, tag: None, .. } if style.is_plain() && value == "<<");
-            let key = key_text(&self.node(key)?);
+            let key = key_text(&self.node(key, &span)?);
             let value = match self.next()? {
-                Some(event) => self.node(event)?,
+                Some((event, span)) => self.node(event, &span)?,
                 None => Value::Null,
             };
             if merge {
@@ -171,6 +182,53 @@ impl<'input> Loader<'input> {
         }
         merged.extend(own);
         Ok(merged)
+    }
+}
+
+/// The text of a single-quoted scalar, given with its quotes, as PyYAML's `scan_flow_scalar` reads
+/// it: `''` is a quote, and blanks around a line break go, with a lone `\n` or U+0085 read as a
+/// space and U+2028 and U+2029 kept.
+fn single_quoted(raw: &str) -> String {
+    let inner = raw.strip_prefix('\'').unwrap_or(raw);
+    let inner = inner.strip_suffix('\'').unwrap_or(inner);
+    let mut out = String::new();
+    let mut rest = inner.chars().peekable();
+    // The blanks read since the last character, and the line breaks after them.
+    let (mut blanks, mut breaks) = (String::new(), Vec::new());
+    loop {
+        match rest.next() {
+            Some(blank @ (' ' | '\t')) => {
+                if breaks.is_empty() {
+                    blanks.push(blank);
+                }
+            }
+            Some(br @ ('\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}')) => {
+                if br == '\r' {
+                    rest.next_if_eq(&'\n');
+                }
+                breaks.push(if matches!(br, '\r' | '\u{85}') {
+                    '\n'
+                } else {
+                    br
+                });
+            }
+            next => {
+                match breaks.as_slice() {
+                    [] => out.push_str(&blanks),
+                    ['\n'] => out.push(' '),
+                    ['\n', more @ ..] | more => out.extend(more),
+                }
+                blanks.clear();
+                breaks.clear();
+                let Some(ch) = next else {
+                    return out;
+                };
+                if ch == '\'' {
+                    rest.next_if_eq(&'\'');
+                }
+                out.push(ch);
+            }
+        }
     }
 }
 
