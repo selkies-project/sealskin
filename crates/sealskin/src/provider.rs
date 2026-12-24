@@ -1344,15 +1344,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_network_that_fails_once_takes_no_later_session_off_a_network_of_its_own() {
+        const BUSY: &str = "failed to create the macvlan port: device or resource busy";
         let engine = Shared::default();
         servers_network(&engine);
-        engine.lock().expect("not poisoned").join_refused = Some("Address already in use");
+        engine.lock().expect("not poisoned").join_refused = Some(BUSY);
         let _engine = engine_stand(&engine).await;
         let (port, pool) = (free_port(), "10.246.0.0/16");
         engine.lock().expect("not poisoned").serve_port = Some(port);
         let spec = spec(port, json!({}), None);
         match launched_from(SESSION, &spec, container_host(), pool).await {
-            Err(LaunchError::Refused(_, why)) => assert_eq!(why, "Address already in use"),
+            Err(LaunchError::Refused(_, why)) => assert_eq!(why, BUSY),
             _ => panic!("a launch without its network goes on beside the others' sessions"),
         }
         assert!(made_of(&engine.lock().expect("not poisoned"), "session").is_empty());

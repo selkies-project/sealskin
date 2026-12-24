@@ -415,11 +415,12 @@ pub async fn make(
 
 /// Whether the engine refused a network or a link on one because it, or its kernel, has no macvlan
 /// or none of the dummy links its internal macvlan networks hang off; any other refusal is one
-/// network's.
+/// network's, though Docker names macvlan in it as well ("failed to create the macvlan port: ").
 #[must_use]
 pub fn lacks_macvlan(failure: &Failure) -> bool {
     let message = failure.message.to_lowercase();
-    failure.status.is_some() && (message.contains("macvlan") || message.contains("not supported"))
+    failure.status.is_some()
+        && (message.contains("not supported") || message.contains("plugin \"macvlan\""))
 }
 
 /// What a launch is refused with where its network fails.
