@@ -1086,6 +1086,31 @@ async fn a_gateway_an_earlier_server_started_takes_no_new_session_while_it_has_a
 }
 
 #[tokio::test]
+async fn an_updated_server_joins_the_network_an_earlier_ones_vpn_sessions_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    server_on(&app, &running, Some("sealskin"), false);
+    let key = render::key_for("mullvad", "one");
+    let name = name_of(&key);
+    fleet(&running, |fleet| {
+        fleet.earlier_gateway(&name, "2026-10-14T00:00:00Z")
+    });
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("s".into(), json!({ "vpn": { "key": key } }));
+    reconcile(&app).await;
+    fleet(&running, |fleet| {
+        assert_eq!(
+            fleet.networks[&name].joined.get("sealskin"),
+            Some(&server_join("sealskin")["EndpointConfig"]),
+            "with forwarding off there"
+        );
+        assert!(fleet.containers.contains_key(&name));
+    });
+}
+
+#[tokio::test]
 async fn a_server_started_again_beside_its_gateways_is_held_again() {
     let dir = tempfile::tempdir().unwrap();
     let (app, running) = on_docker(dir.path(), &[]).await;

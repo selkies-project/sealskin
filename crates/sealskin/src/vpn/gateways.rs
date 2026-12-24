@@ -1550,7 +1550,7 @@ async fn running_gateways(client: &Client, instance: &str) -> Result<Vec<Value>,
 
 /// Keep the gateways of this node in step with its sessions: one no session or launch references
 /// is stopped once it has been there for [`ORPHAN_GRACE`]; one that is down is brought back
-/// ([`mend`]).
+/// ([`mend`]); and the server is on the network the sessions of an earlier server's gateway share.
 pub async fn reconcile(app: &Arc<App>) {
     if let Some(kube) = crate::backend::kube(app) {
         match kube {
@@ -1612,7 +1612,33 @@ pub async fn reconcile(app: &Arc<App>) {
             }
             continue;
         }
+        if container["Config"]["Labels"][LAYOUT_LABEL.0] != LAYOUT_LABEL.1
+            && let Err(failure) = rejoin_earlier(&client, app, name).await
+        {
+            log::error!("Could not join the sessions of the VPN gateway {name} again: {failure}");
+        }
     }
+}
+
+/// Put the server's container on the network `name` of a gateway an earlier server started, which
+/// its sessions share: an update makes the server's container anew, off every network but its own.
+async fn rejoin_earlier(client: &Client, app: &App, name: &str) -> Result<(), Failure> {
+    let host = host(app);
+    if !crate::provider::networks::server_is_container(&host) {
+        return Ok(());
+    }
+    let Some(network) = inspect(client, "networks", name).await? else {
+        return Ok(());
+    };
+    let on = network["Containers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .any(|(_, member)| member["Name"] == host.instance_name.as_str());
+    if !on && connect_server(client, app, name).await? {
+        log::info!("Joined {name} again, whose sessions started before this server was updated.");
+    }
+    Ok(())
 }
 
 /// Bring back the gateways of this node that exited or stay unhealthy with sessions on them, in
