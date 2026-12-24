@@ -276,6 +276,18 @@ pub(crate) async fn read_again(
         })
     };
     let settings = &app.settings;
+    let homes = keys.iter().filter_map(|key| {
+        key.strip_prefix("cluster/homes/")
+            .and_then(|name| name.strip_suffix(".yml"))
+    });
+    for username in homes {
+        crate::homes::settle(
+            std::path::Path::new(&settings.storage_path),
+            std::path::Path::new(&settings.cluster_path),
+            username,
+            &app.node_id,
+        );
+    }
     if hit("installed_apps.yml") {
         log::info!("installed_apps.yml changed on disk; reloading.");
         app.catalog.write().await.load_installed();

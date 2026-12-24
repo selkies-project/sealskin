@@ -845,7 +845,8 @@ pub fn delete_storage(storage: &Path, username: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// A user's home directories on this node: the directories in their storage, sorted.
+/// A user's home directories on this node: the directories in their storage, sorted, but for the
+/// hidden ones, whose names no home can have: a copy on its way in or out.
 #[must_use]
 pub fn home_dirs(storage: &Path, username: &str) -> Vec<String> {
     let Some(path) =
@@ -858,6 +859,7 @@ pub fn home_dirs(storage: &Path, username: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut names = dir_names(&path);
+    names.retain(|name| !name.starts_with('.'));
     names.sort();
     names
 }

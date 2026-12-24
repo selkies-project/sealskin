@@ -977,6 +977,16 @@ impl App {
         crate::cluster::register_self(&app);
         crate::cluster::apply_registry(&app);
         crate::cluster::adopt_local_homes(&app);
+        // On a thread of its own: a large copy takes long to remove.
+        let started = Arc::clone(&app);
+        std::thread::spawn(move || {
+            let settings = &started.settings;
+            crate::homes::clear_moves(
+                Path::new(&settings.storage_path),
+                Path::new(&settings.cluster_path),
+                &started.node_id,
+            );
+        });
         app.usage
             .load(Path::new(&app.settings.cluster_path), &app.node_id);
         if !app.cluster.is_approved(None) {

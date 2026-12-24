@@ -768,7 +768,28 @@ async fn a_home_sent_whole_is_unpacked_in_place_and_one_that_is_not_leaves_nothi
     let response = tower::ServiceExt::oneshot(
         super::super::router(app.clone()),
         request
-            .body(axum::body::Body::from("not an archive"))
+            .body(axum::body::Body::from(sent.clone()))
+            .expect("a request"),
+    )
+    .await
+    .expect("an answer");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "the sender stopped before it recorded the move, and sends it again"
+    );
+    crate::homes::record_home(records, "alice", "games", Some("east")).expect("recorded");
+    let changed = std::collections::HashSet::from(["cluster/homes/alice.yml".to_owned()]);
+    super::reload(&app, &changed).await;
+    crate::homes::record_home(records, "alice", "games", Some(&owner)).expect("recorded");
+    let mut request = axum::http::Request::builder().method("PUT").uri(path);
+    for (name, value) in on_peer(&app, unbound(&owner_key)) {
+        request = request.header(name, value);
+    }
+    let response = tower::ServiceExt::oneshot(
+        super::super::router(app.clone()),
+        request
+            .body(axum::body::Body::from(sent))
             .expect("a request"),
     )
     .await
@@ -776,7 +797,7 @@ async fn a_home_sent_whole_is_unpacked_in_place_and_one_that_is_not_leaves_nothi
     assert_eq!(
         response.status(),
         StatusCode::CONFLICT,
-        "a home of that name is here"
+        "one that was this node's own is not replaced"
     );
 }
 
@@ -834,6 +855,21 @@ async fn a_home_on_its_way_is_neither_launched_into_nor_changed_nor_deleted() {
         super::moves::InUse::of("admin", "voyage").is_ok(),
         "and let go"
     );
+}
+
+#[tokio::test]
+async fn what_a_move_cut_short_leaves_is_no_home_and_goes_at_the_next_start() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let storage = Path::new(&app.settings.storage_path);
+    for name in ["work", ".incoming-games", ".leaving-old/cache", ".mine"] {
+        std::fs::create_dir_all(storage.join("alice").join(name)).expect("a directory");
+    }
+    assert_eq!(crate::users::home_dirs(storage, "alice"), ["work"]);
+    crate::homes::clear_moves(storage, Path::new(&app.settings.cluster_path), "east");
+    let mut left = crate::users::dir_names(&storage.join("alice"));
+    left.sort();
+    assert_eq!(left, [".mine", "work"]);
 }
 
 #[tokio::test]

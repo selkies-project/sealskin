@@ -89,6 +89,46 @@ pub fn record_home(
     Ok(())
 }
 
+/// What the name of a home directory's copy starts with while another node sends it.
+pub const ARRIVING: &str = ".incoming-";
+/// What the name of a home directory's copy starts with once another node holds the home.
+pub const LEAVING: &str = ".leaving-";
+/// What the name of the file starts with that marks a home directory as arrived by a move, until
+/// the records name this node as its holder.
+pub const ARRIVED: &str = ".arrived-";
+
+/// Take the mark of an arrival off a home directory.
+pub fn unmark(storage: &Path, username: &str, home: &str) {
+    if users::is_plain_name(username) && users::is_plain_name(home) {
+        let _ = std::fs::remove_file(storage.join(username).join(format!("{ARRIVED}{home}")));
+    }
+}
+
+/// Take the marks of their arrival off the homes of a user the records place on the node `here`.
+pub fn settle(storage: &Path, cluster: &Path, username: &str, here: &str) {
+    for (home, node) in record(cluster, username) {
+        if node.as_str() == Some(here) {
+            unmark(storage, username, &home);
+        }
+    }
+}
+
+/// Remove the copies of home directories that a stop left halfway through a move, and settle the
+/// others, at a start.
+pub fn clear_moves(storage: &Path, cluster: &Path, here: &str) {
+    let halfway = |name: &String| name.starts_with(ARRIVING) || name.starts_with(LEAVING);
+    for username in users::dir_names(storage) {
+        settle(storage, cluster, &username, here);
+        let own = storage.join(&username);
+        for name in users::dir_names(&own).into_iter().filter(halfway) {
+            match crate::fsutil::remove_dir_all(&own.join(&name)) {
+                Ok(()) => log::info!("Removed '{name}', which a move cut short left behind."),
+                Err(error) => log::warn!("Could not remove '{name}', left by a move: {error}"),
+            }
+        }
+    }
+}
+
 /// Forget a deleted user's home directory records.
 pub fn forget_user(cluster: &Path, username: &str) {
     if let Some(path) = file(cluster, username)

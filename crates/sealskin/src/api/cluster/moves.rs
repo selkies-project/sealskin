@@ -317,11 +317,21 @@ async fn transfer(
     let cluster_path = std::path::Path::new(&app.settings.cluster_path);
     crate::homes::record_home(cluster_path, username, home, Some(target))
         .map_err(|error| super::failed(&error))?;
-    let moved = path.to_path_buf();
-    let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
+    // Out of the way at once: one that a stop leaves half removed is no home of that name here,
+    // which would refuse it a way back, and goes at the next start.
+    let moved = home_path(app, username, &format!("{}{home}", crate::homes::LEAVING))?;
+    let from = path.to_path_buf();
+    if let Err(error) = fsutil::joined(tokio::task::spawn_blocking(move || {
+        let _ = fsutil::remove_dir_all(&moved);
+        std::fs::rename(&from, &moved)?;
         fsutil::remove_dir_all(&moved)
     }))
-    .await;
+    .await
+    {
+        log::warn!(
+            "What is left here of the home directory '{home}' of '{username}', now on node {target}, could not be removed: {error}"
+        );
+    }
     app.storage_usage.changed(path);
     peer::announce(app).await;
     log::info!("Moved home directory '{home}' of '{username}' to node {target}.");
@@ -424,13 +434,24 @@ pub(super) async fn receive(
     mut chunks: impl Stream<Item = std::io::Result<Bytes>> + Unpin,
 ) -> Result<(), HttpError> {
     let path = home_path(app, username, home)?;
+    let mark = home_path(app, username, &format!("{}{home}", crate::homes::ARRIVED))?;
     if path.exists() {
-        return Err(HttpError::new(
-            StatusCode::CONFLICT,
-            "This node already has a home directory of that name.",
-        ));
+        // The records name the sender ([`super::peers::take_home`]): a copy marked as arrived is of
+        // a move that ended before they were changed. Any other may be all there is of a home.
+        if !mark.exists() {
+            return Err(HttpError::new(
+                StatusCode::CONFLICT,
+                "This node already has a home directory of that name.",
+            ));
+        }
+        log::info!(
+            "Replacing the copy of the home directory '{home}' of '{username}' that a move cut short left here."
+        );
+        fsutil::remove_tree(path.clone())
+            .await
+            .map_err(|error| super::failed(&error))?;
     }
-    let staging = home_path(app, username, &format!(".incoming-{home}"))?;
+    let staging = home_path(app, username, &format!("{}{home}", crate::homes::ARRIVING))?;
     let emptied = staging.clone();
     fsutil::joined(tokio::task::spawn_blocking(move || {
         let _ = fsutil::remove_dir_all(&emptied);
@@ -476,6 +497,7 @@ pub(super) async fn receive(
         }
         let placed = path.clone();
         fsutil::joined(tokio::task::spawn_blocking(move || {
+            std::fs::write(&mark, "")?;
             std::fs::rename(done, placed)
         }))
         .await
@@ -497,6 +519,11 @@ pub(super) fn discard(app: &Shared, username: &str, home: &str) {
         let _ = fsutil::remove_dir_all(&path);
         app.storage_usage.changed(&path);
     }
+    crate::homes::unmark(
+        std::path::Path::new(&app.settings.storage_path),
+        username,
+        home,
+    );
 }
 
 /// Whether a request is answered by this node whatever it concerns: one another node sent on, a
