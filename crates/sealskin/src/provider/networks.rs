@@ -76,6 +76,9 @@ const ROUTER_SECONDS: u64 = 30;
 /// Looks in a row that find the engine about to start it again, which end the wait: it fails as
 /// soon as it starts.
 const ROUTER_FALLS: u32 = 5;
+/// Starts of it by the engine during the wait, which end it as well: an engine that takes seconds
+/// to start a container is seldom found between two of them.
+const ROUTER_RESTARTS: u64 = 3;
 
 /// Held while a subnet is picked and its network made, so two launches never pick the same.
 static PICK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
@@ -565,13 +568,17 @@ fn is_restarting(container: &Value) -> bool {
 /// check.
 async fn up(client: &Client, id: &str, name: &str, image: &str) -> Result<(), Failure> {
     let mut falls = 0;
+    let mut before = None;
     for _ in 0..ROUTER_SECONDS {
         let found = inspect(client, "containers", id).await?.unwrap_or_default();
+        let restarts = found["RestartCount"].as_u64().unwrap_or_default();
+        let restarts = restarts.saturating_sub(*before.get_or_insert(restarts));
         falls = if is_restarting(&found) { falls + 1 } else { 0 };
         if falls == 0 && found["State"]["Health"]["Status"] == "healthy" {
             return Ok(());
         }
         if falls == ROUTER_FALLS
+            || restarts >= ROUTER_RESTARTS
             || found["State"]["Running"] == false && found.get("State").is_some()
         {
             break;

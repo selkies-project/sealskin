@@ -515,6 +515,9 @@ mod tests {
         slow_router: usize,
         /// The router ends as soon as it starts, and the engine starts it again.
         falling_router: bool,
+        /// Looks at a falling router on an engine that takes long to start it, so that every other
+        /// one finds it running.
+        slow_falls: Option<u64>,
         /// The gateway image here is an earlier release's, until it is pulled again.
         old_image: bool,
         pulls: usize,
@@ -767,6 +770,13 @@ mod tests {
                 if let Some(mut router) = engine.routers.get(id).cloned() {
                     if engine.falling_router {
                         router["State"] = json!({ "Status": "restarting", "Running": true, "Restarting": true, "Health": { "Status": "unhealthy" } });
+                    }
+                    if let Some(looks) = &mut engine.slow_falls {
+                        *looks += 1;
+                        router["RestartCount"] = json!(*looks / 2);
+                        if *looks % 2 == 1 {
+                            router["State"] = json!({ "Status": "running", "Running": true, "Restarting": false, "Health": { "Status": "starting" } });
+                        }
                     }
                     if engine.slow_router > 0 {
                         engine.slow_router -= 1;
@@ -1772,6 +1782,29 @@ mod tests {
         }
         let engine = engine.lock().expect("not poisoned");
         assert!(engine.made.is_empty() && made_of(&engine, "session").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_router_that_falls_on_a_slow_engine_is_not_waited_for_to_the_end() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.old_image = true;
+            engine.falling_router = true;
+            engine.slow_falls = Some(0);
+        }
+        let _engine = engine_stand(&engine).await;
+        let spec = spec(free_port(), json!({}), None);
+        let asked = std::time::Instant::now();
+        match launched_from(SESSION, &spec, container_host(), "10.248.0.0/16").await {
+            Err(LaunchError::Refused(_, why)) => {
+                assert!(why.contains("an earlier release's"), "{why}");
+            }
+            Err(LaunchError::Failed(why)) => panic!("{why}"),
+            Ok(_) => panic!("a session without a router started"),
+        }
+        assert!(asked.elapsed().as_secs() < 15, "{:?}", asked.elapsed());
     }
 
     /// The `hostroute` helpers run, by their command.
