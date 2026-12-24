@@ -189,6 +189,18 @@ if [ -z "$EGRESS_IF" ]; then
   EGRESS_IF=$(ip -4 route show | awk '$2 == "via" && $5 != "wg0" && $5 != "hub0" {print $5; exit}')
   EGRESS_GW=$(ip -4 route show | awk '$2 == "via" && $5 != "wg0" && $5 != "hub0" {print $3; exit}')
 fi
+if [ -z "$EGRESS_IF" ] && [ -n "${SESSIONS_NET:-}" ]; then
+  case "$MODE" in
+    router|resolver)
+      # A server's network made internal has no way out, which leaves its sessions its containers.
+      # Every other interface here is on a session's network, in SESSIONS_NET.
+      EGRESS_IF=$(ip -4 -o addr show scope global | awk -v range="$SESSIONS_NET" '
+        function number(address, part) { split(address, part, "."); return ((part[1] * 256 + part[2]) * 256 + part[3]) * 256 + part[4] }
+        BEGIN { split(range, net, "/"); size = 2 ^ (32 - net[2]); first = int(number(net[1]) / size) }
+        { split($4, own, "/"); if (int(number(own[1]) / size) != first) { print $2; exit } }')
+      ;;
+  esac
+fi
 [ -n "$EGRESS_IF" ] || { log "no route to reach anything through"; exit 1; }
 
 # --- The router: the sessions' way to the server's network, and nowhere else -----------------

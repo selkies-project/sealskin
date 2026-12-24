@@ -560,6 +560,35 @@ fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_
     }
 }
 
+/// A server's network made `internal` hands the router no default route.
+#[test]
+fn the_router_serves_a_servers_network_without_a_way_out() {
+    let router = Gateway::new();
+    router.fake("dnsmasq", DNSMASQ);
+    router.fake("sealskin-relay", "#!/bin/sh\n");
+    router.fake("sleep", "#!/bin/sh\n");
+    router.fake(
+        "ip",
+        "#!/bin/sh\ncase \"$*\" in\n\
+         \x20 \"-4 -o addr show scope global\") printf \"4: eth1    inet 10.232.0.34/27 scope global eth1\\n3: eth0    inet 10.0.0.2/24 scope global eth0\\n\" ;;\n\
+         \x20 \"-4 route show table main scope link dev eth0\") echo \"10.0.0.0/24 proto kernel src 10.0.0.2\" ;;\nesac\n",
+    );
+    let sessions = [("SESSIONS_NET", "10.232.0.0/16")];
+    let done = router.run(&["router"], "", &sessions);
+    assert!(
+        done.output
+            .contains("routing the sessions in 10.232.0.0/16 out through 10.0.0.0/24 on eth0"),
+        "{}",
+        done.output
+    );
+    let done = router.run(&["gateway"], "", &sessions);
+    assert!(
+        done.output.contains("no route to reach anything through"),
+        "a gateway reaches its endpoint or stops: {}",
+        done.output
+    );
+}
+
 #[test]
 fn a_sessions_resolver_answers_through_dockers_and_refuses_the_sessions_addresses() {
     let resolver = Gateway::new();

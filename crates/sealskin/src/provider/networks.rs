@@ -101,8 +101,7 @@ static HOST_ROUTE: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String,
 static LAUNCHING: LazyLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> =
     LazyLock::new(Default::default);
 
-fn launching()
--> std::sync::MutexGuard<'static, std::collections::HashMap<String, usize>> {
+fn launching() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, usize>> {
     LAUNCHING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -142,7 +141,8 @@ pub fn is_launching(session_id: &str) -> bool {
 /// The session a network's name holds.
 fn session_of(name: &str) -> &str {
     let rest = name.strip_prefix(NAME_PREFIX).unwrap_or(name);
-    rest.split_once(VPN_MARK).map_or(rest, |(session, _)| session)
+    rest.split_once(VPN_MARK)
+        .map_or(rest, |(session, _)| session)
 }
 
 /// The `session_subnets` whose engine ignores [`crate::vpn::gateways::SERVER_ENDPOINT`] and whose

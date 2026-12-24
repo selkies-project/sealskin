@@ -469,7 +469,11 @@ mod tests {
         let client = client().await.expect("the stand-in");
         let digest = format!("sha256:{}", "a".repeat(64));
         for (reference, repository, tag) in [
-            (format!("ghcr.io/a/b@{digest}"), "ghcr.io/a/b", digest.as_str()),
+            (
+                format!("ghcr.io/a/b@{digest}"),
+                "ghcr.io/a/b",
+                digest.as_str(),
+            ),
             (format!("ghcr.io/a/b:1@{digest}"), "ghcr.io/a/b:1", &digest),
             ("host:5000/a/b:1".to_owned(), "host:5000/a/b", "1"),
             ("host:5000/a/b".to_owned(), "host:5000/a/b", "latest"),

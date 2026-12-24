@@ -547,8 +547,7 @@ fn prune_resolvers(app: &App, key: &str) {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|session| {
-                !sessions.contains_key(session)
-                    && !crate::provider::networks::is_launching(session)
+                !sessions.contains_key(session) && !crate::provider::networks::is_launching(session)
             });
         if ended && !young {
             let _ = std::fs::remove_file(path);
