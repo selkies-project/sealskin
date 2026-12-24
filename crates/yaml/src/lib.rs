@@ -51,17 +51,28 @@ impl Error {
     }
 }
 
+/// Bytes of values a document's anchors and aliases may copy. PyYAML's aliases are references; here
+/// each is a value of its own, so a few lines of aliases to aliases would fill the memory.
+const COPIES_MAX: usize = 64 * 1024 * 1024;
+/// How deep a document may nest once its aliases are filled in: the parser holds the text itself
+/// to less, and a value is copied and dropped on the thread's stack.
+const DEPTH_MAX: usize = 512;
+/// Why a document past [`COPIES_MAX`] is refused.
+const REPEATED: &str = "its aliases repeat too much";
+
 /// Parse the one document of a text as `yaml.safe_load` does; an empty text is null.
 ///
 /// # Errors
 ///
-/// The parser's account of text that is not YAML, a second document, an alias of no anchor, or a
-/// tag PyYAML's safe loader refuses.
+/// The parser's account of text that is not YAML, a second document, an alias of no anchor,
+/// aliases that copy more than 64 MiB or nest deeper than 512, or a tag PyYAML's safe loader refuses.
 pub fn parse(text: &str) -> Result<Value, Error> {
     let mut loader = Loader {
         text,
         events: Parser::new_from_str(text),
         anchors: HashMap::new(),
+        copied: 0,
+        depth: 0,
     };
     let mut document = None;
     // To the end: what follows the document is an error to report, not values to lose.
@@ -85,7 +96,36 @@ pub fn parse(text: &str) -> Result<Value, Error> {
 struct Loader<'input> {
     text: &'input str,
     events: Parser<'input, granit_parser::StrInput<'input>>,
-    anchors: HashMap<usize, Value>,
+    anchors: HashMap<usize, Anchored>,
+    /// The bytes copied so far, held to [`COPIES_MAX`].
+    copied: usize,
+    /// The collections open around the node being read.
+    depth: usize,
+}
+
+/// A value an alias may repeat, with about the bytes it takes and how deep it nests.
+struct Anchored {
+    value: Value,
+    bytes: usize,
+    depth: usize,
+}
+
+/// About the bytes a value takes, and how deep it nests.
+fn extent(value: &Value) -> (usize, usize) {
+    const NODE: usize = 64;
+    let (bytes, depth) = match value {
+        Value::String(text) => return (NODE + text.len(), 0),
+        Value::Array(items) => items.iter().fold((0, 0), |(bytes, depth), item| {
+            let (more, below) = extent(item);
+            (bytes + more, depth.max(below))
+        }),
+        Value::Object(map) => map.iter().fold((0, 0), |(bytes, depth), (key, item)| {
+            let (more, below) = extent(item);
+            (bytes + NODE + key.len() + more, depth.max(below))
+        }),
+        _ => return (NODE, 0),
+    };
+    (NODE + bytes, depth + 1)
 }
 
 impl<'input> Loader<'input> {
@@ -104,11 +144,18 @@ impl<'input> Loader<'input> {
     fn node(&mut self, event: Event<'input>, span: &Span) -> Result<Value, Error> {
         let (value, anchor) = match event {
             Event::Alias { anchor_id, .. } => {
-                return self
+                let anchored = self
                     .anchors
                     .get(&anchor_id)
-                    .cloned()
-                    .ok_or_else(|| Error("an alias of no anchor".into()));
+                    .ok_or_else(|| Error("an alias of no anchor".into()))?;
+                if self.depth + anchored.depth > DEPTH_MAX {
+                    return Err(Error("its aliases nest too deep".into()));
+                }
+                self.copied = self.copied.saturating_add(anchored.bytes);
+                if self.copied > COPIES_MAX {
+                    return Err(Error(REPEATED.into()));
+                }
+                return Ok(anchored.value.clone());
             }
             Event::Scalar {
                 value,
@@ -129,19 +176,38 @@ impl<'input> Loader<'input> {
             }
             Event::SequenceStart { anchor_id, .. } => {
                 let mut items = Vec::new();
+                self.depth += 1;
                 loop {
                     match self.next()? {
                         Some((Event::SequenceEnd { .. }, _)) | None => break,
                         Some((event, span)) => items.push(self.node(event, &span)?),
                     }
                 }
+                self.depth -= 1;
                 (Value::Array(items), anchor_id)
             }
-            Event::MappingStart { anchor_id, .. } => (Value::Object(self.mapping()?), anchor_id),
+            Event::MappingStart { anchor_id, .. } => {
+                self.depth += 1;
+                let map = self.mapping()?;
+                self.depth -= 1;
+                (Value::Object(map), anchor_id)
+            }
             other => return Err(Error(format!("unexpected {other:?}"))),
         };
         if anchor > 0 {
-            self.anchors.insert(anchor, value.clone());
+            let (bytes, depth) = extent(&value);
+            self.copied = self.copied.saturating_add(bytes);
+            if self.copied > COPIES_MAX {
+                return Err(Error(REPEATED.into()));
+            }
+            self.anchors.insert(
+                anchor,
+                Anchored {
+                    value: value.clone(),
+                    bytes,
+                    depth,
+                },
+            );
         }
         Ok(value)
     }

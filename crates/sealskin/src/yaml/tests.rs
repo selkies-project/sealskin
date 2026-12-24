@@ -104,6 +104,32 @@ fn a_plain_scalar_is_read_as_yaml_1_1_resolves_it() {
 }
 
 #[test]
+fn aliases_of_aliases_fill_neither_the_memory_nor_the_stack() {
+    // Nine of nine of nine: a few hundred bytes for some millions of values.
+    let mut wide = "a0: &a0 [x,x,x,x,x,x,x,x,x]\n".to_owned();
+    for level in 1..7 {
+        let repeated = vec![format!("*a{}", level - 1); 9].join(",");
+        wide.push_str(&format!("a{level}: &a{level} [{repeated}]\n"));
+    }
+    let refused = |text: &str| parse(text).err().map(|error| error.to_string());
+    assert_eq!(
+        refused(&wide).as_deref(),
+        Some("its aliases repeat too much")
+    );
+    // Each document as deep as the parser takes one, inside the next.
+    let mut deep = String::from("a0: &a0 x\n");
+    for level in 1..60 {
+        deep.push_str(&format!(
+            "a{level}: &a{level} {}*a{}{}\n",
+            "[".repeat(240),
+            level - 1,
+            " ]".repeat(240)
+        ));
+    }
+    assert_eq!(refused(&deep).as_deref(), Some("its aliases nest too deep"));
+}
+
+#[test]
 fn anchors_aliases_and_merges_are_read_as_pyyaml_reads_them() {
     let document =
         parse("base: &b {x: 1, y: 2}\nmore:\n  <<: *b\n  y: 3\nlist: [*b]\n").expect("YAML");
