@@ -21,8 +21,10 @@
 //! server's network. A datagram coming into the sessions that names an address of the sessions'
 //! range is not carried, so no session hears another's answers or announcements; the sessions
 //! answer the rest as any datagram, through the router.
-//! Groups beyond the well-known ones follow the IGMP reports seen on either side, which a general
-//! query every minute draws out, so a bridge that snoops IGMP hands their traffic to the router.
+//! Groups beyond the well-known ones follow the IGMP reports of each link, which a general query
+//! every minute draws out: the router joins a session's on its network and the server's, and one of
+//! the server's network on every session's, so a bridge that snoops IGMP hands their traffic to
+//! the router, and leaves a group that is reported no more.
 
 mod packet;
 
@@ -40,8 +42,14 @@ const REFRESH: Duration = Duration::from_secs(2);
 const QUERY: Duration = Duration::from_secs(60);
 /// How long a session's datagram waits for its replies.
 const IDLE: Duration = Duration::from_secs(60);
-/// Groups followed beyond which no other is, and senders of one link whose replies are waited for
-/// on another: a session makes both up, and the relay is every session's.
+/// Groups one reporter ([`Reported`]) has the relay follow at a time: a session makes them up, and
+/// the relay is every session's.
+const GROUPS: usize = 32;
+/// Reporters heard on a link beyond which no other is.
+const REPORTERS: usize = 64;
+/// How long a group is followed past its last report: three queries, and the time to answer one.
+const HELD: Duration = Duration::from_secs(190);
+/// Senders of one link whose replies are waited for on another, which a session makes up too.
 const KEPT: usize = 256;
 /// `PACKET_BROADCAST` and `PACKET_MULTICAST`: frames that came in to every host of a link.
 const ARRIVED: [u8; 2] = [1, 2];
@@ -69,6 +77,14 @@ fn option<T>(fd: RawFd, level: libc::c_int, name: libc::c_int, value: &T) -> io:
         .map(drop)
 }
 
+/// A socket that holds `group` on the link of `address` until it is dropped: one for each, since
+/// the kernel gives a socket 20 (`igmp_max_memberships`), and unbound, so it takes no port.
+fn membership(group: Ipv4Addr, address: Ipv4Addr) -> io::Result<UdpSocket> {
+    let member = UdpSocket::from(socket(libc::AF_INET, libc::SOCK_DGRAM, 0)?);
+    member.join_multicast_v4(&group, &address)?;
+    Ok(member)
+}
+
 fn sockaddr(address: Ipv4Addr) -> libc::sockaddr_in {
     // SAFETY: an all-zero sockaddr_in is a valid value.
     let mut found: libc::sockaddr_in = unsafe { std::mem::zeroed() };
@@ -84,9 +100,8 @@ struct Link {
     broadcast: Ipv4Addr,
     /// Sends whole IPv4 packets out of this link alone.
     raw: OwnedFd,
-    /// Holds this link's group memberships.
-    member: UdpSocket,
-    joined: HashSet<Ipv4Addr>,
+    /// The groups held on this link; none for one the kernel refused, which is not asked again.
+    joined: HashMap<Ipv4Addr, Option<UdpSocket>>,
 }
 
 impl Link {
@@ -107,19 +122,29 @@ impl Link {
             address,
             broadcast,
             raw,
-            member: UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?,
-            joined: HashSet::new(),
+            joined: HashMap::new(),
         })
     }
 
     fn join(&mut self, group: Ipv4Addr) {
-        if self.joined.insert(group)
-            && let Err(error) = self.member.join_multicast_v4(&group, &self.address)
-        {
+        if self.joined.contains_key(&group) {
+            return;
+        }
+        let member = membership(group, self.address);
+        if let Err(error) = &member {
             eprintln!(
                 "[sealskin-relay] {}: cannot join {group}: {error}",
                 self.name
             );
+        }
+        self.joined.insert(group, member.ok());
+    }
+
+    /// Hold `groups` and no other.
+    fn hold(&mut self, groups: &HashSet<Ipv4Addr>) {
+        self.joined.retain(|group, _| groups.contains(group));
+        for group in groups {
+            self.join(*group);
         }
     }
 
@@ -211,12 +236,66 @@ struct Pending {
     socket: UdpSocket,
 }
 
+/// The groups each reporter named, and when each last was: a session's link as a whole, whose
+/// session can send from any address, or an address on the server's network, where the router of
+/// another server names what all of its sessions do.
+#[derive(Default)]
+struct Reported(HashMap<(i32, Ipv4Addr), HashMap<Ipv4Addr, Instant>>);
+
+impl Reported {
+    /// Note a report of `group` by `from`; whether it has it followed from now on.
+    fn add(&mut self, from: (i32, Ipv4Addr), group: Ipv4Addr, now: Instant) -> bool {
+        if !group.is_multicast() || packet::WELL_KNOWN.contains(&group) {
+            return false;
+        }
+        let others = self.0.keys().filter(|(link, _)| *link == from.0).count();
+        if others >= REPORTERS && !self.0.contains_key(&from) {
+            return false;
+        }
+        let held = self.0.entry(from).or_default();
+        let known = held.contains_key(&group);
+        if known || held.len() < GROUPS {
+            held.insert(group, now);
+        }
+        !known && held.contains_key(&group)
+    }
+
+    /// Forget what no report named for [`HELD`], and the links that are gone.
+    fn expire(&mut self, links: &HashSet<i32>, now: Instant) {
+        self.0.retain(|(link, _), held| {
+            held.retain(|_, last| now.saturating_duration_since(*last) < HELD);
+            links.contains(link) && !held.is_empty()
+        });
+    }
+
+    /// The groups to hold on `link`: the well-known ones, and those [`holds`] says it has to.
+    fn wanted(&self, link: i32, egress: Option<i32>) -> HashSet<Ipv4Addr> {
+        self.0
+            .iter()
+            .filter(|((from, _), _)| holds(link, *from, egress))
+            .flat_map(|(_, held)| held.keys().copied())
+            .chain(packet::WELL_KNOWN)
+            .collect()
+    }
+}
+
+/// Whether the router joins on `link` what `from` reported: a session's on its own network, where
+/// it may send to it too, and on `egress`, the server's; `egress`'s on every session's alone, or
+/// the routers of two servers on it would draw each other's reports out for good.
+fn holds(link: i32, from: i32, egress: Option<i32>) -> bool {
+    if Some(link) == egress {
+        from != link
+    } else {
+        from == link || Some(from) == egress
+    }
+}
+
 /// What the relay holds while it runs.
 struct Relay {
     egress: String,
     sessions: Range,
     links: HashMap<i32, Link>,
-    groups: HashSet<Ipv4Addr>,
+    reported: Reported,
     pending: Vec<Pending>,
 }
 
@@ -230,16 +309,18 @@ impl Relay {
                 continue;
             }
             match Link::new(&name, address, broadcast) {
-                Ok(mut link) => {
-                    for group in &self.groups {
-                        link.join(*group);
-                    }
+                Ok(link) => {
                     self.links.insert(index, link);
                 }
                 Err(error) => eprintln!("[sealskin-relay] {name}: {error}"),
             }
         }
         let held: HashSet<i32> = self.links.keys().copied().collect();
+        self.reported.expire(&held, Instant::now());
+        let egress = self.egress();
+        for (index, link) in &mut self.links {
+            link.hold(&self.reported.wanted(*index, egress));
+        }
         for pending in &mut self.pending {
             pending
                 .clients
@@ -247,6 +328,14 @@ impl Relay {
         }
         self.pending
             .retain(|pending| held.contains(&pending.at) && !pending.clients.is_empty());
+    }
+
+    /// The link on the server's network.
+    fn egress(&self) -> Option<i32> {
+        self.links
+            .iter()
+            .find(|(_, link)| link.name == self.egress)
+            .map(|(index, _)| *index)
     }
 
     fn query(&self) {
@@ -261,11 +350,19 @@ impl Relay {
     fn arrived(&mut self, bytes: &[u8], index: i32) {
         let groups = packet::joined(bytes);
         if !groups.is_empty() {
+            let egress = self.egress();
+            let from = if Some(index) == egress {
+                packet::source(bytes)
+            } else {
+                None
+            };
+            let from = (index, from.unwrap_or(Ipv4Addr::UNSPECIFIED));
             for group in groups {
-                let followed = group.is_multicast() && self.groups.len() < KEPT;
-                if followed && self.groups.insert(group) {
-                    for link in self.links.values_mut() {
-                        link.join(group);
+                if self.reported.add(from, group, Instant::now()) {
+                    for (at, link) in &mut self.links {
+                        if holds(*at, index, egress) {
+                            link.join(group);
+                        }
                     }
                 }
             }
@@ -517,7 +614,7 @@ fn main() {
         egress,
         sessions,
         links: HashMap::new(),
-        groups: packet::WELL_KNOWN.into_iter().collect(),
+        reported: Reported::default(),
         pending: Vec::new(),
     };
     let (mut refreshed, mut queried) = (None::<Instant>, None::<Instant>);
@@ -557,12 +654,14 @@ fn main() {
 mod tests {
     use super::*;
 
+    const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
+
     fn relay() -> Relay {
         Relay {
             egress: "eth0".into(),
             sessions: Range::parse("10.232.0.0/16").expect("a range"),
             links: HashMap::new(),
-            groups: packet::WELL_KNOWN.into_iter().collect(),
+            reported: Reported::default(),
             pending: Vec::new(),
         }
     }
@@ -577,18 +676,77 @@ mod tests {
     }
 
     #[test]
-    fn a_session_has_the_relay_follow_so_many_groups_and_no_more() {
+    fn a_session_that_reports_every_group_leaves_the_others_theirs() {
         let mut relay = relay();
         let group = Ipv4Addr::new(239, 1, 2, 3);
-        relay.arrived(&report(group), 1);
-        assert!(relay.groups.contains(&group));
         relay.arrived(&report(Ipv4Addr::new(10, 0, 0, 1)), 1);
-        assert!(!relay.groups.contains(&Ipv4Addr::new(10, 0, 0, 1)));
+        assert!(relay.reported.0.values().all(HashMap::is_empty));
         for at in 0..2000u32 {
             let made = u32::from(Ipv4Addr::new(239, 9, 0, 0)) + at;
             relay.arrived(&report(Ipv4Addr::from(made)), 1);
         }
-        assert_eq!(relay.groups.len(), KEPT);
+        assert_eq!(relay.reported.0[&(1, ANY)].len(), GROUPS);
+        relay.arrived(&report(group), 2);
+        assert!(relay.reported.0[&(2, ANY)].contains_key(&group));
+    }
+
+    #[test]
+    fn another_servers_router_leaves_the_rest_of_the_servers_network_theirs() {
+        let mut reported = Reported::default();
+        let (now, router) = (Instant::now(), Ipv4Addr::new(10, 0, 0, 3));
+        for last in 0..100 {
+            reported.add((9, router), Ipv4Addr::new(239, 9, 0, last), now);
+        }
+        assert_eq!(reported.0[&(9, router)].len(), GROUPS);
+        let group = Ipv4Addr::new(239, 1, 2, 3);
+        for last in 4..=255 {
+            reported.add((9, Ipv4Addr::new(10, 0, 0, last)), group, now);
+        }
+        assert!(reported.wanted(1, Some(9)).contains(&group));
+        assert_eq!(reported.0.len(), REPORTERS);
+        assert!(reported.add((1, ANY), group, now), "a link has its own");
+    }
+
+    #[test]
+    fn a_group_nobody_reports_any_more_makes_room_for_another() {
+        let mut reported = Reported::default();
+        let (start, links) = (Instant::now(), HashSet::from([1, 2]));
+        let group = |last| Ipv4Addr::new(239, 1, 2, last);
+        for last in 0..32 {
+            assert!(reported.add((1, ANY), group(last), start));
+        }
+        let later = start + HELD / 2;
+        assert!(!reported.add((1, ANY), group(0), later), "followed already");
+        assert!(!reported.add((1, ANY), group(99), later), "no room");
+        reported.expire(&links, start + HELD);
+        assert_eq!(reported.0[&(1, ANY)].len(), 1);
+        assert!(reported.add((1, ANY), group(99), start + HELD));
+        reported.expire(&HashSet::from([2]), start + HELD);
+        assert!(reported.0.is_empty(), "the link is gone");
+    }
+
+    #[test]
+    fn a_group_is_held_where_it_has_to_be_and_nowhere_else() {
+        let mut reported = Reported::default();
+        let (ours, theirs) = (Ipv4Addr::new(239, 1, 1, 1), Ipv4Addr::new(239, 2, 2, 2));
+        reported.add((1, ANY), ours, Instant::now());
+        reported.add((9, Ipv4Addr::new(10, 0, 0, 5)), theirs, Instant::now());
+        for (link, held) in [(1, vec![ours, theirs]), (2, vec![theirs]), (9, vec![ours])] {
+            let mut wanted = reported.wanted(link, Some(9));
+            for known in packet::WELL_KNOWN {
+                assert!(wanted.remove(&known), "{link}");
+            }
+            assert_eq!(wanted, held.into_iter().collect(), "{link}");
+        }
+    }
+
+    #[test]
+    fn a_link_holds_more_groups_than_the_kernel_gives_a_socket() {
+        let held: Vec<UdpSocket> = (0..100)
+            .map(|last| membership(Ipv4Addr::new(239, 1, 2, last), Ipv4Addr::LOCALHOST))
+            .collect::<io::Result<_>>()
+            .expect("every group");
+        assert_eq!(held[0].local_addr().expect("an address").port(), 0);
     }
 
     #[test]

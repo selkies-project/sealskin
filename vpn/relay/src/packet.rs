@@ -8,8 +8,9 @@
 use std::net::Ipv4Addr;
 
 /// The groups every interface is joined to, so a bridge that snoops IGMP hands their traffic to
-/// the relay: mDNS, LLMNR, SSDP and WS-Discovery, and SLP.
-pub const WELL_KNOWN: [Ipv4Addr; 4] = [
+/// the relay: mDNS, LLMNR, SSDP and WS-Discovery, and SLP; and the one `IGMPv3` hosts report to.
+pub const WELL_KNOWN: [Ipv4Addr; 5] = [
+    Ipv4Addr::new(224, 0, 0, 22),
     Ipv4Addr::new(224, 0, 0, 251),
     Ipv4Addr::new(224, 0, 0, 252),
     Ipv4Addr::new(239, 255, 255, 250),
@@ -102,6 +103,12 @@ pub fn udp(packet: &[u8]) -> Option<Udp<'_>> {
         dport: word(body, 2)?,
         payload: &body[8..length],
     })
+}
+
+/// The address an IPv4 packet was sent from.
+#[must_use]
+pub fn source(packet: &[u8]) -> Option<Ipv4Addr> {
+    ipv4(packet).and_then(|_| address(packet, 12))
 }
 
 /// The groups an IGMP membership report joins (versions 1 to 3); none for anything else.
@@ -286,17 +293,19 @@ pub fn datagram(src: (Ipv4Addr, u16), dst: (Ipv4Addr, u16), ttl: u8, payload: &[
     packet
 }
 
-/// An `IGMPv2` general query from `src` to all hosts, with the router alert option, which has the
-/// members of every group on the link report them.
+/// An `IGMPv3` general query from `src` to all hosts, with the router alert option, which has the
+/// members of every group on the link report them: to version 2's the router's own report of a
+/// group would keep the others on the link from theirs.
 #[must_use]
 pub fn general_query(src: Ipv4Addr) -> Vec<u8> {
-    let mut packet = vec![0x46, 0xc0, 0, 32, 0, 0, 0x40, 0, 1, 2, 0, 0];
+    let mut packet = vec![0x46, 0xc0, 0, 36, 0, 0, 0x40, 0, 1, 2, 0, 0];
     packet.extend(src.octets());
     packet.extend([224, 0, 0, 1]);
     packet.extend([0x94, 0x04, 0, 0]);
     let header = checksum(&[&packet]);
     packet[10..12].copy_from_slice(&header.to_be_bytes());
-    let mut igmp = vec![0x11, 100, 0, 0, 0, 0, 0, 0];
+    // 10 s to answer in, of any group, and how often it is asked: twice over, every 60 s.
+    let mut igmp = vec![0x11, 100, 0, 0, 0, 0, 0, 0, 2, 60, 0, 0];
     let sum = checksum(&[&igmp]);
     igmp[2..4].copy_from_slice(&sum.to_be_bytes());
     packet.extend(igmp);
@@ -376,9 +385,13 @@ mod tests {
             .concat(),
         );
         assert_eq!(joined(&v3), [Ipv4Addr::new(239, 1, 2, 3)]);
+        let query = general_query(Ipv4Addr::new(10, 232, 0, 2));
+        assert_eq!(joined(&query), Vec::<Ipv4Addr>::new());
+        // Twelve bytes and more is version 3's, its length and both its sums in order.
+        assert_eq!((query.len(), word(&query, 2)), (36, Some(36)));
         assert_eq!(
-            joined(&general_query(Ipv4Addr::new(10, 232, 0, 2))),
-            Vec::<Ipv4Addr>::new()
+            (checksum(&[&query[..24]]), checksum(&[&query[24..]])),
+            (0, 0)
         );
     }
 
