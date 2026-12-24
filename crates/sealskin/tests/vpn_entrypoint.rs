@@ -505,7 +505,8 @@ fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_
     // The relay stays up while the resolver is gone, so the router stops on the resolver alone.
     router.fake(
         "sealskin-relay",
-        "#!/bin/sh\necho \"sealskin-relay $*\" >> \"$LOG\"\n",
+        "#!/bin/sh\n[ \"$(ulimit -Sn)\" = \"$(ulimit -Hn)\" ] || set -- \"$@\" \"held to $(ulimit -Sn)\"\n\
+         echo \"sealskin-relay $*\" >> \"$LOG\"\n",
     );
     let ruleset = router.ruleset();
     let nft = ruleset.to_string_lossy();

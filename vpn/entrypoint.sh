@@ -249,7 +249,9 @@ RULES
   echo "$EGRESS_IF" > "$STATE/links"
   dnsmasq --no-resolv --no-hosts --cache-size=1000 --bind-dynamic --except-interface="$EGRESS_IF" \
     --server=127.0.0.11 --bogus-nxdomain="$SESSIONS_NET" --pid-file="$STATE/dnsmasq.pid"
-  sealskin-relay "$EGRESS_IF" "$SESSIONS_NET" &
+  # It holds two descriptors a session and one for each sender it waits for, past the 1024 a
+  # container starts with.
+  (ulimit -Sn "$(ulimit -Hn)"; exec sealskin-relay "$EGRESS_IF" "$SESSIONS_NET") &
   relay=$!
   log "routing the sessions in $SESSIONS_NET out through $SERVED on $EGRESS_IF, relaying their broadcast and multicast, and answering their names"
   touch "$STATE/healthy"
