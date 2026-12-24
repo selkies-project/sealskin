@@ -310,6 +310,37 @@ pub(super) async fn call_full(
     )
 }
 
+/// The bytes of a piece of [`call_counted`]'s body.
+const PIECE: usize = 16 * 1024;
+
+/// A request whose body is sent in pieces as it is read, 4 MiB in all: the answer, and the pieces
+/// that were read.
+pub(super) async fn call_counted(
+    app: &Shared,
+    method: &str,
+    path: &str,
+    headers: &[(&str, String)],
+) -> (StatusCode, usize) {
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = read.clone();
+    let pieces = futures_util::stream::iter((0..256).map(move |_| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok::<_, std::io::Error>(vec![b' '; PIECE])
+    }));
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let answer = router(app.clone())
+        .oneshot(request.body(Body::from_stream(pieces)).expect("a request"))
+        .await
+        .expect("an answer");
+    (
+        answer.status(),
+        read.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
 /// Sign in on the web with a key: the cookie header the browser sends after.
 pub(super) async fn sign_in(app: &Shared, key: &str) -> (String, String) {
     let body = json!({ "key": key }).to_string();
@@ -2418,5 +2449,54 @@ fn an_access_line_names_the_client_uvicorn_names() {
         let (host, port) = super::uvicorn_client(Some(peer.parse().expect("an address")), &headers)
             .expect("a client");
         assert_eq!(&format!("{host}:{port}"), expected, "{peer} {forwarded:?}");
+    }
+}
+
+/// The most a route may read of anyone: what axum's extractors take.
+const ANYONES_BODY_MAX: usize = 2 * 1024 * 1024;
+
+/// The routes that read more of a body than they may of a caller who shows no credential, in
+/// either encoding a body is read in: any of it where the route takes a credential.
+pub(super) async fn read_of_strangers(app: &Shared) -> Vec<String> {
+    let parameter = regex::Regex::new(r"\{[^}]+\}").expect("a pattern");
+    let mut read_of = Vec::new();
+    for (method, template, _) in guarded_routes(app).await {
+        if ["GET", "WS"].contains(&method.as_str()) {
+            continue;
+        }
+        let path = parameter.replace_all(&template, "0b000000-0000-4000-8000-000000000001");
+        let open = PUBLIC
+            .iter()
+            .any(|(public, path, _)| *public == method && *path == template);
+        for encoding in ["application/json", "application/x-www-form-urlencoded"] {
+            let mut headers = web(app);
+            headers.push(("content-type", encoding.to_owned()));
+            let (status, read) = call_counted(app, &method, &path, &headers).await;
+            let bound = match template.as_str() {
+                // Told that it is not JSON before its caller is known.
+                "/api/keys" => 64 * 1024 / PIECE + 1,
+                _ if open => ANYONES_BODY_MAX / PIECE + 1,
+                _ => 0,
+            };
+            if read > bound {
+                read_of.push(format!("{method} {template} {encoding} {status} {read}"));
+            }
+        }
+    }
+    read_of
+}
+
+#[tokio::test]
+async fn a_strangers_body_is_not_read() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let read_of = read_of_strangers(&app).await;
+    assert!(read_of.is_empty(), "{read_of:#?}");
+    // What a route bounds itself is refused past the bound.
+    let share = format!("/public/{}", crate::application_keys::random_hex(16));
+    for path in ["/api/keys", share.as_str()] {
+        let (status, read) = call_counted(&app, "POST", path, &web(&app)).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert!(read <= 5, "{path}: {read} pieces");
     }
 }

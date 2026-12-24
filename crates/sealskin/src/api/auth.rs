@@ -360,18 +360,18 @@ pub(super) async fn list_keys(State(app): State<Shared>, WebUser(user): WebUser)
     answer(StatusCode::OK, &listing(&app, &user.username))
 }
 
+/// The most a request for a key may be: whether it is JSON is told before the caller is known.
+const KEY_BODY_MAX: usize = 64 * 1024;
+
 /// `POST /api/keys`: a key for the caller, returned with the server's address this once.
 pub(super) async fn make_key(
     State(app): State<Shared>,
     request: Request,
 ) -> Result<Response, HttpError> {
     let (mut parts, body) = request.into_parts();
-    let body = to_bytes(body, usize::MAX).await.map_err(|_| {
-        HttpError::new(
-            StatusCode::BAD_REQUEST,
-            "There was an error parsing the body",
-        )
-    })?;
+    let body = to_bytes(body, KEY_BODY_MAX)
+        .await
+        .map_err(|_| HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large."))?;
     let document = json_first(&parts.headers, &body)?;
     let WebUser(user) = WebUser::from_request_parts(&mut parts, &app).await?;
     let request = model_of(

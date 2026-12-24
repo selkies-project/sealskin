@@ -10,7 +10,7 @@ use std::path::Path;
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 
-use super::super::tests::{call_full, root_key, sign_in, start_with, web};
+use super::super::tests::{call_counted, call_full, root_key, sign_in, start_with, web};
 use super::Shared;
 use crate::cluster::{self, peer};
 use crate::persistence;
@@ -2500,6 +2500,27 @@ async fn a_cluster_setting_is_not_written_over_settings_that_cannot_be_read() {
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(std::fs::read_to_string(&path).expect("read"), broken);
+}
+
+#[tokio::test]
+async fn a_body_no_approved_node_signed_for_is_not_read() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (front, front_key) = other_node(&app, "echo", &["frontend"], true);
+    let (private, _) = crate::keys::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("a key pair");
+    let forged = crate::keys::ServerKey::from_pem(private.as_bytes()).expect("a key");
+    let path = "/api/launch/simple";
+    let act = Some(json!({ "username": "alice" }));
+    for (key, all) in [(&forged, false), (&front_key, true)] {
+        let token = signed(&app, &front, key, "POST", path, b"", act.clone());
+        let (status, read) = call_counted(&app, "POST", path, &on_peer(&app, token)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(read > 0, all, "{read} pieces");
+    }
+    // Requests a clustered node may send on.
+    assert!(app.cluster.is_clustered());
+    let read_of = super::super::tests::read_of_strangers(&app).await;
+    assert!(read_of.is_empty(), "{read_of:#?}");
 }
 
 #[tokio::test]

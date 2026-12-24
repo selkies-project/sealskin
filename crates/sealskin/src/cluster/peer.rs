@@ -244,6 +244,33 @@ fn checked_claims(
     Ok(claims)
 }
 
+/// Whether an approved node signed a request's token for this node, before the body the token
+/// may name is read; [`verify_request`] still checks the request against it.
+pub fn is_signed(app: &App, headers: &HeaderMap) -> bool {
+    let Some(token) = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|header| header.strip_prefix(SCHEME))
+        .and_then(|rest| rest.strip_prefix(' '))
+    else {
+        return false;
+    };
+    let Ok(unverified) = jwt::unverified_claims(token) else {
+        return false;
+    };
+    let issuer = crate::yaml::python_str(unverified.get("iss").unwrap_or(&Value::Null));
+    app.cluster
+        .node(&issuer)
+        .filter(|node| users::truthy(node.get("approved")))
+        .is_some_and(|node| {
+            let public_key = node
+                .get("public_key")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            checked_claims(&app.cluster, &app.node_name, token, public_key).is_ok()
+        })
+}
+
 /// Authenticate a peer request: the node that signed it and the token's claims.
 ///
 /// `target` is the path and query as they came in, before the server decoded them; `body` the

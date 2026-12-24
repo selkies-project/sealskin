@@ -6,10 +6,9 @@
 //! the Python server's `routers/dashboards.py` answers.
 //!
 //! A signed-in user reads their dashboards and asks for the data of the widgets on the page in
-//! one request, on every lane; the body of a user's request is read before its credential, as
-//! FastAPI resolves the route's dependencies. An administrator reads and replaces the
-//! dashboards and the widget library, uploads icons, and tries a widget before saving it. An
-//! uploaded icon is public by its hash, as an `img` tag carries no sign-in.
+//! one request, on every lane. An administrator reads and replaces the dashboards and the widget
+//! library, uploads icons, and tries a widget before saving it. An uploaded icon is public by
+//! its hash, as an `img` tag carries no sign-in.
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -80,15 +79,14 @@ fn refused(refused: Refused) -> HttpError {
     }
 }
 
-/// A user's request: its body, then its credential, as the route's dependencies run.
-async fn body_then_user(
+/// A user's request: its credential, then its body, which a stranger's is never read for.
+async fn user_and_body(
     app: &Shared,
     request: Request,
 ) -> Result<(Map<String, Value>, SignedIn), HttpError> {
     let (mut parts, body) = request.into_parts();
-    let Document(document) =
-        Document::from_request(Request::from_parts(parts.clone(), body), app).await?;
     let user = SignedIn::from_request_parts(&mut parts, app).await?;
+    let Document(document) = Document::from_request(Request::from_parts(parts, body), app).await?;
     Ok((document, user))
 }
 
@@ -104,7 +102,7 @@ pub(super) async fn widget_data(
     State(app): State<Shared>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let (body, user) = body_then_user(&app, request).await?;
+    let (body, user) = user_and_body(&app, request).await?;
     let items = check::list(&body, "items", None, 0, MAX_ITEMS, check::as_object)
         .map_err(|fault| first_fault(&fault))?;
     let fresh = check::switch(&body, "fresh", false).map_err(|fault| first_fault(&fault))?;
@@ -136,7 +134,7 @@ pub(super) async fn find_places(
     State(app): State<Shared>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let (body, user) = body_then_user(&app, request).await?;
+    let (body, user) = user_and_body(&app, request).await?;
     if app.dashboards.policy(&viewer(&user))["customize"] != true {
         return Err(HttpError::new(
             StatusCode::FORBIDDEN,
@@ -179,7 +177,7 @@ pub(super) async fn pack_icons(
     State(app): State<Shared>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let (body, _user) = body_then_user(&app, request).await?;
+    let (body, _user) = user_and_body(&app, request).await?;
     let names = check::list(&body, "names", None, 0, 200, check::as_text)
         .map_err(|fault| first_fault(&fault))?;
     Ok(answer(
@@ -194,7 +192,7 @@ pub(super) async fn site_icon(
     State(app): State<Shared>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let (body, user) = body_then_user(&app, request).await?;
+    let (body, user) = user_and_body(&app, request).await?;
     if !(user.is_admin || app.dashboards.policy(&viewer(&user))["links"] == true) {
         return Err(HttpError::new(
             StatusCode::FORBIDDEN,

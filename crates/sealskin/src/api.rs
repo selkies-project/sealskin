@@ -1063,10 +1063,9 @@ async fn peer_body(app: &App, request: Request) -> Result<Request, HttpError> {
         .and_then(|rest| rest.strip_prefix(' '))
         .and_then(|token| jwt::unverified_claims(token).ok());
     let bound = claims.is_some_and(|claims| {
-        let issuer = crate::yaml::python_str(claims.get("iss").unwrap_or(&Value::Null));
         claims.get("b").and_then(Value::as_str) != Some("-")
             && crate::cluster::peer::on_peer_listener(app, request.headers())
-            && app.cluster.is_approved(Some(&issuer))
+            && crate::cluster::peer::is_signed(app, request.headers())
     });
     if !bound {
         return Ok(request);

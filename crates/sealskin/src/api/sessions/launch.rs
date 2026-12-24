@@ -119,15 +119,14 @@ fn common_fields(room: bool) -> Vec<Field> {
     fields
 }
 
-/// The request's body, then its caller, as `place_launch`'s dependencies take them.
+/// The request's caller, then its body, which a stranger's is never read for.
 async fn body_and_user(
     app: &Shared,
     request: Request,
 ) -> Result<(Map<String, Value>, SignedIn), HttpError> {
     let (mut parts, body) = request.into_parts();
-    let Document(document) =
-        Document::from_request(Request::from_parts(parts.clone(), body), app).await?;
     let user = SignedIn::from_request_parts(&mut parts, app).await?;
+    let Document(document) = Document::from_request(Request::from_parts(parts, body), app).await?;
     Ok((document, user))
 }
 

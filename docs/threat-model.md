@@ -82,7 +82,8 @@
   directory or a user's shared files goes through a descriptor checked inside it, since a session leaves links
   there; a store's YAML sets no variable of the session's identity nor one the image's init or loader runs
   (`config_store.STORE_ENV_DENIED`), nor names one in other characters than letters, digits, `_`, `.`, and `-`;
-  an OpenVPN profile's options are read by the names OpenVPN gives them
+  a request's body is read only once its caller is known, or up to a bound of the route's own where anyone may
+  send one; an OpenVPN profile's options are read by the names OpenVPN gives them
   (quotes and leading dashes removed, `setenv opt` unwrapped) before the ones that run a program are dropped;
   a room message carries a participant's alias, never their token; a room does only what the rules its session
   record keeps allow (`collaboration.GATED_ACTIONS`, the media packets, the invites, the limit of people), refused

@@ -502,6 +502,9 @@ fn form_password(headers: &HeaderMap, body: &Bytes) -> Result<Option<String>, St
         .filter(|value| !value.is_empty()))
 }
 
+/// The most a share's password form may be: it is read for anyone.
+const UNLOCK_BODY_MAX: usize = 64 * 1024;
+
 /// `POST /public/{share_id}`: a share's password, exchanged for a one-time download address.
 async fn unlock(
     State(app): State<Shared>,
@@ -509,9 +512,9 @@ async fn unlock(
     request: Request,
 ) -> Result<Response, HttpError> {
     let headers = request.headers().clone();
-    let body = to_bytes(request.into_body(), usize::MAX)
+    let body = to_bytes(request.into_body(), UNLOCK_BODY_MAX)
         .await
-        .unwrap_or_default();
+        .map_err(|_| HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "The form is too large."))?;
     let Some(password) = form_password(&headers, &body)
         .map_err(|why| HttpError::new(StatusCode::BAD_REQUEST, &why))?
     else {

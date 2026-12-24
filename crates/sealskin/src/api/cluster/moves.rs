@@ -619,16 +619,14 @@ fn target_of(body: &Map<String, Value>) -> Result<String, HttpError> {
     Ok(request["node"].as_str().unwrap_or_default().to_owned())
 }
 
-/// The parts of a request and its body, read once.
-async fn split(request: Request) -> Result<(Parts, Bytes), HttpError> {
-    let (parts, body) = request.into_parts();
-    let body = axum::body::to_bytes(body, usize::MAX).await.map_err(|_| {
+/// A request's body, read whole.
+async fn whole(body: axum::body::Body) -> Result<Bytes, HttpError> {
+    axum::body::to_bytes(body, usize::MAX).await.map_err(|_| {
         HttpError::new(
             StatusCode::BAD_REQUEST,
             "The request body could not be read.",
         )
-    })?;
-    Ok((parts, body))
+    })
 }
 
 async fn document(
@@ -651,8 +649,9 @@ pub(super) async fn move_user_home(
     Param((username, home)): Param<(String, String)>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let (mut parts, body) = split(request).await?;
+    let (mut parts, body) = request.into_parts();
     let Admin(user) = Admin::from_request_parts(&mut parts, &app).await?;
+    let body = whole(body).await?;
     if let Some(forwarded) = home_node(&app, &parts, &body, &username, &home, &user).await? {
         return Ok(forwarded);
     }
@@ -668,8 +667,9 @@ pub(super) async fn move_my_home(
     Param(home): Param<String>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let (mut parts, body) = split(request).await?;
+    let (mut parts, body) = request.into_parts();
     let user = SignedIn::from_request_parts(&mut parts, &app).await?;
+    let body = whole(body).await?;
     if let Some(forwarded) = home_node(&app, &parts, &body, &user.username, &home, &user).await? {
         return Ok(forwarded);
     }
@@ -893,10 +893,7 @@ pub(in crate::api) async fn send_on(
     if !app.cluster.is_clustered() {
         return next.run(request).await;
     }
-    let (mut parts, body) = match split(request).await {
-        Ok(split) => split,
-        Err(refused) => return refused.into_response(),
-    };
+    let (mut parts, body) = request.into_parts();
     let user = match SignedIn::from_request_parts(&mut parts, &app).await {
         Ok(user) => user,
         Err(refused) => return refused.into_response(),
@@ -905,11 +902,18 @@ pub(in crate::api) async fn send_on(
     // sent anywhere; the user's shared files are answered here.
     let own_home = matches!(&about, About::Home(_) | About::NewHome(None));
     let shared_files = matches!(&about, About::Home(Some(name)) if name == SHARED_FILES);
+    if shared_files {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    let body = match whole(body).await {
+        Ok(body) => body,
+        Err(refused) => return refused.into_response(),
+    };
     let document: Value =
         serde_json::from_slice(if body.is_empty() { b"{}" } else { &body }).unwrap_or(Value::Null);
     // Held while the request changes it here, so that nothing is written behind a move's copy.
     let changed = match &about {
-        About::Home(named) if parts.method != axum::http::Method::GET && !shared_files => {
+        About::Home(named) if parts.method != axum::http::Method::GET => {
             home_named(named.as_deref(), &document)
         }
         _ => None,
@@ -921,7 +925,6 @@ pub(in crate::api) async fn send_on(
             .transpose()
     };
     if stays_here(&app, &user)
-        || shared_files
         || (own_home && !users::truthy(user.effective.get("persistent_storage")))
     {
         let _held = match hold() {
