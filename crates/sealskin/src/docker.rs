@@ -759,7 +759,8 @@ impl Client {
             .body(Full::new(Bytes::from(payload)))
             .map_err(Failure::unreachable)?;
         let (status, bytes) = self.exchange(request).await?;
-        if status.is_success() {
+        // A container started that runs already, or stopped that does not: as asked.
+        if status.is_success() || status == StatusCode::NOT_MODIFIED {
             return Ok(bytes);
         }
         let message = serde_json::from_slice::<Value>(&bytes)
@@ -973,6 +974,24 @@ mod tests {
             };
             assert_eq!(client.sets_endpoint_sysctls(), sets, "{version}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_container_that_runs_already_is_started_as_asked() {
+        let _engine = stand_in::start(stand_in::Engine {
+            on_call: Some(Box::new(|call| {
+                call.path
+                    .ends_with("/start")
+                    .then(|| stand_in::Reply::Text(304, String::new()))
+            })),
+            ..stand_in::Engine::default()
+        })
+        .await;
+        let client = client().await.expect("the engine");
+        let started = client
+            .call(Method::POST, "/containers/router/start", None)
+            .await;
+        assert_eq!(started.expect("no refusal"), Value::Null);
     }
 
     #[test]
