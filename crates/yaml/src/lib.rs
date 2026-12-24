@@ -8,8 +8,8 @@
 //! into a [`Value`] that keeps the order of every mapping, each plain scalar resolved by the YAML
 //! 1.1 rules PyYAML resolves by (`yes` and `off` are flags, `017` is octal, `1e5` is text, `1:30` is
 //! sexagesimal), where a YAML 1.2 reader would read some of what PyYAML writes unquoted as another
-//! type. A date or time stays its text, and an infinite or undefined float, which JSON cannot hold,
-//! is read as null. U+0085, U+2028, and U+2029, line breaks to YAML 1.1 and text to the parser,
+//! type. A date or time stays its text, a decimal integer past 64 bits is read as a float, and an
+//! infinite or undefined float, which JSON cannot hold, is read as null. U+0085, U+2028, and U+2029, line breaks to YAML 1.1 and text to the parser,
 //! are read as text where a quoted scalar folds at one.
 //!
 //! Writing is PyYAML's `safe_dump` with `sort_keys=False`, reproduced byte for byte: block
@@ -235,7 +235,7 @@ fn sexagesimal(text: &str) -> Option<f64> {
     Some(total)
 }
 
-/// An integer as PyYAML's `construct_yaml_int` reads it.
+/// An integer as PyYAML's `construct_yaml_int` reads it, a decimal one past 64 bits as a float.
 fn int_value(text: &str) -> Option<Value> {
     let cleaned = text.replace('_', "");
     let (negative, digits) = match cleaned.as_bytes().first() {
@@ -258,13 +258,17 @@ fn int_value(text: &str) -> Option<Value> {
         }
         total
     } else {
-        digits.parse().ok()?
+        match digits.parse() {
+            Ok(magnitude) => magnitude,
+            Err(_) => return float_value(text).map(Value::Number),
+        }
     };
     let value = if negative { -magnitude } else { magnitude };
     i64::try_from(value)
         .map(Value::from)
         .ok()
         .or_else(|| u64::try_from(value).map(Value::from).ok())
+        .or_else(|| Number::from_f64(value as f64).map(Value::Number))
 }
 
 /// A float as PyYAML's `construct_yaml_float` reads it; none for the infinite and undefined.

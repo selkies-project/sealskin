@@ -134,3 +134,14 @@ fn comments_are_passed_over() {
         serde_json::json!({ "settings": [{ "name": "A", "default": 3 }] })
     );
 }
+
+#[test]
+fn an_integer_past_64_bits_is_a_float() {
+    assert_eq!(
+        parse("[99999999999999999999, -99999999999999999999, 18446744073709551615, 0xFFFFFFFFFFFFFFFFF]")
+            .expect("YAML"),
+        serde_json::json!([1e20, -1e20, u64::MAX, 295_147_905_179_352_830_000.0])
+    );
+    let decimal = format!("1{}", "0".repeat(60));
+    assert_eq!(parse(&decimal).expect("YAML"), serde_json::json!(1e60));
+}
