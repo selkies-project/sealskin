@@ -388,7 +388,8 @@ pub fn list_at(dir_fd: &OwnedFd) -> io::Result<Vec<OsString>> {
     Ok(names)
 }
 
-/// `shutil.rmtree(name, dir_fd=...)`: a tree removed through descriptors, no link followed.
+/// `shutil.rmtree(name, dir_fd=...)`: a tree removed through descriptors, no link followed. What is
+/// gone by the time it is reached is no error: a session may still be ending in it.
 ///
 /// # Errors
 ///
@@ -408,6 +409,10 @@ pub fn rmtree_at(dir_fd: impl AsFd, name: &std::ffi::OsStr) -> io::Result<()> {
             Mode::empty(),
         )
     };
+    let gone = |removed: nix::Result<()>| match removed {
+        Err(Errno::ENOENT) => Ok(()),
+        removed => removed,
+    };
     let id_of = |tree: &OwnedFd| fstat(tree).map(|stat| (stat.st_dev, stat.st_ino));
     let level = |tree: &OwnedFd, name: &std::ffi::OsStr| -> io::Result<Level> {
         Ok(Level {
@@ -422,11 +427,29 @@ pub fn rmtree_at(dir_fd: impl AsFd, name: &std::ffi::OsStr) -> io::Result<()> {
     let mut levels = vec![level(&tree, name)?];
     while let Some(deepest) = levels.last_mut() {
         if let Some(entry) = deepest.left.pop() {
-            if is_dir(&lstat_at(&tree, &entry)?) {
-                tree = opened(tree.as_fd(), &entry)?;
-                levels.push(level(&tree, &entry)?);
+            let stat = match lstat_at(&tree, &entry) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                stat => stat?,
+            };
+            if !is_dir(&stat) {
+                gone(unlinkat(
+                    &tree,
+                    entry.as_os_str(),
+                    UnlinkatFlags::NoRemoveDir,
+                ))?;
+                continue;
+            }
+            let below = match opened(tree.as_fd(), &entry) {
+                Err(Errno::ENOENT) => continue,
+                below => below?,
+            };
+            let next = level(&below, &entry)?;
+            if next.left.is_empty() {
+                // From here: the way back up takes search permission, which an empty one may lack.
+                gone(unlinkat(&tree, entry.as_os_str(), UnlinkatFlags::RemoveDir))?;
             } else {
-                unlinkat(&tree, entry.as_os_str(), UnlinkatFlags::NoRemoveDir)?;
+                tree = below;
+                levels.push(next);
             }
             continue;
         }
@@ -606,6 +629,17 @@ mod tests {
                 .expect("removed");
             assert!(!tree.path().join("d").exists());
         }
+    }
+
+    #[test]
+    fn an_empty_directory_nobody_may_enter_is_removed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tree = tempfile::tempdir().expect("a directory");
+        let shut = tree.path().join("d/shut");
+        std::fs::create_dir_all(&shut).expect("a directory");
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        remove_dir_all(&tree.path().join("d")).expect("removed");
+        assert!(!tree.path().join("d").exists());
     }
 
     #[test]
