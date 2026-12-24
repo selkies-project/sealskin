@@ -40,7 +40,7 @@ const FAKES: [(&str, &str); 6] = [
          \x20 \"-4 -o addr show scope global\") printf \"3: eth0    inet 10.0.0.2/24 scope global eth0\\n4: eth1    inet 172.30.0.2/24 scope global eth1\\n\" ;;\n\
          \x20 \"-4 -o addr show dev eth1\") echo \"3: eth1    inet 172.30.0.2/24 brd 172.30.0.255 scope global eth1\" ;;\n\
          \x20 \"-4 route show table main scope link dev eth0\") echo \"10.0.0.0/24 proto kernel scope link src 10.0.0.2\" ;;\n\
-         \x20 \"route replace default dev \"*\" table \"*|\"rule add \"*) echo \"ip $*\" >> \"$LOG\" ;;\n\
+         \x20 \"route replace default dev \"*|\"rule add \"*) echo \"ip $*\" >> \"$LOG\" ;;\n\
          \x20 \"route replace\"*) [ \"$#\" -ne 5 ] || [ \"$4\" != via ] || echo \"ip $*\" >> \"$LOG\" ;;\nesac\nexit 0\n",
     ),
     // Started as a daemon that is already gone: the gateway stops once it has the arguments.
@@ -265,6 +265,7 @@ fn a_spoke_holds_the_preshared_key_the_server_gave_it_or_none() {
                 format!("read spoke-psk {psk}"),
             ]);
         }
+        expected.push("ip route replace default dev wg0".into());
         assert_eq!(done.calls, expected, "{psk:?}");
         assert!(!done.output.contains(PSK));
         assert!(gateway.left().is_empty());
@@ -416,16 +417,55 @@ fn a_gateway_forwards_each_sessions_network_into_its_tunnel_and_none_to_another(
             done.calls
         );
     }
-    let started_alone = Gateway::new();
-    started_alone.write(
+}
+
+/// 0.5.3 runs the image under the same tag, and gives its gateways no `SESSIONS_NET`: the sessions
+/// share the one network the gateway starts on beside its egress.
+#[test]
+fn a_gateway_of_a_0_5_3_server_sends_everything_by_its_tunnel() {
+    let gateway = Gateway::new();
+    // As 0.5.3's `vpn.render` writes it.
+    gateway.write(
         "env",
-        "KIND=wireguard\nENDPOINT_HOST=192.0.2.10\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\n",
+        "KIND=wireguard\nENDPOINT_HOST=192.0.2.10\nENDPOINT_PORT=51820\nENDPOINT_PROTO=udp\nDNS_UPSTREAM=\nWG_ADDRESS=10.2.0.2/32\nWG_MTU=\n",
     );
-    let done = started_alone.run(&["gateway"], "", &[]);
+    gateway.write("wg0.conf", "[Interface]\n");
+    let ruleset = gateway.ruleset();
+    let nft = ruleset.to_string_lossy();
+    let done = gateway.run(&["gateway"], "", &[("NFT", &nft)]);
     assert!(
-        !done.ok && done.output.contains("SESSIONS_NET"),
-        "{}",
+        done.calls
+            .iter()
+            .any(|call| call == "ip route replace default dev wg0"),
+        "{:?}\n{}",
+        done.calls,
         done.output
+    );
+    assert!(
+        !done
+            .calls
+            .iter()
+            .any(|call| call.contains("rule add") || call.contains(" table ")),
+        "{:?}",
+        done.calls
+    );
+    let rules = std::fs::read_to_string(&ruleset).expect("a ruleset");
+    assert!(
+        rules.contains(r#"iifname != { "eth0", "wg0", "lo" } oifname "wg0" accept"#),
+        "{rules}"
+    );
+
+    let gateway = Gateway::new();
+    openvpn_profile(&gateway, "client\ndev tun\n");
+    let done = gateway.run(&["gateway"], "", &[]);
+    let line = done
+        .calls
+        .iter()
+        .find(|call| call.starts_with("openvpn "))
+        .unwrap_or_else(|| panic!("openvpn ran: {}", done.output));
+    assert!(
+        line.contains("--redirect-gateway def1") && !line.contains("--route-noexec"),
+        "{line}"
     );
 }
 

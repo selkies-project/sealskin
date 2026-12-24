@@ -8,7 +8,9 @@
 # Two sessions, each on an internal network of its own that the gateway joins, routed by the
 # image's `route` helper, ping the server through the tunnel and resolve a name only the pushed DNS
 # server knows, again after Docker starts the gateway anew, and neither reaches the other; the key
-# exchange is X25519MLKEM768 with the 2.7 server and X25519 with the 2.6.
+# exchange is X25519MLKEM768 with the 2.7 server and X25519 with the 2.6. A gateway started as a
+# 0.5.3 server starts one, told of no range and on its sessions' one network from the start,
+# carries a session too: that release runs whatever `latest` is.
 #
 # A Kubernetes hub and its spokes run as containers on one network that stands for the pod network,
 # the hub leaving through the 2.7 server. A spoke with a preshared key, added to the running hub
@@ -85,7 +87,7 @@ cleanup() {
   local rc=$?
   [[ "$rc" -eq 0 ]] || diagnose
   docker ps -aq --filter "label=$TAG" | xargs -r docker rm -f > /dev/null
-  docker network rm "$NET" "$TAG-sessions-0" "$TAG-sessions-1" > /dev/null 2>&1 || true
+  docker network rm "$NET" "$TAG-sessions-0" "$TAG-sessions-1" "$TAG-shared" > /dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$rc"
 }
@@ -166,6 +168,30 @@ gateway_against() {
   fi
   docker rm -f "$TAG-gateway" "$TAG-session-0" "$TAG-session-1" > /dev/null
   say "ok: OpenVPN $version"
+}
+
+# As 0.5.3's `vpn._start_sync` starts a gateway and its provider a session behind it, but for the
+# network's driver, a bridge there, for the reason given where the sessions' networks are made.
+gateway_of_0_5_3() {
+  local address=172.31.1.2 answer
+  say "A gateway of a 0.5.3 server"
+  docker network create -d macvlan --internal --label "$TAG" --subnet 172.31.1.0/24 "$TAG-shared" > /dev/null
+  docker create --name "$TAG-gateway" --label "$TAG" --cap-add NET_ADMIN --device /dev/net/tun \
+    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.disable_ipv6=1 \
+    -v "$WORK/gateway:/run/sealskin-vpn:ro" --network "$TAG-shared" --ip "$address" "$IMAGE" > /dev/null
+  docker network connect "$NET" "$TAG-gateway"
+  docker start "$TAG-gateway" > /dev/null
+  healthy "$TAG-gateway"
+  echo "nameserver $address" > "$WORK/resolv-0.conf"
+  docker run -d --name "$TAG-session-0" --label "$TAG" --network "$TAG-shared" \
+    -v "$WORK/resolv-0.conf:/etc/resolv.conf:ro" "$IMAGE" sleep 3600 > /dev/null
+  docker run --rm --label "$TAG" --network "container:$TAG-session-0" --cap-add NET_ADMIN "$IMAGE" route "$address"
+  docker exec "$TAG-session-0" ping -c 2 -W 3 "$SERVER_TUN_IP" > /dev/null \
+    || fail "a session does not reach the server through a 0.5.3 server's gateway"
+  answer=$(docker exec "$TAG-session-0" nslookup "$CHECK_NAME" 2>&1 || true)
+  contains "$answer" "$CHECK_ANSWER" || fail "a session does not resolve through a 0.5.3 server's gateway: $answer"
+  docker rm -f "$TAG-gateway" "$TAG-session-0" > /dev/null
+  say "ok: 0.5.3"
 }
 
 # --- A Kubernetes hub and its spokes ---------------------------------------------------------
@@ -315,5 +341,6 @@ profile_files "$WORK/gateway"
 gateway_against 2.6 "$ALPINE_321" x25519
 docker rm -f "$TAG-server" > /dev/null
 gateway_against 2.7 "$ALPINE_324" X25519MLKEM768
+gateway_of_0_5_3
 hub_and_spokes
 say "All passed"

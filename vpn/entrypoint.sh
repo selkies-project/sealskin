@@ -331,6 +331,7 @@ if [ "$MODE" = hub ]; then
   # the sysctl allowed on the pod.
   [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || { log "net.ipv4.ip_forward is off in this pod; allow the sysctl or forward on the node"; exit 1; }
   : "${HUB_ADDRESS:?}" "${HUB_PORT:=51820}"
+  BY_TUNNEL=1
   SESSIONS_IF=hub0
   SESSIONS_IP=${HUB_ADDRESS%/*}
   # Nothing is forwarded until the ruleset below replaces this one: the sessions' spokes connect as
@@ -351,8 +352,12 @@ RULES
   ip -4 addr add "$HUB_ADDRESS" dev hub0
   ip link set hub0 mtu 1340 up
 else
-  # The sessions' networks are joined as they start; SESSIONS_NET is the range they come from.
-  : "${SESSIONS_NET:?}"
+  # The sessions' networks are joined as they start; SESSIONS_NET is the range they come from. A
+  # 0.5.3 server, which runs this image under the same tag, names no range: its sessions share one
+  # network the gateway is on before it starts, so the main table may point at the tunnel.
+  SESSIONS_NET=${SESSIONS_NET:-}
+  BY_TUNNEL=""
+  [ -n "$SESSIONS_NET" ] || BY_TUNNEL=1
 fi
 
 # The network the sessions are on. A mesh kind decides by it what it masquerades and what it holds
@@ -541,7 +546,7 @@ if [ "$KIND" = wireguard ]; then
   done
   [ -n "${WG_MTU:-}" ] && ip link set "$TUN" mtu "$WG_MTU"
   ip link set "$TUN" up
-  if [ "$MODE" = hub ]; then
+  if [ -n "$BY_TUNNEL" ]; then
     ip route replace default dev "$TUN"
   else
     session_routing
@@ -654,7 +659,7 @@ UP
   # A hub takes the tunnel as its own default; a gateway keeps the main table on egress and routes
   # the sessions through the tunnel by a rule, so docker can still join a session network to it.
   REDIRECT="--redirect-gateway def1"
-  [ "$MODE" = gateway ] && REDIRECT="--route-noexec --setenv SESSION_TABLE $SESSION_TABLE"
+  [ -n "$BY_TUNNEL" ] || REDIRECT="--route-noexec --setenv SESSION_TABLE $SESSION_TABLE"
   # shellcheck disable=SC2086
   openvpn --config "$CONF/client.ovpn" --remote "$ENDPOINT_IP" "$ENDPOINT_PORT" "$ENDPOINT_PROTO" \
     --dev "$TUN" --dev-type tun $AUTH $COMPAT --auth-nocache $REDIRECT \
@@ -670,7 +675,7 @@ UP
       exit 1
     fi
   done
-  [ "$MODE" = gateway ] && session_routing
+  [ -n "$BY_TUNNEL" ] || session_routing
 fi
 
 MESH_SERVERS=""
@@ -702,7 +707,7 @@ done
 # A gateway's own traffic keeps the egress network; its queries for the sessions go through the
 # tunnel, bound to it, as theirs do, wherever the servers are.
 VIA=""
-[ "$MODE" = gateway ] && [ "$KIND" != tailscale ] && VIA="@$TUN"
+[ -z "$BY_TUNNEL" ] && [ "$KIND" != tailscale ] && VIA="@$TUN"
 SERVERS=""
 for server in $UPSTREAM; do
   SERVERS="$SERVERS --server=$server$VIA"
@@ -734,7 +739,7 @@ else
   # A gateway's own traffic stays on the egress network; only the sessions take the tunnel, so the
   # health check leaves by the tunnel interface to prove it, as a session's traffic does.
   VIA_TUNNEL=""
-  [ "$MODE" = gateway ] && VIA_TUNNEL="--interface $TUN"
+  [ -n "$BY_TUNNEL" ] || VIA_TUNNEL="--interface $TUN"
   waited=0
   # shellcheck disable=SC2086
   until exit_ip=$(curl -4 -s $VIA_TUNNEL --max-time 10 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}') && [ -n "$exit_ip" ]; do
