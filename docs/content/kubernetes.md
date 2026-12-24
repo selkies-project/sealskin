@@ -436,8 +436,10 @@ A session that picks a [VPN profile](vpn.md) gets a native sidecar that
 routes its pod through a hub pod the server runs per profile and endpoint,
 behind a ClusterIP Service, so sessions on any node share one connection to
 the provider. The Role grants the Secrets, Services, and `pods/exec` the
-hubs take, which nothing else uses, so a deployment without profiles can
-leave those rules out; the hub pod needs `NET_ADMIN`, `/dev/net/tun` from
+hubs take. A deployment without profiles can leave out all of it but `get` on
+Secrets, with which the server reads the session template's pull secrets
+([Images](#images)), and `pods/exec`, over which it hands a running session
+an address to open. The hub pod needs `NET_ADMIN`, `/dev/net/tun` from
 the node, and the IP forwarding a pod inherits from it, and the sidecar
 `NET_ADMIN` alone. [VPN profiles](vpn.md#on-kubernetes) has the details and
 the settings.

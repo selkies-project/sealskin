@@ -326,12 +326,15 @@ docker run -d --name bravo --hostname bravo --network sealskin-lab \
   -e PUID=$(id -u) -e PGID=$(id -g) -e HOST_URL=bravo:8443 \
   -e SEALSKIN_NODE_NAME=bravo -e SEALSKIN_NODE_ADDRESS=bravo:8444 -e SEALSKIN_NODE_ROLES=runtime \
   -e SEALSKIN_JOIN_URL=alpha:8444 -e SEALSKIN_JOIN_CODE=<code> \
+  -e SEALSKIN_SESSION_SUBNETS=10.229.0.0/16 \
   -v $PWD/lab/bravo/config:/config -v $PWD/lab/bravo/storage:/storage \
   -v /var/run/docker.sock:/var/run/docker.sock lscr.io/linuxserver/sealskin:latest
 ```
 
 `bravo` appears under **Cluster** within a few seconds, approved and
-answering. The container names matter: each server finds its own container
+answering. Its sessions' networks come from a range of their own, since the
+host both nodes share routes each range to one node. The container names
+matter: each server finds its own container
 by its host name, and is named after it in the cluster when
 `SEALSKIN_NODE_NAME` is not set.
 

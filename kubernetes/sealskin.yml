@@ -42,9 +42,10 @@ rules:
   verbs: ["get"]
 # VPN hubs (https://docs.sealskin.app/vpn): a pod per profile and endpoint
 # behind a Service, its profile in a Secret, and the sessions' spokes added to
-# the running hub, each session's spoke key in a Secret its pod owns. "get" on secrets also reads the session template's pull
-# secrets (https://docs.sealskin.app/registries); leave the rest out without
-# VPN profiles.
+# the running hub, each session's spoke key in a Secret its pod owns. Without
+# VPN profiles leave out all but "get" on secrets, which reads the session
+# template's pull secrets (https://docs.sealskin.app/registries), and
+# pods/exec, over which a running session is handed an address to open.
 - apiGroups: [""]
   resources: ["secrets", "services"]
   verbs: ["get", "create", "patch", "delete"]

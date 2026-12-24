@@ -105,7 +105,13 @@ A few things about this file are not negotiable:
   joins, with the node's router beside them, so the container's user must be
   allowed to use the socket. A server run on the host rather than in a
   container, or an engine without macvlan networks, keeps its sessions on its
-  network, not isolated from one another, and the log warns of it at startup. If launches fail with a permission error from Docker, make the
+  network, not isolated from one another, and the log warns of it at startup.
+  The router filters with nftables, so on a kernel without it every
+  launch is refused, naming the router, until
+  `SEALSKIN_SESSION_SUBNETS` is set empty, which keeps sessions on the server's
+  network as well. The host has one route per range: give each of several
+  servers on one host a range of its own in `SEALSKIN_SESSION_SUBNETS`, or the
+  other containers of a server's network lose its sessions. If launches fail with a permission error from Docker, make the
   socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).
 * **`PUID` and `PGID` own everything.** The server, its files, and every
   session container run as that user, so the `/config` and `/storage`
