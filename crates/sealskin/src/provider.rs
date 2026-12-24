@@ -1926,8 +1926,8 @@ mod tests {
             host_routes(&engine),
             [
                 json!(["hostroute", "add", "10.240.0.0/16", "172.18.0.9"]),
-                json!(["hostroute", "del", "10.240.0.0/16"]),
-                json!(["hostroute", "del", "10.241.0.0/16"]),
+                json!(["hostroute", "del", "10.240.0.0/16", "172.18.0.9"]),
+                json!(["hostroute", "del", "10.241.0.0/16", "172.18.0.0/16"]),
             ],
             "the route goes with the router"
         );

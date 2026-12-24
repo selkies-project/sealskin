@@ -1138,7 +1138,20 @@ async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
             if !crate::vpn::gateways::holds_router(client, router.image).await {
                 return;
             }
-            json!(["hostroute", "del", router.pool])
+            let mut command = vec!["hostroute".to_owned(), "del".into(), router.pool.to_owned()];
+            // The one set, or one a server that ended left, through its network: another server's
+            // range may be the same.
+            if let Some(Some(via)) = set.get(router.pool) {
+                command.push(via.clone());
+            } else {
+                let network = inspect(client, "networks", &served_network(host))
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                command.extend(subnets(&network));
+            }
+            json!(command)
         }
     };
     let mut options = Map::new();

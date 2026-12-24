@@ -43,8 +43,10 @@
 # and `psks`, as the hub does when it starts.
 # `route <address>` replaces the default route of the current network namespace.
 # `hostroute add <range> <address>`, run on the host's network, routes the sessions' range through
-# the router at that address, and `hostroute del <range>` removes that route; only a route of its
-# own (protocol 246) is replaced or removed, and a range the host already routes otherwise is left.
+# the router at that address, and `hostroute del <range> [<router or network>...]` removes that
+# route, only through that router or one on that network where they are given; only a route of its
+# own (protocol 246) is replaced or removed, and a range the host already routes otherwise, or
+# through the router of another server on the host, is left.
 #
 # `router` runs once per node on Docker, on the server's network (its egress) and on each
 # session's own network: it forwards what the sessions in SESSIONS_NET send to the egress
@@ -137,17 +139,39 @@ case "$MODE" in
   hostroute)
     case "${2:-}" in
       add)
-        if [ -n "$(ip -4 route show exact "$3" proto 246)" ]; then
+        held=$(ip -4 route show exact "$3" proto 246 | awk '{print $3, $5; exit}')
+        if [ -n "$held" ]; then
+          via=${held% *}
+          if [ "${held#* }" != "$(ip -4 route get "$4" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}')" ]; then
+            # On another server's network, whose router may still be there: it answers ARP, not ping.
+            ping -c 1 -W 1 "$via" >/dev/null 2>&1 || true
+            case "$(ip -4 neigh show "$via")" in
+              *REACHABLE*|*STALE*|*DELAY*)
+                log "another server on this host routes $3 through $via; give each a session_subnets of its own" >&2
+                exit 1
+                ;;
+            esac
+          fi
           exec ip route replace "$3" via "$4" proto 246
         fi
         if [ -n "$(ip -4 route show exact "$3")" ]; then
-          log "the host already routes $3 otherwise; change session_subnets"
+          log "the host already routes $3 otherwise; change session_subnets" >&2
           exit 1
         fi
         exec ip route add "$3" via "$4" proto 246
         ;;
       del)
-        while ip route del "$3" proto 246 2>/dev/null; do :; done
+        range=$3
+        shift 3
+        [ "$#" -gt 0 ] || set -- 0.0.0.0/0
+        for through in "$@"; do
+          case "$through" in
+            */*) through=$(ip -4 route show exact "$range" proto 246 via "$through" | awk '{print $3}') ;;
+          esac
+          for via in $through; do
+            ip route del "$range" via "$via" proto 246 2>/dev/null || true
+          done
+        done
         exit 0
         ;;
     esac

@@ -612,47 +612,65 @@ fn a_sessions_resolver_answers_through_dockers_and_refuses_the_sessions_addresse
 
 #[test]
 fn hostroute_sets_and_removes_its_own_route_alone() {
-    // `ip` answers `show` with what $ROUTES holds (`ours`, `other` or nothing), and a `del` once.
+    // `ip` answers with what $ROUTES holds: a route of a sealskin server's, through this one's
+    // network (`ours`) or another's, whose router answers (`theirs`) or not (`gone`), or a route
+    // of anything else's (`other`), or none.
     let ip = "#!/bin/sh\ncase \"$*\" in\n\
-              \x20 *\"show exact\"*proto*) [ \"$ROUTES\" = ours ] && echo \"10.232.0.0/16 via 172.18.0.9\" ;;\n\
-              \x20 *\"show exact\"*) [ -n \"$ROUTES\" ] && echo \"10.232.0.0/16 via 192.0.2.1\" ;;\n\
-              \x20 \"route del\"*) [ -e \"$LOG.gone\" ] && exit 2; : > \"$LOG.gone\"; echo \"ip $*\" >> \"$LOG\" ;;\n\
+              \x20 *\"show exact\"*proto*) case \"$ROUTES\" in\n\
+              \x20\x20   ours) echo \"10.232.0.0/16 via 172.18.0.9 dev br-ours\" ;;\n\
+              \x20\x20   theirs|gone) echo \"10.232.0.0/16 via 172.19.0.9 dev br-theirs\" ;; esac ;;\n\
+              \x20 *\"show exact\"*) [ -n \"$ROUTES\" ] && echo \"10.232.0.0/16 via 192.0.2.1 dev eth0\" ;;\n\
+              \x20 *\"route get\"*) echo \"$4 dev br-ours src 172.18.0.1 uid 0\" ;;\n\
+              \x20 *\"neigh show\"*) [ \"$ROUTES\" = gone ] && echo \"$4 dev br-theirs FAILED\" || echo \"$4 dev br-theirs lladdr 02:42:00:00:00:09 REACHABLE\" ;;\n\
               \x20 *) echo \"ip $*\" >> \"$LOG\" ;;\nesac\nexit 0\n";
-    let add = ["hostroute", "add", "10.232.0.0/16", "172.18.0.10"];
-    for (routes, ok, calls) in [
-        (
-            "",
-            true,
-            vec!["ip route add 10.232.0.0/16 via 172.18.0.10 proto 246"],
-        ),
-        (
-            "ours",
-            true,
-            vec!["ip route replace 10.232.0.0/16 via 172.18.0.10 proto 246"],
-        ),
-        ("other", false, vec![]),
-    ] {
+    let run = |args: &[&str], routes: &str| {
         let host = Gateway::new();
         host.fake("ip", ip);
-        let done = host.run(&add, "", &[("ROUTES", routes)]);
-        assert_eq!(done.ok, ok, "{routes}: {}", done.output);
+        host.fake("ping", "#!/bin/sh\nexit 1\n");
+        host.run(args, "", &[("ROUTES", routes)])
+    };
+    let replaced = "ip route replace 10.232.0.0/16 via 172.18.0.10 proto 246";
+    for (routes, calls, why) in [
+        (
+            "",
+            vec!["ip route add 10.232.0.0/16 via 172.18.0.10 proto 246"],
+            None,
+        ),
+        ("ours", vec![replaced], None),
+        ("gone", vec![replaced], None),
+        (
+            "theirs",
+            vec![],
+            Some("another server on this host routes 10.232.0.0/16 through 172.19.0.9"),
+        ),
+        (
+            "other",
+            vec![],
+            Some("already routes 10.232.0.0/16 otherwise"),
+        ),
+    ] {
+        let done = run(
+            &["hostroute", "add", "10.232.0.0/16", "172.18.0.10"],
+            routes,
+        );
+        assert_eq!(done.ok, why.is_none(), "{routes}: {}", done.output);
         assert_eq!(done.calls, calls, "{routes}");
-        if !ok {
-            assert!(
-                done.output
-                    .contains("already routes 10.232.0.0/16 otherwise")
-            );
-        }
+        assert!(done.output.contains(why.unwrap_or_default()), "{routes}");
     }
-    let host = Gateway::new();
-    host.fake("ip", ip);
-    let done = host.run(
-        &["hostroute", "del", "10.232.0.0/16"],
-        "",
-        &[("ROUTES", "ours")],
-    );
-    assert!(done.ok, "{}", done.output);
-    assert_eq!(done.calls, ["ip route del 10.232.0.0/16 proto 246"]);
+    // The route found on the network given, or anywhere; a router named is not looked for.
+    let ours = "ip route del 10.232.0.0/16 via 172.18.0.9 proto 246";
+    let named = "ip route del 10.232.0.0/16 via 172.18.0.7 proto 246";
+    for (through, call) in [
+        (vec![], ours),
+        (vec!["172.18.0.0/16"], ours),
+        (vec!["172.18.0.7"], named),
+    ] {
+        let mut args = vec!["hostroute", "del", "10.232.0.0/16"];
+        args.extend(&through);
+        let done = run(&args, "ours");
+        assert!(done.ok, "{}", done.output);
+        assert_eq!(done.calls, [call], "{through:?}");
+    }
 }
 
 #[test]
