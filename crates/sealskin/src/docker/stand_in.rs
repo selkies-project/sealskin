@@ -34,11 +34,12 @@ pub(crate) struct Call {
     pub body: Option<Value>,
 }
 
-/// What a case answers a call with in place of the stand-in: a status with JSON or text, or no
-/// answer at all.
+/// What a case answers a call with in place of the stand-in: a status with JSON or text, an empty
+/// 200 once the gate has a permit, or no answer at all.
 pub(crate) enum Reply {
     Json(u16, Value),
     Text(u16, String),
+    Held(Arc<tokio::sync::Semaphore>),
     Silence,
 }
 
@@ -170,6 +171,10 @@ async fn answer(engine: &Mutex<Engine>, request: Request<Body>) -> Response {
         }
         Some(Reply::Text(status, text)) => {
             return (StatusCode::from_u16(status).expect("a status"), text).into_response();
+        }
+        Some(Reply::Held(gate)) => {
+            let _permit = gate.acquire().await;
+            return StatusCode::OK.into_response();
         }
         Some(Reply::Silence) => std::future::pending().await,
         None => {}

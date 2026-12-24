@@ -531,7 +531,7 @@ fn write_files(
 }
 
 /// Remove the resolver files of the sessions behind the gateway of `key` that ended; one a launch
-/// in progress wrote is left for [`ORPHAN_GRACE`].
+/// in progress wrote is left, and any for [`ORPHAN_GRACE`].
 fn prune_resolvers(app: &App, key: &str) {
     let sessions = app.sessions.read().unwrap_or_else(PoisonError::into_inner);
     let folder = files_dir(app, key).join("sessions");
@@ -546,7 +546,10 @@ fn prune_resolvers(app: &App, key: &str) {
         let ended = path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .is_some_and(|session| !sessions.contains_key(session));
+            .is_some_and(|session| {
+                !sessions.contains_key(session)
+                    && !crate::provider::networks::is_launching(session)
+            });
         if ended && !young {
             let _ = std::fs::remove_file(path);
         }
@@ -1405,6 +1408,8 @@ pub(crate) async fn claim(
 pub struct Hold {
     app: Arc<App>,
     key: String,
+    /// Keeps the session's network and resolver file until its container is on them.
+    _launching: crate::provider::networks::Launching,
 }
 
 impl Drop for Hold {
@@ -1454,6 +1459,8 @@ pub async fn acquire(
         profile: &profile_id,
         endpoint: &endpoint_id,
     };
+    let session_id = who.split(':').next().unwrap_or(who);
+    let launching = crate::provider::networks::Launching::of(session_id);
     let found = async {
         if let Some(kube) = crate::backend::kube(app) {
             let kube = kube.map_err(LaunchError::Failed)?;
@@ -1464,7 +1471,6 @@ pub async fn acquire(
             claim(app, record, endpoint).await?;
             start(&client, app, record, endpoint, &key, step).await?;
         }
-        let session_id = who.split(':').next().unwrap_or(who);
         attach(&client, app, &key, session_id, step).await
     }
     .await;
@@ -1477,6 +1483,7 @@ pub async fn acquire(
         Hold {
             app: Arc::clone(app),
             key,
+            _launching: launching,
         },
     ))
 }

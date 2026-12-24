@@ -92,6 +92,55 @@ static NO_MACVLAN: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>>
 static HOST_ROUTE: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
     LazyLock::new(Default::default);
 
+/// The sessions a launch is under way for, by how many: their networks wait for a container, for
+/// as long as its image takes to arrive.
+static LAUNCHING: LazyLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> =
+    LazyLock::new(Default::default);
+
+fn launching()
+-> std::sync::MutexGuard<'static, std::collections::HashMap<String, usize>> {
+    LAUNCHING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A launch of a session's container under way, until dropped: no pass takes the networks or the
+/// resolver file made for it for leftovers.
+pub struct Launching(String);
+
+impl Launching {
+    /// The launch of a container for `session_id`.
+    #[must_use]
+    pub fn of(session_id: &str) -> Self {
+        *launching().entry(session_id.to_owned()).or_default() += 1;
+        Self(session_id.to_owned())
+    }
+}
+
+impl Drop for Launching {
+    fn drop(&mut self) {
+        let mut launching = launching();
+        if let Some(count) = launching.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                launching.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// Whether a launch is under way for `session_id`.
+#[must_use]
+pub fn is_launching(session_id: &str) -> bool {
+    launching().contains_key(session_id)
+}
+
+/// The session a network's name holds.
+fn session_of(name: &str) -> &str {
+    let rest = name.strip_prefix(NAME_PREFIX).unwrap_or(name);
+    rest.split_once(VPN_MARK).map_or(rest, |(session, _)| session)
+}
+
 /// Whether a container's labels mark it as a node's router or a session's resolver.
 #[must_use]
 pub fn is_infrastructure(labels: &Value) -> bool {
@@ -762,7 +811,8 @@ pub async fn release(client: &Client, host: &Host, session_id: &str) -> Result<(
 /// This server's session networks: the server and the router join those a running session uses
 /// again (after either was made anew, the router after an update of its image), and those none
 /// uses are removed once past a launch's grace, leftovers of a server that stopped first
-/// included; the router goes with the last of them.
+/// included, but for those a launch of this server still waits to use; the router goes with the
+/// last of them.
 ///
 /// # Errors
 ///
@@ -814,7 +864,7 @@ pub async fn reconcile(
             .as_str()
             .and_then(super::epoch)
             .unwrap_or(0.0);
-        if now - created >= GRACE_SECONDS {
+        if now - created >= GRACE_SECONDS && !is_launching(session_of(&network_name)) {
             log::info!("Removing {network_name}, which no running session uses.");
             release_network(client, host, &network_name).await?;
         } else {

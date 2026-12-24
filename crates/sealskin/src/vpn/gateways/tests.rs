@@ -968,7 +968,7 @@ async fn the_sessions_of_one_gateway_share_no_network() {
     let (first, _a) = acquire(&app, &record, &first_endpoint, "alice", &no_step)
         .await
         .unwrap();
-    let (second, _b) = acquire(&app, &record, &first_endpoint, "bob:app-2", &no_step)
+    let (second, bob) = acquire(&app, &record, &first_endpoint, "bob:app-2", &no_step)
         .await
         .unwrap();
     let key = first["key"].as_str().unwrap();
@@ -1023,6 +1023,12 @@ async fn the_sessions_of_one_gateway_share_no_network() {
             .set_modified(old)
             .unwrap();
     }
+    reconcile(&app).await;
+    assert!(
+        resolv_path(&app, key, "bob").exists(),
+        "however long its image takes to arrive"
+    );
+    drop(bob);
     reconcile(&app).await;
     assert!(resolv_path(&app, key, "alice").exists());
     assert!(

@@ -519,6 +519,8 @@ mod tests {
         refuse_create: Option<String>,
         /// Refuse a container a link on a macvlan network, as an engine without macvlan does.
         no_macvlan: bool,
+        /// The application's image is not here, and a pull of it ends once this has a permit.
+        absent: Option<Arc<tokio::sync::Semaphore>>,
         named: Option<(String, String)>,
         stop_fails: bool,
         remove_fails: bool,
@@ -671,6 +673,9 @@ mod tests {
         };
         Some(match (call.method.as_str(), route) {
             ("GET", "/version" | "/_ping") => return None,
+            ("GET", "/images/img:latest/json") if engine.absent.is_some() && engine.pulls == 0 => {
+                Reply::Json(404, json!({ "message": "No such image" }))
+            }
             ("GET", route) if route.starts_with("/images/") => {
                 let labels = if engine.old_image {
                     json!({})
@@ -681,7 +686,10 @@ mod tests {
             }
             ("POST", "/images/create") => {
                 engine.pulls += 1;
-                Reply::Text(200, String::new())
+                engine
+                    .absent
+                    .clone()
+                    .map_or_else(|| Reply::Text(200, String::new()), Reply::Held)
             }
             ("POST", "/containers/create") => {
                 let name = query
@@ -718,6 +726,14 @@ mod tests {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
+                if let Some(mode) = mode
+                    .as_ref()
+                    .filter(|mode| mode.starts_with(networks::NAME_PREFIX))
+                    && !engine.networks.contains_key(mode)
+                {
+                    let message = format!("network {mode} not found");
+                    return Some(Reply::Json(404, json!({ "message": message })));
+                }
                 if let Some(network) = mode.and_then(|mode| engine.networks.get_mut(&mode)) {
                     network["Containers"]["c1"] = json!({ "Name": name });
                 }
@@ -1580,6 +1596,42 @@ mod tests {
         }
         assert!(launched.is_ok());
         assert!(made(), "the session's router stays");
+    }
+
+    #[tokio::test]
+    async fn a_reconcile_leaves_the_network_of_a_launch_whose_image_is_still_pulled() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let port = free_port();
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.absent = Some(Arc::clone(&gate));
+            engine.serve_port = Some(port);
+        }
+        let _engine = engine_stand(&engine).await;
+        let pass = async {
+            while engine.lock().expect("not poisoned").pulls == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let client = client().await.expect("the stand-in");
+            // The stand-in's networks are made at the start of 2026: ten minutes into the pull.
+            let now = epoch("2026-01-01T00:10:00Z").expect("a time");
+            let done =
+                networks::reconcile(&client, &container_host(), &router("10.232.0.0/16"), now)
+                    .await;
+            gate.add_permits(1);
+            done
+        };
+        let spec = spec(port, json!({}), None);
+        let session = "7e57abcd-4567-89ef-0123-456789abcdef";
+        let launch = launched_from(session, &spec, container_host(), "10.232.0.0/16");
+        let (launched, reconciled) = tokio::join!(launch, pass);
+        reconciled.expect("reconciled");
+        if let Err(LaunchError::Refused(_, why) | LaunchError::Failed(why)) = &launched {
+            panic!("{why}");
+        }
+        assert!(!networks::is_launching(session), "done");
     }
 
     #[tokio::test]
@@ -2736,8 +2788,10 @@ pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
         .map(str::to_owned);
     // A template's own network, a VPN gateway's, and the host's are kept as they are.
     let mut routed = None;
+    let mut waiting = None;
     if chosen.is_none() && launch.vpn.is_none() && launch.network.as_deref() != Some("host") {
         let client = client().await?;
+        waiting = Some(networks::Launching::of(launch.session_id));
         let servers: Vec<String> = overrides
             .get("dns")
             .and_then(Value::as_array)
@@ -2766,6 +2820,7 @@ pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
     {
         let (host, session_id) = (launch.host.clone(), launch.session_id.to_owned());
         let launched = run(launch, routed).await;
+        drop(waiting);
         if launched.is_err() {
             let released = async {
                 networks::release(&client().await?, &host, &session_id)
