@@ -42,6 +42,9 @@ use crate::{persistence, store};
 /// The largest file that is synced; larger ones stay on their node.
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
+/// Passes of a sync that finds another node sending the same files; the next sync goes on.
+const PASSES: u32 = 3;
+
 /// A sync of each user's files at a time.
 static LOCKS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
@@ -273,8 +276,23 @@ fn pull_file_now(app: &App, username: &str, root: &Path, name: &str) -> io::Resu
 }
 
 /// Bring `root` and the store's copy of a user's shared files together, sending what changed here
-/// where `send` asks it: whether a file was placed in or removed from `root`.
+/// where `send` asks it: whether a file was placed in or removed from `root`. Where another node
+/// got in ahead with a file, what it sent is met as a file changed on both sides.
 fn sync_now(app: &App, username: &str, root: &Path, send: bool) -> io::Result<bool> {
+    let mut touched = false;
+    for _ in 0..PASSES {
+        let (moved, ahead) = sync_once(app, username, root, send)?;
+        touched |= moved;
+        if !ahead {
+            break;
+        }
+    }
+    Ok(touched)
+}
+
+/// One pass of [`sync_now`]: whether a file was placed or removed, and whether another node sent
+/// one of those changed here since the pass looked.
+fn sync_once(app: &App, username: &str, root: &Path, send: bool) -> io::Result<(bool, bool)> {
     let prefix = format!("files/{username}/");
     let lock = lock_of(username);
     let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -385,6 +403,7 @@ fn sync_now(app: &App, username: &str, root: &Path, send: bool) -> io::Result<bo
                 .join(", ")
         );
     }
+    let mut ahead = false;
     if send {
         for (name, (size, mtime)) in local_files(root) {
             if stamp_of(manifest.get(&name)) == Some((size, mtime)) {
@@ -409,12 +428,24 @@ fn sync_now(app: &App, username: &str, root: &Path, send: bool) -> io::Result<bo
                 Trouble::Failed(error) => error,
                 Trouble::Unreadable(why) => io::Error::other(why),
             })?;
-            let tag = store::put(app, &format!("{prefix}{name}"), &sealed, None, false)?;
+            // Over the version this pass knows alone: one sent since is another node's change.
+            let known = remote
+                .iter()
+                .find(|(listed, _)| *listed == name)
+                .map(|(_, tag)| tag_of(manifest.get(&name)).unwrap_or(tag).to_owned());
+            let key = format!("{prefix}{name}");
+            let tag = match store::put(app, &key, &sealed, known.as_deref(), known.is_none()) {
+                Err(store::Failed::Conflict) => {
+                    ahead = true;
+                    continue;
+                }
+                put => put?,
+            };
             manifest.insert(name, json!({ "etag": tag, "size": size, "mtime": mtime }));
         }
     }
     write_manifest(app, username, manifest)?;
-    Ok(touched)
+    Ok((touched, ahead))
 }
 
 /// Sync on a blocking thread and log, rather than return, what goes wrong.

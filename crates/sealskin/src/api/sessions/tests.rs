@@ -1569,6 +1569,43 @@ async fn a_node_that_lost_its_manifest_keeps_beside_the_store_only_what_differs(
 }
 
 #[tokio::test]
+async fn a_file_another_node_sends_while_this_one_syncs_keeps_both_versions() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, root) = shared_files(state.path(), &[]);
+    std::fs::create_dir_all(&root).expect("a directory");
+    let (first, last) = ("files/alice/a000", "files/alice/z");
+    let mut ahead = false;
+    for round in 0..20 {
+        // Sent in the order of their names, so the last is still to go once the first is there.
+        for at in 0..200 {
+            std::fs::write(root.join(format!("a{at:03}")), format!("{round}")).expect("written");
+        }
+        std::fs::write(root.join("z"), format!("here {round}")).expect("written");
+        let before = crate::store::list(&app, first);
+        let known = crate::store::list(&app, last);
+        let theirs = async {
+            while crate::store::list(&app, first) == before {
+                tokio::task::yield_now().await;
+            }
+            let tag = known.get(last).and_then(Value::as_str);
+            crate::store::put(&app, last, b"there", tag, tag.is_none()).is_ok()
+        };
+        let sent = crate::filesync::sync(&app, "alice", &root);
+        ahead = tokio::join!(sent, theirs).1;
+        if ahead {
+            let kept = root.join(format!("z.conflict-{}", app.node_id));
+            assert_eq!(std::fs::read(root.join("z")).expect("read"), b"there");
+            assert_eq!(
+                std::fs::read_to_string(kept).expect("kept"),
+                format!("here {round}")
+            );
+            break;
+        }
+    }
+    assert!(ahead, "the other node was never first");
+}
+
+#[tokio::test]
 async fn shared_files_are_sealed_under_a_key_of_the_users_own_and_shredded_with_the_user() {
     use crate::filecrypt::{self, MAGIC};
     use crate::filesync::{forget, pull, sync};
