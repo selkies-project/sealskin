@@ -381,6 +381,9 @@ impl Relay {
             self.out(&datagram, index);
             return;
         }
+        if packet::from_session(bytes) {
+            return;
+        }
         if !packet::admitted(&datagram, true, self.sessions) {
             return;
         }
@@ -523,6 +526,12 @@ impl Relay {
             return;
         };
         let pending = &self.pending[found];
+        let _ = option(
+            pending.socket.as_raw_fd(),
+            libc::IPPROTO_IP,
+            libc::IP_TOS,
+            &(i32::from(packet::FROM_SESSION) << 2),
+        );
         let _ = pending
             .socket
             .set_multicast_ttl_v4(u32::from(datagram.ttl.max(1)));

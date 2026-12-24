@@ -14,7 +14,8 @@
 #    no router a launch is refused, naming the image, and with `none` for the sessions' range it
 #    starts, which the log warns of once.
 # 3. Of two sessions, neither reaches the other: by its address, by its name, by a route through
-#    the server's container or the router, or by frames sent to the server's hardware address. Both
+#    the server's container or the router, or by frames sent to the server's hardware address; nor
+#    does one reach a session of another server whose router is on the same network. Both
 #    answer again after the router crashed and the server was killed.
 #
 # Usage: live.sh <server image> <gateway image> <previous server image> <previous gateway image>
@@ -69,7 +70,9 @@ cleanup() {
   docker ps -aq --filter "label=app.kubernetes.io/instance=$NAME" | xargs -r docker rm -f -v > /dev/null || true
   docker ps -aq --filter "label=$NAME" | xargs -r docker rm -f -v > /dev/null || true
   docker network ls -q --filter "label=app.kubernetes.io/instance=$NAME" | xargs -r docker network rm > /dev/null || true
-  docker run --rm --network host --cap-add NET_ADMIN "$GATEWAY_IMAGE" hostroute del "$NET.128.0/17" || true
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh "$GATEWAY_IMAGE" -c \
+    "sealskin-vpn hostroute del $NET.128.0/17; sealskin-vpn hostroute del $NET.32.0/19" || true
+  docker network rm "$NAME-other" > /dev/null 2>&1 || true
   docker network rm "$NAME" > /dev/null 2>&1 || true
   docker images -q "$APP" | sort -u | xargs -r docker rmi -f > /dev/null 2>&1 || true
   # What the server's container wrote may be another user's.
@@ -272,6 +275,25 @@ apart() {
   [[ "$arrived" = 0 ]] || fail "$arrived packets of a session arrived at another"
 }
 
+# The router and a session of another server on this one's network, with a range of its own: the
+# network's containers reach that session, and no session of either server one of the other's.
+another_server() {
+  local a=$1 range=$NET.32.0/19 other=$NAME-other session=$NET.32.17
+  docker network create --internal -d macvlan --subnet "$NET.32.0/27" "$other" > /dev/null
+  docker run -d --name "$other-router" --label "$NAME" --network "$NAME" --cap-add NET_ADMIN --cap-add NET_RAW \
+    --sysctl net.ipv4.ip_forward=1 -e SESSIONS_NET="$range" "$GATEWAY_IMAGE" router > /dev/null
+  docker network connect --ip "$NET.32.2" "$other" "$other-router"
+  docker run -d --name "$other-session" --label "$NAME" --network "$other" --ip "$session" "$APP:latest" > /dev/null
+  inside "$other-session" "ip route replace default via $NET.32.2"
+  docker run --rm --network host --cap-add NET_ADMIN "$GATEWAY_IMAGE" hostroute add "$range" "$(address_on "$other-router" "$NAME")"
+  within 20 docker run --rm --label "$NAME" --network "$NAME" busybox:1 nc -z -w 2 "$session" 3000 ||
+    fail "a container of the server's network does not reach the other server's session"
+  inside "$other-session" "nc -z -w 5 $(address_on "$NAME" "$NAME") 8443" || fail "the other server's session does not reach the server's network"
+  if inside "$a" "nc -z -w 3 $session 3000 || ping -c 2 -W 1 $session > /dev/null"; then fail "a session reaches one of another server"; fi
+  if inside "$other-session" "nc -z -w 3 $(address_on "$a" "$(network_of "$a")") 3000"; then fail "another server's session reaches one of this"; fi
+  docker rm -f -v "$other-router" "$other-session" > /dev/null
+}
+
 two_sessions() {
   local a b first second crashed
   say "Two sessions"
@@ -284,6 +306,8 @@ two_sessions() {
   apart "$b" "$a"
   inside "$a" "nc -z -w 5 $NAME 8443" || fail "a session no longer reaches the server's network"
   say "ok: neither reaches the other"
+  another_server "$a"
+  say "ok: nor a session of another server on the same network"
 
   crashed=$(docker inspect -f '{{.State.StartedAt}}' "$ROUTER")
   docker exec "$ROUTER" sh -c 'kill "$(cat /run/sealskin-vpn-state/dnsmasq.pid)"'

@@ -16,6 +16,10 @@ pub const WELL_KNOWN: [Ipv4Addr; 5] = [
     Ipv4Addr::new(239, 255, 255, 250),
     Ipv4Addr::new(239, 255, 255, 253),
 ];
+/// The DSCP of what a session sends to the server's network, as the router's rules mark it
+/// (`FROM_SESSION` in the gateway image's entry point): the router of another server there carries
+/// none of it into its own sessions.
+pub const FROM_SESSION: u8 = 3;
 /// The ports whose datagrams are DNS messages (mDNS, LLMNR), read record by record.
 const DNS_PORTS: [u16; 2] = [5353, 5355];
 /// mDNS's port, which its queriers send from and its responders answer to.
@@ -103,6 +107,14 @@ pub fn udp(packet: &[u8]) -> Option<Udp<'_>> {
         dport: word(body, 2)?,
         payload: &body[8..length],
     })
+}
+
+/// Whether another server's router marked an IPv4 packet as a session's of that server.
+#[must_use]
+pub fn from_session(packet: &[u8]) -> bool {
+    packet
+        .get(1)
+        .is_some_and(|service| service >> 2 == FROM_SESSION)
 }
 
 /// The address an IPv4 packet was sent from.
@@ -318,6 +330,19 @@ mod tests {
 
     fn sessions() -> Range {
         Range::parse("10.232.0.0/16").expect("a range")
+    }
+
+    #[test]
+    fn a_datagram_of_another_servers_session_is_told_by_its_mark() {
+        let from = (Ipv4Addr::new(10, 0, 0, 3), 5353);
+        let mut packet = datagram(from, (WELL_KNOWN[1], 5353), 1, b"hello");
+        assert!(!from_session(&packet));
+        // The two bits of congestion notification beside it are the network's.
+        for bits in 0..4 {
+            packet[1] = FROM_SESSION << 2 | bits;
+            assert!(from_session(&packet));
+        }
+        assert!(!from_session(&[]));
     }
 
     #[test]

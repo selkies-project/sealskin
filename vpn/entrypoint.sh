@@ -50,7 +50,8 @@
 #
 # `router` runs once per node on Docker, on the server's network (its egress) and on each
 # session's own network: it forwards what the sessions in SESSIONS_NET send to the egress
-# network's subnets, masqueraded, and the replies, and nothing between two sessions' networks;
+# network's subnets, masqueraded, and the replies, and nothing between two sessions' networks,
+# those of another server on the same network included;
 # it answers their names through Docker's resolver on the egress network, an answer inside
 # SESSIONS_NET (another session's container) refused; and sealskin-relay carries UDP broadcast
 # and multicast between each session's network and the egress network.
@@ -232,6 +233,9 @@ if [ "$MODE" = router ]; then
   : "${SESSIONS_NET:?}"
   SERVED=$(ip -4 route show table main scope link dev "$EGRESS_IF" | awk '{print $1}' | tr '\n' ',' | sed 's/,$//')
   [ -n "$SERVED" ] || { log "no network on $EGRESS_IF to route the sessions to"; exit 1; }
+  # The DSCP that marks what a session starts on its way out (sealskin-relay's `FROM_SESSION`):
+  # the host routes another server's range too, and its router sees this one's address alone.
+  FROM_SESSION=3
   # Docker's resolver answers through rules of its own in this namespace, which stay.
   nft -f - <<RULES
 table inet sealskin_router
@@ -253,6 +257,8 @@ table inet sealskin_router {
     # The queries of whoever asks the server's network for its groups (a bridge or a switch that
     # snoops, another server's router): what the router does not answer for stops arriving there.
     iifname "$EGRESS_IF" ip protocol igmp accept
+    # Nor does a session of another server's reach a socket that waits for replies.
+    iifname "$EGRESS_IF" ip dscp $FROM_SESSION drop
     # The unicast replies to what the relay sent for a session.
     iifname "$EGRESS_IF" meta l4proto udp accept
     # A session's unicast replies to what the relay carried into its network from the server's,
@@ -261,10 +267,13 @@ table inet sealskin_router {
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
+    iifname != "$EGRESS_IF" oifname "$EGRESS_IF" ip saddr $SESSIONS_NET ct state new ip dscp set $FROM_SESSION
     iifname != "$EGRESS_IF" oifname "$EGRESS_IF" ip saddr $SESSIONS_NET accept
     iifname "$EGRESS_IF" oifname != "$EGRESS_IF" ct state established,related accept
     # The server network's containers reach the sessions, as they did on the network they shared
-    # (the host routes the range here); never one session's network another's.
+    # (the host routes the range here); never one session's network another's, nor what a session
+    # of another server on this network starts.
+    iifname "$EGRESS_IF" oifname != "$EGRESS_IF" ct state new ip dscp $FROM_SESSION drop
     iifname "$EGRESS_IF" oifname != "$EGRESS_IF" ip daddr $SESSIONS_NET ct state new accept
   }
   chain postrouting {

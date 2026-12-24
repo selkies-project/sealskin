@@ -99,7 +99,8 @@
   sockets, shares no segment with another and cannot read, spoof, or redirect another session's traffic, the
   server's credentials to it included; the node's router and a VPN gateway, each on every session network it
   serves, forward from a session only out through the server's network or the tunnel, and from the session's own
-  addresses alone, never to another session's network, the server network's containers reach a session as they did on the network they shared, through the host's route
+  addresses alone, never to another session's network, one of another server on the same Docker network included
+  (a router marks what its sessions start, and takes nothing so marked in), the server network's containers reach a session as they did on the network they shared, through the host's route
   and the router, the router's relay carries broadcast and multicast between a session's network and the server's alone (a session's answers out, none naming a session's address in)
   and none that names an address of the sessions' range, and neither the router nor a session's resolver (a
   template's `DOCKER_DNS`) answers a name with another session's address; that holds unless a template names a
