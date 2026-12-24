@@ -109,8 +109,8 @@ A few things about this file are not negotiable:
   network, not isolated from one another, and the log warns of it at startup.
   The router filters with nftables, so on a kernel without it every
   launch is refused, naming the router, until
-  `SEALSKIN_SESSION_SUBNETS` is set empty, which keeps sessions on the server's
-  network as well. The host has one route per range: give each of several
+  `SEALSKIN_SESSION_SUBNETS=none` keeps sessions on the server's network as
+  well (the container drops a variable set empty, so the word is needed). The host has one route per range: give each of several
   servers on one host a range of its own in `SEALSKIN_SESSION_SUBNETS`, or the
   other containers of a server's network lose its sessions. If launches fail with a permission error from Docker, make the
   socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).

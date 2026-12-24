@@ -103,7 +103,7 @@
   and the router, the router's relay carries broadcast and multicast between a session's network and the server's alone (a session's answers out, none naming a session's address in)
   and none that names an address of the sessions' range, and neither the router nor a session's resolver (a
   template's `DOCKER_DNS`) answers a name with another session's address; that holds unless a template names a
-  network of its own (`DOCKER_NETWORK_MODE`), the session runs on the host's network, `session_subnets` is empty,
+  network of its own (`DOCKER_NETWORK_MODE`), the session runs on the host's network, `session_subnets` is `none`,
   the server runs on the host rather than in a container, or the engine is Podman or refuses a macvlan network,
   where sessions share the server's network as they used to, not isolated from one another (the log warns at
   startup); a node that only runs sessions rewrites its own record but not its roles, pool, or

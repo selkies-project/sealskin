@@ -147,7 +147,7 @@ pub async fn reconcile_session_networks(app: &App) {
     let router = crate::provider::networks::Router {
         image: &image,
         registry_auth_path: &app.settings.registry_auth_path,
-        pool: &app.settings.session_subnets,
+        pool: crate::provider::networks::pool_of(&app.settings.session_subnets),
     };
     if let Err(failure) =
         crate::provider::networks::reconcile(&client, &host, &router, crate::running::now()).await

@@ -1333,7 +1333,7 @@ async fn start_instance(
         router: provider::networks::Router {
             image: &router_image,
             registry_auth_path: &app.settings.registry_auth_path,
-            pool: &app.settings.session_subnets,
+            pool: provider::networks::pool_of(&app.settings.session_subnets),
         },
     })
     .await

@@ -318,7 +318,7 @@ settings_table! {
     /// On Docker, address range each session's own internal network is carved from, one `/27` per
     /// session, so no two sessions share a network and each reaches the server's network through
     /// the node's router, which the host routes the range to for the server network's containers;
-    /// empty, a server on the host, Podman or an engine without macvlan puts every session on the
+    /// `none`, a server on the host, Podman or an engine without macvlan puts every session on the
     /// server's network instead, not isolated, with a warning. Change it when it collides with a
     /// network the host reaches.
     session_subnets: Str = "10.232.0.0/16";

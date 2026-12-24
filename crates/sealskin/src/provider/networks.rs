@@ -216,6 +216,21 @@ fn served_network(host: &Host) -> String {
     host.network.clone().unwrap_or_else(|| "bridge".into())
 }
 
+/// What `session_subnets` says for no range: the word, or nothing, which a container whose init is
+/// s6 (the `LinuxServer` image) never hands the server, as it drops a variable set empty.
+pub const NO_RANGE: &str = "none";
+
+/// The range of `session_subnets`, empty where it names none.
+#[must_use]
+pub fn pool_of(setting: &str) -> &str {
+    let range = setting.trim();
+    if range.eq_ignore_ascii_case(NO_RANGE) {
+        ""
+    } else {
+        range
+    }
+}
+
 /// Where a node's sessions run, by what it has: on networks of their own (macvlan, the router, the
 /// host's route) only where `session_subnets` is set, the server is a container, the engine is
 /// Docker and has not refused a macvlan network; else on the server's network, for the reason
@@ -230,8 +245,8 @@ pub fn layout(
     podman: bool,
     no_macvlan: bool,
 ) -> Result<(), &'static str> {
-    if pool.trim().is_empty() {
-        Err("session_subnets is empty")
+    if pool_of(pool).is_empty() {
+        Err("session_subnets names no range")
     } else if !server_in_container {
         Err(
             "this server runs on the host, not in a container, and cannot join a session's internal network",
@@ -514,7 +529,7 @@ pub struct Router<'a> {
     pub image: &'a str,
     /// `registry_auth_path`.
     pub registry_auth_path: &'a str,
-    /// `session_subnets`.
+    /// The range of `session_subnets` ([`pool_of`]).
     pub pool: &'a str,
 }
 
@@ -573,7 +588,7 @@ async fn up(client: &Client, id: &str, name: &str, image: &str) -> Result<(), Fa
     Err(Failure {
         status: None,
         message: format!(
-            "{name} did not come up: {why}. Sessions on networks of their own need it; an empty SEALSKIN_SESSION_SUBNETS keeps them on the server's network, not isolated from one another."
+            "{name} did not come up: {why}. Sessions on networks of their own need it; SEALSKIN_SESSION_SUBNETS={NO_RANGE} keeps them on the server's network, not isolated from one another."
         ),
     })
 }
@@ -1058,7 +1073,7 @@ async fn router_address(client: &Client, host: &Host) -> Result<Option<String>, 
 /// remove it with is left for the next pass. A failure is logged, and the next pass tries again;
 /// the sessions work without it, but for the server network's containers reaching them.
 async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
-    if !server_is_container(host) || router.pool.trim().is_empty() {
+    if !server_is_container(host) || router.pool.is_empty() {
         return;
     }
     let want = match router_address(client, host).await {
@@ -1200,6 +1215,8 @@ mod tests {
         for (pool, container, podman, refused, isolated) in [
             ("10.232.0.0/16", true, false, false, true),
             ("", true, false, false, false),
+            ("none", true, false, false, false),
+            (" None ", true, false, false, false),
             ("10.232.0.0/16", false, false, false, false),
             ("10.232.0.0/16", true, true, false, false),
             ("10.232.0.0/16", true, false, true, false),
