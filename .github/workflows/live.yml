@@ -1,0 +1,58 @@
+name: Live
+
+# The server and the gateway image of this tree on the runner's own Docker engine, as an operator
+# runs them (tests/live/live.sh): the upgrade of a used server of the release before, the hosts
+# where the sessions' router cannot run, and two sessions that must not reach each other.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/**"
+      - "vpn/**"
+      - tests/live/**
+      - .github/workflows/live.yml
+  pull_request:
+    paths:
+      - "crates/sealskin/src/provider/**"
+      - crates/sealskin/src/provider.rs
+      - crates/sealskin/src/docker.rs
+      - "vpn/**"
+      - tests/live/**
+      - .github/workflows/live.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # rust:1.99.1-alpine3.24, the image server-binaries.yml builds the release in
+  RUST_IMAGE: rust@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383
+  # 0.5.3, the release before
+  PREVIOUS_SERVER: lscr.io/linuxserver/sealskin:0.5.3
+  PREVIOUS_GATEWAY: ghcr.io/selkies-project/sealskin-vpn:0.5.3
+
+jobs:
+  live:
+    name: Upgrade, launch and isolation on Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Cargo's `iterate` profile, optimized enough here and built in a fraction of the release's time
+      - name: Build the server
+        run: |
+          docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TERM_COLOR=always "${RUST_IMAGE}" \
+            sh -c 'apk add --no-cache musl-dev cmake make nasm && cargo build --locked --profile iterate -p sealskin'
+
+      # The release before's image with this server in it, which serves no web app here
+      - name: Build the images
+        run: |
+          docker build -t sealskin-vpn:live vpn
+          docker build -t sealskin:live --build-arg "BASE=${PREVIOUS_SERVER}" -f tests/live/Dockerfile .
+
+      - name: Run them
+        run: tests/live/live.sh sealskin:live sealskin-vpn:live "${PREVIOUS_SERVER}" "${PREVIOUS_GATEWAY}"

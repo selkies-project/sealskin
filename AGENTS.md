@@ -15,7 +15,8 @@ writes, and `crates/policy-catalog`, the tool that writes the browser policy cat
 the share password page, the template schema, the policy catalogs); `client/` the UI (`client/src`), the esbuild pipeline that also
 packages the extension and mobile shells (`client/build.ts`), and their tests, TypeScript throughout;
 `tests/parity/` the recorded
-scenarios a server is held to over its sockets, and their runner; `browser_extension/` the manifests and zip script; `mobile/` the
+scenarios a server is held to over its sockets, and their runner; `tests/live/` the server and
+gateway images on a real Docker engine, beside the release before; `browser_extension/` the manifests and zip script; `mobile/` the
 Capacitor project; `kubernetes/` the manifest that installs the server in a namespace; `docs/` the Fumadocs site over the pages under `docs/content`; `release-notes/`
 one Markdown file per stable release. `docs/AGENTS.md` is the block `next dev` writes for the site's
 own Next.js version, not a copy of this file.

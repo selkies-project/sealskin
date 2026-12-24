@@ -14,6 +14,7 @@ mobile/              Capacitor project for the iOS and Android shells
 kubernetes/          the manifest that installs the server in a namespace
 vpn/                 the VPN gateway image, and its tests against real servers
 tests/parity/        the recorded scenarios a server is held to over its sockets, and their runner
+tests/live/          the server and gateway images on a real Docker engine, beside the release before
 docs/                this site (Fumadocs) with the pages under docs/content
 release-notes/       one Markdown file per stable release
 .github/workflows/   CI, Pre-release, Release, Mobile, Mobile Unsigned Validation and Docs
@@ -217,6 +218,22 @@ COPY target/release/sealskin /app/sealskin/sealskin
 
 A change to what nodes say to each other is tried as a
 [cluster](cluster.md#a-lab-on-one-machine), with two nodes at least.
+
+### On a real engine
+
+`tests/live/live.sh` runs a server image and a gateway image as an operator does,
+on a host with Docker, `curl`, `jq` and OpenSSL, beside the release before them:
+the upgrade of a used server with a session running, the hosts where the
+router of the sessions' networks cannot run, and two sessions that must not reach
+each other, over crashes of the router and the server too. The Live workflow
+(`live.yml`) builds the images and runs it on every change to the code that
+drives the engine. Everything it makes is named after `SEALSKIN_LIVE_NAME`, on
+the networks `SEALSKIN_LIVE_NET` starts, and removed at the end:
+
+```bash
+tests/live/live.sh sealskin:live sealskin-vpn:live \
+  lscr.io/linuxserver/sealskin:0.5.3 ghcr.io/selkies-project/sealskin-vpn:0.5.3
+```
 
 ### The VPN gateway image
 
