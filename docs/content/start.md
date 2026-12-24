@@ -82,6 +82,7 @@ services:
       - PGID=1000
       - TZ=Etc/UTC
       - HOST_URL=sealskin.example.com   # optional
+      # - SEALSKIN_SESSION_HOST=sessions.example.com   # for the web app, see below
     volumes:
       - /path/to/sealskin/config:/config
       - /path/to/sealskin/storage:/storage
@@ -118,6 +119,17 @@ A few things about this file are not negotiable:
   directories on the host must be writable by it.
 * **`HOST_URL`** is written into the generated admin configuration file so it
   can be imported as-is. Without it you edit the file once by hand.
+
+* **The web app needs a name for its sessions.** A session started from the
+  web app, or with an application key, opens on a name apart from the web
+  app's: by default one of its own, which takes wildcard DNS and a wildcard
+  certificate. A launch is refused where the browser cannot reach that name.
+  `SEALSKIN_SESSION_HOST` names one more host for all of them, which takes a
+  DNS record and a certificate that covers both names;
+  `SEALSKIN_SESSION_ISOLATION=false`, which the installer writes, takes
+  neither and serves sessions beside the web app's sign-in.
+  [Session isolation](reverse-proxy/index.md#session-isolation) compares the
+  three. The extension and the mobile app with a key file need none of them.
 
 To use your own certificate, place the PEM files at
 `config/ssl/proxy_cert.pem` and `config/ssl/proxy_key.pem` before the first
