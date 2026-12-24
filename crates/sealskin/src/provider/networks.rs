@@ -1117,7 +1117,8 @@ async fn router_address(client: &Client, host: &Host) -> Result<Option<String>, 
 /// remove it with is left for the next pass. A failure is logged, and the next pass tries again;
 /// the sessions work without it, but for the server network's containers reaching them.
 async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
-    if !server_is_container(host) || router.pool.is_empty() {
+    // No session of Podman's ever had a network of its own to route to.
+    if !server_is_container(host) || router.pool.is_empty() || client.is_podman().await {
         return;
     }
     let want = match router_address(client, host).await {

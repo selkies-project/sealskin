@@ -1327,6 +1327,11 @@ mod tests {
         servers_network(&engine);
         engine.lock().expect("not poisoned").podman = true;
         let _engine = engine_stand(&engine).await;
+        let client = docker::client().await.expect("the stand-in");
+        let pool = router("10.243.0.0/16");
+        networks::reconcile(&client, &container_host(), &pool, crate::running::now())
+            .await
+            .expect("reconciled");
         launched_twice(&engine, "10.243.0.0/16").await;
         let engine = engine.lock().expect("not poisoned");
         assert!(
