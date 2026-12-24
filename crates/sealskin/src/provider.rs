@@ -554,6 +554,8 @@ mod tests {
         /// What the next network, or the next container joining one, is refused with.
         network_refused: Option<&'static str>,
         join_refused: Option<&'static str>,
+        /// Subnets the host's links hold, which no network of the engine's shows.
+        on_host: Vec<&'static str>,
         /// The application's image is not here, and a pull of it ends once this has a permit.
         absent: Option<Arc<tokio::sync::Semaphore>>,
         named: Option<(String, String)>,
@@ -600,6 +602,12 @@ mod tests {
                     ));
                 }
                 if let Some(why) = engine.network_refused.take() {
+                    return Some(Reply::Json(500, json!({ "message": why })));
+                }
+                let subnet = body["IPAM"]["Config"][0]["Subnet"].as_str();
+                if let Some(subnet) = subnet.filter(|subnet| engine.on_host.contains(subnet)) {
+                    let why =
+                        format!("subnet {subnet} is already used on the host or by another config");
                     return Some(Reply::Json(500, json!({ "message": why })));
                 }
                 engine.made.push(body.clone());
@@ -1342,6 +1350,23 @@ mod tests {
             assert_eq!(session["HostConfig"]["NetworkMode"], "sealskin");
         }
         assert!(made_of(&engine, "helper").is_empty(), "nothing is routed");
+    }
+
+    #[tokio::test]
+    async fn a_session_network_steps_past_the_subnets_the_host_holds() {
+        let engine = Shared::default();
+        engine.lock().expect("not poisoned").on_host = vec!["10.246.0.0/27", "10.246.0.32/27"];
+        let _engine = engine_stand(&engine).await;
+        let client = docker::client().await.expect("the stand-in");
+        let make = async |name: &str, pool: &str| {
+            let body = |subnet: &str| json!({ "Name": name, "IPAM": networks::ipam(subnet) });
+            networks::make(&client, name, pool, "vpn_subnets", body).await
+        };
+        let made = make("sealskin-session-a", "10.246.0.0/24").await;
+        assert_eq!(made.expect("made"), "10.246.0.64/27");
+        let refused = make("sealskin-session-b", "10.246.0.0/26").await;
+        let why = refused.expect_err("nothing is left").message;
+        assert!(why.contains("already used on the host"), "{why}");
     }
 
     #[tokio::test]

@@ -69,6 +69,8 @@ pub const BITS: u32 = 27;
 pub const INFRA_HOST: u32 = 2;
 /// Seconds a network with no running container may still belong to a launch in progress.
 const GRACE_SECONDS: f64 = super::ORPHAN_GRACE;
+/// Subnets tried for a network where the engine refuses one after another as taken.
+const SUBNET_TRIES: u32 = 32;
 /// Tries at removing a network whose containers are still being removed.
 const REMOVE_TRIES: u32 = 10;
 /// Seconds the router gets to be ready.
@@ -426,16 +428,40 @@ pub async fn make(
     if let Some(found) = inspect(client, "networks", name).await? {
         return Ok(subnets(&found).into_iter().next().unwrap_or_default());
     }
-    let used = used_subnets(client).await?;
-    let subnet =
-        crate::vpn::render::free_block(pool, &used, BITS, setting).map_err(|message| Failure {
-            status: None,
-            message,
+    let mut used = used_subnets(client).await?;
+    let mut refused: Option<Failure> = None;
+    for _ in 0..SUBNET_TRIES {
+        let subnet = crate::vpn::render::free_block(pool, &used, BITS, setting).map_err(|why| {
+            refused.take().unwrap_or(Failure {
+                status: None,
+                message: why,
+            })
         })?;
-    client
-        .call(Method::POST, "/networks/create", Some(&body(&subnet)))
-        .await?;
-    Ok(subnet)
+        match client
+            .call(Method::POST, "/networks/create", Some(&body(&subnet)))
+            .await
+        {
+            Ok(_) => return Ok(subnet),
+            Err(failure) if is_taken(&failure) => {
+                refused = Some(failure);
+                used.push(subnet);
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    Err(refused.unwrap_or(Failure {
+        status: None,
+        message: format!("No network could be made in {setting} ({pool})."),
+    }))
+}
+
+/// Whether the engine refused a network for its subnet, which something its networks do not show
+/// holds: Podman looks at the host's links too (another user's Podman, or a bridge one left
+/// behind), and another server may have taken it since they were listed.
+fn is_taken(failure: &Failure) -> bool {
+    let message = failure.message.to_lowercase();
+    failure.status.is_some()
+        && (message.contains("already used on the host") || message.contains("pool overlaps"))
 }
 
 /// Whether the engine refused a network or a link on one because it, or its kernel, has no macvlan
