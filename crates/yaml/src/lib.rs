@@ -10,7 +10,7 @@
 //! sexagesimal), where a YAML 1.2 reader would read some of what PyYAML writes unquoted as another
 //! type. A date or time stays its text, a decimal integer past 64 bits is read as a float, and an
 //! infinite or undefined float, which JSON cannot hold, is read as null. U+0085, U+2028, and U+2029, line breaks to YAML 1.1 and text to the parser,
-//! are read as text where a quoted scalar folds at one.
+//! are read as text where a quoted scalar folds at one. A text of more than one document is refused.
 //!
 //! Writing is PyYAML's `safe_dump` with `sort_keys=False`, reproduced byte for byte: block
 //! collections with two-space indentation and the sequences of a mapping not indented under its
@@ -49,28 +49,30 @@ impl Error {
     }
 }
 
-/// Parse the first document of a text as `yaml.safe_load` does; an empty text is null.
+/// Parse the one document of a text as `yaml.safe_load` does; an empty text is null.
 ///
 /// # Errors
 ///
-/// The parser's account of text that is not YAML, an alias of no anchor, or a tag PyYAML's safe
-/// loader refuses.
+/// The parser's account of text that is not YAML, a second document, an alias of no anchor, or a
+/// tag PyYAML's safe loader refuses.
 pub fn parse(text: &str) -> Result<Value, Error> {
     let mut loader = Loader {
         events: Parser::new_from_str(text),
         anchors: HashMap::new(),
     };
+    let mut document = None;
+    // To the end: what follows the document is an error to report, not values to lose.
     loop {
         match loader.next()? {
-            Some(Event::StreamEnd { .. }) | None => return Ok(Value::Null),
+            None | Some(Event::StreamEnd { .. }) => return Ok(document.unwrap_or_default()),
+            Some(Event::DocumentStart { .. }) if document.is_some() => {
+                return Err(Error("a text of more than one document".into()));
+            }
             Some(Event::DocumentStart { .. }) => {
-                let Some(event) = loader.next()? else {
-                    return Ok(Value::Null);
-                };
-                if matches!(event, Event::DocumentEnd { .. }) {
-                    return Ok(Value::Null);
-                }
-                return loader.node(event);
+                document = Some(match loader.next()? {
+                    None | Some(Event::DocumentEnd { .. }) => Value::Null,
+                    Some(event) => loader.node(event)?,
+                });
             }
             Some(_) => {}
         }

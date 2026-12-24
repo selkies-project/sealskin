@@ -145,3 +145,20 @@ fn an_integer_past_64_bits_is_a_float() {
     let decimal = format!("1{}", "0".repeat(60));
     assert_eq!(parse(&decimal).expect("YAML"), serde_json::json!(1e60));
 }
+
+#[test]
+fn what_follows_the_document_is_an_error() {
+    // The first item of each is a whole document to the parser.
+    for text in [
+        "  - id: a\n- id: b\n",
+        "  a: 1\nb: 2\n",
+        "a: 1\n---\nb: 2\n",
+        "a: 1\n...\nb: 2\n",
+    ] {
+        assert!(parse(text).is_err(), "{text:?}");
+    }
+    assert_eq!(
+        parse("---\na: 1\n...\n# the end\n").expect("YAML"),
+        serde_json::json!({"a": 1})
+    );
+}
