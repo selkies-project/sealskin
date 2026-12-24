@@ -837,6 +837,7 @@ pub async fn launch(app: &App, kube: &Kube, launch: Launch<'_>) -> Result<Instan
             instance_id: name,
             ip,
             port,
+            launching: None,
         }),
         Err(failure) => {
             stop(kube, &name).await;

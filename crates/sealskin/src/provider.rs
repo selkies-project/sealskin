@@ -193,7 +193,8 @@ pub async fn is_running(instance_id: &str) -> Result<bool, Error> {
 }
 
 /// The containers this server labelled as `instance`'s, with when they were made, but for the
-/// router and the resolvers: they are no session's, and [`networks::reconcile`] removes them.
+/// router and the resolvers, which are no session's and [`networks::reconcile`] removes, and for
+/// those of a session whose launch is still under way, however long it takes.
 ///
 /// # Errors
 ///
@@ -225,6 +226,9 @@ pub async fn managed_instances(instance: &str) -> Result<HashMap<String, f64>, E
         // docker-py's `list` inspects each container, whose `Created` is an RFC 3339 time.
         if let Some(container) = inspect(&client, id).await?
             && !networks::is_infrastructure(&container["Config"]["Labels"])
+            && !container["Config"]["Labels"][SESSION_LABEL]
+                .as_str()
+                .is_some_and(networks::is_launching)
             && let Some(created) = container["Created"].as_str().and_then(epoch)
         {
             found.insert(id.to_owned(), created);
@@ -1628,7 +1632,8 @@ mod tests {
         let mut spec = spec(port, json!({}), None);
         spec.app_config["provider_config"]["docker_overrides"] = json!({ "dns": ["9.9.9.9"] });
         let running = engine_stand(&engine).await;
-        launched_from(SESSION, &spec, container_host(), "10.232.0.0/16")
+        let session = "0a11ab1e-4567-89ef-0123-456789abcdef";
+        let launched = launched_from(session, &spec, container_host(), "10.232.0.0/16")
             .await
             .map_err(|_| "refused")
             .expect("launched");
@@ -1660,6 +1665,9 @@ mod tests {
             ..stand_in::Engine::default()
         })
         .await;
+        let owned = managed_instances("sealskin").await.expect("listed");
+        assert!(owned.is_empty(), "its launch is under way: {owned:?}");
+        drop(launched);
         let owned = managed_instances("sealskin").await.expect("listed");
         assert_eq!(owned.len(), 1, "the session's alone: {owned:?}");
     }
@@ -1728,6 +1736,8 @@ mod tests {
         if let Err(LaunchError::Refused(_, why) | LaunchError::Failed(why)) = &launched {
             panic!("{why}");
         }
+        assert!(networks::is_launching(session), "until it is recorded");
+        drop(launched);
         assert!(!networks::is_launching(session), "done");
     }
 
@@ -2815,6 +2825,8 @@ pub struct Instance {
     pub ip: String,
     /// The port its web endpoint serves.
     pub port: Value,
+    /// The launch it is of, until its session is recorded: no pass takes it for a leftover.
+    pub launching: Option<networks::Launching>,
 }
 
 /// A room's control plane, seeded with its first tokens once the instance answers.
@@ -2920,7 +2932,15 @@ static HOST_PORT_LOCKS: std::sync::LazyLock<
 ///
 /// 409 for a port taken on the host; the engine's refusals as `Docker error: ...` (500); 504 for
 /// an instance that never answers; no engine.
-pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
+pub async fn launch(launch: Launch<'_>) -> Result<Instance, LaunchError> {
+    let launching = networks::Launching::of(launch.session_id);
+    let mut instance = launch_wired(launch).await?;
+    instance.launching = Some(launching);
+    Ok(instance)
+}
+
+/// [`launch`], its session's network made first where it gets one of its own.
+async fn launch_wired(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
     let config = &launch.spec.app_config["provider_config"];
     let overrides = config["docker_overrides"]
         .as_object()
@@ -2934,10 +2954,8 @@ pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
         .map(str::to_owned);
     // A template's own network, a VPN gateway's, and the host's are kept as they are.
     let mut routed = None;
-    let mut waiting = None;
     if chosen.is_none() && launch.vpn.is_none() && launch.network.as_deref() != Some("host") {
         let client = client().await?;
-        waiting = Some(networks::Launching::of(launch.session_id));
         let servers: Vec<String> = overrides
             .get("dns")
             .and_then(Value::as_array)
@@ -2966,7 +2984,6 @@ pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
     {
         let (host, session_id) = (launch.host.clone(), launch.session_id.to_owned());
         let launched = run(launch, routed).await;
-        drop(waiting);
         if launched.is_err() {
             let released = async {
                 networks::release(&client().await?, &host, &session_id)
@@ -3335,6 +3352,7 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
             instance_id: container_id,
             ip,
             port,
+            launching: None,
         }),
         Err(refused) => {
             if let Err(error) = stop(&container_id).await {

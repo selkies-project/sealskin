@@ -110,9 +110,16 @@ fn launching() -> std::sync::MutexGuard<'static, std::collections::HashMap<Strin
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A launch of a session's container under way, until dropped: no pass takes the networks or the
-/// resolver file made for it for leftovers.
+/// A launch of a session's container under way, until dropped: no pass takes the container, the
+/// networks or the resolver file made for it for leftovers.
+#[derive(Debug)]
 pub struct Launching(String);
+
+impl Clone for Launching {
+    fn clone(&self) -> Self {
+        Self::of(&self.0)
+    }
+}
 
 impl Launching {
     /// The launch of a container for `session_id`.
