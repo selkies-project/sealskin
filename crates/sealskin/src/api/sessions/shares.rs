@@ -536,7 +536,9 @@ async fn unlock(
         ));
     };
     let window = Duration::from_secs(PASSWORD_WINDOW);
-    // Counted before it is checked, so tries sent side by side spend the budget too.
+    // One at a time, so right passwords given at once do not spend the budget between them; and
+    // counted before it is checked, since a client that leaves meanwhile ends this, not the check.
+    let _alone = app.running.password_check.lock().await;
     let tried = Instant::now();
     {
         let mut failures = app

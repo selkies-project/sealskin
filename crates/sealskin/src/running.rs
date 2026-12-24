@@ -157,6 +157,8 @@ pub struct Running {
     pub download_tokens: Mutex<HashMap<String, (String, f64)>>,
     /// When each share's latest wrong passwords were given, oldest first.
     pub password_failures: Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// Held while a share's password is checked: one at a time, each at scrypt's 16 MiB.
+    pub password_check: tokio::sync::Mutex<()>,
     /// Session id to when its thumbnail was taken and the thumbnail, none for a refusal.
     pub screenshots: Mutex<HashMap<String, Screenshot>>,
     /// Held while the sessions' records are written.

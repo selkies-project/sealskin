@@ -347,6 +347,26 @@ async fn passwords_tried_side_by_side_spend_the_same_budget() {
 }
 
 #[tokio::test]
+async fn right_passwords_given_side_by_side_all_open_the_share() {
+    let state = tempfile::tempdir().expect("a directory");
+    seed_share(state.path(), "s1", Some("right"), None);
+    let app = start_with(state.path(), &[]);
+    let tries = (0..4 * super::shares::PASSWORD_ATTEMPTS)
+        .map(|_| {
+            let app = app.clone();
+            async move { try_password(&app, "s1", "right").await.0 }
+        })
+        .collect::<Vec<_>>();
+    let answers = futures_util::future::join_all(tries).await;
+    assert!(
+        answers
+            .iter()
+            .all(|status| *status == StatusCode::SEE_OTHER),
+        "{answers:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_download_token_ends_with_its_share() {
     let state = tempfile::tempdir().expect("a directory");
     let right = crate::catalog::random_uuid();
