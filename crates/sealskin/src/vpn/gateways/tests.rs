@@ -916,8 +916,17 @@ async fn a_gateway_falls_back_to_a_bridge_where_macvlan_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (app, running) = on_docker(dir.path(), &[]).await;
     server_on(&app, &running, Some("sealskin"), false);
-    fleet(&running, |fleet| fleet.macvlan_refused = true);
     let record = wireguard("fallback", 0);
+    fleet(&running, |fleet| fleet.dummy_refused = true);
+    let (got, _dummyless) = acquire(&app, &record, &endpoint(&record, 0), "zero", &no_step)
+        .await
+        .unwrap();
+    fleet(&running, |fleet| {
+        let network = got["network"].as_str().unwrap();
+        assert_eq!(fleet.networks[network].made["Driver"], "bridge");
+        fleet.dummy_refused = false;
+        fleet.macvlan_refused = true;
+    });
     let (got, _hold) = acquire(&app, &record, &endpoint(&record, 0), "first", &no_step)
         .await
         .unwrap();

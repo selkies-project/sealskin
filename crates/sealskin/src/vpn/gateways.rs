@@ -1131,17 +1131,21 @@ pub async fn attach(
     let mut gateway_ip = String::new();
     let mut server_joined = false;
     for (index, driver) in drivers.iter().enumerate() {
-        let subnet = networks::make(
-            client,
-            &name,
-            &app.settings.vpn_subnets,
-            "vpn_subnets",
-            |subnet| network_body(&name, driver, subnet, &labels),
-        )
-        .await?;
-        let address = networks::infra_address(&subnet).unwrap_or_default();
-        match wire(client, app, key, &name, (&subnet, &address), step).await {
-            Ok(joined) => {
+        let wired = async {
+            let subnet = networks::make(
+                client,
+                &name,
+                &app.settings.vpn_subnets,
+                "vpn_subnets",
+                |subnet| network_body(&name, driver, subnet, &labels),
+            )
+            .await?;
+            let address = networks::infra_address(&subnet).unwrap_or_default();
+            let joined = wire(client, app, key, &name, (&subnet, &address), step).await?;
+            Ok::<_, Failure>((address, joined))
+        };
+        match wired.await {
+            Ok((address, joined)) => {
                 gateway_ip = address;
                 server_joined = joined;
                 break;
@@ -1156,7 +1160,7 @@ pub async fn attach(
                 }
                 let _ = client.call(Method::DELETE, &path, None).await;
                 if failure.status.is_none() || index + 1 == drivers.len() {
-                    return Err(failure.into());
+                    return Err(networks::refused(failure));
                 }
                 log::warn!(
                     "The VPN gateway {} could not serve a {driver} network ({failure}); its sessions get a bridge.",

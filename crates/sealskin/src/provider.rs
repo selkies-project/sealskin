@@ -519,6 +519,9 @@ mod tests {
         refuse_create: Option<String>,
         /// Refuse a container a link on a macvlan network, as an engine without macvlan does.
         no_macvlan: bool,
+        /// What the next network, or the next container joining one, is refused with.
+        network_refused: Option<&'static str>,
+        join_refused: Option<&'static str>,
         /// The application's image is not here, and a pull of it ends once this has a permit.
         absent: Option<Arc<tokio::sync::Semaphore>>,
         named: Option<(String, String)>,
@@ -564,6 +567,9 @@ mod tests {
                         json!({ "message": "network already exists" }),
                     ));
                 }
+                if let Some(why) = engine.network_refused.take() {
+                    return Some(Reply::Json(500, json!({ "message": why })));
+                }
                 engine.made.push(body.clone());
                 let mut network = body.clone();
                 network["Id"] = json!(format!("{made}-id"));
@@ -581,6 +587,9 @@ mod tests {
             },
             ("POST", name, "connect") => {
                 engine.joins.push((name.to_owned(), body.clone()));
+                if let Some(why) = engine.join_refused.take() {
+                    return Some(Reply::Json(500, json!({ "message": why })));
+                }
                 let member = body["Container"].as_str().unwrap_or_default().to_owned();
                 match engine.networks.get_mut(name) {
                     Some(network) if network["Containers"].get(&member).is_some() => Reply::Json(
@@ -1278,6 +1287,48 @@ mod tests {
                 .iter()
                 .all(|helper| helper["Cmd"][0] != "route"),
             "the sessions are not routed"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_cannot_make_the_dummy_link_keeps_sessions_on_the_servers_network() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        // The kernel's answer for a link of the kind `dummy` it does not have, as Docker passes it on.
+        engine.lock().expect("not poisoned").network_refused = Some("operation not supported");
+        let _engine = engine_stand(&engine).await;
+        launched_twice(&engine, "10.245.0.0/16").await;
+        let engine = engine.lock().expect("not poisoned");
+        assert!(engine.made.is_empty(), "tried once");
+        let sessions = made_of(&engine, "session");
+        assert_eq!(sessions.len(), 2);
+        for session in sessions {
+            assert_eq!(session["HostConfig"]["NetworkMode"], "sealskin");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_that_fails_once_takes_no_later_session_off_a_network_of_its_own() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        engine.lock().expect("not poisoned").join_refused = Some("Address already in use");
+        let _engine = engine_stand(&engine).await;
+        let (port, pool) = (free_port(), "10.246.0.0/16");
+        engine.lock().expect("not poisoned").serve_port = Some(port);
+        let spec = spec(port, json!({}), None);
+        match launched_from(SESSION, &spec, container_host(), pool).await {
+            Err(LaunchError::Refused(_, why)) => assert_eq!(why, "Address already in use"),
+            _ => panic!("a launch without its network goes on beside the others' sessions"),
+        }
+        assert!(made_of(&engine.lock().expect("not poisoned"), "session").is_empty());
+        launched_from(SESSION, &spec, container_host(), pool)
+            .await
+            .map_err(|_| "refused")
+            .expect("launched");
+        let engine = engine.lock().expect("not poisoned");
+        assert_eq!(
+            made_of(&engine, "session")[0]["HostConfig"]["NetworkMode"],
+            networks::name_of(SESSION).as_str()
         );
     }
 

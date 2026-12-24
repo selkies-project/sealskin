@@ -380,25 +380,43 @@ async fn used_subnets(client: &Client) -> Result<Vec<String>, Failure> {
 ///
 /// # Errors
 ///
-/// 500 where the pool has no `/27` left; the engine's refusals.
+/// No `/27` left in the pool; the engine's refusals.
 pub async fn make(
     client: &Client,
     name: &str,
     pool: &str,
     setting: &str,
     body: impl Fn(&str) -> Value,
-) -> Result<String, LaunchError> {
+) -> Result<String, Failure> {
     let _pick = PICK.lock().await;
     if let Some(found) = inspect(client, "networks", name).await? {
         return Ok(subnets(&found).into_iter().next().unwrap_or_default());
     }
     let used = used_subnets(client).await?;
-    let subnet = crate::vpn::render::free_block(pool, &used, BITS, setting)
-        .map_err(|why| LaunchError::Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?;
+    let subnet =
+        crate::vpn::render::free_block(pool, &used, BITS, setting).map_err(|message| Failure {
+            status: None,
+            message,
+        })?;
     client
         .call(Method::POST, "/networks/create", Some(&body(&subnet)))
         .await?;
     Ok(subnet)
+}
+
+/// Whether the engine refused a network or a link on one because it, or its kernel, has no macvlan
+/// or none of the dummy links its internal macvlan networks hang off; any other refusal is one
+/// network's.
+#[must_use]
+pub fn lacks_macvlan(failure: &Failure) -> bool {
+    let message = failure.message.to_lowercase();
+    failure.status.is_some() && (message.contains("macvlan") || message.contains("not supported"))
+}
+
+/// What a launch is refused with where its network fails.
+#[must_use]
+pub fn refused(failure: Failure) -> LaunchError {
+    LaunchError::Refused(StatusCode::INTERNAL_SERVER_ERROR, failure.message)
 }
 
 /// Join `container` to `network`, at `address` where one is given, with what `endpoint` adds;
@@ -634,26 +652,31 @@ pub async fn ensure(
         return Ok(None);
     }
     let _wiring = WIRING.read().await;
-    ensure_router(client, host, router)
-        .await
-        .map_err(|failure| {
-            LaunchError::Refused(StatusCode::INTERNAL_SERVER_ERROR, failure.message)
-        })?;
+    ensure_router(client, host, router).await.map_err(refused)?;
     let name = name_of(session_id);
     // Docker makes the dummy link a macvlan network hangs off as it makes the network, and the
-    // macvlan link itself as a container joins it, so an engine without macvlan refuses the join.
-    let subnet = make(client, &name, router.pool, "session_subnets", |subnet| {
-        network_body(&name, subnet, host, session_id, "macvlan")
-    })
-    .await?;
-    let via = infra_address(&subnet).unwrap_or_default();
-    if let Err(failure) = join(client, &name, &router_name(host), Some(&via), json!({})).await {
-        let _ = release_network(client, host, &name).await;
-        if failure.status.is_none() {
-            return Err(failure.into());
-        }
-        return Ok(no_macvlan(&name, router.pool, &failure));
+    // macvlan link itself as a container joins it: a kernel without either refuses there.
+    let joined = async {
+        let subnet = make(client, &name, router.pool, "session_subnets", |subnet| {
+            network_body(&name, subnet, host, session_id, "macvlan")
+        })
+        .await?;
+        let via = infra_address(&subnet).unwrap_or_default();
+        join(client, &name, &router_name(host), Some(&via), json!({})).await?;
+        Ok(via)
     }
+    .await;
+    let via = match joined {
+        Ok(via) => via,
+        Err(failure) => {
+            let _ = release_network(client, host, &name).await;
+            if lacks_macvlan(&failure) {
+                return Ok(no_macvlan(&name, router.pool, &failure));
+            }
+            // Never a reason to put this session, and every later one, beside the others.
+            return Err(refused(failure));
+        }
+    };
     join_server(client, host, &name).await?;
     sync_host_route(client, host, router).await;
     let resolver = if servers.is_empty() {
@@ -661,9 +684,7 @@ pub async fn ensure(
     } else {
         ensure_resolver(client, host, router, session_id, &name, servers)
             .await
-            .map_err(|failure| {
-                LaunchError::Refused(StatusCode::INTERNAL_SERVER_ERROR, failure.message)
-            })?
+            .map_err(refused)?
     };
     Ok(Some(Own {
         network: name,

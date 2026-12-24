@@ -78,6 +78,8 @@ pub(crate) struct Fleet {
     pub refuse_runs: bool,
     /// A container on a macvlan network fails to start.
     pub macvlan_refused: bool,
+    /// A macvlan network without a parent is refused, as where the kernel has no dummy link.
+    pub dummy_refused: bool,
     /// Answers as Podman does.
     pub podman: bool,
     /// A helper that gives the host a link fails.
@@ -400,6 +402,11 @@ impl Fleet {
                     })
                     .collect();
                 Some(Reply::Json(200, Value::Array(listed)))
+            }
+            ("POST", ["networks", "create"])
+                if self.dummy_refused && body["Driver"] == "macvlan" =>
+            {
+                Some(refused("operation not supported"))
             }
             ("POST", ["networks", "create"]) => {
                 let name = body["Name"].as_str().unwrap_or_default().to_owned();
