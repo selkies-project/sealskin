@@ -137,7 +137,8 @@ fn a_copy_of_the_directory_itself_is_taken_as_its_contents() {
 
 #[test]
 fn an_export_that_escapes_the_bundle_is_refused_whole() {
-    let place = tempfile::tempdir().expect("a directory");
+    let around = tempfile::tempdir().expect("a directory");
+    let place = tempfile::tempdir_in(around.path()).expect("a directory");
     let bundle = place.path().join("bundle");
     std::fs::create_dir(&bundle).expect("a directory");
     let data = archive(
@@ -196,10 +197,7 @@ fn an_export_that_escapes_the_bundle_is_refused_whole() {
     let data = builder.into_inner().expect("an archive");
     let refused = unpack(&data, &fresh, "selkies").expect_err("refused");
     assert_eq!(refused, "The export places 'd/l/leak' outside the bundle.");
-    assert!(
-        !place.path().join("x").exists()
-            && !place.path().parent().expect("a parent").join("x").exists()
-    );
+    assert!(!place.path().join("x").exists() && !around.path().join("x").exists());
 }
 
 #[test]
