@@ -240,6 +240,8 @@ let snippet: Step | null = null;
 let build: Build | null = null;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let previewRun = 0;
+// Whether the recipe in the editor is on its way to the server.
+let saving = false;
 let buildTimer: ReturnType<typeof setTimeout> | undefined;
 let listTimer: ReturnType<typeof setTimeout> | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -625,8 +627,9 @@ function renderBar(): void {
   }
   $('bk-base').textContent = text;
   $('bk-base').classList.toggle('warn', Boolean(target && base && base.image && !base.family && !edited.family));
-  $('bk-save', 'button').disabled = $('bk-try', 'button').disabled = !target;
-  $('bk-bake', 'button').disabled = !target || !data.available;
+  $('bk-try', 'button').disabled = !target;
+  $('bk-save', 'button').disabled = !target || saving;
+  $('bk-bake', 'button').disabled = !target || !data.available || saving;
   const kept = recipeOf(edited.id);
   $('bk-revert', 'button').disabled = !kept || $('bk-version', 'select').value === String(kept.version);
   $('bk-compare', 'button').disabled = recordsOf(kept?.versions).length < 2;
@@ -1369,7 +1372,7 @@ async function launchTrial(): Promise<void> {
  * Keep the draft: a new recipe as version 1, else as the recipe's next version where it changed.
  * @returns The recipe as the server lists it, or null where it was not kept.
  */
-async function saveDraft(): Promise<Fields | null> {
+async function sendDraft(): Promise<Fields | null> {
   const edited = editing();
   if (edited.mode === 'dockerfile') edited.dockerfile = $('bk-text', 'textarea').value;
   else edited.files = edited.files.filter((file) => edited.steps.some((step) => step.files.includes(String(file.name))));
@@ -1398,11 +1401,19 @@ async function saveDraft(): Promise<Fields | null> {
   }
 }
 
-async function save(): Promise<void> {
-  const button = $('bk-save', 'button');
-  button.disabled = true;
-  await saveDraft();
-  button.disabled = false;
+/**
+ * Save the recipe in the editor, once however often its buttons are clicked:
+ * a new recipe has no id to be saved under until the server has answered.
+ * @returns The recipe as saved, or null where it was not.
+ */
+async function saveDraft(): Promise<Fields | null> {
+  if (saving || !draft) return null;
+  saving = true;
+  renderBar();
+  const saved = await sendDraft();
+  saving = false;
+  if (draft) renderBar();
+  return saved;
 }
 
 /** Save the draft, then open the bake dialog of the recipe. */
@@ -1586,7 +1597,7 @@ function wire(): void {
   $('bk-new').addEventListener('click', async () => { if (await leaveDraft()) await openEditor(null); });
   query(document, '#bk-table tbody').addEventListener('click', onListClick);
   $('bk-close').addEventListener('click', async () => { if (await leaveDraft()) await closeEditor(); });
-  $('bk-save').addEventListener('click', save);
+  $('bk-save').addEventListener('click', saveDraft);
   $('bk-bake').addEventListener('click', saveAndBake);
   $('bk-version').addEventListener('change', renderBar);
   $('bk-revert').addEventListener('click', revert);
