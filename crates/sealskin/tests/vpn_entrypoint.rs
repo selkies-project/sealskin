@@ -527,6 +527,7 @@ fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_
         r#"iifname != "eth0" oifname "eth0" ip saddr 10.232.0.0/16 accept"#,
         r#"iifname "eth0" oifname != "eth0" ct state established,related accept"#,
         r#"oifname "eth0" ip saddr 10.232.0.0/16 masquerade"#,
+        r#"iifname "eth0" ip protocol igmp accept"#,
         r#"iifname "eth0" meta l4proto udp accept"#,
         r#"meta nfproto ipv4 iifname != { "eth0", "lo" } fib saddr . iif oif missing drop"#,
         r#"iifname != "eth0" meta l4proto udp fib daddr . iif type local accept"#,

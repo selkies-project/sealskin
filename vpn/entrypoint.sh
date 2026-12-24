@@ -226,6 +226,9 @@ table inet sealskin_router {
     iifname != "$EGRESS_IF" udp dport 53 accept
     iifname != "$EGRESS_IF" tcp dport 53 accept
     iifname != "$EGRESS_IF" icmp type echo-request accept
+    # The queries of whoever asks the server's network for its groups (a bridge or a switch that
+    # snoops, another server's router): what the router does not answer for stops arriving there.
+    iifname "$EGRESS_IF" ip protocol igmp accept
     # The unicast replies to what the relay sent for a session.
     iifname "$EGRESS_IF" meta l4proto udp accept
     # A session's unicast replies to what the relay carried into its network from the server's,
