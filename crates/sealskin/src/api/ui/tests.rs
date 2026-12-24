@@ -749,3 +749,32 @@ async fn the_icon_is_the_store_logo_or_the_uploaded_one() {
         "icons/icon128.png"
     );
 }
+
+#[tokio::test]
+async fn a_file_is_read_as_it_is_sent() {
+    use futures_util::StreamExt as _;
+    let state = tempfile::tempdir().expect("a directory");
+    // A terabyte of nothing: more than the server could hold.
+    let size: u64 = 1 << 40;
+    let path = state.path().join("large");
+    std::fs::File::create(&path)
+        .and_then(|file| file.set_len(size))
+        .expect("a sparse file");
+    let asked = |range: Option<&'static str>| {
+        let mut headers = HeaderMap::new();
+        if let Some(range) = range {
+            headers.insert("range", HeaderValue::from_static(range));
+        }
+        download(&path, "application/octet-stream", &headers)
+    };
+    let whole = asked(None);
+    assert_eq!(whole.status(), StatusCode::OK);
+    assert_eq!(whole.headers()["content-length"], size.to_string());
+    let mut pieces = whole.into_body().into_data_stream();
+    let first = pieces.next().await.expect("a piece").expect("read");
+    assert!(!first.is_empty() && first.len() <= 1024 * 1024);
+    let part = asked(Some("bytes=5-6"));
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    let body = axum::body::to_bytes(part.into_body(), 16).await;
+    assert_eq!(body.expect("the part"), [0, 0].as_slice());
+}

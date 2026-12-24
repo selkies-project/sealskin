@@ -938,6 +938,49 @@ pub(super) fn download(path: &Path, media: &str, headers: &HeaderMap) -> Respons
     }
 }
 
+/// Bytes of a file held at a time while it is sent.
+const FILE_CHUNK: u64 = 256 * 1024;
+
+/// A piece of an answer that serves a file: text of its own, or the file's bytes from one place
+/// up to another.
+enum Piece {
+    Text(String),
+    File(u64, u64),
+}
+
+/// The pieces as a body that reads the file as it is sent, so that a large one, or many at once,
+/// is never held in memory; a file cut short meanwhile ends the connection.
+fn pieces_of(file: std::fs::File, pieces: Vec<Piece>) -> Body {
+    use std::os::unix::fs::FileExt as _;
+    let file = std::sync::Arc::new(file);
+    Body::from_stream(futures_util::stream::try_unfold(
+        std::collections::VecDeque::from(pieces),
+        move |mut pieces| {
+            let file = file.clone();
+            async move {
+                let sent = loop {
+                    match pieces.pop_front() {
+                        None => return Ok::<_, std::io::Error>(None),
+                        Some(Piece::Text(text)) => break text.into_bytes(),
+                        Some(Piece::File(start, end)) if start >= end => {}
+                        Some(Piece::File(start, end)) => {
+                            let next = end.min(start + FILE_CHUNK);
+                            pieces.push_front(Piece::File(next, end));
+                            let read = tokio::task::spawn_blocking(move || {
+                                let size = usize::try_from(next - start).unwrap_or_default();
+                                let mut data = vec![0; size];
+                                file.read_exact_at(&mut data, start).map(|()| data)
+                            });
+                            break crate::fsutil::joined(read).await?;
+                        }
+                    }
+                };
+                Ok(Some((axum::body::Bytes::from(sent), pieces)))
+            }
+        },
+    ))
+}
+
 fn served(
     path: &Path,
     stats: &Stats,
@@ -960,51 +1003,51 @@ fn served(
             }
         }
     }
-    let data = match std::fs::read(path) {
-        Ok(data) => data,
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
         Err(error) => {
             log::error!("Could not read {}: {error}", path.display());
             return super::accounts::internal(&error.to_string()).into_response();
         }
     };
-    let window = |start: u64, end: u64| {
-        let start = usize::try_from(start).unwrap_or(usize::MAX).min(data.len());
-        let end = usize::try_from(end).unwrap_or(usize::MAX).min(data.len());
-        &data[start..end.max(start)]
-    };
-    let (status, body, content_type, content_range) = match ranges.as_slice() {
-        [] => (status, data.clone(), media, None),
+    let (status, pieces, content_type, content_range) = match ranges.as_slice() {
+        [] => (status, vec![Piece::File(0, stats.size)], media, None),
         [(start, end)] => (
             StatusCode::PARTIAL_CONTENT,
-            window(*start, *end).to_vec(),
+            vec![Piece::File(*start, *end)],
             media,
             Some(format!("bytes {start}-{}/{}", end - 1, stats.size)),
         ),
         many => {
             let boundary = crate::application_keys::random_hex(13);
-            let mut body = Vec::new();
+            let mut pieces = Vec::new();
             for (start, end) in many {
-                body.extend_from_slice(
-                    format!(
-                        "--{boundary}\r\nContent-Type: {media}\r\nContent-Range: bytes {start}-{}/{}\r\n\r\n",
-                        end - 1,
-                        stats.size
-                    )
-                    .as_bytes(),
-                );
-                body.extend_from_slice(window(*start, *end));
-                body.extend_from_slice(b"\r\n");
+                pieces.push(Piece::Text(format!(
+                    "--{boundary}\r\nContent-Type: {media}\r\nContent-Range: bytes {start}-{}/{}\r\n\r\n",
+                    end - 1,
+                    stats.size
+                )));
+                pieces.push(Piece::File(*start, *end));
+                pieces.push(Piece::Text("\r\n".to_owned()));
             }
-            body.extend_from_slice(format!("--{boundary}--").as_bytes());
+            pieces.push(Piece::Text(format!("--{boundary}--")));
             (
                 StatusCode::PARTIAL_CONTENT,
-                body,
+                pieces,
                 format!("multipart/byteranges; boundary={boundary}"),
                 None,
             )
         }
     };
-    let mut response = (status, Body::from(body)).into_response();
+    let length: u64 = pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Text(text) => text.len() as u64,
+            Piece::File(start, end) => end - start,
+        })
+        .sum();
+    let mut response = (status, pieces_of(file, pieces)).into_response();
+    set(&mut response, header::CONTENT_LENGTH, &length.to_string());
     set(&mut response, header::CONTENT_TYPE, &content_type);
     set(&mut response, header::ACCEPT_RANGES, "bytes");
     set(&mut response, header::LAST_MODIFIED, &stats.last_modified);
