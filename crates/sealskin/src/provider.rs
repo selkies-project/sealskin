@@ -462,6 +462,32 @@ mod tests {
         assert!(parse_bytes(&json!("1x")).is_err());
     }
 
+    #[tokio::test]
+    async fn an_image_pinned_by_its_digest_is_pulled_as_docker_py_asks_for_it() {
+        let engine = Shared::default();
+        let running = engine_stand(&engine).await;
+        let client = client().await.expect("the stand-in");
+        let digest = format!("sha256:{}", "a".repeat(64));
+        for (reference, repository, tag) in [
+            (format!("ghcr.io/a/b@{digest}"), "ghcr.io/a/b", digest.as_str()),
+            (format!("ghcr.io/a/b:1@{digest}"), "ghcr.io/a/b:1", &digest),
+            ("host:5000/a/b:1".to_owned(), "host:5000/a/b", "1"),
+            ("host:5000/a/b".to_owned(), "host:5000/a/b", "latest"),
+        ] {
+            pull(&client, &reference, "").await.expect("pulled");
+            let calls = std::mem::take(&mut running.held().calls);
+            let asked = calls
+                .iter()
+                .find(|call| call.path == "/images/create")
+                .expect("a pull");
+            assert_eq!(
+                asked.query,
+                query(&[("tag", tag), ("fromImage", repository)]),
+                "{reference}"
+            );
+        }
+    }
+
     #[test]
     fn an_engine_time_is_read_as_python_reads_it() {
         assert_eq!(epoch("1970-01-01T00:00:01Z"), Some(1.0));
@@ -2776,6 +2802,18 @@ pub async fn launch(mut launch: Launch<'_>) -> Result<Instance, LaunchError> {
     run(launch, None).await
 }
 
+/// An image reference's repository, and its tag or, where one pins it, its digest, as docker-py's
+/// `parse_repository_tag` takes it apart; `latest` where it names neither.
+fn repository_and_tag(reference: &str) -> (&str, &str) {
+    if let Some(pinned) = reference.rsplit_once('@') {
+        return pinned;
+    }
+    match reference.rsplit_once(':') {
+        Some((repository, tag)) if !tag.contains('/') => (repository, tag),
+        _ => (reference, "latest"),
+    }
+}
+
 /// Pull an image through its mirror with the node's credential for it.
 ///
 /// # Errors
@@ -2787,10 +2825,7 @@ pub async fn pull(
     registry_auth_path: &str,
 ) -> Result<(), docker::Failure> {
     log::info!("Pulling latest image for '{reference}'...");
-    let (repository, tag) = match reference.rsplit_once(':') {
-        Some((repository, tag)) if !tag.contains('/') => (repository, tag),
-        _ => (reference, "latest"),
-    };
+    let (repository, tag) = repository_and_tag(reference);
     let headers = registry_auth(repository, registry_auth_path).await?;
     let pulled = client
         .raw_with(
