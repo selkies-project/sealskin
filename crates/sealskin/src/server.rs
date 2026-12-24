@@ -857,7 +857,8 @@ impl App {
         let written = crate::cluster::settings_overrides(
             Path::new(&settings.cluster_path),
             &settings.store_key,
-        );
+        )
+        .map_err(failed("the cluster's settings"))?;
         let directory = Directory::load(
             keys_base,
             Path::new(&settings.groups_base_path),

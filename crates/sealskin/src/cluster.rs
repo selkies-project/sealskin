@@ -626,18 +626,38 @@ fn opened_settings(written: Map<String, Value>, store_key: &str) -> Map<String, 
 }
 
 /// The cluster's written settings, as `cluster/settings.yml` holds them.
-#[must_use]
-pub fn written_settings(cluster_path: &Path) -> Map<String, Value> {
-    match persistence::read_yaml(&cluster_path.join("settings.yml")) {
-        Ok(Value::Object(written)) => written,
-        _ => Map::new(),
+///
+/// # Errors
+///
+/// A file that cannot be read or is not YAML: taken for none, it would undo what an administrator
+/// turned off, and the next write would lose what it holds.
+pub fn written_settings(cluster_path: &Path) -> std::io::Result<Map<String, Value>> {
+    let path = cluster_path.join("settings.yml");
+    match persistence::read_yaml(&path) {
+        Ok(Value::Object(written)) => Ok(written),
+        Ok(other) => {
+            if users::truthy(Some(&other)) {
+                log::error!("Ignoring {}: not a mapping.", path.display());
+            }
+            Ok(Map::new())
+        }
+        Err(error) => Err(std::io::Error::new(
+            error.kind(),
+            format!("{}: {error}", path.display()),
+        )),
     }
 }
 
 /// The written settings a node runs on: the secrets it can open with `store_key`.
-#[must_use]
-pub fn settings_overrides(cluster_path: &Path, store_key: &str) -> Map<String, Value> {
-    opened_settings(written_settings(cluster_path), store_key)
+///
+/// # Errors
+///
+/// As [`written_settings`].
+pub fn settings_overrides(
+    cluster_path: &Path,
+    store_key: &str,
+) -> std::io::Result<Map<String, Value>> {
+    Ok(opened_settings(written_settings(cluster_path)?, store_key))
 }
 
 /// Read the cluster's records, lay its settings over this node's, put this node's own record back
@@ -645,10 +665,12 @@ pub fn settings_overrides(cluster_path: &Path, store_key: &str) -> Map<String, V
 pub fn apply_registry(app: &App) {
     let cluster = &app.cluster;
     cluster.reload();
-    app.settings.apply_overrides(&settings_overrides(
-        &cluster.cluster_path,
-        &app.settings.store_key,
-    ));
+    match settings_overrides(&cluster.cluster_path, &app.settings.store_key) {
+        Ok(written) => app.settings.apply_overrides(&written),
+        Err(error) => log::error!(
+            "Could not read the cluster's settings; those read last stay in force: {error}"
+        ),
+    }
     let key = json!(app.key.public_pem());
     let own = cluster.node(&cluster.node_id);
     if own

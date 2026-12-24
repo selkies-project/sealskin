@@ -2134,12 +2134,15 @@ async fn a_secret_cluster_setting_is_sealed_under_the_store_key() {
     plain["oidc_client_secret"] = json!("plain-old");
     persistence::write_yaml(&path, &plain).expect("written");
     assert_eq!(
-        cluster::settings_overrides(records, STORE_KEY).get("oidc_client_secret"),
+        cluster::settings_overrides(records, STORE_KEY)
+            .expect("read")
+            .get("oidc_client_secret"),
         Some(&json!("plain-old"))
     );
     persistence::write_yaml(&path, &record).expect("written");
     assert!(
         cluster::settings_overrides(records, "another-key")
+            .expect("read")
             .get("oidc_client_secret")
             .is_none()
     );
@@ -2297,4 +2300,31 @@ async fn another_node_is_told_the_state_of_each_image_as_0_5_3_reads_it_too() {
     let headers = as_root(&app, state.path()).await;
     let (_, _, own) = call_full(&app, "GET", path, &headers, "").await;
     assert_eq!(own["recipes"][0]["id"], "r");
+}
+
+#[tokio::test]
+async fn a_cluster_setting_is_not_written_over_settings_that_cannot_be_read() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start_with(state.path(), &[]);
+    let path = Path::new(&app.settings.cluster_path).join("settings.yml");
+    std::fs::write(&path, "legacy_auth: false\n").expect("written");
+    cluster::apply_registry(&app);
+    assert!(!app.settings.legacy_auth);
+    let broken = "legacy_auth: false\n oidc_scopes: openid\n";
+    std::fs::write(&path, broken).expect("written");
+    cluster::apply_registry(&app);
+    assert!(!app.settings.legacy_auth, "what was read last stays");
+    let (cookie, _) = sign_in(&app, &root_key(state.path())).await;
+    let mut headers = web(&app);
+    headers.push(("cookie", cookie));
+    let (status, _, _) = call_full(
+        &app,
+        "PUT",
+        "/api/admin/cluster/settings",
+        &headers,
+        &json!({ "oidc_client_id": "app" }).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), broken);
 }

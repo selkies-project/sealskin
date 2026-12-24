@@ -112,7 +112,9 @@ pub fn store_for(
     certificates: &Certificates,
 ) -> Result<Option<Mirrored>, String> {
     let joined = Path::new(&settings.node_state_path).join("join.yml");
-    let kept = persistence::read_yaml(&joined).unwrap_or_default();
+    // Taken for none, a joined node would start on records of its own.
+    let kept = persistence::read_yaml(&joined)
+        .map_err(|error| format!("{}: {error}", joined.display()))?;
     if let Some(keeper) = kept.get("store_node").and_then(Value::as_object) {
         return keeper_store(settings, node_id, keeper, certificates).map(Some);
     }

@@ -188,12 +188,13 @@ fn a_secret_setting_sealed_under_the_cluster_key_is_opened_only_with_it() {
     let sealed = crate::filecrypt::wrap("the-store-key", b"secret value");
     let written = serde_json::json!({ name: sealed, "session_idle_timeout": 5 });
     crate::persistence::write_yaml(&state.path().join("settings.yml"), &written).expect("written");
-    let opened = super::settings_overrides(state.path(), "the-store-key");
+    let opened = super::settings_overrides(state.path(), "the-store-key").expect("read");
     assert_eq!(opened.get(name), Some(&serde_json::json!("secret value")));
-    let elsewhere = super::settings_overrides(state.path(), "another-key");
+    let elsewhere = super::settings_overrides(state.path(), "another-key").expect("read");
     assert!(elsewhere.get(name).is_none() && elsewhere.contains_key("session_idle_timeout"));
     assert!(
         super::settings_overrides(state.path(), "")
+            .expect("read")
             .get(name)
             .is_none()
     );
@@ -214,4 +215,24 @@ fn record_files_stay_inside_the_cluster_records() {
     assert!(records.node_file("../../escape").is_err());
     assert!(records.pool_file("../../escape").is_err());
     assert!(records.join_file("../../escape").is_err());
+}
+
+#[test]
+fn cluster_settings_that_cannot_be_read_are_not_taken_for_none() {
+    let state = tempfile::tempdir().expect("a directory");
+    let path = state.path().join("settings.yml");
+    assert!(
+        super::written_settings(state.path())
+            .expect("no file")
+            .is_empty()
+    );
+    std::fs::write(&path, "").expect("written");
+    assert!(
+        super::written_settings(state.path())
+            .expect("an empty file")
+            .is_empty()
+    );
+    std::fs::write(&path, "legacy_auth: false\n oidc_scopes: x\n").expect("written");
+    let error = super::settings_overrides(state.path(), "").expect_err("refused");
+    assert!(error.to_string().contains("settings.yml"), "{error}");
 }

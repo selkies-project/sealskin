@@ -178,7 +178,8 @@ async fn overview(
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     peer::refresh_peers(&app, Duration::from_secs(3), false).await;
-    let written = cluster::written_settings(std::path::Path::new(&app.settings.cluster_path));
+    let written = cluster::written_settings(std::path::Path::new(&app.settings.cluster_path))
+        .map_err(|error| failed(&error))?;
     let mut names: Vec<String> = app.cluster.registry().pools.keys().cloned().collect();
     names.retain(|name| name != DEFAULT_POOL);
     names.sort();
@@ -464,7 +465,8 @@ async fn write_settings(
     Document(body): Document,
 ) -> Result<Response, HttpError> {
     let path = app.cluster.settings_file();
-    let mut current = cluster::written_settings(std::path::Path::new(&app.settings.cluster_path));
+    let mut current = cluster::written_settings(std::path::Path::new(&app.settings.cluster_path))
+        .map_err(|error| failed(&error))?;
     for (name, value) in &body {
         if !CLUSTER_SETTINGS.contains(&name.as_str()) {
             return Err(HttpError::new(
