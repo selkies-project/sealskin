@@ -3632,9 +3632,11 @@ async fn route_to(
     run_once(client, &options).await
 }
 
-/// docker-py's `containers.run(remove=True)` waited on: create (pulling the image first where the
-/// engine has none, with the SDK's own credentials alone), inspect, start, its standard output followed to the end, the exit waited
-/// for, its standard error read where it failed, and removed; what it printed.
+/// A container run to its end: created (its image pulled first where the engine has none, with the
+/// SDK's own credentials alone), started, waited for, read, and removed; what it printed on its
+/// standard output. Its log is a file whatever the engine's default, and is read once it ended:
+/// Podman's default, the journal, may not hold the last lines yet, and following it may never end
+/// where the container ends at that moment.
 ///
 /// # Errors
 ///
@@ -3643,10 +3645,11 @@ pub async fn run_once(
     client: &Client,
     options: &Map<String, Value>,
 ) -> Result<String, docker::Failure> {
-    let (_, body) = create_body(options).map_err(|why| docker::Failure {
+    let (_, mut body) = create_body(options).map_err(|why| docker::Failure {
         status: None,
         message: why,
     })?;
+    body["HostConfig"]["LogConfig"] = json!({ "Type": "json-file" });
     let created = match client
         .call(Method::POST, "/containers/create", Some(&body))
         .await
@@ -3662,55 +3665,42 @@ pub async fn run_once(
     };
     let _working = helpers::Working::on(created["Id"].as_str().unwrap_or_default());
     let id = escaped(created["Id"].as_str().unwrap_or_default());
-    let container = client
-        .call(Method::GET, &format!("/containers/{id}/json"), None)
-        .await?;
     client
         .call(Method::POST, &format!("/containers/{id}/start"), None)
         .await?;
-    let logged = matches!(
-        container["HostConfig"]["LogConfig"]["Type"].as_str(),
-        Some("json-file" | "journald")
-    );
-    let logs = |stdout: &'static str, stderr: &'static str, follow: &'static str| {
+    let waited = client
+        .raw(
+            Method::POST,
+            &format!("/containers/{id}/wait"),
+            None,
+            std::time::Duration::from_secs(300),
+        )
+        .await?;
+    let waited: Value = serde_json::from_slice(&waited).map_err(|why| docker::Failure {
+        status: None,
+        message: why.to_string(),
+    })?;
+    let logs = async |stdout: &str, stderr: &str| {
         let path = format!(
             "/containers/{id}/logs?{}",
             query(&[
                 ("stderr", stderr),
                 ("stdout", stdout),
                 ("timestamps", "0"),
-                ("follow", follow),
+                ("follow", "0"),
                 ("tail", "all"),
             ])
         );
-        let inspected = format!("/containers/{id}/json");
-        async move {
-            let bytes = client
-                .raw(
-                    Method::GET,
-                    &path,
-                    None,
-                    std::time::Duration::from_secs(300),
-                )
-                .await?;
-            // docker-py asks whether the container has a TTY once the logs answer.
-            client.call(Method::GET, &inspected, None).await?;
-            Ok::<_, docker::Failure>(bytes)
-        }
+        client
+            .raw(Method::GET, &path, None, std::time::Duration::from_secs(60))
+            .await
     };
-    let out = if logged {
-        docker::demux(&logs("1", "0", "1").await?, true, false)
-    } else {
-        Vec::new()
-    };
-    let waited = client
-        .call(Method::POST, &format!("/containers/{id}/wait"), None)
-        .await?;
+    let out = docker::demux(&logs("1", "0").await?, true, false);
     let code = waited["StatusCode"].as_i64().unwrap_or(1);
     let err = if code == 0 {
         Vec::new()
     } else {
-        docker::demux(&logs("0", "1", "0").await?, false, true)
+        docker::demux(&logs("0", "1").await?, false, true)
     };
     client
         .call(

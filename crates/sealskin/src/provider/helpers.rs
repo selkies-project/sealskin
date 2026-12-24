@@ -212,6 +212,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_helpers_log_is_a_file_of_its_own_and_read_once_it_ended() {
+        let engine = stand_in::start(Engine {
+            on_call: Some(Box::new(|call| {
+                match (call.method.as_str(), call.path.as_str()) {
+                    ("POST", "/containers/create") => {
+                        Some(Reply::Json(201, json!({ "Id": "asked" })))
+                    }
+                    ("POST", "/containers/asked/start") => Some(Reply::Text(204, String::new())),
+                    ("POST", "/containers/asked/wait") => {
+                        Some(Reply::Json(200, json!({ "StatusCode": 0 })))
+                    }
+                    // Podman never ends an answer that follows a log its container just ended.
+                    ("GET", "/containers/asked/logs") if call.query.contains("follow=1") => {
+                        Some(Reply::Silence)
+                    }
+                    ("GET", "/containers/asked/logs") => {
+                        Some(Reply::Text(200, "\u{1}\0\0\0\0\0\0\u{3}ok\n".to_owned()))
+                    }
+                    ("DELETE", _) => Some(Reply::Text(204, String::new())),
+                    _ => None,
+                }
+            })),
+            ..Engine::default()
+        })
+        .await;
+        let client = crate::docker::client().await.expect("the stand-in");
+        let options = json!({ "image": "vpn", "command": ["addresses"] });
+        let run = super::super::run_once(&client, options.as_object().expect("options"));
+        let printed = tokio::time::timeout(std::time::Duration::from_secs(5), run)
+            .await
+            .expect("it ends")
+            .expect("it ran");
+        assert_eq!(printed, "ok\n");
+        let held = engine.held();
+        let at = |path: &str| held.calls.iter().position(|call| call.path.ends_with(path));
+        assert!(at("/wait") < at("/logs"));
+        let made = held
+            .calls
+            .iter()
+            .find(|call| call.path == "/containers/create");
+        let body = made.and_then(|call| call.body.clone()).expect("made");
+        assert_eq!(body["HostConfig"]["LogConfig"]["Type"], "json-file");
+    }
+
+    #[tokio::test]
     async fn a_helper_is_at_work_until_the_run_that_made_it_ends() {
         let engine = stand_in::start(Engine {
             on_call: Some(Box::new(|call| {
