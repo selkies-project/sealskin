@@ -4655,7 +4655,6 @@ async function openVpnEditor(profile: Fields): Promise<void> {
   $('vpn-credentials-password').style.display = profile.kind === 'openvpn' ? '' : 'none';
   $('vpn-join-key', 'input').value = '';
   // A plane expires its keys, so the one field a mesh profile is edited for is its key.
-  $('vpn-join-key', 'input').placeholder = t('options.vpn.joinKeyKept');
   const mesh = isVpnMeshKind(profile.kind);
   $('vpn-join-key-field').style.display = mesh ? '' : 'none';
   $('vpn-plane-field').style.display = mesh ? '' : 'none';
