@@ -13,7 +13,8 @@
 //! raw sockets then sees its own traffic alone, and an ARP or NDP reply it forges is heard by no
 //! one but the server's and the router's interfaces on that network, which route no other
 //! session's address through it. The server joins with forwarding off on its interface there
-//! ([`crate::vpn::gateways::SERVER_ENDPOINT`]) to reach the session, and an internal network hands
+//! ([`crate::vpn::gateways::SERVER_ENDPOINT`], or its whole namespace held to it where the engine
+//! ignores that, [`hold_server`]) to reach the session, and an internal network hands
 //! out no default route, so the server's own stays where it was. Sessions get their own networks
 //! only where all of that holds ([`layout`]): the server is a container on Docker and the engine
 //! makes macvlan networks. Elsewhere (a server on the host, which cannot join an internal network
@@ -143,6 +144,11 @@ fn session_of(name: &str) -> &str {
     let rest = name.strip_prefix(NAME_PREFIX).unwrap_or(name);
     rest.split_once(VPN_MARK).map_or(rest, |(session, _)| session)
 }
+
+/// The `session_subnets` whose engine ignores [`crate::vpn::gateways::SERVER_ENDPOINT`] and whose
+/// server's container holds [`crate::vpn::gateways::SERVER_RULES`] instead.
+static SERVER_HELD: LazyLock<tokio::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
 
 /// Whether a container's labels mark it as a node's router or a session's resolver.
 #[must_use]
@@ -460,6 +466,39 @@ async fn join_server(client: &Client, host: &Host, network: &str) -> Result<bool
     .await
 }
 
+/// Hold the server's container to forwarding nothing where the engine does not turn forwarding off
+/// on its interface on a session's network ([`Client::sets_endpoint_sysctls`]): it inherits the
+/// host's `ip_forward`, and is on every session's network, so a session that sends a frame for
+/// another's address to it would have it carried there. The rules are loaded once for its
+/// namespace, from the gateway image run in it.
+async fn hold_server(client: &Client, host: &Host, router: &Router<'_>) -> Result<(), Failure> {
+    if client.sets_endpoint_sysctls() || !server_is_container(host) {
+        return Ok(());
+    }
+    let mut held = SERVER_HELD.lock().await;
+    if held.contains(router.pool) {
+        return Ok(());
+    }
+    let mut options = Map::new();
+    options.insert("image".into(), json!(router.image));
+    options.insert(
+        "command".into(),
+        json!(["nft", crate::vpn::gateways::SERVER_RULES]),
+    );
+    options.insert(
+        "network_mode".into(),
+        json!(format!("container:{}", host.instance_name)),
+    );
+    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    options.insert(
+        "labels".into(),
+        super::helpers::labels(crate::vpn::gateways::HELPER_VALUE, &host.instance_name),
+    );
+    super::run_once(client, &options).await?;
+    held.insert(router.pool.to_owned());
+    Ok(())
+}
+
 async fn disconnect(client: &Client, network: &str, container: &str) {
     let path = format!("/networks/{}/disconnect", escaped(network));
     let body = json!({ "Container": container, "Force": true });
@@ -707,41 +746,40 @@ pub async fn ensure(
     let name = name_of(session_id);
     // Docker makes the dummy link a macvlan network hangs off as it makes the network, and the
     // macvlan link itself as a container joins it: a kernel without either refuses there.
-    let joined = async {
+    let wired = async {
         let subnet = make(client, &name, router.pool, "session_subnets", |subnet| {
             network_body(&name, subnet, host, session_id, "macvlan")
         })
         .await?;
         let via = infra_address(&subnet).unwrap_or_default();
         join(client, &name, &router_name(host), Some(&via), json!({})).await?;
-        Ok(via)
+        hold_server(client, host, router).await?;
+        join_server(client, host, &name).await?;
+        sync_host_route(client, host, router).await;
+        let resolver = if servers.is_empty() {
+            via.clone()
+        } else {
+            ensure_resolver(client, host, router, session_id, &name, servers).await?
+        };
+        Ok(Own {
+            network: name.clone(),
+            via,
+            resolver,
+        })
     }
     .await;
-    let via = match joined {
-        Ok(via) => via,
+    match wired {
+        Ok(own) => Ok(Some(own)),
         Err(failure) => {
             let _ = release_network(client, host, &name).await;
             if lacks_macvlan(&failure) {
-                return Ok(no_macvlan(&name, router.pool, &failure));
+                Ok(no_macvlan(&name, router.pool, &failure))
+            } else {
+                // Never a reason to put this session, and every later one, beside the others.
+                Err(refused(failure))
             }
-            // Never a reason to put this session, and every later one, beside the others.
-            return Err(refused(failure));
         }
-    };
-    join_server(client, host, &name).await?;
-    sync_host_route(client, host, router).await;
-    let resolver = if servers.is_empty() {
-        via.clone()
-    } else {
-        ensure_resolver(client, host, router, session_id, &name, servers)
-            .await
-            .map_err(refused)?
-    };
-    Ok(Some(Own {
-        network: name,
-        via,
-        resolver,
-    }))
+    }
 }
 
 /// The engine refused the macvlan network `name` (`failure`): this and later sessions of `pool`
@@ -918,6 +956,11 @@ pub async fn reconcile(
             .collect();
         if in_use(client, host, &network).await? {
             kept += 1;
+            if let Err(failure) = hold_server(client, host, router).await {
+                log::error!(
+                    "Could not hold the server's container to forwarding nothing between the sessions' networks: {failure}"
+                );
+            }
             if server_is_container(host) && !members.contains(&host.instance_name.as_str()) {
                 join_server(client, host, &network_name).await?;
                 log::info!("Joined {network_name} again, whose session still runs.");

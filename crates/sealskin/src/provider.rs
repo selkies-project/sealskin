@@ -541,7 +541,7 @@ mod tests {
         made: Vec<Value>,
         joins: Vec<(String, Value)>,
         leaves: Vec<(String, Value)>,
-        /// What the next start of a container is refused with.
+        /// What the next start of the router is refused with.
         start_refused: Option<String>,
         /// The node's router by name, as an inspection shows it, where one runs.
         routers: Map<String, Value>,
@@ -787,10 +787,15 @@ mod tests {
                     }
                 }
             }
-            ("POST", route) if route.ends_with("/start") => match engine.start_refused.take() {
-                Some(why) => Reply::Json(500, json!({ "message": why })),
-                None => Reply::Text(204, String::new()),
-            },
+            ("POST", route) if route.ends_with("/start") => {
+                match engine
+                    .start_refused
+                    .take_if(|_| route.contains("sealskin-router-"))
+                {
+                    Some(why) => Reply::Json(500, json!({ "message": why })),
+                    None => Reply::Text(204, String::new()),
+                }
+            }
             ("POST", route) if route.ends_with("/stop") => {
                 if engine.stop_fails {
                     Reply::Json(500, json!({ "message": "cannot stop container" }))
@@ -1085,6 +1090,27 @@ mod tests {
                 .get("c1")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_ignores_the_endpoints_sysctls_has_the_server_held_by_rules() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        // The stand-in speaks the API 1.45, Docker 26.1's.
+        let _engine = engine_stand(&engine).await;
+        launched_twice(&engine, "10.248.0.0/16").await;
+        let engine = engine.lock().expect("not poisoned");
+        let held: Vec<Value> = made_of(&engine, "helper")
+            .into_iter()
+            .filter(|helper| helper["Cmd"][0] == "nft")
+            .collect();
+        assert_eq!(held.len(), 1, "once for the server's namespace");
+        assert_eq!(
+            held[0]["Cmd"],
+            json!(["nft", crate::vpn::gateways::SERVER_RULES])
+        );
+        assert_eq!(held[0]["HostConfig"]["NetworkMode"], "container:sealskin");
+        assert_eq!(held[0]["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
     }
 
     #[tokio::test]

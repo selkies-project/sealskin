@@ -552,6 +552,17 @@ impl Client {
         &self.version
     }
 
+    /// Whether the engine sets a container's sysctls on one network as it joins it, which Docker
+    /// does from the API 1.46 (27.0) on; an earlier one ignores them without a word.
+    #[must_use]
+    pub fn sets_endpoint_sysctls(&self) -> bool {
+        let mut parts = self.version.split('.').map(str::parse::<u32>);
+        match (parts.next(), parts.next()) {
+            (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (1, 46),
+            _ => false,
+        }
+    }
+
     /// Whether the engine is Podman, which serves Docker's API with GPUs of its own: a version
     /// that names a Podman component. An engine that does not answer is taken for Docker and
     /// asked again next time.
@@ -941,6 +952,26 @@ mod tests {
             Ok(Place::Tcp(address, None)) => format!("http://{address}"),
             Ok(Place::Tcp(address, Some(_))) => format!("https://{address}"),
             Err(why) => format!("error {why}"),
+        }
+    }
+
+    #[test]
+    fn an_engine_before_api_1_46_sets_no_sysctls_on_an_endpoint() {
+        for (version, sets) in [
+            ("1.41", false),
+            ("1.45", false),
+            ("1.46", true),
+            ("1.52", true),
+            ("2.0", true),
+            ("", false),
+        ] {
+            let client = Client {
+                place: Place::Unix(String::new()),
+                version: version.to_owned(),
+                idle: std::sync::Arc::default(),
+                podman: std::sync::Arc::default(),
+            };
+            assert_eq!(client.sets_endpoint_sysctls(), sets, "{version}");
         }
     }
 
