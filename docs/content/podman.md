@@ -41,10 +41,12 @@ differ from Docker, and the server handles the first two itself:
 ## Rootful, with Quadlet
 
 Podman's systemd integration runs the server as a service from two files in
-`/etc/containers/systemd`. Enable the socket first:
+`/etc/containers/systemd`. Enable the socket first, and make the server's two
+directories, since Podman, unlike Docker, makes none a volume names:
 
 ```sh
 sudo systemctl enable --now podman.socket
+mkdir -p /path/to/sealskin/config /path/to/sealskin/storage
 ```
 
 `/etc/containers/systemd/sealskin.network`:
@@ -100,6 +102,11 @@ sudo podman run -d --name sealskin --hostname sealskin --network sealskin \
   -p 8443:8443 -p 8000:8000 lscr.io/linuxserver/sealskin:latest
 ```
 
+A container run this way holds the socket's file it started with: after
+`podman.socket` was restarted, as an update of Podman may do, launches fail
+until `sudo podman restart sealskin`. The Quadlet service is restarted with
+the socket.
+
 On a host that enforces SELinux, such as Fedora or RHEL, the label Podman
 gives a container is expected to keep it from the socket mounted into it,
 which `--security-opt label=disable` on the server's container, or
@@ -112,6 +119,7 @@ A user's own Podman works too, with its socket and a network of its own:
 
 ```sh
 systemctl --user enable --now podman.socket
+mkdir -p ~/sealskin/config ~/sealskin/storage
 podman network create sealskin
 podman run -d --name sealskin --hostname sealskin --network sealskin \
   -e PUID=1000 -e PGID=1000 -e TZ=Etc/UTC -e HOST_URL=sealskin.example.com \
@@ -121,15 +129,22 @@ podman run -d --name sealskin --hostname sealskin --network sealskin \
 ```
 
 The same pair of files under `~/.config/containers/systemd` runs it as a user
-service, with the socket at `%t/podman/podman.sock`; `loginctl enable-linger`
-keeps the user's services running when no one is signed in. Two limits come
-with running rootless:
+service, with the socket at `%t/podman/podman.sock` and
+`WantedBy=default.target`, since a user's systemd has no `multi-user.target`
+and would not start it by itself; `systemctl --user` controls it, and
+`loginctl enable-linger` keeps the user's services running when no one is
+signed in. Three limits come with running rootless:
 
 * A rootless session uses a GPU with the user's rights, so it can use one only
   where the render node is open to it. SteamOS opens it to all; on other GPU
   hosts the rootful setup is the one known to work.
 * The files the server and its sessions write are owned by the user's
   subordinate IDs, so the user removes them with `podman unshare rm -rf`.
+* When a session on a [VPN](vpn.md) ends, the server leaves that session's
+  network, and Podman cuts the connections open on the server's published
+  ports at that moment: the other sessions' streams connect again, and the
+  request that stopped the session may be answered with an error though it is
+  gone. Rootful Podman does not.
 
 ## SteamOS
 
