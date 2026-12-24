@@ -695,17 +695,6 @@ async fn serve<S>(
             .and_then(Value::as_i64)
             .unwrap_or(-1)
             >= 0;
-    if limited {
-        let full = app.rooms.is_full(&session_id, &rules, Some(&token));
-        admit(&app, &session_id, &token, !full).await;
-        if full {
-            sender.push(Out::Text(json!({ "type": "room_full" }).to_string()));
-            sender.push(Out::Close(1008));
-            drop(sender);
-            let _ = writer.await;
-            return;
-        }
-    }
     let mut alias = if is_viewer {
         viewer_of(&app)
             .and_then(|viewer| {
@@ -730,13 +719,32 @@ async fn serve<S>(
         mic: false,
         last_username_change: 0.0,
     };
-    let previous = {
+    // Counted and joined in one hold, so that viewers who arrive together do not each find the
+    // last place free.
+    let joined = {
         let mut rooms = app.rooms.held();
-        let room = rooms.entry(session_id.clone()).or_default();
-        if is_controller {
-            room.controller.replace(connection)
+        if limited && collaboration::full(rooms.get(&session_id), &rules, Some(&token)) {
+            Err(connection)
         } else {
-            room.viewers.insert(token.clone(), connection)
+            let room = rooms.entry(session_id.clone()).or_default();
+            Ok(if is_controller {
+                room.controller.replace(connection)
+            } else {
+                room.viewers.insert(token.clone(), connection)
+            })
+        }
+    };
+    if limited {
+        admit(&app, &session_id, &token, joined.is_ok()).await;
+    }
+    let previous = match joined {
+        Ok(previous) => previous,
+        Err(connection) => {
+            sender.push(Out::Text(json!({ "type": "room_full" }).to_string()));
+            sender.push(Out::Close(1008));
+            drop((sender, connection));
+            let _ = writer.await;
+            return;
         }
     };
     if let Some(previous) = previous {
@@ -2478,6 +2486,42 @@ mod tests {
         let tables = pushed(&stand);
         let held = tables.first().and_then(Value::as_object).expect("a push");
         assert!(held.contains_key("first") && !held.contains_key("second"));
+    }
+
+    #[tokio::test]
+    async fn viewers_who_arrive_together_do_not_share_the_last_place() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let mut rules = crate::collaboration_profiles::default_rules();
+        rules.insert("max_viewers".into(), json!(1));
+        let viewers: Vec<Value> = (0..4)
+            .map(|index| {
+                json!({
+                    "token": format!("viewer-{index}"), "permission": "participant",
+                    "username": "A", "admitted": false,
+                })
+            })
+            .collect();
+        change(&app, SESSION, |record| {
+            record.insert("viewers".into(), Value::Array(viewers));
+            record.insert("collaboration_rules".into(), Value::Object(rules));
+        });
+        let _stand = selkies(&app).await;
+        let mut sockets: Vec<_> = (0..4)
+            .map(|index| join(&app, &format!("viewer-{index}")))
+            .collect();
+        let mut turned_away = 0;
+        for (socket, _) in &mut sockets {
+            turned_away += usize::from(next_json(socket).await["type"] == "room_full");
+        }
+        assert_eq!(turned_away, 3);
+        let admitted = session(&app, SESSION).expect("the room")["viewers"]
+            .as_array()
+            .expect("viewers")
+            .iter()
+            .filter(|viewer| viewer["admitted"] == true)
+            .count();
+        assert_eq!(admitted, 1);
     }
 
     #[tokio::test]

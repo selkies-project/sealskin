@@ -349,21 +349,27 @@ impl Rooms {
         rules: &Map<String, Value>,
         token: Option<&str>,
     ) -> bool {
-        let limit = rules
-            .get("max_viewers")
-            .and_then(Value::as_i64)
-            .unwrap_or(-1);
-        if limit < 0 {
-            return false;
-        }
-        let connected = self.held().get(session_id).map_or(0, |room| {
-            room.viewers
-                .keys()
-                .filter(|other| Some(other.as_str()) != token)
-                .count()
-        });
-        i64::try_from(connected).unwrap_or(i64::MAX) >= limit
+        full(self.held().get(session_id), rules, token)
     }
+}
+
+/// [`Rooms::is_full`] for a caller that holds the rooms and takes the place in the same hold.
+#[must_use]
+pub fn full(room: Option<&Room>, rules: &Map<String, Value>, token: Option<&str>) -> bool {
+    let limit = rules
+        .get("max_viewers")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    if limit < 0 {
+        return false;
+    }
+    let connected = room.map_or(0, |room| {
+        room.viewers
+            .keys()
+            .filter(|other| Some(other.as_str()) != token)
+            .count()
+    });
+    i64::try_from(connected).unwrap_or(i64::MAX) >= limit
 }
 
 /// The rules a room runs under, as its session record keeps them.
