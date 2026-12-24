@@ -658,3 +658,46 @@ async fn ensure_and_prune_track_installed_apps_and_drop_removed_ones() {
     assert!(orphan.is_dir());
     app.running.pulling.lock().expect("not poisoned").clear();
 }
+
+#[test]
+fn a_hard_link_stays_inside_the_bundle() {
+    use tar::EntryType::{Link, Symlink};
+    for (directory, entries, escaped) in [
+        // Checked beneath `web/web`, linked beneath the bundle.
+        (
+            "p/q/r",
+            &[
+                (Symlink, "web/web", "p/q/r"),
+                (Link, "web/x/y/h", "web/../../root_key"),
+            ][..],
+            "x/y/h",
+        ),
+        // `p/b` leads inside, and outside once it is linked to the top.
+        (
+            "p",
+            &[
+                (Symlink, "web/p/b", "../root_key"),
+                (Link, "web/h", "web/p/b"),
+            ],
+            "h",
+        ),
+    ] {
+        let place = tempfile::tempdir().expect("a directory");
+        let bundle = place.path().join("bundle");
+        std::fs::create_dir_all(bundle.join(directory)).expect("a directory");
+        std::fs::write(place.path().join("root_key"), "secret").expect("written");
+        let mut builder = tar::Builder::new(Vec::new());
+        for (kind, name, link) in entries {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(*kind);
+            header.set_size(0);
+            header.set_path(name).expect("a name");
+            header.set_link_name_literal(link).expect("a link");
+            header.set_cksum();
+            builder.append(&header, std::io::empty()).expect("appended");
+        }
+        let data = builder.into_inner().expect("an archive");
+        assert!(unpack(&data, &bundle, "web").is_err(), "{escaped}");
+        assert!(std::fs::read_to_string(bundle.join(escaped)).is_err());
+    }
+}

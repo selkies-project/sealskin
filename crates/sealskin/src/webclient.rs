@@ -260,6 +260,13 @@ fn resolved(path: &Path) -> PathBuf {
     place
 }
 
+/// The file a hard link names, past any links to it. One that is still a link leads nowhere, and
+/// would lead elsewhere from the hard link's own directory: [`unpack`] refuses it.
+fn linked(target: &Path, linkname: &str, top: &str) -> PathBuf {
+    let name = normpath(linkname);
+    resolved(&target.join(name.strip_prefix(&format!("{top}/")).unwrap_or(&name)))
+}
+
 /// Unpack an export into `target`, refusing anything that would land outside it, as the data
 /// filter does: each entry's place and each link's target resolved against what is on disk then.
 ///
@@ -284,7 +291,10 @@ pub fn unpack(data: &[u8], target: &Path, top: &str) -> Result<(), String> {
         let outside = |path: &Path| !resolved(path).starts_with(&root);
         let link_outside = match &member.kind {
             Kind::Symlink(linkname) => outside(&path.parent().unwrap_or(target).join(linkname)),
-            Kind::Hardlink(linkname) => outside(&target.join(linkname)),
+            Kind::Hardlink(linkname) => {
+                let linked = linked(target, linkname, top);
+                outside(&linked) || linked.is_symlink()
+            }
             _ => false,
         };
         if outside(&path) || link_outside {
@@ -317,9 +327,7 @@ pub fn unpack(data: &[u8], target: &Path, top: &str) -> Result<(), String> {
                 std::os::unix::fs::symlink(linkname, &path).map_err(failed)?;
             }
             Kind::Hardlink(linkname) => {
-                let linked = normpath(linkname);
-                let linked = linked.strip_prefix(&format!("{top}/")).unwrap_or(&linked);
-                std::fs::hard_link(target.join(linked), &path).map_err(failed)?;
+                std::fs::hard_link(linked(target, linkname, top), &path).map_err(failed)?;
             }
         }
     }
