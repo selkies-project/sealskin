@@ -142,7 +142,20 @@ gone() { [[ -z "$(docker ps -aq --filter "name=^$ROUTER\$")$(docker network ls -
 
 # --- A registry of its own, and the session image in it ---------------------------------------
 
+# Fetches the images that are not here, again where a registry turns it away for the moment.
+fetch() {
+  local image tries
+  for image in "$@"; do
+    for tries in 1 2 3 4 5 6; do
+      docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image" > /dev/null && break
+      [[ "$tries" -lt 6 ]] || fail "$image could not be pulled"
+      sleep $((tries * 5))
+    done
+  done
+}
+
 prepare() {
+  fetch registry:2 busybox:1 "$PREVIOUS_SERVER" "$PREVIOUS_GATEWAY"
   mkdir -p "$WORK/config/ssl" "$WORK/storage" "$WORK/app"
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$HOST" -addext "subjectAltName=DNS:$HOST,DNS:*.$HOST" \
     -keyout "$WORK/config/ssl/proxy_key.pem" -out "$WORK/config/ssl/proxy_cert.pem" 2> /dev/null
