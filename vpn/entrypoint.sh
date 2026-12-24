@@ -267,7 +267,8 @@ table inet sealskin_router {
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
-    iifname != "$EGRESS_IF" oifname "$EGRESS_IF" ip saddr $SESSIONS_NET ct state new ip dscp set $FROM_SESSION
+    # What this router takes for invalid too: to the other's it may open a connection.
+    iifname != "$EGRESS_IF" oifname "$EGRESS_IF" ip saddr $SESSIONS_NET ct state != { established, related } ip dscp set $FROM_SESSION
     iifname != "$EGRESS_IF" oifname "$EGRESS_IF" ip saddr $SESSIONS_NET accept
     iifname "$EGRESS_IF" oifname != "$EGRESS_IF" ct state established,related accept
     # The server network's containers reach the sessions, as they did on the network they shared

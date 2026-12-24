@@ -524,7 +524,7 @@ fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_
     );
     let rules = std::fs::read_to_string(&ruleset).expect("a ruleset");
     for rule in [
-        r#"iifname != "eth0" oifname "eth0" ip saddr 10.232.0.0/16 ct state new ip dscp set 3"#,
+        r#"iifname != "eth0" oifname "eth0" ip saddr 10.232.0.0/16 ct state != { established, related } ip dscp set 3"#,
         r#"iifname != "eth0" oifname "eth0" ip saddr 10.232.0.0/16 accept"#,
         r#"iifname "eth0" oifname != "eth0" ct state established,related accept"#,
         r#"oifname "eth0" ip saddr 10.232.0.0/16 masquerade"#,
