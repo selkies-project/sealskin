@@ -35,7 +35,7 @@ const RESERVED_ENV: [&str; 7] = [
     "SELKIES_ALLOWED_ORIGINS",
 ];
 /// What a store never sets: [`RESERVED_ENV`], and what the image's init or the loader runs as root.
-const STORE_ENV_DENIED: [&str; 13] = [
+const STORE_ENV_DENIED: [&str; 14] = [
     "SUBFOLDER",
     "PUID",
     "PGID",
@@ -45,6 +45,7 @@ const STORE_ENV_DENIED: [&str; 13] = [
     "SELKIES_ALLOWED_ORIGINS",
     "DOCKER_MODS",
     "BASH_ENV",
+    "SHELLOPTS",
     "ENV",
     "PATH",
     "HOME",
@@ -94,10 +95,16 @@ pub fn is_safe_name(name: &str) -> bool {
         && !name.trim_matches(['.', ' ']).is_empty()
 }
 
-/// Whether a store's app may set the environment variable `name`.
+/// Whether a store's app may set the environment variable `name`: one of plain characters that is
+/// not denied. The container is handed `<name>=<value>` and reads the name up to the first `=`, and
+/// bash takes `BASH_FUNC_<command>%%` for a function to run in the command's place.
 #[must_use]
 pub fn store_env_allowed(name: &str) -> bool {
-    !STORE_ENV_DENIED.contains(&name)
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+        && !STORE_ENV_DENIED.contains(&name)
         && !STORE_ENV_DENIED_PREFIXES
             .iter()
             .any(|prefix| name.starts_with(prefix))

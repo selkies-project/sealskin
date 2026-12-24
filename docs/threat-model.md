@@ -81,7 +81,8 @@
   `storage_path` (`sealskin_*` is refused, whoever names the user); whatever the server writes into a home
   directory or a user's shared files goes through a descriptor checked inside it, since a session leaves links
   there; a store's YAML sets no variable of the session's identity nor one the image's init or loader runs
-  (`config_store.STORE_ENV_DENIED`); an OpenVPN profile's options are read by the names OpenVPN gives them
+  (`config_store.STORE_ENV_DENIED`), nor names one in other characters than letters, digits, `_`, `.`, and `-`;
+  an OpenVPN profile's options are read by the names OpenVPN gives them
   (quotes and leading dashes removed, `setenv opt` unwrapped) before the ones that run a program are dropped;
   a room message carries a participant's alias, never their token; a room does only what the rules its session
   record keeps allow (`collaboration.GATED_ACTIONS`, the media packets, the invites, the limit of people), refused
@@ -145,8 +146,8 @@
   user imports a key file for it again, so neither a replayed signature nor a server of an older release brings it
   back to RSA alone (a client's first handshake with a server, from a key file written before `e2ee`, can still be
   answered in version 1 by a replay); a template editor sets none of the variables a store may not (`S6_*`, `LD_*`,
-  `FILE__*`, `BASH_ENV`, `ENV`, `PATH`,
-  `HOME`, `IFS`), nor deletes a template that holds one; a template's session limits take the place of its
+  `FILE__*`, `BASH_ENV`, `SHELLOPTS`, `ENV`, `PATH`,
+  `HOME`, `IFS`, or a name in other characters), nor deletes a template that holds one; a template's session limits take the place of its
   sessions' users' own, so a template editor neither sets nor changes them, nor deletes a template that sets one,
   and a session is held to those of the application it shows, a room's swap included, as its template held them
   when that application's container started; a user's hardening switches are applied after the

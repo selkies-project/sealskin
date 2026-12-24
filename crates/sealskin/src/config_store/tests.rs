@@ -309,6 +309,12 @@ fn template_editors_keep_docker_and_identity_settings_to_administrators() {
         json!({ "SUBFOLDER": "/" }),
         json!({ "SELKIES_MASTER_TOKEN": "t" }),
         json!({ "SELKIES_ALLOWED_ORIGINS": "*" }),
+        // Handed over as `BASH_ENV=/config/x=y`, which names a file of the session's user.
+        json!({ "BASH_ENV=/config/x": "y" }),
+        json!({ "PASSWORD=x": "" }),
+        json!({ "PATH\n": "/config" }),
+        json!({ "BASH_FUNC_id%%": "() { /config/x; }" }),
+        json!({ "SHELLOPTS": "xtrace", "PS4": "$(/config/x)" }),
     ] {
         let refused = editor_settings(&stored, &object(change.clone())).expect_err("refused");
         assert!(

@@ -646,6 +646,15 @@ pub fn build_launch_spec(request: SpecRequest<'_>) -> LaunchSpec {
             env.insert(key, value);
         }
     }
+    // The container would read such a name up to its `=`, past every check of the whole: a template
+    // may hold one from before it was refused.
+    env.retain(|name, _| {
+        let whole = !name.is_empty() && !name.contains(['=', '\0']);
+        if !whole {
+            log::warn!("[{session_id}] Ignoring {name:?}, which names no variable.");
+        }
+        whole
+    });
     if let Some(gpu) = &gpu_config {
         let device = gpu["device"].as_str().unwrap_or_default();
         if device.starts_with("/dev/") && (gpu["type"] == "dri3" || wayland) {
@@ -945,9 +954,10 @@ mod tests {
     #[test]
     fn docker_env_joins_the_session_environment() {
         let tree = tempfile::tempdir().expect("a directory");
-        let template = template(
-            json!({ "DOCKER_ENV": "EXTRA=1,APP_ENV=template", "DOCKER_BIND_MOUNTS": "/srv:/srv:ro" }),
-        );
+        let template = template(json!({
+            "DOCKER_ENV": "EXTRA=1,APP_ENV=template", "DOCKER_BIND_MOUNTS": "/srv:/srv:ro",
+            "BASH_ENV=/config/x": "", "": "x",
+        }));
         let app = app();
         let base_env = base();
         let password = base_env["PASSWORD"].clone();
@@ -977,6 +987,11 @@ mod tests {
             "the application's own variable comes after the template's"
         );
         assert!(!spec.env.contains_key("DRI_NODE"));
+        assert!(
+            spec.env
+                .keys()
+                .all(|name| !name.is_empty() && !name.contains('='))
+        );
         let overrides = &spec.app_config["provider_config"]["docker_overrides"];
         assert!(overrides.get("environment").is_none());
         assert_eq!(overrides["volumes"], json!(["/srv:/srv:ro"]));

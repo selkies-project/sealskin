@@ -442,8 +442,11 @@ fn a_store_sets_only_the_docker_overrides_that_stay_in_the_container() {
         "privileged": true, "volumes": ["/:/host"], "cap_add": ["SYS_ADMIN"], "pid_mode": "host",
         "security_opt": ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"], "shm_size": "2g",
     });
-    entry["provider_config"]["env"] =
-        json!([{ "name": "TITLE", "value": "x" }, { "name": "LD_PRELOAD", "value": "/x.so" }]);
+    entry["provider_config"]["env"] = json!([
+        { "name": "TITLE", "value": "x" }, { "name": "LD_PRELOAD", "value": "/x.so" },
+        // The container takes `name=value`, so this one would set `BASH_ENV`.
+        { "name": "BASH_ENV=/config/x", "value": "" },
+    ]);
     let apps = catalog
         .process(&yaml::dump(&json!({ "apps": [entry] }), true), "Test Store")
         .expect("a catalog");
