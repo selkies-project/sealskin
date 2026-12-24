@@ -40,6 +40,9 @@ const REFRESH: Duration = Duration::from_secs(2);
 const QUERY: Duration = Duration::from_secs(60);
 /// How long a session's datagram waits for its replies.
 const IDLE: Duration = Duration::from_secs(60);
+/// Groups followed beyond which no other is, and senders of one link whose replies are waited for:
+/// a session makes both up, and the relay is every session's.
+const KEPT: usize = 256;
 /// `PACKET_BROADCAST` and `PACKET_MULTICAST`: frames that came in to every host of a link.
 const ARRIVED: [u8; 2] = [1, 2];
 
@@ -259,7 +262,8 @@ impl Relay {
         let groups = packet::joined(bytes);
         if !groups.is_empty() {
             for group in groups {
-                if self.groups.insert(group) {
+                let followed = group.is_multicast() && self.groups.len() < KEPT;
+                if followed && self.groups.insert(group) {
                     for link in self.links.values_mut() {
                         link.join(group);
                     }
@@ -320,7 +324,7 @@ impl Relay {
     /// The socket on the router's `address` of link `at` that the replies to `datagram`, sent by
     /// `client` (its link and address), come back to: mDNS's one where it is an mDNS querier's,
     /// else the client's own, made where there is none, on the datagram's own port where it is
-    /// free; its index in `pending`.
+    /// free; its index in `pending`, none where the client's link has [`KEPT`] waiting.
     fn socket(
         &mut self,
         at: i32,
@@ -342,6 +346,15 @@ impl Relay {
                             .any(|(from, sent, _)| (*from, *sent) == client)
                 })
             });
+        let known = found.is_some_and(|found| {
+            self.pending[found]
+                .clients
+                .iter()
+                .any(|(from, sent, _)| (*from, *sent) == client)
+        });
+        if !known && self.waiting(client.0) >= KEPT {
+            return None;
+        }
         let found = if let Some(found) = found {
             found
         } else {
@@ -385,6 +398,15 @@ impl Relay {
             pending.clients.push((client.0, client.1, now));
         }
         Some(found)
+    }
+
+    /// How many senders on `link` replies are waited for.
+    fn waiting(&self, link: i32) -> usize {
+        self.pending
+            .iter()
+            .flat_map(|pending| &pending.clients)
+            .filter(|(from, ..)| *from == link)
+            .count()
     }
 
     /// A session's datagram on the server's network, from the router's address there.
@@ -526,5 +548,70 @@ fn main() {
             }
         }
         relay.replies(&mut buffer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn relay() -> Relay {
+        Relay {
+            egress: "eth0".into(),
+            sessions: Range::parse("10.232.0.0/16").expect("a range"),
+            links: HashMap::new(),
+            groups: packet::WELL_KNOWN.into_iter().collect(),
+            pending: Vec::new(),
+        }
+    }
+
+    /// An `IGMPv2` report of `group`.
+    fn report(group: Ipv4Addr) -> Vec<u8> {
+        let mut packet = vec![0x45, 0, 0, 28, 0, 0, 0, 0, 1, 2, 0, 0, 10, 232, 0, 17];
+        packet.extend(group.octets());
+        packet.extend([0x16, 0, 0, 0]);
+        packet.extend(group.octets());
+        packet
+    }
+
+    #[test]
+    fn a_session_has_the_relay_follow_so_many_groups_and_no_more() {
+        let mut relay = relay();
+        let group = Ipv4Addr::new(239, 1, 2, 3);
+        relay.arrived(&report(group), 1);
+        assert!(relay.groups.contains(&group));
+        relay.arrived(&report(Ipv4Addr::new(10, 0, 0, 1)), 1);
+        assert!(!relay.groups.contains(&Ipv4Addr::new(10, 0, 0, 1)));
+        for at in 0..2000u32 {
+            let made = u32::from(Ipv4Addr::new(239, 9, 0, 0)) + at;
+            relay.arrived(&report(Ipv4Addr::from(made)), 1);
+        }
+        assert_eq!(relay.groups.len(), KEPT);
+    }
+
+    #[test]
+    fn a_session_that_sends_from_every_port_leaves_the_others_theirs() {
+        let mut relay = relay();
+        let ask = |relay: &mut Relay, link: i32, port: u16| {
+            let from = Ipv4Addr::new(10, 232, 0, 17);
+            let datagram = packet::Udp {
+                src: from,
+                dst: Ipv4Addr::new(239, 255, 255, 250),
+                ttl: 1,
+                // Any free port of this host's.
+                sport: 0,
+                dport: 1900,
+                payload: b"",
+            };
+            let client = (link, SocketAddrV4::new(from, port));
+            relay.socket(9, Ipv4Addr::LOCALHOST, &datagram, client)
+        };
+        for port in 1..1000 {
+            ask(&mut relay, 1, port);
+        }
+        assert_eq!(relay.pending.len(), KEPT);
+        assert_eq!(ask(&mut relay, 1, 5), Some(4), "one it waits for already");
+        assert_eq!(ask(&mut relay, 1, 2000), None);
+        assert_eq!(ask(&mut relay, 2, 2000), Some(KEPT));
     }
 }
