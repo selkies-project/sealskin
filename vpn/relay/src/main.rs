@@ -40,8 +40,8 @@ const REFRESH: Duration = Duration::from_secs(2);
 const QUERY: Duration = Duration::from_secs(60);
 /// How long a session's datagram waits for its replies.
 const IDLE: Duration = Duration::from_secs(60);
-/// Groups followed beyond which no other is, and senders of one link whose replies are waited for:
-/// a session makes both up, and the relay is every session's.
+/// Groups followed beyond which no other is, and senders of one link whose replies are waited for
+/// on another: a session makes both up, and the relay is every session's.
 const KEPT: usize = 256;
 /// `PACKET_BROADCAST` and `PACKET_MULTICAST`: frames that came in to every host of a link.
 const ARRIVED: [u8; 2] = [1, 2];
@@ -324,7 +324,7 @@ impl Relay {
     /// The socket on the router's `address` of link `at` that the replies to `datagram`, sent by
     /// `client` (its link and address), come back to: mDNS's one where it is an mDNS querier's,
     /// else the client's own, made where there is none, on the datagram's own port where it is
-    /// free; its index in `pending`, none where the client's link has [`KEPT`] waiting.
+    /// free; its index in `pending`, none where the client's link has [`KEPT`] waiting there.
     fn socket(
         &mut self,
         at: i32,
@@ -352,7 +352,7 @@ impl Relay {
                 .iter()
                 .any(|(from, sent, _)| (*from, *sent) == client)
         });
-        if !known && self.waiting(client.0) >= KEPT {
+        if !known && self.waiting(at, client.0) >= KEPT {
             return None;
         }
         let found = if let Some(found) = found {
@@ -400,10 +400,12 @@ impl Relay {
         Some(found)
     }
 
-    /// How many senders on `link` replies are waited for.
-    fn waiting(&self, link: i32) -> usize {
+    /// How many senders on `link` replies are waited for on link `at`: one on the server's
+    /// network is carried to every session's, and counts once on each.
+    fn waiting(&self, at: i32, link: i32) -> usize {
         self.pending
             .iter()
+            .filter(|pending| pending.at == at)
             .flat_map(|pending| &pending.clients)
             .filter(|(from, ..)| *from == link)
             .count()
@@ -613,5 +615,24 @@ mod tests {
         assert_eq!(ask(&mut relay, 1, 5), Some(4), "one it waits for already");
         assert_eq!(ask(&mut relay, 1, 2000), None);
         assert_eq!(ask(&mut relay, 2, 2000), Some(KEPT));
+    }
+
+    #[test]
+    fn a_querier_of_the_servers_network_is_answered_from_every_session_of_many() {
+        let mut relay = relay();
+        let from = Ipv4Addr::new(10, 0, 0, 5);
+        let query = packet::Udp {
+            src: from,
+            dst: Ipv4Addr::new(224, 0, 0, 252),
+            ttl: 1,
+            sport: 0,
+            dport: 5355,
+            payload: b"",
+        };
+        for at in 10..310 {
+            let client = (1, SocketAddrV4::new(from, 40000));
+            let found = relay.socket(at, Ipv4Addr::LOCALHOST, &query, client);
+            assert!(found.is_some(), "session network {at}");
+        }
     }
 }
