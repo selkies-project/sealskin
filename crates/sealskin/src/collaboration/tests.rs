@@ -220,3 +220,26 @@ fn collaboration_initial_tokens_slot_lists() {
     assert_eq!(tokens["v1"]["slot"], json!([3, 4]));
     assert_eq!(tokens["v2"]["slot"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_socket_that_does_not_read_holds_no_more_than_its_bytes() {
+    let packet = axum::body::Bytes::from(vec![0; 1024 * 1024]);
+    let (sender, mut receiver) = outbox();
+    for _ in 0..QUEUE {
+        sender.push(Out::Binary(packet.clone()));
+    }
+    let mut held = 0;
+    while let Some(Out::Binary(bytes)) = receiver.try_next() {
+        held += bytes.len();
+    }
+    assert_eq!(held, QUEUE_BYTES);
+    // What was written makes room again.
+    sender.push(Out::Text("told".into()));
+    assert!(matches!(receiver.next().await, Some(Out::Text(_))));
+    // A text that does not fit closes the socket, as one past the queue's messages does.
+    for _ in 0..8 {
+        sender.push(Out::Binary(packet.clone()));
+    }
+    sender.push(Out::Text("told".into()));
+    assert!(matches!(receiver.next().await, Some(Out::Close(1013))));
+}

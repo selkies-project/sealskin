@@ -12,7 +12,7 @@
 //! participant's part.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axum::body::Bytes;
@@ -32,25 +32,39 @@ pub enum Out {
     Close(u16),
 }
 
+impl Out {
+    fn size(&self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            Self::Binary(bytes) => bytes.len(),
+            Self::Close(_) => 0,
+        }
+    }
+}
+
 /// Messages a socket's writer may fall behind by before the socket is closed.
 pub const QUEUE: usize = 1024;
+/// Bytes of messages a socket's writer may fall behind by, some seconds of every camera.
+pub const QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// The close a socket that fell [`QUEUE`] messages behind gets: try again later, which the room
 /// page answers by connecting again.
 const BEHIND: u16 = 1013;
 
-/// Where a socket's messages go: a queue of [`QUEUE`]. A media packet that does not fit is
+/// Where a socket's messages go: a queue of [`QUEUE`], and of [`QUEUE_BYTES`]. A media packet that does not fit is
 /// dropped, as a lost packet; any other message that does not fit closes the socket, whose page
 /// connects again and is sent the room's state afresh.
 #[derive(Clone, Debug)]
 pub struct Outbox {
     sender: tokio::sync::mpsc::Sender<Out>,
     behind: std::sync::Arc<tokio::sync::Notify>,
+    bytes: std::sync::Arc<AtomicUsize>,
 }
 
 /// The writer's side of an [`Outbox`].
 pub struct Inbox {
     receiver: tokio::sync::mpsc::Receiver<Out>,
     behind: std::sync::Arc<tokio::sync::Notify>,
+    bytes: std::sync::Arc<AtomicUsize>,
 }
 
 /// A socket's queue.
@@ -58,21 +72,36 @@ pub struct Inbox {
 pub fn outbox() -> (Outbox, Inbox) {
     let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE);
     let behind = std::sync::Arc::new(tokio::sync::Notify::new());
+    let bytes = std::sync::Arc::new(AtomicUsize::new(0));
     (
         Outbox {
             sender,
             behind: behind.clone(),
+            bytes: bytes.clone(),
         },
-        Inbox { receiver, behind },
+        Inbox {
+            receiver,
+            behind,
+            bytes,
+        },
     )
 }
 
 impl Outbox {
     /// Queue a message for the socket.
     pub fn push(&self, out: Out) {
-        if let Err(tokio::sync::mpsc::error::TrySendError::Full(out)) = self.sender.try_send(out)
-            && !matches!(out, Out::Binary(_))
-        {
+        let size = out.size();
+        let media = matches!(out, Out::Binary(_));
+        let held = self.bytes.fetch_add(size, Ordering::Relaxed);
+        if held.saturating_add(size) <= QUEUE_BYTES {
+            match self.sender.try_send(out) {
+                Ok(()) => return,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+            }
+        }
+        self.bytes.fetch_sub(size, Ordering::Relaxed);
+        if !media {
             self.behind.notify_one();
         }
     }
@@ -85,14 +114,18 @@ impl Inbox {
         tokio::select! {
             biased;
             () = self.behind.notified() => Some(Out::Close(BEHIND)),
-            out = self.receiver.recv() => out,
+            out = self.receiver.recv() => out.inspect(|out| self.taken(out)),
         }
+    }
+
+    fn taken(&self, out: &Out) {
+        self.bytes.fetch_sub(out.size(), Ordering::Relaxed);
     }
 
     /// A message already queued, for tests.
     #[cfg(test)]
     pub fn try_next(&mut self) -> Option<Out> {
-        self.receiver.try_recv().ok()
+        self.receiver.try_recv().ok().inspect(|out| self.taken(out))
     }
 }
 

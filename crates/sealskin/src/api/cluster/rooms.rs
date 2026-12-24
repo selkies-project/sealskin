@@ -22,7 +22,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt as _, StreamExt as _};
 use hyper_util::rt::TokioIo;
 use serde_json::{Map, Value, json};
-use tokio_websockets::{CloseCode, Message, ServerBuilder};
+use tokio_websockets::{CloseCode, Limits, Message, ServerBuilder};
 
 use super::super::{HttpError, Shared};
 use crate::collaboration::{
@@ -536,7 +536,9 @@ pub(super) async fn room_socket(
         let Ok(upgraded) = on_upgrade.await else {
             return;
         };
-        let socket = ServerBuilder::new().serve(TokioIo::new(upgraded));
+        let socket = ServerBuilder::new()
+            .limits(Limits::default().max_payload_len(Some(MESSAGE_MAX)))
+            .serve(TokioIo::new(upgraded));
         serve(app, session_id, token, is_controller, socket, KEEPALIVE).await;
         // The websockets server's line, on uvicorn's logger, which the Python server lets
         // through at `DEBUG` alone.
@@ -592,6 +594,12 @@ fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
         &json!({ "type": kind, "message": message, "timestamp": now_ms() }),
     );
 }
+
+/// The largest message a socket takes, read whole before anything of it is looked at; media past
+/// 1 MiB is discarded then.
+const MESSAGE_MAX: usize = 16 * 1024 * 1024;
+/// The largest text acted on: a chat message repeats what it replies to, to everyone in the room.
+const TEXT_MAX: usize = 64 * 1024;
 
 /// How long a socket whose close the server sent waits for the client's.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -794,6 +802,13 @@ async fn serve<S>(
             break;
         }
         if let Some(text) = message.as_text() {
+            if text.len() > TEXT_MAX {
+                log::warn!(
+                    "[{session_id}] Received oversized message ({} bytes) from {short}, discarding.",
+                    text.len()
+                );
+                continue;
+            }
             let data = match serde_json::from_str::<Value>(text) {
                 Ok(Value::Object(data)) => data,
                 Ok(_) => {
@@ -2522,6 +2537,35 @@ mod tests {
             .filter(|viewer| viewer["admitted"] == true)
             .count();
         assert_eq!(admitted, 1);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_message_is_repeated_to_nobody() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        change(&app, SESSION, |record| {
+            record.insert(
+                "viewers".into(),
+                json!([{ "token": "first", "permission": "participant", "username": "A" }]),
+            );
+        });
+        let _stand = selkies(&app).await;
+        let (mut first, _served) = join(&app, "first");
+        for (message, reply) in [("large", "x".repeat(TEXT_MAX)), ("small", "x".to_owned())] {
+            let sent =
+                json!({ "action": "send_chat_message", "message": message, "replyTo": reply });
+            first
+                .send(Message::text(sent.to_string()))
+                .await
+                .expect("sent");
+        }
+        loop {
+            let told = next_json(&mut first).await;
+            if told["type"] == "chat_message" {
+                assert_eq!(told["message"], "small");
+                break;
+            }
+        }
     }
 
     #[tokio::test]
