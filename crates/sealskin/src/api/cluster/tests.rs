@@ -837,6 +837,22 @@ async fn a_home_on_its_way_is_neither_launched_into_nor_changed_nor_deleted() {
 }
 
 #[tokio::test]
+async fn a_home_made_a_moment_ago_is_taken_once_the_records_say_who_holds_it() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (bravo, _) = other_node(&app, "bravo", &["runtime"], true);
+    let records = Path::new(&app.settings.cluster_path);
+    let looked = |within| super::peers::recorded_on(&app, Some(&bravo), ("alice", "new"), within);
+    assert!(!looked(std::time::Duration::ZERO).await);
+    let recorded = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        crate::homes::record_home(records, "alice", "new", Some(&bravo)).expect("recorded");
+    };
+    let (found, ()) = tokio::join!(looked(std::time::Duration::from_secs(5)), recorded);
+    assert!(found);
+}
+
+#[tokio::test]
 async fn the_audit_log_is_searched_and_paged_newest_first() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());

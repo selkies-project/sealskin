@@ -455,18 +455,42 @@ pub(super) async fn store_delete(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Refuse a home directory move from any node but the one the records name as holding it.
-fn home_sender(
+/// How long this node's copy of the records may take to name the sender of a home directory made
+/// a moment ago.
+const RECORDED: Duration = Duration::from_secs(5);
+
+/// Whether the records place a home directory on `node`, looked at again `within` that long.
+pub(super) async fn recorded_on(
+    app: &Shared,
+    node: Option<&str>,
+    (username, home): (&str, &str),
+    within: Duration,
+) -> bool {
+    let began = std::time::Instant::now();
+    while app.cluster.node_of_home(username, home).as_deref() != node {
+        if began.elapsed() >= within {
+            return false;
+        }
+        app.cluster.store_wake.notify_one();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    true
+}
+
+/// Refuse a home directory move from any node but the one the records name as holding it, once
+/// a copy of them was read again.
+async fn home_sender(
     app: &Shared,
     node: &Map<String, Value>,
     username: &str,
     home: &str,
 ) -> Result<(), HttpError> {
-    if app.cluster.node_of_home(username, home).as_deref() != node.get("id").and_then(Value::as_str)
-    {
+    let sender = node.get("id").and_then(Value::as_str);
+    let within = crate::store::remote().map_or(Duration::ZERO, |_| RECORDED);
+    if !recorded_on(app, sender, (username, home), within).await {
         return Err(HttpError::new(
             StatusCode::FORBIDDEN,
-            "This node does not hold that home directory.",
+            "The cluster's records do not name the sending node as the one that holds that home directory.",
         ));
     }
     Ok(())
@@ -525,7 +549,7 @@ pub(super) async fn take_home(
 ) -> Result<Response, HttpError> {
     let node = streaming_signer(&app, &request)?;
     plain_names(&[&username, &home])?;
-    home_sender(&app, &node, &username, &home)?;
+    home_sender(&app, &node, &username, &home).await?;
     let chunks = request
         .into_body()
         .into_data_stream()
@@ -563,7 +587,7 @@ pub(super) async fn drop_home(
 ) -> Result<Response, HttpError> {
     let node = signer(&app, &request)?;
     plain_names(&[&username, &home])?;
-    home_sender(&app, &node, &username, &home)?;
+    home_sender(&app, &node, &username, &home).await?;
     if app.cluster.node_of_home(&username, &home).as_deref() == Some(app.cluster.node_id.as_str()) {
         return Err(HttpError::new(
             StatusCode::CONFLICT,
