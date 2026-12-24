@@ -71,9 +71,10 @@ interface Call {
  * Stand the globals of a page up, in place of a browser's.
  * @param page The page's file under `src/ui`.
  * @param answers What the server answers, by address.
+ * @param refused The bridge requests the host refuses, by type.
  * @returns The page's elements by id, and the calls it makes.
  */
-export function standPage(page: string, answers: Record<string, unknown>): { element: (id: string) => Stand; calls: Call[] } {
+export function standPage(page: string, answers: Record<string, unknown>, refused: string[] = []): { element: (id: string) => Stand; calls: Call[] } {
   const markup = fs.readFileSync(new URL(`../src/ui/${page}`, import.meta.url), 'utf8');
   const ids = new Map([...markup.matchAll(/<(\w+)\b[^>]*?\bid="([\w-]+)"/g)].map(([, tag, id]) => [id, new Stand(tag)]));
   const element = (id: string): Stand => {
@@ -88,13 +89,13 @@ export function standPage(page: string, answers: Record<string, unknown>): { ele
       const { sealskin, id, type, payload } = fields(message);
       const url = String(fields(payload).url);
       let data: unknown = {};
-      if (type === 'hello') data = { shell: 'web', locale: 'en', capabilities: {}, config: { username: 'ada', userSettings: {} } };
+      if (type === 'hello') data = { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', username: 'ada', userSettings: {} } };
       if (type === 'secureFetch') {
         const { method, body } = fields(fields(payload).options);
         calls.push({ method: String(method), url, body: typeof body === 'string' ? JSON.parse(body) : undefined });
         data = answers[url] ?? null;
       }
-      setTimeout(() => { answered({ data: { sealskin, id, ok: true, data }, source: parent, origin: 'https://seal.example.org' }); }, 5);
+      setTimeout(() => { answered({ data: { sealskin, id, ok: !refused.includes(String(type)), data, error: 'refused' }, source: parent, origin: 'https://seal.example.org' }); }, 5);
     },
   };
   const document = Object.assign(new Stand(), {
@@ -106,7 +107,7 @@ export function standPage(page: string, answers: Record<string, unknown>): { ele
   const kept = new Map<string, string>();
   const every = setInterval;
   Object.assign(globalThis, {
-    window: { parent, location: address, addEventListener(type: string, listener: (event: object) => void) { if (type === 'message') answered = listener; } },
+    window: { parent, location: address, matchMedia: () => ({ matches: true }), addEventListener(type: string, listener: (event: object) => void) { if (type === 'message') answered = listener; } },
     document, location: address, HTMLElement: Stand,
     CSS: { escape: (text: string) => text },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),

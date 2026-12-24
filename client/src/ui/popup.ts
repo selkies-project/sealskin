@@ -700,10 +700,12 @@ async function handleLaunch(): Promise<void> {
     waylandMode,
     where: whereSelect.value,
   };
+  // Options that cannot be kept, as with a full storage, are no reason not to launch.
+  const remember = (items: Fields): Promise<unknown> => bridge.storageSet(items).catch((e: unknown) => console.warn('Could not save launch options:', e));
   if (isSimpleLaunch) {
-    await bridge.storageSet({ simple_launch_profile: profile });
+    await remember({ simple_launch_profile: profile });
   } else if (saveOptionsCheckbox.checked) {
-    await bridge.storageSet({ [launchProfileKey]: { ...profile, openFileOnLaunch: openFileCheckbox.checked } });
+    await remember({ [launchProfileKey]: { ...profile, openFileOnLaunch: openFileCheckbox.checked } });
   }
 
   try {
