@@ -1,0 +1,122 @@
+/**
+ * A page to run a page's own code on: a stand-in document made of the ids in
+ * its markup, framed by a stand-in host that answers the bridge.
+ * @module
+ */
+import fs from 'node:fs';
+
+import { fields } from '../src/lib/narrow.ts';
+
+/** As much of an element as the page asks of one. */
+export class Stand {
+  tagName: string;
+  dataset: Record<string, string> = {};
+  style = { setProperty() {}, removeProperty() {} };
+  hidden = false;
+  disabled = false;
+  value = '';
+  innerHTML = '';
+  textContent = '';
+  children: Stand[] = [];
+  options: Stand[] = [];
+  parentElement: Stand | null = null;
+  firstElementChild: Stand | null = null;
+  clientWidth = 1200;
+  /** What this element's `closest` and `querySelectorAll` answer, by selector. */
+  near = new Map<string, Stand>();
+  inside = new Map<string, Stand[]>();
+  classes = new Set<string>();
+  classList = {
+    add: (name: string) => this.classes.add(name),
+    remove: (name: string) => this.classes.delete(name),
+    contains: (name: string) => this.classes.has(name),
+    toggle: (name: string, on: boolean) => { if (on) this.classes.add(name); else this.classes.delete(name); },
+  };
+  #listeners = new Map<string, ((event: object) => void)[]>();
+  #parts = new Map<string, Stand>();
+  constructor(tagName = 'div') { this.tagName = tagName.toUpperCase(); }
+  addEventListener(type: string, listener: (event: object) => void) { this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]); }
+  /** Send an event through the element, from the part of it a user would touch. */
+  send(type: string, target: Stand = this) {
+    if (this.disabled) return;
+    for (const listener of this.#listeners.get(type) ?? []) listener({ type, target, preventDefault() {}, stopPropagation() {} });
+  }
+  closest(selector: string) { return this.near.get(selector) ?? null; }
+  querySelectorAll(selector: string) { return this.inside.get(selector) ?? []; }
+  querySelector(selector: string) {
+    const part = this.#parts.get(selector) ?? new Stand();
+    this.#parts.set(selector, part);
+    return part;
+  }
+  contains() { return false; }
+  matches() { return false; }
+  append() {}
+  appendChild() {}
+  setAttribute() {}
+  getAttribute() { return null; }
+  insertBefore() {}
+  replaceChildren() {}
+  remove() {}
+  focus() {}
+}
+
+/** A call of the server a page made. */
+interface Call {
+  method: string;
+  url: string;
+  body: unknown;
+}
+
+/**
+ * Stand the globals of a page up, in place of a browser's.
+ * @param page The page's file under `src/ui`.
+ * @param answers What the server answers, by address.
+ * @returns The page's elements by id, and the calls it makes.
+ */
+export function standPage(page: string, answers: Record<string, unknown>): { element: (id: string) => Stand; calls: Call[] } {
+  const markup = fs.readFileSync(new URL(`../src/ui/${page}`, import.meta.url), 'utf8');
+  const ids = new Map([...markup.matchAll(/<(\w+)\b[^>]*?\bid="([\w-]+)"/g)].map(([, tag, id]) => [id, new Stand(tag)]));
+  const element = (id: string): Stand => {
+    const found = ids.get(id);
+    if (!found) throw new Error(`${page} has no #${id}`);
+    return found;
+  };
+  const calls: Call[] = [];
+  let answered: (event: object) => void = () => {};
+  const parent = {
+    postMessage(message: unknown) {
+      const { sealskin, id, type, payload } = fields(message);
+      const url = String(fields(payload).url);
+      let data: unknown = {};
+      if (type === 'hello') data = { shell: 'web', locale: 'en', capabilities: {}, config: { username: 'ada', userSettings: {} } };
+      if (type === 'secureFetch') {
+        const { method, body } = fields(fields(payload).options);
+        calls.push({ method: String(method), url, body: typeof body === 'string' ? JSON.parse(body) : undefined });
+        data = answers[url] ?? null;
+      }
+      setTimeout(() => { answered({ data: { sealskin, id, ok: true, data }, source: parent, origin: 'https://seal.example.org' }); }, 5);
+    },
+  };
+  const document = Object.assign(new Stand(), {
+    documentElement: new Stand('html'), body: new Stand('body'), head: new Stand('head'), baseURI: `https://seal.example.org/ui/${page}`,
+    getElementById: (id: string) => ids.get(id) ?? null,
+    createElement: (tag: string) => Object.assign(new Stand(tag), { content: new Stand() }),
+  });
+  const address = { origin: 'https://seal.example.org', pathname: `/ui/${page}`, search: '', href: document.baseURI };
+  const kept = new Map<string, string>();
+  const every = setInterval;
+  Object.assign(globalThis, {
+    window: { parent, location: address, addEventListener(type: string, listener: (event: object) => void) { if (type === 'message') answered = listener; } },
+    document, location: address, HTMLElement: Stand,
+    CSS: { escape: (text: string) => text },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    matchMedia: () => ({ matches: true }),
+    ResizeObserver: class { observe() {} },
+    sessionStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) },
+    setInterval: (run: () => void, wait: number) => every(run, wait).unref(),
+  });
+  return { element, calls };
+}
+
+/** Let the page and its host answer each other for a while. */
+export const settle = (ms = 150): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });

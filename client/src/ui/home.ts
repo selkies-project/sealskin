@@ -979,11 +979,28 @@ function drawerOptions(): LaunchOptions {
 async function launch(app: Fields, options: LaunchOptions): Promise<void> {
   const id = crypto.randomUUID();
   const opening = context;
+  const typed = heroInput.value;
   const home = options.homeDir === 'auto' ? autoHomeName(String(app.name)) : options.homeDir;
+  // Under way from the click on, whatever is still asked before it: its tile is busy, so a second click starts nothing.
+  const flight: Flight = { id, app, stage: 'requesting', detail: {}, view: createLaunchView(t, partsOf(id)) };
+  flights.set(id, flight);
+  heroInput.value = '';
+  if (opening) setContext(null);
+  else renderApps();
+  renderSessions();
+  const giveUp = (): void => {
+    flights.delete(id);
+    // What was typed and what was being opened are still there to try again.
+    if (!heroInput.value) heroInput.value = typed;
+    if (opening && !context) setContext(opening);
+    else renderApps();
+    renderSessions();
+  };
+
   const using = await homeInUse(home, () => sessionUsing(sessions.filter((s) => !stopping.has(s.session_id)), home, app.id), refreshSessions, options.newTab);
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {
-    if (opening) setContext(opening);
+    giveUp();
     if (using && choice === 'open') void openSession(using, sessionsRow.querySelector(`[data-session-id="${CSS.escape(String(using.session_id))}"]`));
     return;
   }
@@ -991,6 +1008,7 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
     try {
       await request('reserveTab', { reserve: true, launch: { id, app: app.name, logo: app.logo || '', room: options.room } });
     } catch (error) {
+      giveUp();
       notify(shellError(error) ?? '', true);
       return;
     }
@@ -998,13 +1016,12 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
     try {
       await bridge.checkSessionOrigin();
     } catch (error) {
+      giveUp();
       notify(shellError(error) ?? '', true);
       return;
     }
   }
 
-  const flight: Flight = { id, app, stage: 'requesting', detail: {}, view: createLaunchView(t, partsOf(id)) };
-  flights.set(id, flight);
   // The launching page asks for news when it loads, which may be after a failure.
   const channel = new BroadcastChannel(`sealskin-launch-${id}`);
   let news: Fields | null = null;
@@ -1013,10 +1030,6 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
     channel.postMessage(message);
   };
   channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello && news) channel.postMessage(news); };
-  heroInput.value = '';
-  if (opening) setContext(null);
-  else renderApps();
-  renderSessions();
 
   let posted = false;
   const poll = setInterval(async () => {
