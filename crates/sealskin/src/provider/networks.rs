@@ -72,6 +72,9 @@ const GRACE_SECONDS: f64 = super::ORPHAN_GRACE;
 const REMOVE_TRIES: u32 = 10;
 /// Seconds the router gets to be ready.
 const ROUTER_SECONDS: u64 = 30;
+/// Looks in a row that find the engine about to start it again, which end the wait: it fails as
+/// soon as it starts.
+const ROUTER_FALLS: u32 = 5;
 
 /// Held while a subnet is picked and its network made, so two launches never pick the same.
 static PICK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
@@ -498,22 +501,57 @@ async fn ensure_router(client: &Client, host: &Host, router: &Router<'_>) -> Res
     infrastructure(client, host, router, &name, "router", ROUTER_LABEL, more).await
 }
 
-/// Wait until the container `id` (`name`) passes its health check.
-async fn up(client: &Client, id: &str, name: &str) -> Result<(), Failure> {
+/// Whether the engine is starting a container that ended again, which it calls running.
+fn is_restarting(container: &Value) -> bool {
+    container["State"]["Restarting"] == true
+}
+
+/// Wait until the container `id` (`name`), run from the gateway image `image`, passes its health
+/// check.
+async fn up(client: &Client, id: &str, name: &str, image: &str) -> Result<(), Failure> {
+    let mut falls = 0;
     for _ in 0..ROUTER_SECONDS {
         let found = inspect(client, "containers", id).await?.unwrap_or_default();
-        if found["State"]["Health"]["Status"] == "healthy" {
+        falls = if is_restarting(&found) { falls + 1 } else { 0 };
+        if falls == 0 && found["State"]["Health"]["Status"] == "healthy" {
             return Ok(());
         }
-        if found["State"]["Running"] == false && found.get("State").is_some() {
+        if falls == ROUTER_FALLS
+            || found["State"]["Running"] == false && found.get("State").is_some()
+        {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
+    let message = if crate::vpn::gateways::holds_router(client, image).await {
+        let why = last_line(client, id).await;
+        format!("{name} did not come up{}{why}.", if why.is_empty() { "" } else { ": " })
+    } else {
+        format!(
+            "{name} did not come up: the gateway image {image} here is an earlier release's, which has no router for the sessions' own networks. Pull this release's image, or set SEALSKIN_SESSION_SUBNETS empty to keep sessions on the server's network."
+        )
+    };
     Err(Failure {
         status: None,
-        message: format!("{name} did not come up."),
+        message,
     })
+}
+
+/// The last line a container of the gateway image printed.
+async fn last_line(client: &Client, id: &str) -> String {
+    let path = format!(
+        "/containers/{}/logs?{}",
+        escaped(id),
+        query(&[("stderr", "1"), ("stdout", "1"), ("tail", "1")])
+    );
+    let printed = client
+        .raw(Method::GET, &path, None, std::time::Duration::from_secs(10))
+        .await
+        .unwrap_or_default();
+    String::from_utf8_lossy(&crate::docker::demux(&printed, true, true))
+        .trim()
+        .trim_end_matches('.')
+        .to_owned()
 }
 
 /// Start a container that stopped: its id; none where it was removed instead, since the engine
@@ -539,7 +577,8 @@ async fn start_again(
 }
 
 /// A container of the gateway image running `mode` on the server's network, labelled `label`,
-/// with `more` options: started where it stopped, made where it is missing, and waited for.
+/// with `more` options: started where it stopped, made where it is missing, and waited for, as is
+/// one that is coming up already.
 async fn infrastructure(
     client: &Client,
     host: &Host,
@@ -550,7 +589,12 @@ async fn infrastructure(
     more: Map<String, Value>,
 ) -> Result<(), Failure> {
     let stopped = match inspect(client, "containers", name).await? {
-        Some(found) if found["State"]["Running"] == true => return Ok(()),
+        Some(found) if found["State"]["Running"] == true => {
+            if is_restarting(&found) || found["State"]["Health"]["Status"] == "starting" {
+                return up(client, name, name, router.image).await;
+            }
+            return Ok(());
+        }
         Some(found) => start_again(client, name, &found).await?,
         None => None,
     };
@@ -558,7 +602,14 @@ async fn infrastructure(
         Some(id) => id,
         None => {
             crate::vpn::gateways::ensure_image(client, router.image, router.registry_auth_path)
-                .await?;
+                .await
+                .map_err(|failure| Failure {
+                    message: format!(
+                        "The gateway image {}, which runs the router of the sessions' own networks, could not be pulled: {}",
+                        router.image, failure.message
+                    ),
+                    ..failure
+                })?;
             let mut options = more;
             options.insert("image".into(), json!(router.image));
             options.insert("name".into(), json!(name));
@@ -574,7 +625,7 @@ async fn infrastructure(
             super::run_container(client, &options).await?
         }
     };
-    up(client, &id, name).await
+    up(client, &id, name, router.image).await
 }
 
 /// The address of the session's resolver for `servers` on its network `network`, made and joined

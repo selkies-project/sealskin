@@ -509,6 +509,8 @@ mod tests {
     struct Engine {
         /// Inspections of a router just made that find its health check still running.
         slow_router: usize,
+        /// The router ends as soon as it starts, and the engine starts it again.
+        falling_router: bool,
         /// The gateway image here is an earlier release's, until it is pulled again.
         old_image: bool,
         pulls: usize,
@@ -759,6 +761,9 @@ mod tests {
                     .trim_start_matches("/containers/")
                     .trim_end_matches("/json");
                 if let Some(mut router) = engine.routers.get(id).cloned() {
+                    if engine.falling_router {
+                        router["State"] = json!({ "Status": "restarting", "Running": true, "Restarting": true, "Health": { "Status": "unhealthy" } });
+                    }
                     if engine.slow_router > 0 {
                         engine.slow_router -= 1;
                         router["State"]["Health"]["Status"] = json!("starting");
@@ -1710,6 +1715,32 @@ mod tests {
                 .expect("used as it is");
         }
         assert_eq!(engine.lock().expect("not poisoned").pulls, 1);
+    }
+
+    #[tokio::test]
+    async fn a_launch_says_that_the_gateway_image_is_an_earlier_releases() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.old_image = true;
+            engine.falling_router = true;
+        }
+        let _engine = engine_stand(&engine).await;
+        let spec = spec(free_port(), json!({}), None);
+        // The second finds the router there, which the engine calls running.
+        for _ in 0..2 {
+            match launched_from(SESSION, &spec, container_host(), "10.247.0.0/16").await {
+                Err(LaunchError::Refused(_, why)) => assert!(
+                    why.contains(ROUTER_IMAGE) && why.contains("an earlier release's"),
+                    "{why}"
+                ),
+                Err(LaunchError::Failed(why)) => panic!("{why}"),
+                Ok(_) => panic!("a session without a router started"),
+            }
+        }
+        let engine = engine.lock().expect("not poisoned");
+        assert!(engine.made.is_empty() && made_of(&engine, "session").is_empty());
     }
 
     /// The `hostroute` helpers run, by their command.
