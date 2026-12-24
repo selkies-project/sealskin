@@ -20,46 +20,46 @@
   only); an administrator's frame widget and the site an embed widget shows (a sandboxed frame inside the home
   page, an origin of its own, one message channel that carries the widget's data in); the documents widgets read
   (feeds, calendars, API answers: a stranger's text).
-- Entry points: the sign-in routes (`routers/sso.py`, `proxy_auth.py`, `application_keys.py`), the key-file
-  handshake (`routers/handshake.py`, `e2ee.py`: an anonymous opening and exchange, each body bounded, the
+- Entry points (modules under `crates/sealskin/src`): the sign-in routes (`api/auth.rs`, `api/providers.rs`, `api/proxy_auth.rs`, `application_keys.rs`), the key-file
+  handshake (`api.rs`, `e2ee.rs`: an anonymous opening and exchange, each body bounded, the
   waiting handshakes capped and kept a minute at most), every other
-  `/api` route behind `verify_token` (`security.py`, which decides the lane: web cookie, application key, proxy
-  header, key file, or peer), the admin and template routes (`admin.py`), app stores and PRoot Apps catalogs
-  fetched from configured URLs and parsed as YAML (`config_store.py`, `prootapps.py`), session launch
-  (`launch.py`, `providers/`), the pod overlays an administrator keeps in SealSkin for session pods on
-  Kubernetes (`pod_overlays.py`: `KUBERNETES_POD_OVERLAY` in a template, `kubernetes_session_overlay` and
+  `/api` route behind `verify_token` (`api/credentials.rs`, which decides the lane: web cookie, application key, proxy
+  header, key file, or peer), the admin and template routes (`api/accounts.rs`, `api/apps.rs`), app stores and PRoot Apps catalogs
+  fetched from configured URLs and parsed as YAML (`config_store.rs`, `prootapps.rs`), session launch
+  (`launch.rs`, `provider.rs`, `kubernetes.rs`), the pod overlays an administrator keeps in SealSkin for session pods on
+  Kubernetes (`pod_overlays.rs`: `KUBERNETES_POD_OVERLAY` in a template, `kubernetes_session_overlay` and
   `kubernetes_gpu_options` in the cluster's settings), the file manager, uploads, and public shares, the object store a cluster shares
-  (`store.py`, S3 or a file emulation, with users' files under `filesync.py`/`filecrypt.py`), the peer routes
-  (`routers/peer.py`, `cluster.py`), VPN profiles an administrator uploads, and the coordination plane
-  and join key of a mesh profile they enter instead (`vpn.py`, `vpn_kube.py`, `vpn/entrypoint.sh`), the node's router a session
+  (`store.rs`, S3 or a file emulation, with users' files under `filesync.rs`/`filecrypt.rs`), the peer routes
+  (`api/cluster/peers.rs`, `cluster.rs`), VPN profiles an administrator uploads, and the coordination plane
+  and join key of a mesh profile they enter instead (`vpn.rs`, `vpn/hubs.rs`, `vpn/entrypoint.sh`), the node's router a session
   sends its names, its traffic for the server's network, and its broadcast and multicast to (`vpn/entrypoint.sh`'s
   `router`, `vpn/relay`), the one-shot `hostroute` helper the server runs on the host's network with `NET_ADMIN` to
-  route `session_subnets` through the router (it replaces or removes its own route alone, protocol 246), a session's resolver (`resolver`), the web client exported from an image (`webclient.py`), the credential files a node
-  reads and the pull secrets it reads on Kubernetes (`registries.py`: a Docker `config.json` and a netrc under
+  route `session_subnets` through the router (it replaces or removes its own route alone, protocol 246), a session's resolver (`resolver`), the web client exported from an image (`webclient.rs`), the credential files a node
+  reads and the pull secrets it reads on Kubernetes (`registries.rs`: a Docker `config.json` and a netrc under
   `/config`, sent to the registries and hosts they name and nowhere else, never to the store or a client),
-  the Bakery (`bakery.py`, `bakekits.py`, `routers/bakery.py`: an administrator's recipe and its kept versions, steps or a Dockerfile of their own,
+  the Bakery (`bakery.rs`, `bakery/kits.rs`, `api/bakery.rs`: an administrator's recipe and its kept versions, steps or a Dockerfile of their own,
   built by the node's Docker daemon on an image it already pulled, with the files the administrator uploaded
   as its whole build context, no mount of the node, and no registry credential; the package list of an image,
   read by a fixed command in a throwaway container of it and searched on the server, the query never reaching
   a shell; a recipe is an administrator's alone to write, and the only word a user's launch has in it is which
   application it starts),
-  browser policies (`browser_policies.py`, `routers/browser_policies.py`: an administrator's map of policy names
+  browser policies (`browser_policies.rs`, `api/policies.rs`: an administrator's map of policy names
   to JSON values per browser engine, held to the catalogs under `browser_policy_catalog/` and kept in the shared
   record; `build_launch_spec` writes it as files under the node's `browser_policy_files_path` and mounts each
   read-only at the fixed paths the browsers read, never at a path a request names; a user's launch has no word
   in which policy applies or in its content, and an application naming a policy the node lacks does not launch),
-  collaboration profiles (`collaboration_profiles.py`, `routers/collaboration_profiles.py`: an administrator's
+  collaboration profiles (`collaboration_profiles.rs`, `api/profiles.rs`: an administrator's
   switches over a room's features, kept in the shared record and copied into a room's session record from its
   owner's effective settings at launch; neither the owner nor a guest has a word in which profile applies or
   in what it allows),
   Caddy's `forward_auth` to the loopback-only `/internal/resolve_session`, the address a user hands one of
   their own running sessions (`POST /api/sessions/<id>/open_url`: a web address by pattern, passed to a fixed
   script inside the session's container as an argument, run as the session's own user), the brand a page request
-  wears (`routers/ui.py`: picked by the `Host` the browser named and, for a web sign-in, the groups of the user
+  wears (`api/ui.rs`: picked by the `Host` the browser named and, for a web sign-in, the groups of the user
   its cookie names; a brand's name and pictures are public, so the choice gives a stranger nothing but which
-  brand a host name wears), the dashboards and the widget library (`dashboards.py`, `routers/dashboards.py`:
+  brand a host name wears), the dashboards and the widget library (`dashboards.rs`, `api/dashboards.rs`:
   links held to `http`, `https`, and the schemes `dashboard_link_schemes` lists, never one a browser runs in
-  the page), the widgets' fetches (`widgets.py` through `netguard.py`: an administrator's address is fetched as
+  the page), the widgets' fetches (`widgets.rs` through `fetch.rs`: an administrator's address is fetched as
   given, a user's only when every address it resolves to is public, pinned, at every redirect, with no
   credential; a site's own icon for a tile is read the same way and re-encoded as a PNG, as is every icon an
   administrator uploads; icon pack names resolve to fixed hosts alone; whether a link's address answers is
@@ -107,7 +107,7 @@
   the server runs on the host rather than in a container, or the engine is Podman or refuses a macvlan network,
   where sessions share the server's network as they used to, not isolated from one another (the log warns at
   startup); a node that only runs sessions rewrites its own record but not its roles, pool, or
-  approval in it (`routers/peer.py`), so it never makes itself a frontend, which acts for users, hands a user's
+  approval in it (`api/cluster/peers.rs`), so it never makes itself a frontend, which acts for users, hands a user's
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts
   alone, pinned, at every redirect, with no credential), an administrator's as given; a session's VPN spoke key
