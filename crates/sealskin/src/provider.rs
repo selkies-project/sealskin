@@ -192,6 +192,22 @@ pub async fn is_running(instance_id: &str) -> Result<bool, Error> {
         .is_some_and(|container| !ENDED_STATES.contains(&status_of(&container))))
 }
 
+/// The paths of the engine's host an instance has mounted; none for one that is gone.
+///
+/// # Errors
+///
+/// No engine, or its refusal.
+pub async fn mounted(instance_id: &str) -> Result<Vec<String>, Error> {
+    let client = client().await?;
+    let container = inspect(&client, instance_id).await?.unwrap_or_default();
+    Ok(container["Mounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mount| mount["Source"].as_str().map(str::to_owned))
+        .collect())
+}
+
 /// The containers this server labelled as `instance`'s, with when they were made, but for the
 /// router and the resolvers, which are no session's and [`networks::reconcile`] removes, and for
 /// those of a session whose launch is still under way, however long it takes.

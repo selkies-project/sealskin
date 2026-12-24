@@ -8,6 +8,7 @@
 //! The operations every backend has are answered here for the one in use.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -186,6 +187,32 @@ pub async fn managed_instances(app: &App, instance: &str) -> Result<HashMap<Stri
             .await
             .map_err(|error| error.to_string()),
     }
+}
+
+/// The directories of `base` an instance has mounted, on Docker.
+pub async fn mounted_of(app: &App, instance_id: &str, base: &Path) -> Vec<PathBuf> {
+    if kube(app).is_some() {
+        return Vec::new();
+    }
+    let mounted = match crate::provider::mounted(instance_id).await {
+        Ok(mounted) => mounted,
+        Err(error) => {
+            log::warn!("Could not read what instance {instance_id} has mounted: {error}");
+            return Vec::new();
+        }
+    };
+    let host = app
+        .running
+        .host
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    std::fs::read_dir(base)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| mounted.contains(&host.translate(&path.to_string_lossy())))
+        .collect()
 }
 
 /// Seconds an unreferenced instance may belong to a launch still in progress.

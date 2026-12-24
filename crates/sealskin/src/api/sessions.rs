@@ -402,8 +402,14 @@ pub(super) async fn reconcile_sessions(app: &Shared) {
     for (instance, created) in owned {
         if !referenced.contains(&instance) && created < cutoff {
             log::info!("Removing instance {instance}, which no session references.");
+            // A cleanroom's storage goes with it, as with a session that ends.
+            let cleanroom = crate::backend::mounted_of(app, &instance, &ephemeral_base(app)).await;
             if let Err(error) = crate::backend::stop(app, &instance).await {
                 log::error!("Could not remove instance {instance}: {error}");
+                continue;
+            }
+            for path in cleanroom {
+                let _ = crate::fsutil::remove_tree(path).await;
             }
         }
     }

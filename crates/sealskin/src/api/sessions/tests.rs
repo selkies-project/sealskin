@@ -9,7 +9,7 @@ use std::path::Path;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::super::Shared;
 use super::super::tests::{call_full, root_key, sign_in, start_with, web};
@@ -2046,10 +2046,11 @@ async fn a_running_session_takes_an_address_only_from_its_owner_and_only_a_web_o
     assert!(!command[2].as_str().unwrap_or_default().contains("touch"));
 }
 
-/// The engine stand-in, its containers this server made `listed`, each `(id, running, created)`;
-/// answering 500 to everything where `listed` is none.
+/// The engine stand-in, its containers this server made `listed`, each `(id, running, created)`,
+/// with what each of `mounts` has mounted; answering 500 to everything where `listed` is none.
 async fn reconciling(
     listed: Option<Vec<(&'static str, bool, String)>>,
+    mounts: Map<String, Value>,
 ) -> crate::docker::stand_in::Running {
     use crate::docker::stand_in::{self, Reply};
     let on_call = move |call: &stand_in::Call| {
@@ -2085,7 +2086,7 @@ async fn reconciling(
             ) {
                 ("GET", Some((_, running, created))) => Reply::Json(
                     200,
-                    json!({ "Id": id, "Created": created, "State": { "Status": if *running { "running" } else { "exited" } } }),
+                    json!({ "Id": id, "Created": created, "State": { "Status": if *running { "running" } else { "exited" } }, "Mounts": mounts.get(id).cloned().unwrap_or(Value::Null) }),
                 ),
                 ("GET", None) => Reply::Json(404, json!({ "message": "No such container" })),
                 _ => Reply::Text(204, String::new()),
@@ -2137,15 +2138,29 @@ async fn ended_sessions_stop_and_orphans_go() {
         json!({ "instance_id": "c", "provider_app_id": "app1", "container_registry": { "app1": { "instance_id": "c" } },
             "host_mount_path": ephemeral.to_string_lossy() }),
     );
+    // Of launches a server that ended left behind, and of one another server may have there.
+    let [strays, young, others] = ["stray", "starting", "other"].map(|name| {
+        let path = Path::new(&app.settings.storage_path)
+            .join("sealskin_ephemeral")
+            .join(name);
+        std::fs::create_dir_all(path.join("Desktop")).expect("a cleanroom home");
+        path
+    });
+    let mounted =
+        |path: &Path| json!([{ "Source": path }, { "Source": app.settings.storage_path }]);
+    let mounts = Map::from_iter([
+        ("stray".to_owned(), mounted(&strays)),
+        ("starting".to_owned(), mounted(&young)),
+    ]);
     let old = "2020-01-01T00:00:00Z".to_owned();
-    let engine = reconciling(Some(vec![
+    let listed = vec![
         ("a", true, old.clone()),
         ("b", false, old.clone()),
         ("c", false, old.clone()),
         ("stray", true, old),
         ("starting", true, jiff::Timestamp::now().to_string()),
-    ]))
-    .await;
+    ];
+    let engine = reconciling(Some(listed), mounts).await;
     super::reconcile_sessions(&app).await;
     let kept: Vec<String> = sessions_of(&app).keys().cloned().collect();
     assert_eq!(kept, ["live"]);
@@ -2161,6 +2176,8 @@ async fn ended_sessions_stop_and_orphans_go() {
     }
     assert!(!ephemeral.exists());
     assert_eq!(stopped(&engine), ["c", "stray"]);
+    assert!(!strays.exists(), "its storage goes with it");
+    assert!(young.exists() && others.exists());
 }
 
 #[tokio::test]
@@ -2168,7 +2185,7 @@ async fn backend_outage_changes_nothing() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start_with(state.path(), &[("default_provider", "docker")]);
     sessions_of(&app).insert("s".into(), json!({ "instance_id": "gone" }));
-    let engine = reconciling(None).await;
+    let engine = reconciling(None, Map::new()).await;
     super::reconcile_sessions(&app).await;
     assert!(sessions_of(&app).contains_key("s"));
     assert!(stopped(&engine).is_empty());
