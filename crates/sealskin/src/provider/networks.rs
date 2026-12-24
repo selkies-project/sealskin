@@ -562,33 +562,38 @@ async fn up(client: &Client, id: &str, name: &str, image: &str) -> Result<(), Fa
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
-    let message = if crate::vpn::gateways::holds_router(client, image).await {
-        let why = last_line(client, id).await;
-        format!("{name} did not come up{}{why}.", if why.is_empty() { "" } else { ": " })
+    let why = if crate::vpn::gateways::holds_router(client, image).await {
+        reason(client, id).await
     } else {
         format!(
-            "{name} did not come up: the gateway image {image} here is an earlier release's, which has no router for the sessions' own networks. Pull this release's image, or set SEALSKIN_SESSION_SUBNETS empty to keep sessions on the server's network."
+            "the gateway image {image} here is an earlier release's, which has no router; pull this release's"
         )
     };
     Err(Failure {
         status: None,
-        message,
+        message: format!(
+            "{name} did not come up: {why}. Sessions on networks of their own need it; an empty SEALSKIN_SESSION_SUBNETS keeps them on the server's network, not isolated from one another."
+        ),
     })
 }
 
-/// The last line a container of the gateway image printed.
-async fn last_line(client: &Client, id: &str) -> String {
+/// Why a container of the gateway image did not come up, as it printed.
+async fn reason(client: &Client, id: &str) -> String {
     let path = format!(
         "/containers/{}/logs?{}",
         escaped(id),
-        query(&[("stderr", "1"), ("stdout", "1"), ("tail", "1")])
+        query(&[("stderr", "1"), ("stdout", "1"), ("tail", "10")])
     );
     let printed = client
         .raw(Method::GET, &path, None, std::time::Duration::from_secs(10))
         .await
         .unwrap_or_default();
-    String::from_utf8_lossy(&crate::docker::demux(&printed, true, true))
-        .trim()
+    let lines: Vec<String> = String::from_utf8_lossy(&crate::docker::demux(&printed, true, true))
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    crate::vpn::gateways::reason_of(&lines)
+        .unwrap_or("it says nothing of why")
         .trim_end_matches('.')
         .to_owned()
 }

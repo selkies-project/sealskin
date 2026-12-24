@@ -90,6 +90,30 @@ fn the_gateways_healthcheck_is_the_one_its_dockerfile_declares() {
 }
 
 #[test]
+fn a_gateway_that_stops_is_reported_by_its_reason_and_not_by_its_exit() {
+    let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+    // What the entrypoint prints on a name it cannot resolve, and as a kernel without nf_tables
+    // refuses its rules.
+    for (printed, reason) in [
+        (
+            "[sealskin-vpn] cannot resolve vpn.example.com\n[sealskin-vpn] failed with status 1 at line 377",
+            Some("[sealskin-vpn] cannot resolve vpn.example.com"),
+        ),
+        (
+            "/dev/stdin:1:1-32: Error: Could not process rule: Operation not supported\ntable inet sealskin_router\n^^^^^^^^\n[sealskin-vpn] failed with status 1 at line 199",
+            Some("/dev/stdin:1:1-32: Error: Could not process rule: Operation not supported"),
+        ),
+        (
+            "[sealskin-vpn] failed with status 2 at line 9",
+            Some("[sealskin-vpn] failed with status 2 at line 9"),
+        ),
+        ("", None),
+    ] {
+        assert_eq!(reason_of(&lines(printed)), reason, "{printed}");
+    }
+}
+
+#[test]
 fn the_profile_cap_is_atomic_across_endpoints() {
     let gateways = Gateways::default();
     let (record, first, second) = capped(1);

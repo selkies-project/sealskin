@@ -609,10 +609,7 @@ async fn a_crash_looping_hub_is_given_up_at_once_with_the_log_of_its_failed_run(
     match acquire(&app, &record, &endpoint(&record, 0), "session-a").await {
         Err(LaunchError::Refused(status, detail)) => {
             assert_eq!(status.as_u16(), 502);
-            assert!(
-                detail.contains("failed with status 1 at line 181"),
-                "{detail}"
-            );
+            assert!(detail.ends_with(": fopen: Permission denied"), "{detail}");
         }
         other => panic!("a refusal, not {other:?}"),
     }

@@ -325,10 +325,9 @@ async fn wait_ready(
         tokio::time::sleep(kube.waits.poll).await;
     }
     let lines = last_words(kube, &name, &pod).await;
-    let reason = lines
-        .last()
+    let reason = super::gateways::reason_of(&lines)
         .filter(|line| !line.is_empty())
-        .cloned()
+        .map(str::to_owned)
         .or_else(|| {
             pod["status"]["reason"]
                 .as_str()

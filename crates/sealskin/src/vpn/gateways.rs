@@ -808,6 +808,22 @@ async fn teardown(client: &Client, app: &App, key: &str) -> Result<(), Failure> 
     Ok(())
 }
 
+/// Why a container of the gateway image did not come up, of the last lines it printed: an error of
+/// `nft`'s, else the last line but the entrypoint's own about the status it ends with, which only
+/// names a line of the script.
+pub(crate) fn reason_of(lines: &[String]) -> Option<&str> {
+    let told = || {
+        lines
+            .iter()
+            .map(|line| line.trim())
+            .filter(|line| !line.is_empty() && !line.contains("] failed with status "))
+    };
+    told()
+        .rfind(|line| line.contains(": Error: "))
+        .or_else(|| told().next_back())
+        .or_else(|| lines.last().map(String::as_str))
+}
+
 /// Wait until a gateway's health check passes.
 ///
 /// # Errors
@@ -841,7 +857,7 @@ async fn wait_healthy(
             ("stdout", "1"),
             ("timestamps", "0"),
             ("follow", "0"),
-            ("tail", "3")
+            ("tail", "10")
         ])
     );
     let logged = async {
@@ -862,9 +878,7 @@ async fn wait_healthy(
             .collect(),
         Err(_) => Vec::new(),
     };
-    let reason = last
-        .last()
-        .map_or("no answer from the gateway", String::as_str);
+    let reason = reason_of(&last).unwrap_or("no answer from the gateway");
     let (name, label) = (text(record, "name"), text(endpoint, "label"));
     log::error!(
         "VPN gateway {} for '{name}' ({label}) did not come up: {}",
