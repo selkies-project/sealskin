@@ -92,8 +92,8 @@ jobs:
         # every launch
         run: |
           image="${GITHUB_REPOSITORY_OWNER,,}/sealskin-vpn"
-          token="$(curl -fsSL --retry 3 "https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull" | jq -r .token)"
-          curl -fsSL --retry 3 -I -o /dev/null -H "Authorization: Bearer ${token}" \
+          token="$(curl -fsSL --proto '=https' --retry 3 "https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull" | jq -r .token)"
+          curl -fsSL --proto '=https' --retry 3 -I -o /dev/null -H "Authorization: Bearer ${token}" \
             -H "Accept: application/vnd.oci.image.index.v1+json" "https://ghcr.io/v2/${image}/manifests/${RELEASE_TAG}" \
             || { echo "::error::ghcr.io/${image}:${RELEASE_TAG} is not published; wait for the VPN gateway image workflow"; exit 1; }
 
