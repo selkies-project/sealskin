@@ -86,6 +86,17 @@ jobs:
             *) echo "::error::${RELEASE_TAG} is on a commit that is not on main (${status:-unknown})"; exit 1 ;;
           esac
 
+      - name: Check the VPN gateway image is published
+        # On Docker every session leaves through the router this image runs, and vpn-image.yml
+        # publishes it from the push that brings VERSION, so a release made before it would refuse
+        # every launch
+        run: |
+          image="${GITHUB_REPOSITORY_OWNER,,}/sealskin-vpn"
+          token="$(curl -fsSL --retry 3 "https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull" | jq -r .token)"
+          curl -fsSL --retry 3 -I -o /dev/null -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json" "https://ghcr.io/v2/${image}/manifests/${RELEASE_TAG}" \
+            || { echo "::error::ghcr.io/${image}:${RELEASE_TAG} is not published; wait for the VPN gateway image workflow"; exit 1; }
+
       - name: Tag the commit this run started from
         # The checks above have passed, so a refused run leaves no tag behind. A
         # new tag is cut from main; one that already exists, a pushed one

@@ -26,8 +26,12 @@ description: Versioning, release notes, the GitHub workflows, what each release 
    release candidate: its extension zips, APK, and IPA are what you test.
 5. Cut the release as described below, with the version as the tag (`0.4.0`).
 
-The Release workflow checks the tag against `VERSION` and the notes file
-first, so a mismatch fails before anything is tagged, built, or uploaded.
+The Release workflow checks the tag against `VERSION`, the notes file, and
+that `sealskin-vpn:<VERSION>` is in the registry first, so a mismatch fails
+before anything is tagged, built, or uploaded. The **VPN gateway image**
+workflow publishes that image, and moves its `latest`, from the push that
+brings the new `VERSION`: wait for it before cutting the release, since on
+Docker no session starts without the image.
 
 Releases are cut by running the
 [Release](https://github.com/selkies-project/sealskin/actions/workflows/release.yml)
