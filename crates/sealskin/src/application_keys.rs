@@ -739,7 +739,7 @@ fn python_number(value: &Value) -> String {
     }
 }
 
-/// Write a file only its owner reads, truncating one that is there.
+/// Write a file only its owner reads, whatever permissions one that is there had.
 ///
 /// # Errors
 ///
@@ -753,6 +753,8 @@ pub fn write_private(path: &std::path::Path, data: &[u8]) -> io::Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(path)?;
+    // Best effort: a filesystem without modes takes the file all the same.
+    let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
     file.write_all(data)
 }
 
@@ -782,6 +784,22 @@ mod tests {
             "8d8a5a11f01817bc5b43f2b1103f41facddb79df5c250f2885a20e8b355d8114",
             "the Python server's hash"
         );
+    }
+
+    #[test]
+    fn a_private_file_is_the_owners_alone_where_it_was_not_before() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("Caddyfile");
+        std::fs::write(&path, "of an older release").expect("written");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        write_private(&path, b"secret").expect("written");
+        let mode = std::fs::metadata(&path)
+            .expect("there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read(&path).expect("read"), b"secret");
     }
 
     #[test]
