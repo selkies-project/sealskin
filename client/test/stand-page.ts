@@ -7,6 +7,12 @@ import fs from 'node:fs';
 
 import { fields } from '../src/lib/narrow.ts';
 
+/** The page's elements by id: its markup's, and those of the markup its code writes. */
+const ids = new Map<string, Stand>();
+const markIds = (markup: string): void => {
+  for (const [, tag, id] of markup.matchAll(/<(\w+)\b[^>]*?\bid="([\w-]+)"/g)) ids.set(id, new Stand(tag));
+};
+
 /** As much of an element as the page asks of one. */
 export class Stand {
   tagName: string;
@@ -15,7 +21,6 @@ export class Stand {
   hidden = false;
   disabled = false;
   value = '';
-  innerHTML = '';
   textContent = '';
   children: Stand[] = [];
   options: Stand[] = [];
@@ -34,7 +39,13 @@ export class Stand {
   };
   #listeners = new Map<string, ((event: object) => void)[]>();
   #parts = new Map<string, Stand>();
+  #markup = '';
   constructor(tagName = 'div') { this.tagName = tagName.toUpperCase(); }
+  get innerHTML() { return this.#markup; }
+  set innerHTML(markup: string) {
+    this.#markup = markup;
+    markIds(markup);
+  }
   addEventListener(type: string, listener: (event: object) => void) { this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]); }
   /** Send an event through the element, from the part of it a user would touch. */
   send(type: string, target: Stand = this) {
@@ -44,7 +55,8 @@ export class Stand {
   closest(selector: string) { return this.near.get(selector) ?? null; }
   querySelectorAll(selector: string) { return this.inside.get(selector) ?? []; }
   querySelector(selector: string) {
-    const part = this.#parts.get(selector) ?? new Stand();
+    // Of the tag the selector ends on, where it names one.
+    const part = this.#parts.get(selector) ?? new Stand(/(?:^|[\s>])([a-z]\w*)[^\s>]*$/.exec(selector)?.[1]);
     this.#parts.set(selector, part);
     return part;
   }
@@ -75,8 +87,8 @@ interface Call {
  * @returns The page's elements by id, and the calls it makes.
  */
 export function standPage(page: string, answers: Record<string, unknown>, refused: string[] = []): { element: (id: string) => Stand; calls: Call[] } {
-  const markup = fs.readFileSync(new URL(`../src/ui/${page}`, import.meta.url), 'utf8');
-  const ids = new Map([...markup.matchAll(/<(\w+)\b[^>]*?\bid="([\w-]+)"/g)].map(([, tag, id]) => [id, new Stand(tag)]));
+  ids.clear();
+  markIds(fs.readFileSync(new URL(`../src/ui/${page}`, import.meta.url), 'utf8'));
   const element = (id: string): Stand => {
     const found = ids.get(id);
     if (!found) throw new Error(`${page} has no #${id}`);

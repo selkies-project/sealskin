@@ -4491,6 +4491,8 @@ function updateVpnImportForm(): void {
   $('vpn-import-exit-field').hidden = !byPeer;
   // A hidden field still answers reportValidity, so only the ones in use are required.
   $('vpn-import-control-url', 'input').required = mesh;
+  // An address that is none fails the form even where nothing is required of it.
+  $('vpn-import-control-url', 'input').disabled = !mesh;
   $('vpn-import-join-key', 'input').required = mesh;
   $('vpn-import-mesh-exit', 'input').required = byPeer;
   if (mesh) return;
