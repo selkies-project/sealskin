@@ -6,6 +6,7 @@
 //! and the API on `api_port` until `SIGINT` or `SIGTERM`, which end the proxy's process group too.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use sealskin::server::App;
 use sealskin::settings::Settings;
@@ -119,19 +120,32 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         Err(error) => return Err(Box::new(startup_failed(error.0))),
     };
     let caddy = app.run_caddy();
-    let prepared = match app.inspect_self().await {
-        Ok(()) => {
-            sealskin::api::reconcile_sessions(&app).await;
-            app.prepare().await
+    // Whatever ends the server ends the proxy: left behind, it holds the ports of the next start
+    // and marks its requests with a secret that start does not know.
+    let ended = listen(&app, port).await;
+    stop_caddy(caddy).await;
+    ended
+}
+
+/// Finish the start behind the proxy, then answer the API until a signal ends it, in the start too.
+async fn listen(app: &Arc<App>, port: u16) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stopped = Box::pin(shutdown());
+    let prepared = tokio::select! {
+        biased;
+        () = &mut stopped => {
+            sealskin::api::shut_down(app).await;
+            return Ok(());
         }
-        Err(error) => Err(error),
+        prepared = async {
+            app.inspect_self().await?;
+            sealskin::api::reconcile_sessions(app).await;
+            app.prepare().await
+        } => prepared,
     };
     if let Err(error) = prepared {
-        let failed = startup_failed(error.0);
-        stop_caddy(caddy).await;
-        return Err(Box::new(failed));
+        return Err(Box::new(startup_failed(error.0)));
     }
-    sealskin::api::start_jobs(&app);
+    sealskin::api::start_jobs(app);
     // Every address, IPv6's and IPv4's, as uvicorn's `host=""` takes them; IPv4's alone where IPv6 is off.
     let listener = match tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port))
         .await
@@ -155,13 +169,12 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         sealskin::api::router(app.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown())
+    .with_graceful_shutdown(stopped)
     .await;
     uvicorn("Waiting for application shutdown.");
-    sealskin::api::shut_down(&app).await;
+    sealskin::api::shut_down(app).await;
     uvicorn("Application shutdown complete.");
     uvicorn(&format!("Finished server process [{}]", std::process::id()));
-    stop_caddy(caddy).await;
     Ok(served?)
 }
 
