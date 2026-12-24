@@ -186,8 +186,8 @@ credentials.
 
 A mesh has no file to hand out. A Tailscale or Headscale client is given the
 address of a coordination plane and a key that joins it, and the plane tells
-it about its peers, so a mesh profile is those two things: **Join a mesh** in
-the dashboard takes a control URL (`https://controlplane.tailscale.com`, or a
+it about its peers, so a mesh profile is those two things: **Import** in the
+dashboard, with the type **Tailscale or Headscale**, takes a control URL (`https://controlplane.tailscale.com`, or a
 Headscale of one's own) and a pre-authentication key instead of an upload. The
 profile's one endpoint is the plane itself, which is what the gateway's
 firewall is pinned to.

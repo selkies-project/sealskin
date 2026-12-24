@@ -160,7 +160,7 @@ A pool is a named group of nodes. Each node is in one, `default` unless
 * **Cost.** What an hour of session spends of a user's
   [allowance](signin.md#groups-switches-and-limits), and separately what an
   hour of GPU session spends, so heavy nodes can drain it faster.
-* **Stop when spent.** End the sessions of a user whose allowance runs out,
+* **End sessions when the allowance is spent.** End the sessions of a user whose allowance runs out,
   instead of only refusing new ones.
 * **Domain.** The domain the pool's nodes are named under, for your own
   reference; a node's names are set on the node.
@@ -232,8 +232,8 @@ directory is created on the node placement picks.
 
 **Moving** a home directory sends it to another node: stop the sessions using
 it, then choose **Move** beside it, in the dashboard for any user or in the
-launcher for your own where the **Move home directories** switch allows. The
-directory is streamed over the peer listener, and only when the other node
+launcher for your own where the switch **Allow Moving Home Directories Between
+Nodes** allows. The directory is streamed over the peer listener, and only when the other node
 has all of it does the record change and the original go.
 
 ## Shared files
