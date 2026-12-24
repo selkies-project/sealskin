@@ -536,6 +536,8 @@ async fn unlock(
         ));
     };
     let window = Duration::from_secs(PASSWORD_WINDOW);
+    // Counted before it is checked, so tries sent side by side spend the budget too.
+    let tried = Instant::now();
     {
         let mut failures = app
             .running
@@ -559,11 +561,25 @@ async fn unlock(
             );
             return Ok(response);
         }
+        if tries.len() == PASSWORD_ATTEMPTS {
+            tries.pop_front();
+        }
+        tries.push_back(tried);
     }
     let matched = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
         .await
         .unwrap_or(false);
     if matched {
+        if let Some(tries) = app
+            .running
+            .password_failures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(&share_id)
+            && let Some(at) = tries.iter().position(|at| *at == tried)
+        {
+            tries.remove(at);
+        }
         let token = crate::application_keys::token_urlsafe(32);
         app.running
             .download_tokens
@@ -575,18 +591,6 @@ async fn unlock(
             response.headers_mut().insert(header::LOCATION, location);
         }
         return Ok(response);
-    }
-    {
-        let mut failures = app
-            .running
-            .password_failures
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let tries: &mut VecDeque<Instant> = failures.entry(share_id.clone()).or_default();
-        if tries.len() == PASSWORD_ATTEMPTS {
-            tries.pop_front();
-        }
-        tries.push_back(Instant::now());
     }
     Ok(password_page(
         &share_id,

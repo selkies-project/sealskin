@@ -328,6 +328,25 @@ async fn password_failures_spend_a_per_share_budget() {
 }
 
 #[tokio::test]
+async fn passwords_tried_side_by_side_spend_the_same_budget() {
+    let state = tempfile::tempdir().expect("a directory");
+    seed_share(state.path(), "s1", Some("right"), None);
+    let app = start_with(state.path(), &[]);
+    let tries = (0..4 * super::shares::PASSWORD_ATTEMPTS)
+        .map(|index| {
+            let app = app.clone();
+            async move { try_password(&app, "s1", &format!("wrong-{index}")).await.0 }
+        })
+        .collect::<Vec<_>>();
+    let answers = futures_util::future::join_all(tries).await;
+    let checked = answers
+        .iter()
+        .filter(|status| **status == StatusCode::UNAUTHORIZED)
+        .count();
+    assert_eq!(checked, super::shares::PASSWORD_ATTEMPTS, "{answers:?}");
+}
+
+#[tokio::test]
 async fn a_download_token_ends_with_its_share() {
     let state = tempfile::tempdir().expect("a directory");
     let right = crate::catalog::random_uuid();
