@@ -1,0 +1,5 @@
+gpu: false
+storage_limit: 5
+session_limit: 2
+public_sharing: true
+harden_container: true

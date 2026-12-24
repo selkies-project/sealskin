@@ -1,0 +1,22 @@
+- id: firefox
+  name: Firefox
+  logo: https://x.example/f.png
+  url: https://x.example
+  provider: docker
+  provider_config:
+    image: lscr.io/linuxserver/firefox:latest
+    port: 3000
+    nvidia_support: true
+    dri3_support: true
+    type: app
+    url_support: true
+    open_support: true
+    extensions: [html, [htm, pdf]]
+    autostart: false
+    env: []
+- id: gimp
+  name: GIMP
+  logo: https://x.example/g.png
+  url: https://x.example
+  provider: docker
+  provider_config: {image: 'lscr.io/linuxserver/gimp:latest', port: 3000, nvidia_support: false, dri3_support: true, type: app, url_support: false, open_support: true, extensions: [png], autostart: false}

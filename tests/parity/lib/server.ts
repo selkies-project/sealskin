@@ -113,6 +113,8 @@ export interface ServerOptions {
   ui: string;
   /** Puts files into a new state directory before the server first starts on it. */
   seed?: (state: string) => void;
+  /** Settings of its own, by the name of their variable, laid over the harness's. */
+  settings?: Record<string, string>;
 }
 
 /** The ports this process has given its servers: one found free twice would start two servers on it. */
@@ -293,7 +295,7 @@ export class Server {
       SEALSKIN_AUTO_UPDATE_APPS: 'false',
     };
     for (const [name, relative] of Object.entries(PATH_SETTINGS)) env[`SEALSKIN_${name}`] = path.join(state, relative);
-    return env;
+    return { ...env, ...this._options.settings };
   }
 
   private async boot(): Promise<void> {

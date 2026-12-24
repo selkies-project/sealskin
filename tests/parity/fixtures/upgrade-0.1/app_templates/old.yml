@@ -1,0 +1,6 @@
+name: Old
+settings:
+  SELKIES_H264_CRF: 25
+  SELKIES_CLIPBOARD_ENABLED: false
+  DASHBOARD: selkies-dashboard-wish
+  SELKIES_ENCODER: x264enc-striped,jpeg

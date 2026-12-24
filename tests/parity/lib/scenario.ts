@@ -114,6 +114,8 @@ export interface Scenario {
   title: string;
   /** Files put into the state directory before the server starts: a fixture's path by the place it takes. */
   seed?: Record<string, string>;
+  /** Settings the server starts with, by the name of their variable. */
+  settings?: Record<string, string>;
   steps: Step[];
 }
 
@@ -171,6 +173,7 @@ export class World {
   static async start(scenario: Scenario, options: ServerOptions): Promise<World> {
     const server = await Server.start({
       ...options,
+      settings: scenario.settings,
       seed: (state) => {
         for (const [place, fixture] of Object.entries(scenario.seed ?? {})) {
           fs.mkdirSync(path.dirname(path.join(state, place)), { recursive: true });

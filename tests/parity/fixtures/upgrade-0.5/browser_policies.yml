@@ -1,0 +1,6 @@
+- id: b1
+  name: B
+  chromium:
+    HomepageLocation: https://x
+  chromium_recommended: {}
+  firefox: {}

@@ -1,0 +1,1281 @@
+{
+  "title": "State written by release 0.5.3, read by this server, changed, and read again",
+  "seed": {
+    "config/.config/sealskin/app_stores.yml": "upgrade-0.5/app_stores.yml",
+    "config/.config/sealskin/app_stores_cache/S.yml": "upgrade-0.5/app_stores_cache/S.yml",
+    "config/.config/sealskin/app_templates/default.yml": "upgrade-0.5/app_templates/default.yml",
+    "config/.config/sealskin/app_templates/my_tpl.yml": "upgrade-0.5/app_templates/my_tpl.yml",
+    "config/.config/sealskin/bakery/recipes.yml": "upgrade-0.5/bakery/recipes.yml",
+    "config/.config/sealskin/browser_policies.yml": "upgrade-0.5/browser_policies.yml",
+    "config/.config/sealskin/groups/staff": "upgrade-0.5/groups/staff",
+    "config/.config/sealskin/installed_apps.yml": "upgrade-0.5/installed_apps.yml",
+    "config/.config/sealskin/keys/users/alice": "upgrade-0.5/keys/users/alice",
+    "config/.config/sealskin/keys/users/bob": "upgrade-0.5/keys/users/bob",
+    "config/.config/sealskin/keys/users/carol": "upgrade-0.5/keys/users/carol",
+    "config/.config/sealskin/public_shares.yml": "upgrade-0.5/public_shares.yml"
+  },
+  "settings": {
+    "SEALSKIN_NODE_ROLES": "frontend"
+  },
+  "steps": [
+    {
+      "name": "the users and groups are those of the older release, with their limits",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data",
+        "body": {}
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "staff",
+                "groups": [
+                  "staff"
+                ],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": false,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": 10,
+                "session_limit": 3,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "bob",
+              "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApoLY9PJwQ2V0bXMfeuQE\nAf1ykQN2ONzZelHCnA23CNcT49YHAFXjzVGjCLiwS2ditMEgT8q8vfHOR/4apJtn\nFuLzpy8q4JK5avvwncUpL3CkJgvMJ33gDSi0EXz3rH1f7OxzYUWS595jzNEcV7Y8\nnxMqkNUbPSzw4E2Jtf0l6n+lSLwHZBoRz+5XGXEgGQavDhKWXOnkHvvm1cOpiosM\nhdLuYCVR1oONZyrQz1pntJHQZdkR6FltzrXtLkpAMk4DmLbkz2qkhPkbdj3nfvPQ\n+7rGmHe7tzXLwEuQNmW5t5GozBK/y4i0x0z0avq/fQiEet7hLNBCEAS8tvx5RlsG\n4wIDAQAB\n-----END PUBLIC KEY-----",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "carol",
+              "public_key": "",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [
+                  "staff",
+                  "x"
+                ],
+                "approved": false
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            },
+            {
+              "name": "staff",
+              "settings": {
+                "active": null,
+                "admin": null,
+                "persistent_storage": null,
+                "public_sharing": true,
+                "harden_container": true,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": false,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": 5,
+                "session_limit": 2,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": null,
+                "allowance_period": null,
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": null,
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": []
+              },
+              "builtin": false
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [
+            {
+              "id": "b1",
+              "name": "B"
+            }
+          ],
+          "collaboration_profiles": []
+        }
+      }
+    },
+    {
+      "name": "its applications are installed, those of a store it no longer has included",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "mask": {
+        "/*/logo": "string",
+        "/*/pull_status": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "a2",
+            "name": "Gimp?",
+            "logo": "<<string>>",
+            "url": "https://x.example",
+            "source": "gone",
+            "source_app_id": "nope",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": true,
+              "open_support": true,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "A",
+                  "value": "b"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          },
+          {
+            "id": "m1",
+            "name": "Meta",
+            "logo": "<<string>>",
+            "url": "https://x.example",
+            "source": "My Firefox",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": true,
+              "open_support": true,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "A",
+                  "value": "b"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": true,
+            "base_app_id": "a1",
+            "home_template_name": "meta1",
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          },
+          {
+            "id": "a1",
+            "name": "My Firefox",
+            "logo": "<<string>>",
+            "url": "https://x.example",
+            "source": "S",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": true,
+              "open_support": true,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "A",
+                  "value": "b"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": true,
+            "held_by": [
+              "Meta"
+            ],
+            "pull_status": "<<any>>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "its templates are offered, their settings under the names of this release",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/templates"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "name": "Default",
+            "settings": {},
+            "session_hours": null,
+            "session_idle_minutes": null
+          },
+          {
+            "name": "My Tpl",
+            "settings": {
+              "SELKIES_VIDEO_CRF": "20",
+              "DOCKER_PRIVILEGED": true,
+              "X": "a b",
+              "N": 3,
+              "SELKIES_ENCODER": "h264enc"
+            },
+            "session_hours": null,
+            "session_idle_minutes": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "its Bakery recipes are recipes",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/bakery"
+      },
+      "mask": {
+        "/apps/*/app_logo": "string"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "node": "parity",
+          "available": true,
+          "recipes": [
+            {
+              "id": "a1",
+              "name": "My Firefox",
+              "base_app_id": "a1",
+              "base_name": "My Firefox",
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "0ebde4f1",
+                  "kind": "packages",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [
+                    "vim"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "5e638db4",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "A",
+                      "value": "b"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "version": 1,
+              "saved_at": 0,
+              "versions": [
+                {
+                  "version": 1,
+                  "saved_at": 0
+                }
+              ]
+            }
+          ],
+          "apps": [
+            {
+              "app_id": "a1",
+              "mode": "guided",
+              "family": "",
+              "steps": [
+                {
+                  "id": "0ebde4f1",
+                  "kind": "packages",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [
+                    "vim"
+                  ],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                },
+                {
+                  "id": "5e638db4",
+                  "kind": "env",
+                  "note": "",
+                  "enabled": true,
+                  "packages": [],
+                  "files": [],
+                  "dest": "",
+                  "executable": false,
+                  "extract": false,
+                  "url": "",
+                  "sha256": "",
+                  "action": "save",
+                  "env": [
+                    {
+                      "name": "A",
+                      "value": "b"
+                    }
+                  ],
+                  "script": "",
+                  "text": "",
+                  "options": {}
+                }
+              ],
+              "dockerfile": "",
+              "files": [],
+              "enabled": true,
+              "recipe_id": "a1",
+              "version": 1,
+              "app_name": "My Firefox",
+              "app_logo": "<<string>>",
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "status": {
+                "state": "pending",
+                "image": "",
+                "built_at": 0,
+                "error": "",
+                "build": ""
+              }
+            }
+          ],
+          "families": {
+            "alpine": "apk",
+            "arch": "pacman",
+            "debian": "apt",
+            "fedora": "dnf"
+          },
+          "others": []
+        }
+      }
+    },
+    {
+      "name": "its browser policies are kept",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/browser-policies"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "policies": [
+            {
+              "id": "b1",
+              "name": "B",
+              "chromium": {
+                "HomepageLocation": "https://x"
+              },
+              "chromium_recommended": {},
+              "firefox": {},
+              "used_by": []
+            }
+          ],
+          "paths": {
+            "chromium": [
+              {
+                "browser": "Chromium, ungoogled-chromium, Helium",
+                "path": "/etc/chromium/policies/managed/sealskin.json"
+              },
+              {
+                "browser": "Google Chrome",
+                "path": "/etc/opt/chrome/policies/managed/sealskin.json"
+              },
+              {
+                "browser": "Brave",
+                "path": "/etc/brave/policies/managed/sealskin.json"
+              },
+              {
+                "browser": "Microsoft Edge",
+                "path": "/etc/opt/edge/policies/managed/sealskin.json"
+              },
+              {
+                "browser": "Opera",
+                "path": "/etc/opt/opera/policies/managed/sealskin.json"
+              },
+              {
+                "browser": "Vivaldi",
+                "path": "/etc/vivaldi/policies/managed/sealskin.json"
+              }
+            ],
+            "firefox": [
+              {
+                "browser": "Firefox",
+                "path": "/etc/firefox/policies/policies.json"
+              },
+              {
+                "browser": "Firefox ESR",
+                "path": "/etc/firefox-esr/policies/policies.json"
+              },
+              {
+                "browser": "LibreWolf",
+                "path": "/etc/librewolf/policies/policies.json"
+              },
+              {
+                "browser": "LibreWolf",
+                "path": "/usr/share/librewolf/distribution/policies.json"
+              },
+              {
+                "browser": "Zen",
+                "path": "/etc/zen/policies/policies.json"
+              },
+              {
+                "browser": "Zen",
+                "path": "/opt/zen/distribution/policies.json"
+              },
+              {
+                "browser": "Mullvad Browser",
+                "path": "/app/Browser/distribution/policies.json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "its public shares are kept",
+      "file": "config/.config/sealskin/public_shares.yml",
+      "expect": {
+        "text": "5e0c7c4e-0000-4000-8000-000000000001:\n  owner_username: alice\n  original_filename: é 1.txt\n  created_at: 1790000000.0\n  size_bytes: 3\n  password_hash: x\n  expiry_timestamp: null\n"
+      }
+    },
+    {
+      "name": "starting changed no file of a user",
+      "file": "config/.config/sealskin/keys/users/bob",
+      "expect": {
+        "text": "--- Settings ---\nactive: true\ngroup: default\ngroups: []\nadmin: false\npersistent_storage: true\npublic_sharing: false\nharden_container: false\nharden_openbox: false\nedit_templates: false\ngpu: true\ngpu_share: true\nhome_migration: true\nstorage_limit: -1\nsession_limit: -1\nsession_cpus: -1\nsession_memory_mb: -1\nsession_hours: -1\nsession_idle_minutes: -1\nallowance_hours: -1\nallowance_period: month\npools: []\npools_denied: []\nproot_catalog: null\ncollaboration_profile: null\nvpn: true\napplication_keys: true\napplication_key_clients:\n- chrome\n- firefox\n- android\n- ios\n- other\napplication_key_days: -1\napplication_key_dormant_hours: -1\napplication_key_follow_sign_in: false\ndashboard_customize: true\ndashboard_links: true\ndashboard_feeds: true\n--- Public Key ---\n-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApoLY9PJwQ2V0bXMfeuQE\nAf1ykQN2ONzZelHCnA23CNcT49YHAFXjzVGjCLiwS2ditMEgT8q8vfHOR/4apJtn\nFuLzpy8q4JK5avvwncUpL3CkJgvMJ33gDSi0EXz3rH1f7OxzYUWS595jzNEcV7Y8\nnxMqkNUbPSzw4E2Jtf0l6n+lSLwHZBoRz+5XGXEgGQavDhKWXOnkHvvm1cOpiosM\nhdLuYCVR1oONZyrQz1pntJHQZdkR6FltzrXtLkpAMk4DmLbkz2qkhPkbdj3nfvPQ\n+7rGmHe7tzXLwEuQNmW5t5GozBK/y4i0x0z0avq/fQiEet7hLNBCEAS8tvx5RlsG\n4wIDAQAB\n-----END PUBLIC KEY-----\n"
+      }
+    },
+    {
+      "name": "nor the installed applications",
+      "file": "config/.config/sealskin/installed_apps.yml",
+      "expect": {
+        "text": "- id: a1\n  source: S\n  source_app_id: firefox\n  app_template: Default\n  users:\n  - alice\n  groups:\n  - all\n  auto_update: true\n  home_directories: true\n  is_meta_app: false\n  overrides:\n    name: My Firefox\n    provider_config:\n      env:\n      - name: A\n        value: b\n- id: a2\n  source: gone\n  source_app_id: nope\n  app_template: Default\n  users:\n  - alice\n  groups:\n  - all\n  auto_update: true\n  home_directories: true\n  is_meta_app: false\n  overrides:\n    name: Gimp?\n    logo: /api/logos/d6ff0b4b7d97e214806c52ed36ed61df\n    url: https://x.example\n    provider: docker\n    provider_config:\n      image: lscr.io/linuxserver/firefox:latest\n      port: 3000\n      nvidia_support: true\n      dri3_support: true\n      type: app\n      url_support: true\n      open_support: true\n      extensions:\n      - html\n      - htm\n      - pdf\n      autostart: false\n      custom_autostart_script_b64: null\n      custom_autostart_wayland_script_b64: null\n      docker_overrides: null\n      env:\n      - name: A\n        value: b\n- id: m1\n  source: My Firefox\n  source_app_id: firefox\n  app_template: Default\n  users:\n  - alice\n  groups:\n  - all\n  auto_update: true\n  home_directories: true\n  is_meta_app: true\n  base_app_id: a1\n  home_template_name: meta1\n  overrides:\n    name: Meta\n    logo: /api/logos/d6ff0b4b7d97e214806c52ed36ed61df\n    url: https://x.example\n    provider: docker\n    provider_config:\n      image: lscr.io/linuxserver/firefox:latest\n      port: 3000\n      nvidia_support: true\n      dri3_support: true\n      type: app\n      url_support: true\n      open_support: true\n      extensions:\n      - html\n      - htm\n      - pdf\n      autostart: false\n      custom_autostart_script_b64: null\n      custom_autostart_wayland_script_b64: null\n      docker_overrides: null\n      env:\n      - name: A\n        value: b\n"
+      }
+    },
+    {
+      "name": "a user is changed",
+      "as": "admin",
+      "request": {
+        "method": "PUT",
+        "path": "/api/admin/users/alice",
+        "body": {
+          "settings": {
+            "active": true,
+            "group": "staff",
+            "groups": [
+              "staff"
+            ],
+            "gpu": false,
+            "persistent_storage": true,
+            "storage_limit": 10,
+            "session_limit": 4
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "username": "alice",
+          "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----",
+          "is_admin": false,
+          "settings": {
+            "active": true,
+            "group": "staff",
+            "groups": [
+              "staff"
+            ],
+            "admin": false,
+            "persistent_storage": true,
+            "public_sharing": false,
+            "harden_container": false,
+            "harden_openbox": false,
+            "edit_templates": false,
+            "gpu": false,
+            "gpu_share": true,
+            "home_migration": true,
+            "storage_limit": 10,
+            "session_limit": 4,
+            "session_cpus": -1,
+            "session_memory_mb": -1,
+            "session_hours": -1,
+            "session_idle_minutes": -1,
+            "allowance_hours": -1,
+            "allowance_period": "month",
+            "pools": [],
+            "pools_denied": [],
+            "proot_catalog": null,
+            "collaboration_profile": null,
+            "vpn": true,
+            "application_keys": true,
+            "application_key_clients": [
+              "chrome",
+              "firefox",
+              "android",
+              "ios",
+              "other"
+            ],
+            "application_key_days": -1,
+            "application_key_dormant_hours": -1,
+            "application_key_follow_sign_in": false,
+            "dashboard_customize": true,
+            "dashboard_links": true,
+            "dashboard_feeds": true,
+            "provider_groups": [],
+            "approved": true
+          },
+          "held": false,
+          "admin": false
+        }
+      }
+    },
+    {
+      "name": "and is written as this release writes one, the public key kept",
+      "file": "config/.config/sealskin/keys/users/alice",
+      "expect": {
+        "text": "--- Settings ---\nactive: true\ngroup: staff\ngroups:\n- staff\nadmin: false\npersistent_storage: true\npublic_sharing: false\nharden_container: false\nharden_openbox: false\nedit_templates: false\ngpu: false\ngpu_share: true\nhome_migration: true\nstorage_limit: 10\nsession_limit: 4\nsession_cpus: -1\nsession_memory_mb: -1\nsession_hours: -1\nsession_idle_minutes: -1\nallowance_hours: -1\nallowance_period: month\npools: []\npools_denied: []\nproot_catalog: null\ncollaboration_profile: null\nvpn: true\napplication_keys: true\napplication_key_clients:\n- chrome\n- firefox\n- android\n- ios\n- other\napplication_key_days: -1\napplication_key_dormant_hours: -1\napplication_key_follow_sign_in: false\ndashboard_customize: true\ndashboard_links: true\ndashboard_feeds: true\nprovider_groups: []\napproved: true\n--- Public Key ---\n-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----\n"
+      }
+    },
+    {
+      "name": "an application is removed",
+      "as": "admin",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/admin/apps/installed/a2"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "and the others stay as they were",
+      "file": "config/.config/sealskin/installed_apps.yml",
+      "expect": {
+        "text": "- id: a1\n  source: S\n  source_app_id: firefox\n  app_template: Default\n  users:\n  - alice\n  groups:\n  - all\n  auto_update: true\n  home_directories: true\n  is_meta_app: false\n  overrides:\n    name: My Firefox\n    provider_config:\n      env:\n      - name: A\n        value: b\n- id: m1\n  source: My Firefox\n  source_app_id: firefox\n  app_template: Default\n  users:\n  - alice\n  groups:\n  - all\n  auto_update: true\n  home_directories: true\n  is_meta_app: true\n  base_app_id: a1\n  home_template_name: meta1\n  overrides:\n    name: Meta\n    logo: /api/logos/d6ff0b4b7d97e214806c52ed36ed61df\n    url: https://x.example\n    provider: docker\n    provider_config:\n      image: lscr.io/linuxserver/firefox:latest\n      port: 3000\n      nvidia_support: true\n      dri3_support: true\n      type: app\n      url_support: true\n      open_support: true\n      extensions:\n      - html\n      - htm\n      - pdf\n      autostart: false\n      custom_autostart_script_b64: null\n      custom_autostart_wayland_script_b64: null\n      docker_overrides: null\n      env:\n      - name: A\n        value: b\n"
+      }
+    },
+    {
+      "name": "the server starts again on what it wrote",
+      "restart": true,
+      "expect": {
+        "restarted": true
+      }
+    },
+    {
+      "name": "with the same users and groups",
+      "as": "admin",
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/data",
+        "body": {}
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": {
+          "admins": [
+            {
+              "username": "admin",
+              "public_key": "<<pem>>",
+              "is_admin": true,
+              "settings": null,
+              "held": false,
+              "admin": false
+            }
+          ],
+          "users": [
+            {
+              "username": "alice",
+              "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "staff",
+                "groups": [
+                  "staff"
+                ],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": false,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": 10,
+                "session_limit": 4,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "bob",
+              "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApoLY9PJwQ2V0bXMfeuQE\nAf1ykQN2ONzZelHCnA23CNcT49YHAFXjzVGjCLiwS2ditMEgT8q8vfHOR/4apJtn\nFuLzpy8q4JK5avvwncUpL3CkJgvMJ33gDSi0EXz3rH1f7OxzYUWS595jzNEcV7Y8\nnxMqkNUbPSzw4E2Jtf0l6n+lSLwHZBoRz+5XGXEgGQavDhKWXOnkHvvm1cOpiosM\nhdLuYCVR1oONZyrQz1pntJHQZdkR6FltzrXtLkpAMk4DmLbkz2qkhPkbdj3nfvPQ\n+7rGmHe7tzXLwEuQNmW5t5GozBK/y4i0x0z0avq/fQiEet7hLNBCEAS8tvx5RlsG\n4wIDAQAB\n-----END PUBLIC KEY-----",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [],
+                "approved": true
+              },
+              "held": false,
+              "admin": false
+            },
+            {
+              "username": "carol",
+              "public_key": "",
+              "is_admin": false,
+              "settings": {
+                "active": true,
+                "group": "default",
+                "groups": [],
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "provider_groups": [
+                  "staff",
+                  "x"
+                ],
+                "approved": false
+              },
+              "held": false,
+              "admin": false
+            }
+          ],
+          "groups": [
+            {
+              "name": "default",
+              "settings": {
+                "active": true,
+                "admin": false,
+                "persistent_storage": true,
+                "public_sharing": false,
+                "harden_container": false,
+                "harden_openbox": false,
+                "edit_templates": false,
+                "gpu": true,
+                "gpu_share": true,
+                "home_migration": true,
+                "storage_limit": -1,
+                "session_limit": -1,
+                "session_cpus": -1,
+                "session_memory_mb": -1,
+                "session_hours": -1,
+                "session_idle_minutes": -1,
+                "allowance_hours": -1,
+                "allowance_period": "month",
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": true,
+                "application_keys": true,
+                "application_key_clients": [
+                  "chrome",
+                  "firefox",
+                  "android",
+                  "ios",
+                  "other"
+                ],
+                "application_key_days": -1,
+                "application_key_dormant_hours": -1,
+                "application_key_follow_sign_in": false,
+                "dashboard_customize": true,
+                "dashboard_links": true,
+                "dashboard_feeds": true,
+                "sso_groups": []
+              },
+              "builtin": true
+            },
+            {
+              "name": "staff",
+              "settings": {
+                "active": null,
+                "admin": null,
+                "persistent_storage": null,
+                "public_sharing": true,
+                "harden_container": true,
+                "harden_openbox": null,
+                "edit_templates": null,
+                "gpu": false,
+                "gpu_share": null,
+                "home_migration": null,
+                "storage_limit": 5,
+                "session_limit": 2,
+                "session_cpus": null,
+                "session_memory_mb": null,
+                "session_hours": null,
+                "session_idle_minutes": null,
+                "allowance_hours": null,
+                "allowance_period": null,
+                "pools": [],
+                "pools_denied": [],
+                "proot_catalog": null,
+                "collaboration_profile": null,
+                "vpn": null,
+                "application_keys": null,
+                "application_key_clients": null,
+                "application_key_days": null,
+                "application_key_dormant_hours": null,
+                "application_key_follow_sign_in": null,
+                "dashboard_customize": null,
+                "dashboard_links": null,
+                "dashboard_feeds": null,
+                "sso_groups": []
+              },
+              "builtin": false
+            }
+          ],
+          "server_public_key": "<<pem>>",
+          "api_port": "${api_port}",
+          "session_port": "${session_port}",
+          "gpus": [],
+          "proot_catalogs": [],
+          "proot_remote": "linuxserver/proot-apps",
+          "browser_policies": [
+            {
+              "id": "b1",
+              "name": "B"
+            }
+          ],
+          "collaboration_profiles": []
+        }
+      }
+    },
+    {
+      "name": "and the same applications",
+      "as": "admin",
+      "request": {
+        "method": "GET",
+        "path": "/api/admin/apps/installed"
+      },
+      "mask": {
+        "/*/logo": "string",
+        "/*/pull_status": "any"
+      },
+      "expect": {
+        "status": 200,
+        "sealed": true,
+        "body": [
+          {
+            "id": "m1",
+            "name": "Meta",
+            "logo": "<<string>>",
+            "url": "https://x.example",
+            "source": "My Firefox",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": true,
+              "open_support": true,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "A",
+                  "value": "b"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": true,
+            "base_app_id": "a1",
+            "home_template_name": "meta1",
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": false,
+            "held_by": [],
+            "pull_status": "<<any>>"
+          },
+          {
+            "id": "a1",
+            "name": "My Firefox",
+            "logo": "<<string>>",
+            "url": "https://x.example",
+            "source": "S",
+            "source_app_id": "firefox",
+            "provider": "docker",
+            "home_directories": true,
+            "users": [
+              "alice"
+            ],
+            "groups": [
+              "all"
+            ],
+            "provider_config": {
+              "image": "lscr.io/linuxserver/firefox:latest",
+              "port": 3000,
+              "nvidia_support": true,
+              "dri3_support": true,
+              "type": "app",
+              "url_support": true,
+              "open_support": true,
+              "extensions": [
+                "html",
+                "htm",
+                "pdf"
+              ],
+              "autostart": false,
+              "custom_autostart_script_b64": null,
+              "custom_autostart_wayland_script_b64": null,
+              "docker_overrides": null,
+              "env": [
+                {
+                  "name": "A",
+                  "value": "b"
+                }
+              ]
+            },
+            "auto_update": true,
+            "app_template": "Default",
+            "browser_policy": null,
+            "is_meta_app": false,
+            "base_app_id": null,
+            "home_template_name": null,
+            "image_sha": null,
+            "last_checked_at": null,
+            "baked": true,
+            "held_by": [
+              "Meta"
+            ],
+            "pull_status": "<<any>>"
+          }
+        ]
+      }
+    }
+  ]
+}

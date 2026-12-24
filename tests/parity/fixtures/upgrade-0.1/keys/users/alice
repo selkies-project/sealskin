@@ -1,0 +1,14 @@
+--- Settings ---
+active: true
+gpu: false
+group: staff
+harden_container: false
+harden_openbox: false
+persistent_storage: true
+public_sharing: false
+session_limit: 3
+storage_limit: 10
+--- Public Key ---
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA
+-----END PUBLIC KEY-----

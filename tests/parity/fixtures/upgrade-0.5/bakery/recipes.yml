@@ -1,0 +1,12 @@
+recipes:
+- app_id: a1
+  steps:
+  - id: 0ebde4f1
+    kind: packages
+    packages:
+    - vim
+  - id: 5e638db4
+    kind: env
+    env:
+    - name: A
+      value: b

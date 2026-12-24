@@ -1,0 +1,50 @@
+--- Settings ---
+active: true
+group: default
+groups: []
+admin: false
+persistent_storage: true
+public_sharing: false
+harden_container: false
+harden_openbox: false
+edit_templates: false
+gpu: true
+gpu_share: true
+home_migration: true
+storage_limit: -1
+session_limit: -1
+session_cpus: -1
+session_memory_mb: -1
+session_hours: -1
+session_idle_minutes: -1
+allowance_hours: -1
+allowance_period: month
+pools: []
+pools_denied: []
+proot_catalog: null
+collaboration_profile: null
+vpn: true
+application_keys: true
+application_key_clients:
+- chrome
+- firefox
+- android
+- ios
+- other
+application_key_days: -1
+application_key_dormant_hours: -1
+application_key_follow_sign_in: false
+dashboard_customize: true
+dashboard_links: true
+dashboard_feeds: true
+approved: false
+auth:
+  oidc: sub-1
+provider_groups:
+- staff
+- x
+web_sign_in:
+  at: 1790000000.0
+  until: 1790000000.0
+--- Public Key ---
+

@@ -1,0 +1,20 @@
+--- Settings ---
+active: true
+gpu: true
+group: none
+harden_container: false
+harden_openbox: false
+persistent_storage: true
+public_sharing: false
+session_limit: -1
+storage_limit: -1
+--- Public Key ---
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuNjlJIAbhxv0Zxj+GS2/
+o+1397rV/dgeBLh4DHTdQL2Pk6N3D2/gcGELMkpfSzVwsT4jO7u8OMo+vHofrg3+
+0wimMfIp9V+5fh+3g7/WchqffN/Tx3h1iP1WJxmWXWPEtYQaOZEDe7O83ZEERhuN
+7j/RfggJBXqKuhhlcQ6zbdgVSgYU2vFDvDVB8tWQaCuutn8ocn8GDrJ3cJlBzF+i
+GDescbguqEsl16qY3FToZDSLf8u7jdIQsIXChvU0SZzRGLJ/J6Nvz5ElwNfcfwv7
+jvm9eo2JX8zAXI/2yrQr3DlmXDuxsx5+Udg0AgEwQexO5+owuwwgUNwtSMqlMu/+
+nwIDAQAB
+-----END PUBLIC KEY-----

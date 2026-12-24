@@ -1,0 +1,49 @@
+--- Settings ---
+active: true
+group: default
+groups: []
+admin: false
+persistent_storage: true
+public_sharing: false
+harden_container: false
+harden_openbox: false
+edit_templates: false
+gpu: true
+gpu_share: true
+home_migration: true
+storage_limit: -1
+session_limit: -1
+session_cpus: -1
+session_memory_mb: -1
+session_hours: -1
+session_idle_minutes: -1
+allowance_hours: -1
+allowance_period: month
+pools: []
+pools_denied: []
+proot_catalog: null
+collaboration_profile: null
+vpn: true
+application_keys: true
+application_key_clients:
+- chrome
+- firefox
+- android
+- ios
+- other
+application_key_days: -1
+application_key_dormant_hours: -1
+application_key_follow_sign_in: false
+dashboard_customize: true
+dashboard_links: true
+dashboard_feeds: true
+--- Public Key ---
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApoLY9PJwQ2V0bXMfeuQE
+Af1ykQN2ONzZelHCnA23CNcT49YHAFXjzVGjCLiwS2ditMEgT8q8vfHOR/4apJtn
+FuLzpy8q4JK5avvwncUpL3CkJgvMJ33gDSi0EXz3rH1f7OxzYUWS595jzNEcV7Y8
+nxMqkNUbPSzw4E2Jtf0l6n+lSLwHZBoRz+5XGXEgGQavDhKWXOnkHvvm1cOpiosM
+hdLuYCVR1oONZyrQz1pntJHQZdkR6FltzrXtLkpAMk4DmLbkz2qkhPkbdj3nfvPQ
++7rGmHe7tzXLwEuQNmW5t5GozBK/y4i0x0z0avq/fQiEet7hLNBCEAS8tvx5RlsG
+4wIDAQAB
+-----END PUBLIC KEY-----

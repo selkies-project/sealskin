@@ -1,0 +1,7 @@
+name: My Tpl
+settings:
+  SELKIES_VIDEO_CRF: '20'
+  DOCKER_PRIVILEGED: true
+  X: 'a     b'
+  N: 3
+  SELKIES_ENCODER: x264enc

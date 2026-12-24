@@ -1,0 +1,108 @@
+- id: a1
+  name: My Firefox
+  logo: https://x.example/f.png
+  url: https://x.example
+  source: S
+  source_app_id: firefox
+  provider: docker
+  home_directories: true
+  users:
+  - alice
+  groups:
+  - all
+  provider_config:
+    image: lscr.io/linuxserver/firefox:latest
+    port: 3000
+    nvidia_support: true
+    dri3_support: true
+    type: app
+    url_support: true
+    open_support: true
+    extensions:
+    - html
+    - htm
+    - pdf
+    autostart: false
+    custom_autostart_script_b64: null
+    custom_autostart_wayland_script_b64: null
+    docker_overrides: null
+    env:
+    - name: A
+      value: b
+  auto_update: true
+  app_template: Default
+  is_meta_app: false
+  base_app_id: null
+  home_template_name: null
+- id: a2
+  name: Gimp?
+  logo: https://x.example/f.png
+  url: https://x.example
+  source: gone
+  source_app_id: nope
+  provider: docker
+  home_directories: true
+  users:
+  - alice
+  groups:
+  - all
+  provider_config:
+    image: lscr.io/linuxserver/firefox:latest
+    port: 3000
+    nvidia_support: true
+    dri3_support: true
+    type: app
+    url_support: true
+    open_support: true
+    extensions:
+    - html
+    - htm
+    - pdf
+    autostart: false
+    custom_autostart_script_b64: null
+    custom_autostart_wayland_script_b64: null
+    docker_overrides: null
+    env:
+    - name: A
+      value: b
+  auto_update: true
+  app_template: Default
+  is_meta_app: false
+  base_app_id: null
+  home_template_name: null
+- id: m1
+  name: Meta
+  logo: https://x.example/f.png
+  url: https://x.example
+  source: My Firefox
+  source_app_id: firefox
+  provider: docker
+  home_directories: true
+  users:
+  - alice
+  groups:
+  - all
+  provider_config:
+    image: lscr.io/linuxserver/firefox:latest
+    port: 3000
+    nvidia_support: true
+    dri3_support: true
+    type: app
+    url_support: true
+    open_support: true
+    extensions:
+    - html
+    - htm
+    - pdf
+    autostart: false
+    custom_autostart_script_b64: ZWNobwo=
+    custom_autostart_wayland_script_b64: null
+    docker_overrides: null
+    env:
+    - name: A
+      value: b
+  auto_update: true
+  app_template: Default
+  is_meta_app: true
+  base_app_id: a1
+  home_template_name: meta1

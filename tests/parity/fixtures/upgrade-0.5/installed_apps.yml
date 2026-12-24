@@ -1,0 +1,89 @@
+- id: a1
+  source: S
+  source_app_id: firefox
+  app_template: Default
+  users:
+  - alice
+  groups:
+  - all
+  auto_update: true
+  home_directories: true
+  is_meta_app: false
+  overrides:
+    name: My Firefox
+    provider_config:
+      env:
+      - name: A
+        value: b
+- id: a2
+  source: gone
+  source_app_id: nope
+  app_template: Default
+  users:
+  - alice
+  groups:
+  - all
+  auto_update: true
+  home_directories: true
+  is_meta_app: false
+  overrides:
+    name: Gimp?
+    logo: /api/logos/d6ff0b4b7d97e214806c52ed36ed61df
+    url: https://x.example
+    provider: docker
+    provider_config:
+      image: lscr.io/linuxserver/firefox:latest
+      port: 3000
+      nvidia_support: true
+      dri3_support: true
+      type: app
+      url_support: true
+      open_support: true
+      extensions:
+      - html
+      - htm
+      - pdf
+      autostart: false
+      custom_autostart_script_b64: null
+      custom_autostart_wayland_script_b64: null
+      docker_overrides: null
+      env:
+      - name: A
+        value: b
+- id: m1
+  source: My Firefox
+  source_app_id: firefox
+  app_template: Default
+  users:
+  - alice
+  groups:
+  - all
+  auto_update: true
+  home_directories: true
+  is_meta_app: true
+  base_app_id: a1
+  home_template_name: meta1
+  overrides:
+    name: Meta
+    logo: /api/logos/d6ff0b4b7d97e214806c52ed36ed61df
+    url: https://x.example
+    provider: docker
+    provider_config:
+      image: lscr.io/linuxserver/firefox:latest
+      port: 3000
+      nvidia_support: true
+      dri3_support: true
+      type: app
+      url_support: true
+      open_support: true
+      extensions:
+      - html
+      - htm
+      - pdf
+      autostart: false
+      custom_autostart_script_b64: null
+      custom_autostart_wayland_script_b64: null
+      docker_overrides: null
+      env:
+      - name: A
+        value: b
