@@ -112,7 +112,10 @@ A few things about this file are not negotiable:
   `SEALSKIN_SESSION_SUBNETS=none` keeps sessions on the server's network as
   well (the container drops a variable set empty, so the word is needed). The host has one route per range: give each of several
   servers on one host a range of its own in `SEALSKIN_SESSION_SUBNETS`, or the
-  other containers of a server's network lose its sessions. If launches fail with a permission error from Docker, make the
+  other containers of a server's network lose its sessions. On Docker 26 or
+  older add `sysctls: [net.ipv4.ip_forward=0]` to the service: those engines
+  let the server's container forward between the sessions' networks for the
+  second between its start and the server's. If launches fail with a permission error from Docker, make the
   socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).
 * **`PUID` and `PGID` own everything.** The server, its files, and every
   session container run as that user, so the `/config` and `/storage`
