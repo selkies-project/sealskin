@@ -127,7 +127,13 @@ pub fn note_unread(path: &Path) {
     }
 }
 
-/// Copy a file about to be replaced to `.<name>.unread` where it still is as [`note_unread`] saw it.
+/// Where what a file held is kept: `.<name>.unread` beside it.
+fn aside_of(path: &Path) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?.to_string_lossy();
+    Some(path.with_file_name(format!(".{name}.unread")))
+}
+
+/// Copy a file about to be replaced to [`aside_of`] it where it still is as [`note_unread`] saw it.
 fn set_unread_aside(path: &Path) {
     let noted = std::path::absolute(path).ok().and_then(|absolute| {
         UNREAD
@@ -135,13 +141,12 @@ fn set_unread_aside(path: &Path) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&absolute)
     });
-    let (Some(noted), Some(name)) = (noted, path.file_name()) else {
+    let (Some(noted), Some(aside)) = (noted, aside_of(path)) else {
         return;
     };
     if !fs::read(path).is_ok_and(|data| sha256(&data) == noted) {
         return;
     }
-    let aside = path.with_file_name(format!(".{}.unread", name.to_string_lossy()));
     // A copy, which takes the permissions along, so the file is there until it is replaced.
     match fs::copy(path, &aside) {
         Ok(_) => log::warn!(
@@ -172,7 +177,8 @@ pub fn written_by_us(path: &Path) -> bool {
     last.is_some_and(|last| fs::read(path).is_ok_and(|data| sha256(&data) == last))
 }
 
-/// Delete a file; a missing one is not an error.
+/// Delete a file, with what was kept of it where it was not read whole; a missing one is not an
+/// error.
 ///
 /// # Errors
 ///
@@ -180,6 +186,9 @@ pub fn written_by_us(path: &Path) -> bool {
 pub fn remove(path: &Path) -> io::Result<()> {
     if let Some((store, key)) = crate::store::shared(path) {
         return Ok(store.remove(&key)?);
+    }
+    if let Some(aside) = aside_of(path) {
+        let _ = fs::remove_file(aside);
     }
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -317,8 +326,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&aside).expect("kept"), broken);
         let mode = fs::metadata(&aside).expect("kept").permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
+        // It goes with its file: a user who is deleted leaves none of theirs.
+        remove(&path).expect("removed");
+        assert!(!aside.exists());
         // Once: what the server wrote, and a file mended before the write, are no loss.
-        fs::remove_file(&aside).expect("removed");
         write_yaml(&path, &document).expect("written");
         fs::write(&path, broken).expect("written");
         read_yaml(&path).expect_err("not YAML");

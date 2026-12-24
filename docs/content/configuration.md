@@ -25,7 +25,8 @@ watcher only fires for edits made by someone else.
 What the server cannot read in a file, a mistyped line or an entry that lacks
 a field, it passes over with a line in the log. Its next write of that file
 holds only what it read, so it first copies the file as it was to
-`.<name>.unread` beside it.
+`.<name>.unread` beside it, where the next such copy replaces it. Records kept
+in a cluster's shared store are not copied.
 
 ## Directory layout
 
