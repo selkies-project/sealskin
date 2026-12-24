@@ -204,7 +204,9 @@ fn checked(data: &[u8], top: &str) -> Result<Vec<Kept>, String> {
                     return Err(format!("The export links outside the bundle: '{name}'."));
                 }
                 if header.entry_type() == tar::EntryType::Symlink {
-                    Kind::Symlink(linkname)
+                    // Written and checked as the data filter does: `b/../..` would lead elsewhere
+                    // once a later entry makes `b` a link.
+                    Kind::Symlink(normpath(&linkname))
                 } else {
                     Kind::Hardlink(linkname)
                 }

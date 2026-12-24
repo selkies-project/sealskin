@@ -203,6 +203,41 @@ fn an_export_that_escapes_the_bundle_is_refused_whole() {
 }
 
 #[test]
+fn a_link_that_another_turns_outward_stays_inside_the_bundle() {
+    for (links, escaped) in [
+        // `a` leads inside until `b` exists.
+        (
+            &[("web/p/q/a", "b/../root_key"), ("web/p/q/b", "../..")][..],
+            "p/q/a",
+        ),
+        // `c` leads inside as written, outside once normalized.
+        (
+            &[("web/l", "."), ("web/x", "p/q/r"), ("web/l/c", "x/../..")],
+            "c/root_key",
+        ),
+    ] {
+        let place = tempfile::tempdir().expect("a directory");
+        let bundle = place.path().join("bundle");
+        std::fs::create_dir_all(bundle.join("p/q/r")).expect("a directory");
+        std::fs::write(place.path().join("root_key"), "secret").expect("written");
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, link) in links {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_path(name).expect("a name");
+            header.set_link_name_literal(link).expect("a link");
+            header.set_cksum();
+            builder.append(&header, std::io::empty()).expect("appended");
+        }
+        let data = builder.into_inner().expect("an archive");
+        let unpacked = unpack(&data, &bundle, "web");
+        let read = std::fs::read_to_string(bundle.join(escaped));
+        assert!(read.is_err(), "{unpacked:?}: {read:?}");
+    }
+}
+
+#[test]
 fn files_are_unpacked_as_the_data_filter_unpacks_them() {
     let bundle = tempfile::tempdir().expect("a directory");
     let data = archive(
