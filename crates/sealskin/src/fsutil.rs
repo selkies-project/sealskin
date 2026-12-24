@@ -415,6 +415,11 @@ pub fn rmtree_at(dir_fd: impl AsFd, name: &std::ffi::OsStr) -> io::Result<()> {
     };
     let id_of = |tree: &OwnedFd| fstat(tree).map(|stat| (stat.st_dev, stat.st_ino));
     let level = |tree: &OwnedFd, name: &std::ffi::OsStr| -> io::Result<Level> {
+        // A read-only directory (a Go module cache's) lets nothing go; of another user's it stays so.
+        let mode = Mode::from_bits_truncate(fstat(tree)?.st_mode);
+        if !mode.contains(Mode::S_IRWXU) {
+            let _ = nix::sys::stat::fchmod(tree, mode | Mode::S_IRWXU);
+        }
         Ok(Level {
             name: name.to_os_string(),
             id: id_of(tree)?,
@@ -514,6 +519,23 @@ mod tests {
         assert_eq!(safe_join(&real, &["x.yml"]), Some(real.join("x.yml")));
         assert_eq!(safe_join(&real, &["../x.yml"]), None);
         assert_eq!(safe_join(&real, &["/etc"]), None);
+    }
+
+    #[test]
+    fn a_tree_with_read_only_directories_is_removed() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let modules = directory.path().join("home/go/mod");
+        std::fs::create_dir_all(modules.join("x@v1")).expect("directories");
+        std::fs::write(modules.join("x@v1/x.go"), "package x").expect("a file");
+        for read_only in [modules.join("x@v1"), modules] {
+            std::fs::set_permissions(
+                &read_only,
+                std::os::unix::fs::PermissionsExt::from_mode(0o555),
+            )
+            .expect("read-only");
+        }
+        remove_dir_all(&directory.path().join("home")).expect("removed");
+        assert!(!directory.path().join("home").exists());
     }
 
     #[test]

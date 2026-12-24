@@ -678,6 +678,22 @@ async fn a_home_sent_whole_is_unpacked_in_place_and_one_that_is_not_leaves_nothi
     let source = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(source.path().join("games/saves")).expect("a home");
     std::fs::write(source.path().join("games/saves/one.sav"), "progress").expect("a file");
+    let mode = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))
+            .expect("a mode");
+    };
+    let modules = source.path().join("games/go/mod");
+    std::fs::create_dir_all(&modules).expect("a cache");
+    std::fs::write(modules.join("go.sum"), "sums").expect("a file");
+    std::fs::hard_link(modules.join("go.sum"), source.path().join("games/twin")).expect("a link");
+    std::os::unix::fs::symlink("/etc/hosts", source.path().join("games/hosts")).expect("a link");
+    std::fs::hard_link(
+        source.path().join("games/hosts"),
+        source.path().join("games/go/hosts"),
+    )
+    .expect("a link to a link");
+    mode(&modules.join("go.sum"), 0o666);
+    mode(&modules, 0o555);
     let archive = tokio::process::Command::new("tar")
         .arg("-C")
         .arg(source.path())
@@ -701,26 +717,45 @@ async fn a_home_sent_whole_is_unpacked_in_place_and_one_that_is_not_leaves_nothi
             crate::jwt::encode(&claims, |data| key.sign_pkcs1(data)).expect("signed")
         )
     };
-    let mut request = axum::http::Request::builder().method("PUT").uri(path);
-    for (name, value) in on_peer(&app, unbound(&owner_key)) {
-        request = request.header(name, value);
-    }
-    let response = tower::ServiceExt::oneshot(
-        super::super::router(app.clone()),
-        request
-            .body(axum::body::Body::from(archive.stdout))
-            .expect("a request"),
-    )
-    .await
-    .expect("an answer");
-    assert_eq!(response.status(), StatusCode::OK);
     let home = Path::new(&app.settings.storage_path).join("alice/games");
+    let sent = axum::body::Bytes::from(archive.stdout);
+    for cut in [true, false] {
+        let mut request = axum::http::Request::builder().method("PUT").uri(path);
+        for (name, value) in on_peer(&app, unbound(&owner_key)) {
+            request = request.header(name, value);
+        }
+        let mut chunks = vec![Ok(sent.clone())];
+        if cut {
+            chunks.push(Err(std::io::Error::other("the sender died")));
+        }
+        let body = axum::body::Body::from_stream(futures_util::stream::iter(chunks));
+        let response = tower::ServiceExt::oneshot(
+            super::super::router(app.clone()),
+            request.body(body).expect("a request"),
+        )
+        .await
+        .expect("an answer");
+        assert_eq!(response.status().is_success(), !cut);
+        assert_eq!(home.exists(), !cut, "whole or not at all");
+    }
     assert_eq!(
         std::fs::read_to_string(home.join("saves/one.sav"))
             .ok()
             .as_deref(),
         Some("progress")
     );
+    let modes = |path: &str| {
+        use std::os::unix::fs::MetadataExt as _;
+        let found = std::fs::symlink_metadata(home.join(path)).expect("there");
+        (found.mode() & 0o7777, found.nlink())
+    };
+    assert_eq!(modes("go/mod").0, 0o555, "a read-only directory, filled");
+    assert_eq!(modes("go/mod/go.sum"), (0o666, 2), "whatever the umask");
+    assert_eq!(
+        std::fs::read_link(home.join("hosts")).expect("a link"),
+        Path::new("/etc/hosts")
+    );
+    assert_eq!(modes("go/hosts").1, 2, "a second name of a link");
     assert!(
         !Path::new(&app.settings.storage_path)
             .join("alice/.incoming-games")

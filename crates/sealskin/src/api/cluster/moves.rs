@@ -21,7 +21,7 @@ use axum::response::Response;
 use futures_util::{Stream, StreamExt as _};
 use http_body_util::BodyExt;
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::AsyncReadExt as _;
 
 use super::super::{Admin, Document, HttpError, RawTarget, Shared, SignedIn, answer, header_text};
 use crate::cluster::{self, peer};
@@ -328,6 +328,89 @@ async fn transfer(
     Ok(())
 }
 
+/// The chunks of a request's body, read on a blocking thread.
+struct Received {
+    chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>,
+    current: Bytes,
+}
+
+impl std::io::Read for Received {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        while self.current.is_empty() {
+            match self.chunks.blocking_recv() {
+                Some(chunk) => self.current = chunk?,
+                None => return Ok(0),
+            }
+        }
+        let length = buffer.len().min(self.current.len());
+        buffer[..length].copy_from_slice(&self.current.split_to(length));
+        Ok(length)
+    }
+}
+
+/// Where `path` of an archive is under the directory `into`, whose real path that is: in a directory
+/// that is there and inside it, whatever links lead to it.
+fn inside(into: &std::path::Path, path: &std::path::Path) -> std::io::Result<PathBuf> {
+    use std::path::Component;
+    let out = || std::io::Error::other("a path in it leads out of the home.");
+    let plain = path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    let (Some(parent), Some(name), true) = (path.parent(), path.file_name(), plain) else {
+        return Err(out());
+    };
+    let parent = into.join(parent).canonicalize()?;
+    parent
+        .starts_with(into)
+        .then(|| parent.join(name))
+        .ok_or_else(out)
+}
+
+/// Unpack a tar archive into the directory `into`, whole or not at all: every mode as it was, the
+/// directories' set last, since the image's `tar` cannot fill one that is read-only (a Go module
+/// cache is full of them) and leaves out the bits of its umask. A device or pipe, which holds no
+/// data, is passed over as `tar` passes a socket over.
+fn unpack(mut sent: impl std::io::Read, into: &std::path::Path) -> std::io::Result<()> {
+    let into = &into.canonicalize()?;
+    let mut archive = tar::Archive::new(&mut sent);
+    archive.set_preserve_permissions(true);
+    let place = |entry: &mut tar::Entry<'_, _>| {
+        if entry.unpack_in(into)? {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("a path in it leads out of the home."))
+        }
+    };
+    let mut directories = Vec::new();
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        match entry.header().entry_type() {
+            tar::EntryType::Directory => {
+                match std::fs::create_dir(inside(into, &entry.path()?)?) {
+                    // Placed below, which refuses what is no directory.
+                    Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                        return Err(error);
+                    }
+                    _ => directories.push(entry),
+                }
+            }
+            // To a link itself too, which the crate would follow.
+            tar::EntryType::Link => {
+                let target = entry.link_name()?.unwrap_or_default();
+                std::fs::hard_link(inside(into, &target)?, inside(into, &entry.path()?)?)?;
+            }
+            tar::EntryType::Fifo | tar::EntryType::Char | tar::EntryType::Block => {}
+            _ => place(&mut entry)?,
+        }
+    }
+    // The deepest first: one read-only takes nothing more.
+    directories.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+    directories.iter_mut().try_for_each(place)?;
+    drop(directories);
+    // What follows the archive's end is padding, but the sender may still be cut off, or fail.
+    std::io::copy(&mut sent, &mut std::io::sink()).map(drop)
+}
+
 /// Unpack the archive of a home directory another node sends, put in place only when all of it
 /// arrived.
 ///
@@ -364,48 +447,32 @@ pub(super) async fn receive(
                 &format!("The archive did not unpack: {why}"),
             )
         };
-        let mut child = tokio::process::Command::new("tar")
-            .arg("-C")
-            .arg(&staging)
-            .args(["-xpf", "-"])
-            .stdin(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| not_unpacked(&error.to_string()))?;
-        let mut stdin = child.stdin.take();
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        let into = staging.clone();
+        let unpacking = tokio::task::spawn_blocking(move || {
+            unpack(
+                Received {
+                    chunks: receiver,
+                    current: Bytes::new(),
+                },
+                &into,
+            )
+        });
         while let Some(chunk) = chunks.next().await {
-            let chunk = chunk.map_err(|_| {
-                HttpError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "The archive did not unpack.",
-                )
-            })?;
-            if let Some(input) = stdin.as_mut()
-                && input.write_all(&chunk).await.is_err()
-            {
-                return Err(HttpError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "The archive did not unpack.",
-                ));
+            let cut = chunk.is_err();
+            // One that failed takes no more, and says why below.
+            if sender.send(chunk).await.is_err() || cut {
+                break;
             }
         }
-        drop(stdin);
-        let mut said = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = stderr.read_to_string(&mut said).await;
-        }
-        let tail: String = said
-            .chars()
-            .rev()
-            .take(300)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
+        drop(sender);
+        unpacking
+            .await
+            .map_err(|error| not_unpacked(&error.to_string()))?
+            .map_err(|error| not_unpacked(&crate::fetch::describe(&error)))?;
         let done = staging.join(fsutil::basename(home));
-        if !child.wait().await.is_ok_and(|status| status.success()) || !done.is_dir() {
-            return Err(not_unpacked(&tail));
+        if !done.is_dir() {
+            return Err(not_unpacked("it holds no such directory."));
         }
         let placed = path.clone();
         fsutil::joined(tokio::task::spawn_blocking(move || {
