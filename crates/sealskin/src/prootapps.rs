@@ -371,7 +371,10 @@ impl Proot {
                     catalogs.insert(id, Value::Object(catalog));
                 }
                 Err(why) => {
-                    log::warn!("Skipping a PRoot Apps catalog record that does not validate: {why}")
+                    log::warn!(
+                        "Skipping a PRoot Apps catalog record that does not validate: {why}"
+                    );
+                    persistence::note_unread(&path);
                 }
             }
         }

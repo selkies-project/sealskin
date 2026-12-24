@@ -362,7 +362,8 @@ type Model = fn(&Map<String, Value>) -> Result<Map<String, Value>, String>;
 /// A file of the record exists and cannot be read.
 fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> io::Result<(Kept, String)> {
     let library = persistence::read_yaml(&directory.join(LIBRARY_NAME))?;
-    let raw = persistence::read_bytes(&directory.join(RECIPES_NAME))?;
+    let recipes_path = directory.join(RECIPES_NAME);
+    let raw = persistence::read_bytes(&recipes_path)?;
     let mirror_read = raw.as_deref().map(sha256_hex).unwrap_or_default();
     let document = match raw {
         None => Value::Null,
@@ -370,22 +371,28 @@ fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> io::Result<
             let text = String::from_utf8(raw)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             crate::yaml::parse(&text)
+                .inspect_err(|_| persistence::note_unread(&recipes_path))
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
         }
     };
-    let record = if library.is_object() {
-        &library
+    let (record, path) = if library.is_object() {
+        (&library, &directory.join(LIBRARY_NAME))
     } else {
-        &document
+        (&document, &recipes_path)
     };
     let mut kept = Kept::default();
     let versioned = record.get("bakes").is_some();
-    for bake in entries(record, if versioned { "bakes" } else { "recipes" }, recipe) {
+    for bake in entries(
+        path,
+        record,
+        if versioned { "bakes" } else { "recipes" },
+        recipe,
+    ) {
         let id = bake["app_id"].as_str().unwrap_or_default().to_owned();
         kept.bakes.insert(id, Value::Object(bake));
     }
     if versioned {
-        for recipe in entries(record, "recipes", book) {
+        for recipe in entries(path, record, "recipes", book) {
             let id = recipe["id"].as_str().unwrap_or_default().to_owned();
             kept.recipes.insert(id, Value::Object(recipe));
         }
@@ -414,7 +421,7 @@ fn read_kept(directory: &Path, catalog: &crate::catalog::Catalog) -> io::Result<
         .iter()
         .any(|digest| digest.as_str() == Some(mirror_read.as_str()));
     if library.is_object() && !written && document.get(older).is_some_and(Value::is_array) {
-        let older = entries(&document, older, recipe)
+        let older = entries(&recipes_path, &document, older, recipe)
             .into_iter()
             .map(|bake| {
                 (
@@ -432,8 +439,9 @@ fn sha256_hex(data: &[u8]) -> String {
     crate::cluster::hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data).as_ref())
 }
 
-/// The entries of `document[name]` that `model` takes, each one it refuses logged.
-fn entries(document: &Value, name: &str, model: Model) -> Vec<Map<String, Value>> {
+/// The entries of `document[name]` that `model` takes, each one it refuses logged and the file at
+/// `path` noted as not read whole.
+fn entries(path: &Path, document: &Value, name: &str, model: Model) -> Vec<Map<String, Value>> {
     let items = document
         .get(name)
         .and_then(Value::as_array)
@@ -444,11 +452,13 @@ fn entries(document: &Value, name: &str, model: Model) -> Vec<Map<String, Value>
         .filter_map(|item| {
             let Some(item) = item.as_object() else {
                 log::warn!("Skipping a Bakery recipe that does not validate: not a mapping");
+                persistence::note_unread(path);
                 return None;
             };
             model(item)
                 .inspect_err(|why| {
                     log::warn!("Skipping a Bakery recipe that does not validate: {why}");
+                    persistence::note_unread(path);
                 })
                 .ok()
         })

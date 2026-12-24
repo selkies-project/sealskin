@@ -418,6 +418,7 @@ impl Policies {
                 }
                 Err(why) => {
                     log::warn!("Skipping a browser policy record that does not validate: {why}");
+                    persistence::note_unread(path);
                 }
             }
         }

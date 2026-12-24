@@ -447,10 +447,11 @@ impl Directory {
                         },
                     );
                 }
-                Err(error) => log::error!(
-                    "Failed to parse user file {}: {error}",
-                    files.join(&username).display()
-                ),
+                Err(error) => {
+                    let path = files.join(&username);
+                    log::error!("Failed to parse user file {}: {error}", path.display());
+                    persistence::note_unread(&path);
+                }
             }
         }
         let mut group_settings = Map::new();

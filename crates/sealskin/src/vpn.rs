@@ -1283,6 +1283,8 @@ impl Profiles {
                     .is_some_and(|kind| KINDS.contains(&kind));
                 if record.is_object() && known {
                     kept.insert(id.clone(), record.clone());
+                } else {
+                    persistence::note_unread(path);
                 }
             }
         }

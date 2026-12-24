@@ -610,7 +610,10 @@ impl Dashboards {
                         found.push(item);
                     }
                 }
-                Err(fault) => log::warn!("Ignoring an entry of {}: {}", path.display(), fault.msg),
+                Err(fault) => {
+                    log::warn!("Ignoring an entry of {}: {}", path.display(), fault.msg);
+                    persistence::note_unread(&path);
+                }
             }
         }
         found

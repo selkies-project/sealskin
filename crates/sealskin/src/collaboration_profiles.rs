@@ -190,6 +190,7 @@ impl Profiles {
                 log::warn!(
                     "Skipping a collaboration profile record that does not validate: not a mapping"
                 );
+                persistence::note_unread(path);
                 continue;
             };
             match validate(record) {
@@ -197,9 +198,12 @@ impl Profiles {
                     let id = profile["id"].as_str().unwrap_or_default().to_owned();
                     kept.insert(id, Value::Object(profile));
                 }
-                Err(why) => log::warn!(
-                    "Skipping a collaboration profile record that does not validate: {why}"
-                ),
+                Err(why) => {
+                    log::warn!(
+                        "Skipping a collaboration profile record that does not validate: {why}"
+                    );
+                    persistence::note_unread(path);
+                }
             }
         }
         Ok(Self {

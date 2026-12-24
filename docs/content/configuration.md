@@ -22,6 +22,11 @@ on disk, so an edit takes effect without a restart. Its own writes are atomic
 (a temporary file replaced over the original) and it recognises them, so the
 watcher only fires for edits made by someone else.
 
+What the server cannot read in a file, a mistyped line or an entry that lacks
+a field, it passes over with a line in the log. Its next write of that file
+holds only what it read, so it first copies the file as it was to
+`.<name>.unread` beside it.
+
 ## Directory layout
 
 ```

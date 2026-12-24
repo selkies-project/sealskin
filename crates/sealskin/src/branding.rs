@@ -367,6 +367,7 @@ impl Brand {
         self.record = match persistence::read_yaml(&path) {
             Ok(Value::Object(record)) => validate(&record).unwrap_or_else(|why| {
                 log::warn!("Ignoring {}: {why}", path.display());
+                persistence::note_unread(&path);
                 defaults()
             }),
             Ok(_) => defaults(),

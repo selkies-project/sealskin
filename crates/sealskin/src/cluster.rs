@@ -638,6 +638,7 @@ pub fn written_settings(cluster_path: &Path) -> std::io::Result<Map<String, Valu
         Ok(other) => {
             if users::truthy(Some(&other)) {
                 log::error!("Ignoring {}: not a mapping.", path.display());
+                persistence::note_unread(&path);
             }
             Ok(Map::new())
         }

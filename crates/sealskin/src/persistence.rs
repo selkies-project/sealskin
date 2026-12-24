@@ -14,6 +14,10 @@
 //! mode 0600), flushed to disk before it is renamed over the old one, so a reader never sees half
 //! a file; the file keeps the permissions it had, and a new one has 0600. A missing file reads as
 //! none, and a directory lists the regular files in it that do not start with a dot, sorted.
+//!
+//! A file of which something could not be read (it is not YAML, or a record in it does not
+//! validate, [`note_unread`]) is set aside as `.<name>.unread` beside it when it is next written,
+//! since the server then writes back only what it read.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -65,6 +69,7 @@ pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(directory)?;
+    set_unread_aside(path);
     let mut temporary = tempfile::Builder::new()
         .prefix(".tmp-")
         .suffix(".yml")
@@ -101,6 +106,54 @@ fn note_written(path: &Path, data: &[u8]) {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(absolute, sha256(data));
+    }
+}
+
+/// The SHA-256 of each file as it was when something in it could not be read, by its absolute path.
+static UNREAD: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<u8>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Note that the server read less of a file on this node than it holds, so that the next write
+/// keeps a copy of it.
+pub fn note_unread(path: &Path) {
+    if crate::store::shared(path).is_none()
+        && let (Ok(absolute), Ok(data)) = (std::path::absolute(path), fs::read(path))
+    {
+        UNREAD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(absolute, sha256(&data));
+    }
+}
+
+/// Copy a file about to be replaced to `.<name>.unread` where it still is as [`note_unread`] saw it.
+fn set_unread_aside(path: &Path) {
+    let noted = std::path::absolute(path).ok().and_then(|absolute| {
+        UNREAD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&absolute)
+    });
+    let (Some(noted), Some(name)) = (noted, path.file_name()) else {
+        return;
+    };
+    if !fs::read(path).is_ok_and(|data| sha256(&data) == noted) {
+        return;
+    }
+    let aside = path.with_file_name(format!(".{}.unread", name.to_string_lossy()));
+    // A copy, which takes the permissions along, so the file is there until it is replaced.
+    match fs::copy(path, &aside) {
+        Ok(_) => log::warn!(
+            "{} held what could not be read; what it held is kept in {}.",
+            path.display(),
+            aside.display()
+        ),
+        Err(error) => log::error!(
+            "Could not keep what {} held in {}: {error}",
+            path.display(),
+            aside.display()
+        ),
     }
 }
 
@@ -190,9 +243,12 @@ pub fn read_yaml(path: &Path) -> io::Result<Value> {
     let Some(data) = read_bytes(path)? else {
         return Ok(Value::Null);
     };
-    let text = String::from_utf8(data)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    yaml::parse(&text).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    String::from_utf8(data)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        .and_then(|text| {
+            yaml::parse(&text).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        })
+        .inspect_err(|_| note_unread(path))
 }
 
 /// Replace a YAML file with a document, written as every record of the server is.
@@ -245,6 +301,31 @@ mod tests {
         assert!(temporaries(directory.path()).is_empty());
         fs::write(&path, "a: 2\n").expect("edited");
         assert!(!written_by_us(&path));
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_kept_when_the_file_is_written() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("records.yml");
+        let aside = directory.path().join(".records.yml.unread");
+        let document = serde_json::json!([{"id": "a"}]);
+        let broken = "  - id: a\n- id: b\n";
+        fs::write(&path, broken).expect("written");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("chmod");
+        read_yaml(&path).expect_err("not YAML");
+        write_yaml(&path, &document).expect("written");
+        assert_eq!(fs::read_to_string(&aside).expect("kept"), broken);
+        let mode = fs::metadata(&aside).expect("kept").permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        // Once: what the server wrote, and a file mended before the write, are no loss.
+        fs::remove_file(&aside).expect("removed");
+        write_yaml(&path, &document).expect("written");
+        fs::write(&path, broken).expect("written");
+        read_yaml(&path).expect_err("not YAML");
+        fs::write(&path, "- id: a\n- id: b\n").expect("mended");
+        write_yaml(&path, &document).expect("written");
+        assert!(!aside.exists());
+        assert_eq!(list_names(directory.path()), ["records.yml"]);
     }
 
     #[test]

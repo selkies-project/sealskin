@@ -332,7 +332,10 @@ impl Running {
                 Ok(taken) => {
                     shares.insert(share_id.clone(), taken);
                 }
-                Err(error) => log::error!("Skipping invalid public share {share_id}: {error}"),
+                Err(error) => {
+                    log::error!("Skipping invalid public share {share_id}: {error}");
+                    persistence::note_unread(path);
+                }
             }
         }
         log::info!(

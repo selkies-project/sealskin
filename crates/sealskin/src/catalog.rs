@@ -505,6 +505,7 @@ impl Catalog {
                     other if !truthy(Some(&other)) => Vec::new(),
                     _ => {
                         log::error!("Error loading app stores config: not a list");
+                        persistence::note_unread(&self.paths.stores);
                         Vec::new()
                     }
                 };
@@ -522,6 +523,7 @@ impl Catalog {
                                     "Skipping app store with unsafe name {}.",
                                     python_repr(text(&taken, "name"))
                                 );
+                                persistence::note_unread(&self.paths.stores);
                                 None
                             }
                             Err(why) => {
@@ -529,16 +531,15 @@ impl Catalog {
                                     "Skipping invalid app store entry {}: {why}",
                                     crate::config_store::python_repr(entry)
                                 );
+                                persistence::note_unread(&self.paths.stores);
                                 None
                             }
                         }
                     })
                     .collect();
             }
-            Err(error) => {
-                log::error!("Error loading app stores config: {error}");
-                self.stores = Vec::new();
-            }
+            // The stores read before stay, as the installed applications do.
+            Err(error) => log::error!("Error loading app stores config: {error}"),
         }
         log::info!("Loaded {} app store(s).", self.stores.len());
     }
@@ -959,7 +960,13 @@ impl Catalog {
         };
         let raw = match data {
             Value::Array(raw) => raw,
-            _ => Vec::new(),
+            other => {
+                if truthy(Some(&other)) {
+                    log::error!("Error loading installed apps config: not a list");
+                    persistence::note_unread(&self.paths.installed);
+                }
+                Vec::new()
+            }
         };
         let mut records = IndexMap::new();
         let mut legacy = Vec::new();
@@ -969,6 +976,7 @@ impl Catalog {
                     "Skipping malformed installed app entry: {}",
                     crate::config_store::python_repr(&entry)
                 );
+                persistence::note_unread(&self.paths.installed);
                 continue;
             };
             if !entry.contains_key("overrides") && entry.contains_key("provider_config") {
@@ -979,10 +987,13 @@ impl Catalog {
                 Ok(taken) => {
                     records.insert(text(&taken, "id").to_owned(), taken);
                 }
-                Err(why) => log::error!(
-                    "Skipping invalid installed app entry {}: {why}",
-                    crate::config_store::python_repr(entry.get("id").unwrap_or(&Value::Null))
-                ),
+                Err(why) => {
+                    log::error!(
+                        "Skipping invalid installed app entry {}: {why}",
+                        crate::config_store::python_repr(entry.get("id").unwrap_or(&Value::Null))
+                    );
+                    persistence::note_unread(&self.paths.installed);
+                }
             }
         }
         self.records = records;
@@ -993,10 +1004,13 @@ impl Catalog {
                 Ok(taken) => {
                     self.records.insert(text(&taken, "id").to_owned(), taken);
                 }
-                Err(why) => log::error!(
-                    "Skipping invalid legacy installed app entry {}: {why}",
-                    crate::config_store::python_repr(entry.get("id").unwrap_or(&Value::Null))
-                ),
+                Err(why) => {
+                    log::error!(
+                        "Skipping invalid legacy installed app entry {}: {why}",
+                        crate::config_store::python_repr(entry.get("id").unwrap_or(&Value::Null))
+                    );
+                    persistence::note_unread(&self.paths.installed);
+                }
             }
         }
         self.resolve_all();

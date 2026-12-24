@@ -434,3 +434,33 @@ fn a_write_another_node_got_in_ahead_of_is_told_and_a_file_failure_logged() {
     let disk = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
     assert_eq!(told(&disk, "Failed"), Ok(()));
 }
+
+#[test]
+fn an_entry_that_does_not_validate_is_kept_when_the_file_is_written_again() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut catalog = with_firefox(directory.path());
+    let path = directory.path().join("installed_apps.yml");
+    let edited =
+        "- id: a\n  source: Test Store\n  source_app_id: firefox\n- id: b\n  source: Test Store\n";
+    std::fs::write(&path, edited).expect("written");
+    catalog.load_installed();
+    assert_eq!(catalog.records.keys().collect::<Vec<_>>(), ["a"]);
+    catalog.save_installed().expect("written");
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join(".installed_apps.yml.unread")).expect("kept"),
+        edited
+    );
+}
+
+#[test]
+fn stores_that_cannot_be_read_leave_those_read_before() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut catalog = with_firefox(directory.path());
+    std::fs::write(
+        directory.path().join("app_stores.yml"),
+        "  - name: x\n- name: y\n",
+    )
+    .expect("written");
+    catalog.reload_stores("https://example.invalid/apps.yml");
+    assert!(catalog.store("Test Store").is_some());
+}
