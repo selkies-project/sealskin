@@ -8,13 +8,13 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::fcntl::{AT_FDCWD, AtFlags, OFlag, open, openat, readlink, renameat};
-use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstatat};
+use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat};
 use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
 
 /// `os.path.abspath`: absolute against the working directory, `.` and `..` resolved by name.
@@ -320,10 +320,7 @@ pub async fn joined<T>(work: tokio::task::JoinHandle<io::Result<T>>) -> io::Resu
 ///
 /// Where the tree cannot be removed whole.
 pub async fn remove_tree(path: PathBuf) -> io::Result<()> {
-    joined(tokio::task::spawn_blocking(move || {
-        std::fs::remove_dir_all(path)
-    }))
-    .await
+    joined(tokio::task::spawn_blocking(move || remove_dir_all(&path))).await
 }
 
 /// `os.makedirs(path, mode, exist_ok=True)`, on tokio's blocking pool.
@@ -397,22 +394,84 @@ pub fn list_at(dir_fd: &OwnedFd) -> io::Result<Vec<OsString>> {
 ///
 /// The first error met, as `rmtree` raises it.
 pub fn rmtree_at(dir_fd: impl AsFd, name: &std::ffi::OsStr) -> io::Result<()> {
-    let tree = openat(
-        dir_fd.as_fd(),
-        name,
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+    /// A directory being emptied: its name, which it is, and what is left of it.
+    struct Level {
+        name: OsString,
+        id: (libc::dev_t, libc::ino_t),
+        left: Vec<OsString>,
+    }
+    let opened = |parent: BorrowedFd<'_>, name: &std::ffi::OsStr| {
+        openat(
+            parent,
+            name,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+    };
+    let id_of = |tree: &OwnedFd| fstat(tree).map(|stat| (stat.st_dev, stat.st_ino));
+    let level = |tree: &OwnedFd, name: &std::ffi::OsStr| -> io::Result<Level> {
+        Ok(Level {
+            name: name.to_os_string(),
+            id: id_of(tree)?,
+            left: list_at(tree)?,
+        })
+    };
+    // A session nests directories as deep as it likes, so the way down is kept off the thread's
+    // stack, whose overflow ends the server, and only the deepest directory is kept open.
+    let mut tree = opened(dir_fd.as_fd(), name)?;
+    let mut levels = vec![level(&tree, name)?];
+    while let Some(deepest) = levels.last_mut() {
+        if let Some(entry) = deepest.left.pop() {
+            if is_dir(&lstat_at(&tree, &entry)?) {
+                tree = opened(tree.as_fd(), &entry)?;
+                levels.push(level(&tree, &entry)?);
+            } else {
+                unlinkat(&tree, entry.as_os_str(), UnlinkatFlags::NoRemoveDir)?;
+            }
+            continue;
+        }
+        let Some(Level { name, .. }) = levels.pop() else {
+            break;
+        };
+        let Some(above) = levels.last() else {
+            unlinkat(&dir_fd, name.as_os_str(), UnlinkatFlags::RemoveDir)?;
+            break;
+        };
+        tree = opened(tree.as_fd(), std::ffi::OsStr::new(".."))?;
+        if id_of(&tree)? != above.id {
+            return Err(io::Error::other(
+                "a directory was moved while it was removed",
+            ));
+        }
+        unlinkat(&tree, name.as_os_str(), UnlinkatFlags::RemoveDir)?;
+    }
+    Ok(())
+}
+
+/// [`std::fs::remove_dir_all`] for a tree a session wrote, whatever its depth: the standard
+/// library's goes down it on the thread's stack.
+///
+/// # Errors
+///
+/// The first error met.
+pub fn remove_dir_all(path: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_symlink() {
+        return std::fs::remove_file(path);
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let parent = open(
+        parent,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
         Mode::empty(),
     )?;
-    for entry in list_at(&tree)? {
-        let stat = lstat_at(&tree, &entry)?;
-        if is_dir(&stat) {
-            rmtree_at(&tree, &entry)?;
-        } else {
-            unlinkat(&tree, entry.as_os_str(), UnlinkatFlags::NoRemoveDir)?;
-        }
-    }
-    drop(tree);
-    Ok(unlinkat(dir_fd, name, UnlinkatFlags::RemoveDir)?)
+    rmtree_at(&parent, name)
 }
 
 #[cfg(test)]
@@ -502,5 +561,60 @@ mod tests {
         let (parent, name) = open_parent_within(&home, &home.join("d")).expect("the home");
         rmtree_at(&parent, &name).expect_err("a link is no tree to remove");
         assert!(other.join("d/f.txt").exists());
+    }
+
+    /// A chain of `depth` directories in `root`, made as a session can make one: past what a path
+    /// may name.
+    fn deep(root: &Path, depth: usize) {
+        let mut at = OwnedFd::from(std::fs::File::open(root).expect("the root"));
+        for _ in 0..depth {
+            nix::sys::stat::mkdirat(&at, "d", Mode::from_bits_truncate(0o755)).expect("made");
+            at = openat(
+                &at,
+                "d",
+                OFlag::O_RDONLY | OFlag::O_DIRECTORY,
+                Mode::empty(),
+            )
+            .expect("opened");
+        }
+    }
+
+    #[test]
+    fn a_tree_of_any_depth_is_removed() {
+        let tree = tempfile::tempdir().expect("a directory");
+        for whole in [false, true] {
+            deep(tree.path(), 4_000);
+            std::fs::write(tree.path().join("d/d/file"), "x").expect("a file");
+            let (root, path) = (
+                OwnedFd::from(std::fs::File::open(tree.path()).expect("the root")),
+                tree.path().join("d"),
+            );
+            // An eighth of the stack of tokio's threads, for a tree an eighth as deep as one a
+            // session makes; some kernels' security modules refuse a deeper one here.
+            std::thread::Builder::new()
+                .stack_size(256 * 1024)
+                .spawn(move || {
+                    if whole {
+                        remove_dir_all(&path)
+                    } else {
+                        rmtree_at(&root, std::ffi::OsStr::new("d"))
+                    }
+                })
+                .expect("a thread")
+                .join()
+                .expect("no panic")
+                .expect("removed");
+            assert!(!tree.path().join("d").exists());
+        }
+    }
+
+    #[test]
+    fn a_link_is_removed_and_what_it_leads_to_kept() {
+        let tree = tempfile::tempdir().expect("a directory");
+        std::fs::create_dir(tree.path().join("kept")).expect("a directory");
+        std::os::unix::fs::symlink("kept", tree.path().join("link")).expect("a link");
+        remove_dir_all(&tree.path().join("link")).expect("removed");
+        assert!(tree.path().join("kept").is_dir() && !tree.path().join("link").exists());
+        assert!(remove_dir_all(&tree.path().join("gone")).is_err());
     }
 }

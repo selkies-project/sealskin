@@ -839,7 +839,7 @@ pub fn delete_storage(storage: &Path, username: &str) -> io::Result<()> {
         return Ok(());
     };
     if path.is_dir() {
-        std::fs::remove_dir_all(&path)?;
+        crate::fsutil::remove_dir_all(&path)?;
         log::info!("Deleted storage for '{username}'.");
     }
     Ok(())
@@ -920,7 +920,7 @@ pub fn delete_home_dir(storage: &Path, username: &str, home: &str) -> Result<(),
             "Home directory '{home}' not found for user '{username}'."
         ));
     };
-    std::fs::remove_dir_all(&path).inspect_err(|error| {
+    crate::fsutil::remove_dir_all(&path).inspect_err(|error| {
         log::error!("Failed to delete home directory for {username}: {error}")
     })?;
     log::info!("Deleted home directory '{home}' for user '{username}'.");

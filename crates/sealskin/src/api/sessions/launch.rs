@@ -1908,7 +1908,7 @@ pub(in crate::api) async fn launch_application(
                 .collect();
             let _ = tokio::task::spawn_blocking(move || {
                 for path in made {
-                    let _ = std::fs::remove_dir_all(path);
+                    let _ = fsutil::remove_dir_all(&path);
                 }
             })
             .await;

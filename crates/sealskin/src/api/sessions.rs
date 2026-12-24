@@ -235,7 +235,7 @@ pub(in crate::api) async fn stop_session(app: &Shared, session_id: &str) {
         if inside && seen.insert(path.clone()) {
             // Deleting a cleanroom home on network storage takes long; nobody waits for it.
             tokio::task::spawn_blocking(move || {
-                let _ = std::fs::remove_dir_all(&path);
+                let _ = crate::fsutil::remove_dir_all(Path::new(&path));
             });
         }
     }

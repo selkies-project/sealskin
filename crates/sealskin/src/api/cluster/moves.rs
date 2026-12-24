@@ -254,7 +254,7 @@ async fn transfer(
         .map_err(|error| super::failed(&error))?;
     let moved = path.to_path_buf();
     let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
-        std::fs::remove_dir_all(moved)
+        fsutil::remove_dir_all(&moved)
     }))
     .await;
     app.storage_usage.changed(path);
@@ -285,7 +285,7 @@ pub(super) async fn receive(
     let staging = home_path(app, username, &format!(".incoming-{home}"))?;
     let emptied = staging.clone();
     fsutil::joined(tokio::task::spawn_blocking(move || {
-        let _ = std::fs::remove_dir_all(&emptied);
+        let _ = fsutil::remove_dir_all(&emptied);
         let mut builder = std::fs::DirBuilder::new();
         std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
         builder.create(&emptied)
@@ -353,7 +353,7 @@ pub(super) async fn receive(
     }
     .await;
     let _ = fsutil::joined(tokio::task::spawn_blocking(move || {
-        std::fs::remove_dir_all(staging)
+        fsutil::remove_dir_all(&staging)
     }))
     .await;
     unpacked
@@ -362,7 +362,7 @@ pub(super) async fn receive(
 /// Remove a home directory this node received in a move that then failed.
 pub(super) fn discard(app: &Shared, username: &str, home: &str) {
     if let Ok(path) = home_path(app, username, home) {
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = fsutil::remove_dir_all(&path);
         app.storage_usage.changed(&path);
     }
 }
