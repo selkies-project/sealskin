@@ -17,6 +17,7 @@
 
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
+import { holding } from '../lib/holding.ts';
 import { byCodeUnits, escapeHtml, showToast } from '../lib/dom.ts';
 import { byId as $, checkedIn, closestTo, inputText, query as part, queryAll, valueIn } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
@@ -686,7 +687,8 @@ function wire(): void {
   $('bp-new').addEventListener('click', () => openEditor({}));
   part(document, '#bp-table tbody').addEventListener('click', onListClick);
   $('bp-cancel').addEventListener('click', closeEditor);
-  $('bp-save').addEventListener('click', save);
+  const saveButton = $('bp-save', 'button');
+  saveButton.addEventListener('click', () => holding(saveButton, save));
   $('bp-name').addEventListener('input', () => { dirty = true; });
   $('bp-engines').addEventListener('click', (event) => {
     const button = closestTo(event, 'button[data-engine]');

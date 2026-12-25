@@ -20,6 +20,7 @@ import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { groupsHeld } from '../lib/user-groups.ts';
+import { holding } from '../lib/holding.ts';
 import { latest } from '../lib/latest.ts';
 import { gpuLabel } from '../lib/gpus.ts';
 import { clusterOf, gpuOf, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
@@ -39,19 +40,11 @@ let config: PublicConfig = {};
 const displayStatus = (message: string, isError = false): void => showToast(message, isError);
 
 /**
- * Run a form's submission with its button held down, so a second click sends nothing while the first is answered.
+ * Run a form's submission with its button held down until it is answered.
  * @param form The form submitted.
  * @param work What the submission does.
  */
-async function submitOnce(form: HTMLFormElement, work: () => Promise<void>): Promise<void> {
-  const button = form.querySelector('button[type="submit"]');
-  if (isTag(button, 'button')) button.disabled = true;
-  try {
-    await work();
-  } finally {
-    if (isTag(button, 'button')) button.disabled = false;
-  }
-}
+const submitOnce = (form: HTMLFormElement, work: () => Promise<unknown>): Promise<void> => holding(query(form, 'button[type="submit"]', 'button'), work);
 
 const dashboardUsername = $('dashboard-username');
 const dashboardRole = $('dashboard-role');
@@ -723,7 +716,8 @@ async function initializeAppTemplatesTab(): Promise<void> {
     updateTemplatePreview();
     updateTemplateSections();
   });
-  $('save-template-btn').addEventListener('click', saveTemplateProfile);
+  const save = $('save-template-btn', 'button');
+  save.addEventListener('click', () => holding(save, saveTemplateProfile));
   $('delete-template-btn').addEventListener('click', deleteTemplateProfile);
 
   const templateSelect = $('template-select', 'select');
@@ -1101,7 +1095,8 @@ let labSession: Fields | null = null;
 let labApp: Fields | null = null;
 let labIcon = '';
 let labPoll: ReturnType<typeof setInterval> | undefined;
-let labLaunching = false;
+// Whether the form is on its way to the server, alone or with the launch of its session.
+let labBusy = false;
 
 function labGpus(): ClusterGpu[] {
   const base = adminData.installedApps.find((app) => app.id === (labApp ? labApp.base_app_id : wlab('base-app-select', 'select').value));
@@ -1172,15 +1167,15 @@ function renderLabState(): void {
     wlab('open-started').textContent = [t('options.appLaboratory.openStarted', { when: timeAgo(Number(labSession.created_at), t) }), labSession.node].filter(Boolean).join(' · ');
     void formatLogoSrc(stringOr(labSession.app_logo)).then((src) => { wlab('open-logo', 'img').src = src; });
   }
-  wlab('form').querySelectorAll('input, select, textarea, button').forEach((control) => setDisabled(control, open || labLaunching));
-  wlab('icon-upload').closest('div')?.querySelector('label')?.classList.toggle('disabled', open || labLaunching);
-  if (!open && !labLaunching) {
+  wlab('form').querySelectorAll('input, select, textarea, button').forEach((control) => setDisabled(control, open || labBusy));
+  wlab('icon-upload').closest('div')?.querySelector('label')?.classList.toggle('disabled', open || labBusy);
+  if (!open && !labBusy) {
     wlab('app-name', 'input').disabled = Boolean(labApp);
     wlab('base-app-select', 'select').disabled = Boolean(labApp);
   }
   wlab('busy-note').textContent = open ? t('options.appLaboratory.busy', { name: labSession?.app_name }) : '';
   wlab('busy-note').style.display = open ? 'block' : 'none';
-  queryAll(document, '#wlab-apps-table button', 'button').forEach((button) => { button.disabled = open || labLaunching; });
+  queryAll(document, '#wlab-apps-table button', 'button').forEach((button) => { button.disabled = open || labBusy; });
 }
 
 /** Ask the server for the open customization session, which only it keeps track of. */
@@ -1239,11 +1234,14 @@ async function saveLabApp(): Promise<Fields> {
 
 /** Save the meta-app and open its customization session, in a tab that shows the launch's progress. */
 async function launchLab(): Promise<void> {
+  if (labBusy) return;
+  labBusy = true;
   const id = crypto.randomUUID();
   const name = wlab('app-name', 'input').value.trim();
   try {
     await request('reserveTab', { reserve: true, launch: { id, app: name, logo: labApp?.logo || '', room: false } });
   } catch (error) {
+    labBusy = false;
     const message = messageOf(error);
     const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), popupBlocked: t('web.home.popupBlocked') };
     displayStatus(String((message === undefined ? undefined : reasons[message]) || message), true);
@@ -1257,7 +1255,6 @@ async function launchLab(): Promise<void> {
     channel.postMessage(message);
   };
   channel.onmessage = (event: MessageEvent<unknown>) => { if (isRecord(event.data) && event.data.hello && news) channel.postMessage(news); };
-  labLaunching = true;
   wlab('spinner').style.display = 'inline-block';
   renderLabState();
   try {
@@ -1278,7 +1275,7 @@ async function launchLab(): Promise<void> {
     setTimeout(() => channel.close(), 120000);
     displayStatus(t('options.status.launchFailed', { error: messageOf(error) }), true);
   }
-  labLaunching = false;
+  labBusy = false;
   wlab('spinner').style.display = 'none';
   await refreshLab();
 }
@@ -1354,7 +1351,7 @@ async function openWebLab(): Promise<void> {
   populateWebLab();
   renderLabGpus();
   await refreshLab();
-  labPoll = setInterval(() => { if (!document.hidden && !labLaunching) void refreshLab(); }, LAB_POLL_MS);
+  labPoll = setInterval(() => { if (!document.hidden && !labBusy) void refreshLab(); }, LAB_POLL_MS);
 }
 
 function bindWebLabEvents(): void {
@@ -1379,12 +1376,17 @@ function bindWebLabEvents(): void {
     wlab('icon-preview', 'img').src = picked;
   });
   wlab('update-btn').addEventListener('click', async () => {
+    if (labBusy) return;
+    labBusy = true;
+    renderLabState();
     try {
       const saved = await saveLabApp();
       displayStatus(t('options.status.appSaved', { name: saved.name, action: t('options.status.appSaveActions.updated') }));
     } catch (error) {
       displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
     }
+    labBusy = false;
+    renderLabState();
   });
   wlab('launch-btn').addEventListener('click', launchLab);
   wlab('reopen-btn').addEventListener('click', async () => {
@@ -1720,18 +1722,21 @@ function bindClusterEvents(): void {
     }
   });
 
-  $('cluster-join-form').addEventListener('submit', async (e) => {
+  const joinForm = $('cluster-join-form', 'form');
+  joinForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const pool = $('cluster-join-pool', 'select').value;
-    try {
-      const issued = fields(await secureFetch('/api/admin/cluster/join_codes', { method: 'POST', body: JSON.stringify(pool ? { pool } : {}) }));
-      $('cluster-join-env', 'textarea').value = `SEALSKIN_JOIN_URL=${String(issued.join_url)}\nSEALSKIN_JOIN_CODE=${String(issued.code)}`;
-      $('cluster-join-expires').textContent = t('options.cluster.joinExpires', { when: formatDate(Number(issued.expires)) });
-      $('cluster-join-result').style.display = 'block';
-    } catch (error) {
-      $('cluster-join-result').style.display = 'none';
-      displayStatus(String(messageOf(error)), true);
-    }
+    void submitOnce(joinForm, async () => {
+      try {
+        const issued = fields(await secureFetch('/api/admin/cluster/join_codes', { method: 'POST', body: JSON.stringify(pool ? { pool } : {}) }));
+        $('cluster-join-env', 'textarea').value = `SEALSKIN_JOIN_URL=${String(issued.join_url)}\nSEALSKIN_JOIN_CODE=${String(issued.code)}`;
+        $('cluster-join-expires').textContent = t('options.cluster.joinExpires', { when: formatDate(Number(issued.expires)) });
+        $('cluster-join-result').style.display = 'block';
+      } catch (error) {
+        $('cluster-join-result').style.display = 'none';
+        displayStatus(String(messageOf(error)), true);
+      }
+    });
   });
   $('cluster-join-copy').addEventListener('click', () => navigator.clipboard.writeText($('cluster-join-env', 'textarea').value)
     .then(() => displayStatus(t('options.status.copySuccess')), () => displayStatus(t('options.status.copyFailed'), true)));
@@ -1754,7 +1759,8 @@ function bindClusterEvents(): void {
     if (remove) void clusterWrite(`/api/admin/cluster/pools/${encodeURIComponent(name)}`, { method: 'DELETE' }, t('options.status.poolDeleted', { name }));
   });
   $('cluster-pool-reset').addEventListener('click', () => editPool(null));
-  $('cluster-pool-form').addEventListener('submit', async (e) => {
+  const poolForm = $('cluster-pool-form', 'form');
+  poolForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('cluster-pool-name', 'input').value.trim();
     const number = (id: string): number => Number.parseFloat($(id, 'input').value);
@@ -1769,11 +1775,13 @@ function bindClusterEvents(): void {
       gpu_cost: Number.isFinite(gpuCost) ? gpuCost : null,
       stop_when_spent: $('cluster-pool-stop', 'input').checked,
     };
-    const saved = await clusterWrite(`/api/admin/cluster/pools/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }, t('options.status.poolSaved', { name }));
-    if (saved) editPool(null);
+    await submitOnce(poolForm, async () => {
+      const saved = await clusterWrite(`/api/admin/cluster/pools/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }, t('options.status.poolSaved', { name }));
+      if (saved) editPool(null);
+    });
   });
 
-  const settingsForm = $('cluster-settings-form');
+  const settingsForm = $('cluster-settings-form', 'form');
   settingsForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const body = changedSettings((settingsForm.dataset.settings ?? '').split(','));
@@ -1781,7 +1789,7 @@ function bindClusterEvents(): void {
       displayStatus(t('options.status.nothingChanged'));
       return;
     }
-    void clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved'));
+    void submitOnce(settingsForm, () => clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved')));
   });
 
   $('cluster-usage-period').addEventListener('change', refreshClusterUsage);
@@ -2273,7 +2281,8 @@ function bindSignInEvents(): void {
   const container = $('signin-cards');
   container.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (e.target instanceof HTMLElement) void saveSignInCard(e.target.dataset.card ?? '');
+    const card = e.target;
+    if (isTag(card, 'form')) void submitOnce(card, () => saveSignInCard(card.dataset.card ?? ''));
   });
   container.addEventListener('click', (e) => {
     const copy = closestTo(e, 'button[data-copy]');
@@ -5336,17 +5345,19 @@ function bindEvents(): void {
       public_key: $('newAdminPublicKey', 'textarea').value.trim() || null,
     };
     if (!payload.username) return displayStatus(t('common.username') + ' is required.', true);
-    try {
-      displayStatus(t('options.status.creatingAdmin'));
-      const response = fields(await secureFetch('/api/admin/admins', { method: 'POST', body: JSON.stringify(payload) }));
-      const user = fields(response.user);
-      displayStatus(t('options.status.adminCreated', { username: user.username }), false);
-      if (response.private_key) showUserConfigModal(user, response.private_key, true);
-      addAdminForm.reset();
-      await refreshAdminData();
-    } catch (error) {
-      displayStatus(t('options.status.adminCreateFailed', { error: messageOf(error) }), true);
-    }
+    await submitOnce(addAdminForm, async () => {
+      try {
+        displayStatus(t('options.status.creatingAdmin'));
+        const response = fields(await secureFetch('/api/admin/admins', { method: 'POST', body: JSON.stringify(payload) }));
+        const user = fields(response.user);
+        displayStatus(t('options.status.adminCreated', { username: user.username }), false);
+        if (response.private_key) showUserConfigModal(user, response.private_key, true);
+        addAdminForm.reset();
+        await refreshAdminData();
+      } catch (error) {
+        displayStatus(t('options.status.adminCreateFailed', { error: messageOf(error) }), true);
+      }
+    });
     return undefined;
   });
 
@@ -5550,17 +5561,19 @@ function bindEvents(): void {
     e.preventDefault();
     const groupName = $('editGroupName', 'input').value;
     const payload = { settings: readGroupSettings('editGroup') };
-    try {
-      await secureFetch(`/api/admin/groups/${groupName}`, { method: 'PUT', body: JSON.stringify(payload) });
-      displayStatus(t('options.status.groupUpdated', { groupName }));
-      groupEditModal.style.display = 'none';
-      await refreshAdminData();
-    } catch (error) {
-      await writeFailed(error, t('options.status.groupUpdateFailed', { error: messageOf(error) }), async () => {
+    await submitOnce(groupEditForm, async () => {
+      try {
+        await secureFetch(`/api/admin/groups/${groupName}`, { method: 'PUT', body: JSON.stringify(payload) });
+        displayStatus(t('options.status.groupUpdated', { groupName }));
         groupEditModal.style.display = 'none';
         await refreshAdminData();
-      });
-    }
+      } catch (error) {
+        await writeFailed(error, t('options.status.groupUpdateFailed', { error: messageOf(error) }), async () => {
+          groupEditModal.style.display = 'none';
+          await refreshAdminData();
+        });
+      }
+    });
   });
 
   addHomeDirForm.addEventListener('submit', async (e) => {
@@ -5616,16 +5629,18 @@ function bindEvents(): void {
     const homeNameInput = $('adminNewHomeDirName', 'input');
     const homeName = homeNameInput.value.trim();
     if (!homeName) return;
-    try {
-      const { username, isAdmin: isAdminUser } = currentAdminManagedUser;
-      const path = isAdminUser ? 'admins' : 'users';
-      await secureFetch(`/api/admin/${path}/${username}/homedirs`, { method: 'POST', body: JSON.stringify({ home_name: homeName }) });
-      displayStatus(t('options.status.homedirCreatedFor', { homeName, username }));
-      homeNameInput.value = '';
-      await refreshAdminUserHomeDirs(username, isAdminUser);
-    } catch (error) {
-      displayStatus(t('options.status.homedirCreateFailed', { error: messageOf(error) }), true);
-    }
+    const { username, isAdmin: isAdminUser } = currentAdminManagedUser;
+    await submitOnce(adminAddHomeDirForm, async () => {
+      try {
+        const path = isAdminUser ? 'admins' : 'users';
+        await secureFetch(`/api/admin/${path}/${username}/homedirs`, { method: 'POST', body: JSON.stringify({ home_name: homeName }) });
+        displayStatus(t('options.status.homedirCreatedFor', { homeName, username }));
+        homeNameInput.value = '';
+        await refreshAdminUserHomeDirs(username, isAdminUser);
+      } catch (error) {
+        displayStatus(t('options.status.homedirCreateFailed', { error: messageOf(error) }), true);
+      }
+    });
   });
 
   userHomeDirsTbody.addEventListener('click', async (e) => {
@@ -5774,8 +5789,9 @@ function bindEvents(): void {
   const prootSearch = $('proot-remote-search', 'input');
   $('proot-new-catalog-btn').addEventListener('click', () => openProotEditor(null));
   $('proot-cancel-btn').addEventListener('click', closeProotEditor);
-  $('proot-save-btn').addEventListener('click', saveProotCatalog);
-  $('proot-editor-form').addEventListener('submit', (e) => { e.preventDefault(); void saveProotCatalog(); });
+  const saveCatalog = (): Promise<void> => holding($('proot-save-btn', 'button'), saveProotCatalog);
+  $('proot-save-btn').addEventListener('click', saveCatalog);
+  $('proot-editor-form').addEventListener('submit', (e) => { e.preventDefault(); void saveCatalog(); });
   $('proot-remote-form').addEventListener('submit', (e) => {
     e.preventDefault();
     void loadProotRemote(prootRemote.value.trim(), false);
@@ -5814,8 +5830,9 @@ function bindEvents(): void {
   });
   ['vpn-import-users', 'vpn-import-groups', 'vpn-users', 'vpn-groups'].forEach((id) => keepAccessExclusive($(id, 'select')));
   $('vpn-cancel-btn').addEventListener('click', closeVpnEditor);
-  $('vpn-save-btn').addEventListener('click', () => saveVpnProfile());
-  $('vpn-editor-form').addEventListener('submit', (e) => { e.preventDefault(); void saveVpnProfile(); });
+  const saveVpn = (): Promise<void> => holding($('vpn-save-btn', 'button'), saveVpnProfile);
+  $('vpn-save-btn').addEventListener('click', saveVpn);
+  $('vpn-editor-form').addEventListener('submit', (e) => { e.preventDefault(); void saveVpn(); });
   $('vpn-endpoint-add').addEventListener('click', addVpnEndpoint);
   $('vpn-endpoint-add-file').addEventListener('click', () => endpointFile.click());
   endpointFile.addEventListener('change', async () => {
@@ -5963,22 +5980,24 @@ function bindEvents(): void {
       providerConfig.custom_autostart_wayland_script_b64 = '';
     }
 
-    try {
-      const method = isEditing ? 'PUT' : 'POST';
-      const url = isEditing ? `/api/admin/apps/installed/${appId}` : '/api/admin/apps/installed';
-      await secureFetch(url, { method, body: JSON.stringify(payload) });
-      const action = isEditing ? t('options.status.appSaveActions.updated') : t('options.status.appSaveActions.installed');
-      displayStatus(t('options.status.appSaved', { name: payload.name, action }));
-      appInstallModal.style.display = 'none';
-      await refreshAppData();
-      await openTab('InstalledApps');
-      const searchInput = $('installedApps-search', 'input');
-      searchInput.value = payload.name;
-      searchInput.dataset.transient = 'true';
-      searchInput.dispatchEvent(new Event('input'));
-    } catch (error) {
-      displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
-    }
+    await submitOnce(appInstallForm, async () => {
+      try {
+        const method = isEditing ? 'PUT' : 'POST';
+        const url = isEditing ? `/api/admin/apps/installed/${appId}` : '/api/admin/apps/installed';
+        await secureFetch(url, { method, body: JSON.stringify(payload) });
+        const action = isEditing ? t('options.status.appSaveActions.updated') : t('options.status.appSaveActions.installed');
+        displayStatus(t('options.status.appSaved', { name: payload.name, action }));
+        appInstallModal.style.display = 'none';
+        await refreshAppData();
+        await openTab('InstalledApps');
+        const searchInput = $('installedApps-search', 'input');
+        searchInput.value = payload.name;
+        searchInput.dataset.transient = 'true';
+        searchInput.dispatchEvent(new Event('input'));
+      } catch (error) {
+        displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
+      }
+    });
   });
 
   installedAppsTbody.addEventListener('click', async (e) => {

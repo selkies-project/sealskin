@@ -13,6 +13,7 @@
 
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
+import { holding } from '../lib/holding.ts';
 import { escapeHtml, showToast } from '../lib/dom.ts';
 import { byId as $, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
@@ -227,7 +228,8 @@ function wire(): void {
   $('cp-new').addEventListener('click', () => openEditor({}));
   query(document, '#cp-table tbody').addEventListener('click', onListClick);
   $('cp-cancel').addEventListener('click', closeEditor);
-  $('cp-save').addEventListener('click', save);
+  const saveButton = $('cp-save', 'button');
+  saveButton.addEventListener('click', () => holding(saveButton, save));
   $('cp-form').addEventListener('submit', (event) => event.preventDefault());
   $('cp-form').addEventListener('input', () => {
     if (!draft) return;
