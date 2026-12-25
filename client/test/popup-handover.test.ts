@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { confirmed, settle, standPage } from './stand-page.ts';
+import { confirmed, settle, Stand, standPage } from './stand-page.ts';
 
 void test('a link the launcher was opened with goes to the running session chosen', async () => {
   // The stand-in host serves no language file, so the page says its keys.
@@ -14,7 +14,7 @@ void test('a link the launcher was opened with goes to the running session chose
   const { element, calls } = standPage('popup.html', {
     getContext: { action: 'url', targetUrl: 'https://example.org/' },
     '/api/admin/status': { settings: { persistent_storage: true }, session_isolation: false },
-    '/api/applications': [{ id: 'firefox', name: 'Firefox', home_directories: true, url_support: true }],
+    '/api/applications': [{ id: 'firefox', name: 'Firefox', home_directories: true, url_support: true }, { id: 'gimp', name: 'GIMP' }],
     '/api/homedirs': { home_dirs: ['work'] },
     '/api/sessions': [{ session_id: 's1', app_id: 'firefox', app_name: 'Firefox', home: 'work', created_at: 1 }],
   });
@@ -27,4 +27,12 @@ void test('a link the launcher was opened with goes to the running session chose
   await settle();
   assert.deepEqual(calls.filter(({ url }) => url === '/api/sessions/s1/open_url').map(({ body }) => body), [{ url: 'https://example.org/' }]);
   assert.deepEqual(calls.filter(({ url }) => url.startsWith('/api/launch/')), []);
+});
+
+void test('the launcher has every word from the language files', () => {
+  const headers = Stand.appended.filter(({ className }) => className === 'app-section-header').map(({ textContent }) => textContent);
+  assert.deepEqual(headers, ['popup.launchView.recommended', 'popup.launchView.allApps']);
+  const card = Stand.appended.find(({ className }) => className === 'session-card');
+  assert.match(card?.innerHTML ?? '', /web\.home\.started/);
+  assert.doesNotMatch(card?.innerHTML ?? '', /Started| session"/);
 });

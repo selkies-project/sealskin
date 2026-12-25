@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Abrir página dedicada para subir archivos"
     },
     "launchView": {
+      "recommended": "Recomendadas",
+      "allApps": "Todas las aplicaciones",
       "searchPlaceholder": "Buscar aplicaciones...",
       "uploadingFile": "Subiendo archivo...",
       "cleanroom": "Sala Limpia (Efímero)",

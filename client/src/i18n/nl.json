@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Open speciale pagina voor het uploaden van bestanden"
     },
     "launchView": {
+      "recommended": "Aanbevolen",
+      "allApps": "Alle toepassingen",
       "searchPlaceholder": "Zoek applicaties...",
       "uploadingFile": "Bestand uploaden...",
       "cleanroom": "Cleanroom (Tijdelijk)",

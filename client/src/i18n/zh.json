@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "打开专用的文件上传页面"
     },
     "launchView": {
+      "recommended": "推荐",
+      "allApps": "所有应用",
       "searchPlaceholder": "搜索应用程序...",
       "uploadingFile": "正在上传文件...",
       "cleanroom": "无尘室 (临时)",

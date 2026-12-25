@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Открыть отдельную страницу загрузки файлов"
     },
     "launchView": {
+      "recommended": "Рекомендуемые",
+      "allApps": "Все приложения",
       "searchPlaceholder": "Поиск приложений...",
       "uploadingFile": "Загрузка файла...",
       "cleanroom": "Изолированная среда (Временная)",

@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Buksan ang dedikadong pahina para sa pag-upload ng file"
     },
     "launchView": {
+      "recommended": "Inirerekomenda",
+      "allApps": "Lahat ng application",
       "searchPlaceholder": "Maghanap ng mga aplikasyon...",
       "uploadingFile": "Nag-a-upload ng file...",
       "cleanroom": "Cleanroom (Ephemeral)",

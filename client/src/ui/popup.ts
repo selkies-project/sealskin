@@ -183,12 +183,12 @@ function renderActiveSessions(isFileContext: boolean): void {
             <img data-logo-src="${escapeHtml(session.app_logo)}" src="icons/icon128.png" class="session-card-logo">
             <div class="session-card-info">
                 <div class="session-card-info-name">${escapeHtml(session.app_name)} ${roomIcon}</div>
-                <div class="session-card-info-time">Started ${timeAgo(Number(session.created_at), t)}</div>
+                <div class="session-card-info-time">${escapeHtml(t('web.home.started', { when: timeAgo(Number(session.created_at), t) }))}</div>
                 ${contextHtml}
             </div>
             <div class="session-card-actions">
                 <button class="${actionButtonClass} reopen-btn-text" data-action="reopen">${actionButtonText}</button>
-                <button class="danger" data-action="close" title="${t('common.stop')} session"><i class="fas fa-times"></i></button>
+                <button class="danger" data-action="close" title="${escapeHtml(`${t('common.stop')}: ${String(session.app_name)}`)}"><i class="fas fa-times"></i></button>
             </div>
         `;
     sessionsListContainer.appendChild(card);
@@ -255,7 +255,7 @@ function renderAppCards(apps: Fields[], defaultAppId: unknown = null): void {
   if (recommendedApps.length > 0) {
     const recommendedHeader = document.createElement('div');
     recommendedHeader.className = 'app-section-header';
-    recommendedHeader.textContent = 'Recommended';
+    recommendedHeader.textContent = t('popup.launchView.recommended');
     appGridContainer.appendChild(recommendedHeader);
 
     const grid = document.createElement('div');
@@ -269,7 +269,7 @@ function renderAppCards(apps: Fields[], defaultAppId: unknown = null): void {
       const allAppsHeader = document.createElement('div');
       allAppsHeader.className = 'app-section-header';
       allAppsHeader.style.marginTop = '1rem';
-      allAppsHeader.textContent = 'All Apps';
+      allAppsHeader.textContent = t('popup.launchView.allApps');
       appGridContainer.appendChild(allAppsHeader);
     }
     const grid = document.createElement('div');
@@ -568,7 +568,7 @@ async function closeSession(sessionId: string): Promise<void> {
     }
   } catch (error) {
     console.error('Failed to close session:', error);
-    setStatus(t('popup.status.errorClosingSession', { message: messageOf(error) || 'Unknown error' }), true);
+    setStatus(t('popup.status.errorClosingSession', { message: messageOf(error) || t('common.error') }), true);
     closeButton.disabled = false;
     closeButton.innerHTML = '<i class="fas fa-times"></i>';
   }
@@ -786,7 +786,7 @@ async function handleLaunch(): Promise<void> {
       endpoint = '/api/launch/file_path';
       payload.filename = sealskinContext.filename;
       if (home === 'cleanroom') {
-        throw new Error("Cannot open a server-side file in 'Cleanroom' mode. Please select a persistent storage directory.");
+        throw new Error(t('web.home.serverFileNeedsHome'));
       }
     } else {
       throw new Error(t('popup.status.unknownAction'));

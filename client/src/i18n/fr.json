@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Ouvrir la page dédiée au téléversement de fichiers"
     },
     "launchView": {
+      "recommended": "Recommandées",
+      "allApps": "Toutes les applications",
       "searchPlaceholder": "Rechercher des applications...",
       "uploadingFile": "Téléversement du fichier...",
       "cleanroom": "Salle Blanche (Éphémère)",

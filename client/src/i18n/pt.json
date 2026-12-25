@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Abrir página dedicada para envio de arquivos"
     },
     "launchView": {
+      "recommended": "Recomendados",
+      "allApps": "Todos os aplicativos",
       "searchPlaceholder": "Pesquisar aplicativos...",
       "uploadingFile": "Enviando arquivo...",
       "cleanroom": "Sala Limpa (Efêmero)",

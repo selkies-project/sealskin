@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Åbn dedikeret side for filupload"
     },
     "launchView": {
+      "recommended": "Anbefalet",
+      "allApps": "Alle programmer",
       "searchPlaceholder": "Søg efter applikationer...",
       "uploadingFile": "Uploader fil...",
       "cleanroom": "Cleanroom (Midlertidig)",

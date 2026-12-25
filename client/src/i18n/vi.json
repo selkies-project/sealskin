@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Mở trang tải lên tệp chuyên dụng"
     },
     "launchView": {
+      "recommended": "Đề xuất",
+      "allApps": "Tất cả ứng dụng",
       "searchPlaceholder": "Tìm kiếm ứng dụng...",
       "uploadingFile": "Đang tải lên tệp...",
       "cleanroom": "Phòng sạch (Tạm thời)",

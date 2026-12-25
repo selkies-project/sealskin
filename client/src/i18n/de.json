@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Dedizierte Seite zum Hochladen von Dateien öffnen"
     },
     "launchView": {
+      "recommended": "Empfohlen",
+      "allApps": "Alle Anwendungen",
       "searchPlaceholder": "Anwendungen suchen...",
       "uploadingFile": "Datei wird hochgeladen...",
       "cleanroom": "Cleanroom (Temporär)",

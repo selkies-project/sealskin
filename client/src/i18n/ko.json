@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "전용 파일 업로드 페이지 열기"
     },
     "launchView": {
+      "recommended": "추천",
+      "allApps": "모든 애플리케이션",
       "searchPlaceholder": "애플리케이션 검색...",
       "uploadingFile": "파일 업로드 중...",
       "cleanroom": "클린룸 (임시)",

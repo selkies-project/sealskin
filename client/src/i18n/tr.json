@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Ayrı dosya yükleme sayfasını aç"
     },
     "launchView": {
+      "recommended": "Önerilen",
+      "allApps": "Tüm uygulamalar",
       "searchPlaceholder": "Uygulamaları ara...",
       "uploadingFile": "Dosya yükleniyor...",
       "cleanroom": "Temiz Oda (Geçici)",

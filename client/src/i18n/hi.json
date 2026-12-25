@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "समर्पित फ़ाइल अपलोड पृष्ठ खोलें"
     },
     "launchView": {
+      "recommended": "अनुशंसित",
+      "allApps": "सभी एप्लिकेशन",
       "searchPlaceholder": "एप्लिकेशन खोजें...",
       "uploadingFile": "फ़ाइल अपलोड हो रही है...",
       "cleanroom": "क्लीनरूम (अस्थायी)",

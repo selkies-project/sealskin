@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "専用のファイルアップロードページを開く"
     },
     "launchView": {
+      "recommended": "おすすめ",
+      "allApps": "すべてのアプリケーション",
       "searchPlaceholder": "アプリケーションを検索...",
       "uploadingFile": "ファイルをアップロード中...",
       "cleanroom": "クリーンルーム（一時的）",

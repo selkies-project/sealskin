@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "เปิดหน้าอัปโหลดไฟล์โดยเฉพาะ"
     },
     "launchView": {
+      "recommended": "แนะนำ",
+      "allApps": "แอปพลิเคชันทั้งหมด",
       "searchPlaceholder": "ค้นหาแอปพลิเคชัน...",
       "uploadingFile": "กำลังอัปโหลดไฟล์...",
       "cleanroom": "ห้องปลอดเชื้อ (ชั่วคราว)",

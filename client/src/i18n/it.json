@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "Apri pagina dedicata al caricamento file"
     },
     "launchView": {
+      "recommended": "Consigliate",
+      "allApps": "Tutte le applicazioni",
       "searchPlaceholder": "Cerca applicazioni...",
       "uploadingFile": "Caricamento file...",
       "cleanroom": "Cleanroom (Effimero)",

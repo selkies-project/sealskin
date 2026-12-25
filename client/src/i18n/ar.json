@@ -2319,6 +2319,8 @@
       "uploadFilesTitle": "فتح صفحة تحميل الملفات المخصصة"
     },
     "launchView": {
+      "recommended": "موصى بها",
+      "allApps": "كل التطبيقات",
       "searchPlaceholder": "بحث في التطبيقات...",
       "uploadingFile": "جاري تحميل الملف...",
       "cleanroom": "غرفة نظيفة (مؤقتة)",

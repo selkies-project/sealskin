@@ -2366,6 +2366,8 @@
       "uploadFilesTitle": "Open dedicated file upload page"
     },
     "launchView": {
+      "recommended": "Recommended",
+      "allApps": "All applications",
       "searchPlaceholder": "Search applications...",
       "uploadingFile": "Uploading file...",
       "cleanroom": "Cleanroom (Ephemeral)",
