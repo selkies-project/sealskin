@@ -1419,6 +1419,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let isInitializingMedia = false;
     let isMicOn = false;
     let isWebcamOn = false;
+    // Why the last capture came without a camera.
+    let cameraRefusal = '';
     let preferredMicId = localStorage.getItem('collab_preferredMicId') || null;
     let preferredCamId = localStorage.getItem('collab_preferredCamId') || null;
     let localAudioAnalyser: AnalyserNode | null = null;
@@ -1741,36 +1743,50 @@ document.addEventListener('DOMContentLoaded', () => {
         claimRecordingAudioSession();
 
         try {
-            const audioConstraints = {
-                deviceId: preferredMicId ? { exact: preferredMicId } : undefined,
+            // A device chosen once may be unplugged by now: asked for strictly first, then as a wish.
+            const chosen = (id: string | null, strict: boolean): ConstrainDOMString | undefined => (id ? (strict ? { exact: id } : { ideal: id }) : undefined);
+            const audioConstraints = (strict: boolean): MediaTrackConstraints => ({
+                deviceId: chosen(preferredMicId, strict),
                 echoCancellation: true,
                 noiseSuppression: true,
                 autoGainControl: true,
                 sampleRate: 48000,
                 channelCount: 1,
-            };
+            });
 
-            const videoConstraints = {
-                deviceId: preferredCamId ? { exact: preferredCamId } : undefined,
+            const videoConstraints = (strict: boolean): MediaTrackConstraints => ({
+                deviceId: chosen(preferredCamId, strict),
                 width: WEBCAM_WIDTH,
                 height: WEBCAM_HEIGHT,
                 frameRate: 30
-            };
+            });
 
-            const audio = RULES.microphones ? audioConstraints : false;
+            const capture = async (video: boolean): Promise<MediaStream> => {
+                const asked = (strict: boolean): MediaStreamConstraints => ({
+                    audio: audio && audioConstraints(strict),
+                    video: video && videoConstraints(strict),
+                });
+                try {
+                    return await navigator.mediaDevices.getUserMedia(asked(true));
+                } catch (err) {
+                    const gone = isRecord(err) && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError');
+                    if (!gone || (!preferredMicId && !preferredCamId)) throw err;
+                    return navigator.mediaDevices.getUserMedia(asked(false));
+                }
+            };
+            const audio = RULES.microphones;
+            cameraRefusal = '';
             let stream: MediaStream;
             try {
-                stream = await navigator.mediaDevices.getUserMedia({
-                    audio,
-                    video: RULES.webcams ? videoConstraints : false
-                });
+                stream = await capture(RULES.webcams);
             } catch (err) {
                 if (!audio && quiet) {
                     console.warn('[Media] no camera to join with:', err);
                     return false;
                 }
                 if (!audio || !RULES.webcams) throw err;
-                stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+                cameraRefusal = messageOf(err) ?? String(err);
+                stream = await capture(false);
             }
             localStream = stream;
             const hasAudio = stream.getAudioTracks().length > 0;
@@ -1823,7 +1839,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if ((type === 'mic' && !RULES.microphones) || (type === 'video' && !RULES.webcams)) return;
         unlockAllAudio();
 
-        if (!mediaInitialized) {
+        // Joined with the microphone alone, the camera is asked for again: it may be allowed or plugged in by now.
+        const lacksCamera = type === 'video' && !localStream?.getVideoTracks().length;
+        if (!mediaInitialized || lacksCamera) {
             isInitializingMedia = true;
             try {
                 const success = await startMedia();
@@ -1847,6 +1865,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 sendControlMessage('video_state', isWebcamOn);
             } else {
                 isWebcamOn = false;
+                showNotice(t('alerts.mediaAccessError', { message: cameraRefusal }));
             }
         }
 
