@@ -1,0 +1,32 @@
+/**
+ * The dialog that installs an application and edits an installed one.
+ * @module
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { fields } from '../src/lib/narrow.ts';
+import { openOptions, openSection } from './options-page.ts';
+import { settle } from './page-dom.ts';
+
+const OFFICE = {
+  id: 'office', name: 'Office', source: 'A store that is gone', source_app_id: 'office', url: 'https://office.example.org', provider: 'docker', logo: '', users: ['all'], groups: ['all'],
+  home_directories: true, auto_update: false, app_template: 'Default', browser_policy: null,
+  provider_config: { image: 'office:1', port: 8443, type: 'app', extensions: ['odt', 'docx'], env: [{ name: 'LANG', value: 'ko_KR.UTF-8' }], docker_overrides: { shm_size: '2g' }, nvidia_support: false, dri3_support: true, url_support: false, open_support: true, autostart: true },
+};
+const page = await openOptions({ '/api/admin/apps/installed': [OFFICE], 'PUT /api/admin/apps/installed/office': OFFICE });
+
+void test('an edit of one field leaves what the dialog does not show as it was', async () => {
+  await openSection(page, 'InstalledApps');
+  page.get('#installed-apps-table button.warning').click();
+  page.get('#install-auto-update').click();
+  page.get('#app-install-form button[type="submit"]').click();
+  await settle();
+  const sent = page.calls.filter(({ method }) => method === 'PUT').map(({ body }) => fields(body));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].auto_update, true);
+  assert.equal(sent[0].url, OFFICE.url);
+  const { custom_autostart_script_b64: x11, custom_autostart_wayland_script_b64: wayland, ...config } = fields(sent[0].provider_config);
+  assert.deepEqual([x11, wayland], ['', '']);
+  assert.deepEqual(config, OFFICE.provider_config);
+});

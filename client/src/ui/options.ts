@@ -5913,22 +5913,27 @@ function bindEvents(): void {
 
     const gpu = $('install-gpu-support', 'input').checked;
     const sourceAppId = $('install-source-app-id', 'input').value;
-    const sourceApp = adminData.availableApps.find((a) => a.id === sourceAppId);
-    const sourceConfig = fields(sourceApp?.provider_config);
+    // The form shows a part of an application: an installed one keeps the rest as it is, a new one takes it from its store.
+    const installed = isEditing ? adminData.installedApps.find((a) => a.id === appId) : undefined;
+    const from = installed ?? adminData.availableApps.find((a) => a.id === sourceAppId);
+    const config = fields(from?.provider_config);
+    // The switch stands for both kinds of GPU, so one kind alone stays that way while the switch is left on.
+    const gpuKept = installed && gpu && Boolean(config.nvidia_support || config.dri3_support);
     const autostartValue = $('install-autostart-script', 'textarea').value;
     const autostartWaylandValue = $('install-autostart-wayland-script', 'textarea').value;
 
     const providerConfig: Fields = {
+      ...(installed ? config : {}),
       image: $('install-app-image', 'input').value,
-      port: sourceConfig.port || 3000,
-      type: sourceConfig.type || 'app',
-      extensions: sourceConfig.extensions || [],
-      nvidia_support: gpu,
-      dri3_support: gpu,
+      port: config.port || 3000,
+      type: config.type || 'app',
+      extensions: config.extensions || [],
+      nvidia_support: gpuKept ? Boolean(config.nvidia_support) : gpu,
+      dri3_support: gpuKept ? Boolean(config.dri3_support) : gpu,
       url_support: $('install-url-support', 'input').checked,
       open_support: $('install-open-support', 'input').checked,
-      autostart: sourceConfig.autostart || false,
-      env: [],
+      autostart: config.autostart || false,
+      env: installed ? listOf(config.env) : [],
     };
     const payload = {
       id: appId,
@@ -5942,8 +5947,8 @@ function bindEvents(): void {
       app_template: $('install-app-template', 'select').value,
       browser_policy: $('install-browser-policy', 'select').value || null,
       logo: installIcon.value,
-      url: sourceApp?.url || '',
-      provider: sourceApp?.provider || 'docker',
+      url: from?.url || '',
+      provider: from?.provider || 'docker',
       provider_config: providerConfig,
     };
 
