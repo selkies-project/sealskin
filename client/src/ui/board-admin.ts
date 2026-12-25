@@ -283,7 +283,7 @@ export function attachAdmin(core: AdminCore): void {
   function mappingRows(mappings: unknown): string {
     const given = recordsOf(mappings);
     const rows: Fields[] = given.length ? given : [{ field: '', label: '', format: 'text', suffix: '' }];
-    return rows.map((row) => `<div class="map-row">
+    return rows.map((row) => `<div class="map-row" data-kept="${escapeHtml(JSON.stringify(row))}">
       ${input('map-field', typeof row.field === 'string' ? row.field : JSON.stringify(row.field), `placeholder="${escapeHtml(t('web.board.mapField'))}"`)}
       ${input('map-label', row.label || '', `placeholder="${escapeHtml(t('web.board.label'))}"`)}
       ${select('map-format', FORMATS.map((format) => [format, format]), row.format || 'text')}
@@ -304,17 +304,34 @@ export function attachAdmin(core: AdminCore): void {
           <div class="inline-row">${field(t('web.board.rowsValue'), input('rows-label', rowsOf.label || '', 'placeholder="status"'))}${field(t('web.board.rowsLimit'), input('rows-limit', rowsOf.limit || 8, 'inputmode="numeric" class="narrow"'))}</div></div>`);
   }
 
-  function readApi(win: HTMLElement, prefix = ''): Fields {
+  /** A field of the answer: its path, or an object where it was written as one. */
+  const fieldOf = (text: string): unknown => {
+    try {
+      return text.startsWith('{') ? JSON.parse(text) : text;
+    } catch (e) {
+      return text;
+    }
+  };
+
+  /**
+   * The request and the values of an `api` widget as the form has them.
+   * @param win The form.
+   * @param prefix What its fields' names start with.
+   * @param kept The configuration it was opened with, whose settings the form does not show stay.
+   * @returns The configuration.
+   */
+  function readApi(win: HTMLElement, prefix = '', kept: Fields = {}): Fields {
     const value = (name: string): string => { const found = named(win, name); return found ? found.value.trim() : ''; };
     const config: Fields = { url: value(`${prefix}url`), method: value(`${prefix}method`) || 'GET', headers: readHeaders(value(`${prefix}headers`)), body: value(`${prefix}body`) };
     if (prefix) return config;
     config.display = value('display');
     if (config.display === 'dynamic-list') {
-      config.mappings = { items: value('rows-items'), name: value('rows-name'), label: value('rows-label'), limit: Number(value('rows-limit')) || 8 };
+      config.mappings = { ...(Array.isArray(kept.mappings) ? {} : fields(kept.mappings)), items: value('rows-items'), name: value('rows-name'), label: value('rows-label'), limit: Number(value('rows-limit')) || 8 };
     } else {
       config.mappings = [...win.querySelectorAll('.map-row')].map((row) => {
         const part = (name: string): string => control(row, name).value.trim();
-        return { field: part('map-field'), label: part('map-label'), format: part('map-format'), suffix: part('map-suffix') };
+        const held = row instanceof HTMLElement ? fields(JSON.parse(row.dataset.kept || '{}')) : {};
+        return { ...held, field: fieldOf(part('map-field')), label: part('map-label'), format: part('map-format'), suffix: part('map-suffix') };
       }).filter((mapping) => mapping.field);
     }
     return config;
@@ -349,14 +366,16 @@ export function attachAdmin(core: AdminCore): void {
     return '';
   }
 
-  function readType(win: HTMLElement, type: unknown): Fields {
+  function readType(win: HTMLElement, type: unknown, kept: Fields): Fields {
     const value = (name: string): string => { const found = named(win, name); return found ? found.value.trim() : ''; };
-    if (type === 'clock') return { timezone: value('timezone'), label: value('label') };
-    if (type === 'weather') return { latitude: Number(value('latitude')), longitude: Number(value('longitude')), label: value('label'), units: value('units') };
+    // A decimal comma is one of the number's own; a blank is no place on the equator.
+    const degrees = (name: string): number | null => { const text = value(name).replace(',', '.'); return text === '' ? null : Number(text); };
+    if (type === 'clock') return { ...kept, timezone: value('timezone'), label: value('label') };
+    if (type === 'weather') return { latitude: degrees('latitude'), longitude: degrees('longitude'), label: value('label'), units: value('units') };
     if (type === 'stocks') return { symbols: value('symbols').split(/[\s,]+/).filter(Boolean) };
-    if (type === 'feed') return { urls: lines(value('urls')), limit: Number(value('limit')) || 8 };
-    if (type === 'calendar') return { urls: lines(value('urls')), days: Number(value('days')) || 14 };
-    if (type === 'api') return readApi(win);
+    if (type === 'feed') return { ...kept, urls: lines(value('urls')), limit: Number(value('limit')) || 8 };
+    if (type === 'calendar') return { ...kept, urls: lines(value('urls')), days: Number(value('days')) || 14 };
+    if (type === 'api') return readApi(win, '', kept);
     if (type === 'monitor') return { sites: lines(value('sites')).map((line) => ({ name: line.split('|')[0].trim(), url: (line.split('|')[1] || '').trim() })) };
     if (type === 'text') {
       const utc = (name: string): string => (value(name) ? new Date(value(name)).toISOString() : '');
@@ -381,7 +400,7 @@ export function attachAdmin(core: AdminCore): void {
     };
     const read = (win: HTMLElement): Fields => {
       const value = (name: string): string => control(win, name).value.trim();
-      return { ...item, name: value('name'), type: item.type, config: readType(win, item.type), groups: list(value('groups')), users: list(value('users')), refresh: Number(value('refresh')) || 0, w: Number(value('w')) || 3, h: Number(value('h')) || 2 };
+      return { ...item, name: value('name'), type: item.type, config: readType(win, item.type, fields(item.config)), groups: list(value('groups')), users: list(value('users')), refresh: Number(value('refresh')) || 0, w: Number(value('w')) || 3, h: Number(value('h')) || 2 };
     };
     const win = openWindow({
       title: t(widget ? 'web.board.editWidget' : 'web.board.addWidget'),
@@ -413,7 +432,7 @@ export function attachAdmin(core: AdminCore): void {
       const role = closestTo(event, '[data-role]')?.dataset.role;
       if (role === 'map-add') query(win, '.map-rows').insertAdjacentHTML('beforeend', mappingRows([]));
       else if (role === 'map-remove') closestTo(event, '.map-row')?.remove();
-      else if (role === 'homepage') homepageWindow(item);
+      else if (role === 'homepage') homepageWindow(read(win));
       else if (role === 'opml') {
         const file = await core.pickFile('.opml,.xml,text/xml,text/x-opml');
         const feeds = file ? opmlFeeds(file.text) : [];
