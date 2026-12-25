@@ -197,6 +197,55 @@ void test('an upload is canceled between its pieces, and what is waiting never b
   assert.equal(finished().length - before, 1);
 });
 
+/** Node reads files, but has no `FileReader`. */
+class Reader {
+  result = '';
+  onload = (): void => {};
+  readAsDataURL(blob: Blob): void {
+    void blob.arrayBuffer().then((bytes) => { this.result = `data:;base64,${Buffer.from(bytes).toString('base64')}`; this.onload(); });
+  }
+}
+Object.assign(globalThis, { FileReader: Reader });
+const statuses = (): string[] => calls.filter(({ url }) => url === '/api/upload/chunk' || url.startsWith('/api/files/upload_to_dir')).map(({ url }) => url.split('/')[3]);
+
+/** The state shown of the one file in the upload window. */
+function shownStatus(): string {
+  const list = element('upload-progress-list');
+  const [row] = /data-upload-id="[\w-]+"/.exec(list.innerHTML) ?? [];
+  return list.querySelector(`[${row}]`).querySelector('.status').textContent;
+}
+
+void test('a chunk on a slow uplink and a large file being put together are waited for', async () => {
+  answers['/api/upload/initiate'] = { upload_id: 'u' };
+  openHome('work');
+  await settle(100);
+  const { setTimeout: later } = globalThis;
+  // Minutes pass in moments: each of the two answers takes five.
+  Object.assign(globalThis, { setTimeout: (run: () => void, ms: number) => later(run, ms >= 60_000 ? ms / 3000 : ms) });
+  const slow = (): Promise<object> => new Promise((resolve) => { later(resolve, 100, {}); });
+  answers['/api/upload/chunk'] = slow;
+  answers['/api/files/upload_to_dir/work'] = slow;
+  const before = statuses().length;
+  try {
+    pick('file-upload-input', [new File(['slow'], 'slow.txt')]);
+    await settle(400);
+  } finally {
+    globalThis.setTimeout = later;
+  }
+  assert.deepEqual(statuses().slice(before), ['chunk', 'upload_to_dir']);
+  assert.equal(shownStatus(), 'files.uploadStatus.completed');
+});
+
+void test('a chunk that is stuck on its way does not hold the canceling up', async () => {
+  answers['/api/upload/chunk'] = () => new Promise(() => {});
+  pick('file-upload-input', [new File(['stuck'], 'stuck.txt')]);
+  await settle(60);
+  element('cancel-upload-btn').send('click');
+  await settle(30);
+  assert.equal(element('close-upload-modal-btn').hidden, false);
+  assert.equal(shownStatus(), 'files.uploadStatus.canceled');
+});
+
 /** Tick a file of the list. */
 function select(path: string): void {
   const box = new Stand('input');

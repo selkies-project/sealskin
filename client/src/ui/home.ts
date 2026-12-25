@@ -1016,7 +1016,7 @@ async function handToSession(session: Fields, opening: Fields, flight: Flight): 
     Object.assign(flight, { stage: 'uploading', detail: { done, total } });
     showFlight(flight);
   });
-  await secureFetch(`${at}/send_file`, { method: 'POST', body: JSON.stringify(upload) });
+  await secureFetch(`${at}/send_file`, { method: 'POST', body: JSON.stringify(upload) }, { timeout: 0 });
   return true;
 }
 

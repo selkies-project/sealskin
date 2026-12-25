@@ -6,7 +6,7 @@
  */
 
 import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
-import { secureFetch, whileSending } from '../lib/api.ts';
+import { secureFetch, sendChunk, whileSending } from '../lib/api.ts';
 import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { confirmDialog, holdFocus, noticeDialog } from '../lib/modal.ts';
@@ -765,6 +765,9 @@ async function uploadAll(home: string, tasks: UploadTask[]): Promise<void> {
 }
 
 async function uploadFile(uploadId: string, home: string, { file, path }: UploadTask, canceled: AbortSignal): Promise<void> {
+  // Canceled, a chunk that is stuck on its way is not waited for.
+  const gone = new Promise<never>((_, reject) => { canceled.addEventListener('abort', () => reject(new Error('canceled'))); });
+  gone.catch(() => {});
   try {
     canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'initiating', 0);
@@ -775,29 +778,19 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
 
     const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
     for (let i = 0; i < totalChunks; i++) {
-      const chunk = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size));
-      const chunkDataB64 = await new Promise<string | undefined>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(chunk);
-      });
-
       canceled.throwIfAborted();
-      await secureFetch('/api/upload/chunk', {
-        method: 'POST',
-        body: JSON.stringify({ upload_id: serverUploadId, chunk_index: i, chunk_data_b64: chunkDataB64 }),
-      });
+      await Promise.race([sendChunk(serverUploadId, i, file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size))), gone]);
       const progress = totalChunks > 1 ? Math.round(((i + 1) / totalChunks) * 95) : 95;
       updateUploadStatus(uploadId, 'uploading', progress);
     }
 
     canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'finalizing', 98);
+    // The server puts a large file together, which takes it a while.
     await secureFetch(`/api/files/upload_to_dir/${home}`, {
       method: 'POST',
       body: JSON.stringify({ path, filename: file.name, upload_id: serverUploadId, total_chunks: totalChunks }),
-    });
+    }, { timeout: 0 });
 
     updateUploadStatus(uploadId, 'completed', 100);
   } catch (error) {

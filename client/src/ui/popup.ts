@@ -590,7 +590,7 @@ async function handleSendFileToSession(sessionId: string): Promise<void> {
     await secureFetch(`/api/sessions/${sessionId}/send_file`, {
       method: 'POST',
       body: JSON.stringify({ filename, upload_id: uploadId, total_chunks: totalChunks }),
-    });
+    }, { timeout: 0 });
 
     const session = activeSessions.find((s) => s.session_id === sessionId);
     void reopenOrFocusSession(session);
@@ -643,7 +643,7 @@ async function handleUploadToStorage(): Promise<void> {
         total_chunks: totalChunks,
         home_name: '_sealskin_shared_files',
       }),
-    });
+    }, { timeout: 0 });
 
     uploadStorageProgressContainer.style.display = 'none';
     uploadStorageFooter.style.display = 'none';

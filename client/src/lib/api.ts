@@ -135,6 +135,17 @@ export function mayLeave(question: string): boolean {
   return true;
 }
 
+/**
+ * Send one chunk of an upload, for as long as its way takes: on a slow uplink that is minutes.
+ * @param uploadId The upload.
+ * @param index The chunk's place.
+ * @param chunk Its bytes.
+ */
+export async function sendChunk(uploadId: unknown, index: number, chunk: Blob): Promise<void> {
+  const body = JSON.stringify({ upload_id: uploadId, chunk_index: index, chunk_data_b64: await readBlobAsBase64(chunk) });
+  await secureFetch('/api/upload/chunk', { method: 'POST', body }, { timeout: 0 });
+}
+
 /** How `uploadInChunks` sends a file. */
 export interface UploadOptions {
   /** Bytes per chunk (default 1 MiB). */
@@ -162,12 +173,7 @@ async function sendInChunks(blob: Blob, filename: string, opts: UploadOptions): 
   }));
   const totalChunks = Math.ceil(blob.size / chunkSize);
   for (let i = 0; i < totalChunks; i++) {
-    const chunk = blob.slice(i * chunkSize, Math.min((i + 1) * chunkSize, blob.size));
-    const chunkDataB64 = await readBlobAsBase64(chunk);
-    await secureFetch('/api/upload/chunk', {
-      method: 'POST',
-      body: JSON.stringify({ upload_id: uploadId, chunk_index: i, chunk_data_b64: chunkDataB64 }),
-    });
+    await sendChunk(uploadId, i, blob.slice(i * chunkSize, Math.min((i + 1) * chunkSize, blob.size)));
     if (opts.onProgress) opts.onProgress(i + 1, totalChunks);
   }
   return { uploadId, totalChunks };
