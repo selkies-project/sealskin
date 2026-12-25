@@ -40,7 +40,7 @@ class Element {
   textContent = '';
   classList = { add() {}, remove() {} };
   src = '';
-  contentWindow?: { postMessage(): void };
+  contentWindow?: { postMessage(): void; location: { replace(url: string): void } };
 
   constructor(tag: string) {
     this.tagName = tag.toUpperCase();
@@ -72,7 +72,8 @@ function walk(root: Element): Element[] {
 
 const panel = new Element('div');
 const iframe = new Element('iframe');
-iframe.contentWindow = { postMessage() {} };
+const replaced: string[] = [];
+iframe.contentWindow = { postMessage() {}, location: { replace(url) { replaced.push(url); } } };
 let onWindowMessage: Listener | null = null;
 const byId: Record<string, Element> = { 'host-panel': panel, 'app-frame': iframe };
 Object.assign(globalThis, {
@@ -197,4 +198,19 @@ void test('a refused handshake under a served page takes the frame over', async 
   });
   assert.equal(iframe.hidden, true);
   assert.equal(shown().title, en('refusedOlderTitle'));
+});
+
+void test('the web app turns the frame with no history beside its own address', async () => {
+  iframe.src = '';
+  const pages: string[] = [];
+  initHost({
+    shell: 'web',
+    launcher: 'home',
+    connect() {},
+    onPageChange: (page) => { pages.push(page); },
+    transport: async ({ type }) => ({ success: true, data: type === 'getPublicConfig' ? CONFIG : 'https://127.0.0.1:8443' }),
+  });
+  await settled(() => pages.length > 0);
+  assert.deepEqual(pages, ['options']);
+  assert.deepEqual([replaced, iframe.src], [['https://127.0.0.1:8443/ui/options.html'], '']);
 });

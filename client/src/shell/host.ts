@@ -380,11 +380,21 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     }
   }
 
+  /**
+   * Turn the frame to a page. The web app keeps the page in its own address,
+   * so there the frame makes no history beside it: going back would stop
+   * between the two, on another page than the address names.
+   */
+  function turnFrame(url: string): void {
+    if (overrides.connect && iframe.contentWindow) iframe.contentWindow.location.replace(url);
+    else iframe.src = url;
+  }
+
   function loadConnect(): void {
     if (overrides.connect) {
       framedConnect = false;
       showPanel('loading');
-      iframe.src = 'about:blank';
+      turnFrame('about:blank');
       page = 'connect';
       if (overrides.onPageChange) overrides.onPageChange(page);
       overrides.connect();
@@ -394,7 +404,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     setPlainNotice(null);
     host.setExpectedOrigin(location.origin && location.origin !== 'null' ? location.origin : null);
     showPanel(null);
-    iframe.src = 'connect.html';
+    turnFrame('connect.html');
     page = 'connect';
     if (overrides.onPageChange) overrides.onPageChange(page);
   }
@@ -407,7 +417,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     showPanel('loading');
     iframe.hidden = false;
     const query = new URLSearchParams(pageParams).toString();
-    iframe.src = `${base.replace(/\/$/, '')}/ui/${target}.html${query ? `?${query}` : ''}`;
+    turnFrame(`${base.replace(/\/$/, '')}/ui/${target}.html${query ? `?${query}` : ''}`);
     readyTimer = setTimeout(() => {
       showPanel('unreachable', 'The web interface did not respond in time.');
     }, READY_TIMEOUT_MS);
