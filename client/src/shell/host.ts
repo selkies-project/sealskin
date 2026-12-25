@@ -228,10 +228,13 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
   function showPanel(kind: string | null, detail = ''): void {
     if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
     clearTimeout(wayOutTimer);
+    // The button that asked for this goes with its panel; the focus moves on to what took its place.
+    const focused = panel.contains(document.activeElement);
     panel.innerHTML = '';
     if (!kind) {
       panel.hidden = true;
       iframe.hidden = false;
+      if (focused) iframe.focus();
       return;
     }
     iframe.hidden = true;
@@ -239,6 +242,9 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
 
     const box = document.createElement('div');
     box.className = 'host-box';
+    // Read out as it appears; waiting interrupts nobody.
+    box.setAttribute('role', kind === 'loading' ? 'status' : 'alert');
+    box.tabIndex = -1;
     const logo = document.createElement('img');
     logo.src = 'icons/icon128.png';
     logo.alt = 'SealSkin';
@@ -334,6 +340,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     }
     if (actions.childElementCount) box.appendChild(actions);
     panel.appendChild(box);
+    if (focused) box.focus();
   }
 
   let notice: HTMLDivElement | null = null;

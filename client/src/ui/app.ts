@@ -439,6 +439,7 @@ function bindShell(): void {
     }
   });
   $$('.wordmark').forEach((mark) => { mark.textContent = brandName; });
+  $('#app-frame').title = brandName;
   $$('.sign-out').forEach((button) => {
     query(button, 'span').textContent = t('options.dashboard.signOut');
     button.addEventListener('click', signOut);

@@ -91,6 +91,9 @@ html.host-noticed #app-frame { flex: 1 1 auto; height: auto; min-height: 0; }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* Focused by script alone, to be read from its start. */
+.host-box:focus { outline: none; }
+
 /* Centered by its margins, which give way where the panel is lower than it, so that all of it scrolls. */
 .host-box {
   margin: auto;

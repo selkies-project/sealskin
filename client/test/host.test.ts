@@ -30,6 +30,10 @@ interface WindowMessage {
 }
 type Listener = (event: WindowMessage) => unknown;
 
+/** What holds the focus of the stand-in document. */
+let focused: unknown = null;
+const setFocus = (element: unknown): void => { focused = element; };
+
 class Element {
   tagName: string;
   children: Element[] = [];
@@ -56,6 +60,8 @@ class Element {
   before(): void {}
   remove(): void {}
   setAttribute(): void {}
+  contains(other: unknown): boolean { return walk(this).some((el) => el === other); }
+  focus(): void { setFocus(this); }
   addEventListener(type: string, listener: Listener): void { (this.listeners[type] ||= []).push(listener); }
   get childElementCount(): number { return this.children.length; }
   set innerHTML(_html: string) { this.children = []; }
@@ -91,6 +97,7 @@ Object.assign(globalThis, {
     getElementById: (id: string) => byId[id] || null,
     createElement: (tag: string) => new Element(tag),
     querySelector: () => null,
+    get activeElement() { return focused; },
   },
 });
 const { initHost } = await import('../src/shell/host.ts');
@@ -252,4 +259,22 @@ void test('a server that does not answer can be left for another connection, and
   } finally {
     mock.timers.reset();
   }
+});
+
+void test('the focus stays in the panel a button of it brings, and goes to the page that takes its place', async () => {
+  let base: unknown = failed(new Error('Could not reach https://127.0.0.1:8443.'));
+  const started = initHost({
+    shell: 'extension',
+    transport: async ({ type }) => (type === 'getUiBase' ? base : { success: true, data: CONFIG }),
+  });
+  const title = (): string | undefined => walk(panel).find((el) => el.tagName === 'H2')?.textContent;
+  await settled(() => title() === en('unreachableTitle'));
+  focused = walk(panel).find((el) => el.textContent === en('retry'));
+  await started.boot();
+  assert.equal(title(), en('unreachableTitle'));
+  assert.equal(focused, panel.children[0]);
+  base = { success: true, data: 'https://127.0.0.1:8443' };
+  await started.boot();
+  await onWindowMessage?.({ data: { sealskin: 1, id: 1, type: 'hello', payload: { bridge: 1 } }, source: iframe.contentWindow, origin: 'https://127.0.0.1:8443' });
+  assert.equal(focused, iframe);
 });
