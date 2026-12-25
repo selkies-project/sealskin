@@ -810,6 +810,30 @@ function contextMenuLabel(key: string): string {
   return table[key] || contextMenuTitles.en[key];
 }
 
+/**
+ * The name of the file an address leads to, as a reader would write it.
+ * @param url The address, or nothing for a click that carried none.
+ * @returns The name; one made up where the address has none.
+ */
+function getFilenameFromUrl(url: string | undefined): string {
+  // The picture is in the address itself, whose type gives the extension an application is picked by.
+  const [, subtype] = /^data:\w+\/(?:x-)?([\w-]+)/i.exec(url ?? '') ?? [];
+  if (subtype) return `file_from_url.${subtype}`;
+  try {
+    const { pathname } = new URL(String(url));
+    const name = pathname.substring(pathname.lastIndexOf('/') + 1);
+    try {
+      // An encoded slash is a letter of the name to the server it came from, and no part of a file's name here.
+      return decodeURIComponent(name).replace(/[/\\\p{Cc}]/gu, '_') || 'file_from_url';
+    } catch (e) {
+      return name;
+    }
+  } catch (e) {
+    console.warn('Could not parse URL to get filename:', url);
+    return 'unknown_file';
+  }
+}
+
 const contextMenus = chrome.contextMenus;
 if (chrome.runtime && chrome.runtime.onInstalled && contextMenus && contextMenus.create) {
   chrome.runtime.onInstalled.addListener(() => {
@@ -857,17 +881,6 @@ if (contextMenus && contextMenus.onClicked) {
     }
 
     let context: Fields | null = null;
-
-    // A click that carries no address names its file as one that does not parse.
-    const getFilenameFromUrl = (url: string | undefined): string => {
-      try {
-        const pathname = new URL(String(url)).pathname;
-        return pathname.substring(pathname.lastIndexOf('/') + 1) || 'file_from_url';
-      } catch (e) {
-        console.warn('Could not parse URL to get filename:', url);
-        return 'unknown_file';
-      }
-    };
 
     if (menuItemId === 'sealskin-open-url') {
       context = {
