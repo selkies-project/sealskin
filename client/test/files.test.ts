@@ -284,6 +284,7 @@ void test('a deletion is told as done once the server has made it, and as failed
   answers['/api/files/delete/work'] = { message: 'Deletion task started.', task_id: 'd1' };
   answers['/api/files/delete_status/d1'] = () => (++asked < 2 ? { status: 'processing', message: null } : { status: 'completed', message: '' });
   select('/old.txt');
+  element('delete-selected-btn').focus();
   element('delete-selected-btn').send('click');
   await settle(20);
   confirmed();
@@ -294,6 +295,7 @@ void test('a deletion is told as done once the server has made it, and as failed
   assert.equal(asked, 2);
   assert.equal(listed(), early + 1, 'the folder is listed again once the files are gone');
   assert.match(toast(), /success/);
+  assert.ok(Stand.focused === element('select-all-check'), 'the button is gone, the focus is not');
 
   answers['/api/files/delete_status/d1'] = { status: 'error', message: 'Directory cannot be deleted because of perms' };
   select('/old.txt');

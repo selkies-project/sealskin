@@ -417,13 +417,19 @@ function renderPagination(data: Fields): void {
     `;
 }
 
+/** Hide a view's button for what is selected; the focus on it goes to the box that selects, not to the top of the page. */
+function hideDelete(button: HTMLElement, selectAll: HTMLElement): void {
+  if (document.activeElement === button) selectAll.focus({ preventScroll: true });
+  button.style.display = 'none';
+}
+
 function updateSelectionUI(): void {
   const count = state.selectedItems.size;
   if (count > 0) {
     deleteSelectedBtn.style.display = 'inline-flex';
     selectionCountSpan.textContent = String(count);
   } else {
-    deleteSelectedBtn.style.display = 'none';
+    hideDelete(deleteSelectedBtn, selectAllCheckbox);
   }
   const totalRows = fileListBody.querySelectorAll('tr:not(.empty-row)').length;
   selectAllCheckbox.checked = count > 0 && count === totalRows;
@@ -436,7 +442,7 @@ function updateSelectionUIShares(): void {
     deleteSelectedSharesBtn.style.display = 'inline-flex';
     selectionCountSharesSpan.textContent = String(count);
   } else {
-    deleteSelectedSharesBtn.style.display = 'none';
+    hideDelete(deleteSelectedSharesBtn, selectAllSharesCheckbox);
   }
   const totalRows = sharesListBody.querySelectorAll('tr:not(.empty-row)').length;
   selectAllSharesCheckbox.checked = count > 0 && count === totalRows;
