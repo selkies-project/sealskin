@@ -461,9 +461,11 @@ async fn to_storage(
     let username = user.username.as_str();
     let storage = Path::new(&app.settings.storage_path);
     let home = text(&taken, "home_name");
-    if !users::home_dirs(storage, username)
-        .iter()
-        .any(|name| name == home)
+    // The shared files' own directory is made below.
+    if home != users::SHARED_FILES_DIR
+        && !users::home_dirs(storage, username)
+            .iter()
+            .any(|name| name == home)
     {
         return Err(HttpError::new(
             StatusCode::NOT_FOUND,
@@ -473,7 +475,7 @@ async fn to_storage(
     let total = taken["total_chunks"].as_i64().unwrap_or_default();
     let reassembled = reassemble(&app, username, text(&taken, "upload_id"), total).await?;
     let filename = text(&taken, "filename");
-    let destination = storage.join(username).join("_sealskin_shared_files");
+    let destination = storage.join(username).join(users::SHARED_FILES_DIR);
     let _ = fsutil::make_dirs(destination.clone(), 0o755).await;
     let size = size_of(&reassembled);
     let placed = place(

@@ -42,7 +42,8 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/api/files/launch_from_storage", post(launch_from_storage))
 }
 
-/// The resolved root of one of a user's home directories.
+/// The resolved root of one of a user's home directories, or of their shared files, which are
+/// there before their first session too.
 pub(in crate::api) fn home_base(
     app: &Shared,
     username: &str,
@@ -61,6 +62,9 @@ pub(in crate::api) fn home_base(
             &format!("Access to home directory '{home}' denied."),
         )
     };
+    if home == users::SHARED_FILES_DIR {
+        users::make_shared_files(storage, username);
+    }
     if !users::home_dirs(storage, username)
         .iter()
         .any(|name| name == home)

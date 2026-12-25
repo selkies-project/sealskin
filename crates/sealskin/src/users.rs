@@ -877,6 +877,18 @@ pub fn dir_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Make the directory of a user's shared files where no session has yet, as a session's start does.
+pub fn make_shared_files(storage: &Path, username: &str) {
+    let Some(path) = storage_of(storage, username).filter(|_| !reserved_name(username)) else {
+        return;
+    };
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o755);
+    if let Err(error) = builder.create(path.join(SHARED_FILES_DIR)) {
+        log::error!("Failed to create the shared files directory for {username}: {error}");
+    }
+}
+
 /// Make a home directory for a user, with the `Desktop/files` a session's file manager opens.
 ///
 /// # Errors

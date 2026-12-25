@@ -220,6 +220,55 @@ async fn a_user_holds_a_bounded_number_of_uploads_and_old_ones_go() {
     assert!(!stale.exists());
 }
 
+/// The shared files of a user no session of whom ever ran: listed as empty, and written to.
+#[tokio::test]
+async fn shared_files_are_there_before_the_first_session() {
+    for by in ["list", "folder", "upload", "storage"] {
+        let state = tempfile::tempdir().expect("a directory");
+        let (app, headers) = signed_in(state.path()).await;
+        let list = "/api/files/list/_sealskin_shared_files";
+        if by == "folder" {
+            let made = post(
+                &app,
+                &headers,
+                "/api/files/create_folder/_sealskin_shared_files",
+                json!({ "path": "/", "folder_name": "new" }),
+            )
+            .await;
+            assert_eq!(made.0, StatusCode::OK, "{made:?}");
+        }
+        if matches!(by, "upload" | "storage") {
+            let upload = start_upload(&app, &headers, 1).await;
+            assert_eq!(send(&app, &headers, &upload, 0, b"x").await, StatusCode::OK);
+            let mut body = json!({ "path": "/", "filename": "new", "upload_id": upload, "total_chunks": 1, "home_name": "_sealskin_shared_files" });
+            let path = if by == "upload" {
+                "/api/files/upload_to_dir/_sealskin_shared_files"
+            } else {
+                body.as_object_mut().expect("an object").remove("path");
+                "/api/upload/to_storage"
+            };
+            let placed = post(&app, &headers, path, body).await;
+            assert_eq!(placed.0, StatusCode::OK, "{placed:?}");
+        }
+        let (status, _, answer) = call_full(&app, "GET", list, &headers, "").await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let names: Vec<_> = answer["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["name"].clone())
+            .collect();
+        assert_eq!(
+            names,
+            if by == "list" {
+                vec![]
+            } else {
+                vec![json!("new")]
+            }
+        );
+    }
+}
+
 /// A share of the file `shared`, under a password where one is given, written as the server
 /// keeps shares, before the server starts.
 fn seed_share(state: &Path, share_id: &str, password: Option<&str>, expiry: Option<f64>) {
