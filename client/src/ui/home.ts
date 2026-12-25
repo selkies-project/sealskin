@@ -50,7 +50,7 @@ import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.
 import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { announce, byCodeUnits, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
-import { noticeDialog } from '../lib/modal.ts';
+import { holdFocus, noticeDialog } from '../lib/modal.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
 import { askHomeInUse, homeInUse, sessionUsing } from '../lib/home-in-use.ts';
 import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
@@ -173,6 +173,9 @@ let drawerApp: Fields | null = null;
 // The tile the launch window opened from, which it folds back into, and the fold under way.
 let anchorTile: Element | null = null;
 let closing: Animation | null = null;
+// What gives the focus back when the launch window or the background's panel closes.
+let releaseDrawer = (): void => {};
+let releaseCustomize = (): void => {};
 const WINDOW_MS = 260;
 // Launches in flight, by launch id.
 const flights = new Map<string, Flight>();
@@ -533,7 +536,14 @@ function tileHtml(app: Fields, flight: unknown): string {
 function renderApps(): void {
   const list = visibleApps();
   const busy = busyFlights();
+  // The tiles are drawn anew under the keyboard's focus, which goes to the one that takes its tile's place.
+  const focused = document.activeElement;
+  const at = focused && appGrid.contains(focused) ? focused.closest('.app-tile') : null;
   appGrid.innerHTML = list.map((app) => tileHtml(app, busy.get(app.id))).join('');
+  if (at instanceof HTMLElement) {
+    const again = appGrid.querySelector(`.app-tile[data-app="${CSS.escape(at.dataset.app ?? '')}"]${focused === at ? '' : ' .quick'}`);
+    if (again instanceof HTMLElement) again.focus({ preventScroll: true });
+  }
   hydrateLogos(appGrid);
   if (board) board.syncApps();
   // A dashboard without the catalog shows it while something is searched for or being opened.
@@ -695,7 +705,8 @@ function openDrawer(app: Fields, anchor: Element | null = null): void {
       { duration: WINDOW_MS, easing: ZOOM_EASING },
     );
   }
-  $('launch-btn').focus({ preventScroll: true });
+  releaseDrawer();
+  releaseDrawer = holdFocus(drawer, closeDrawer, $('launch-btn'));
 }
 
 /** Close the launch window, folding it back into its tile when it came from one. */
@@ -705,6 +716,7 @@ function closeDrawer(): void {
   const app = drawerApp;
   drawerApp = null;
   anchorTile = null;
+  releaseDrawer();
   const done = (): void => {
     drawer.hidden = true;
     $('drawer-backdrop').hidden = true;
@@ -873,11 +885,13 @@ function openCustomize(): void {
   applyBackground();
   $('customize').hidden = false;
   $('customize-backdrop').hidden = false;
+  releaseCustomize = holdFocus($('customize'), closeCustomize);
 }
 
 function closeCustomize(): void {
   $('customize').hidden = true;
   $('customize-backdrop').hidden = true;
+  releaseCustomize();
 }
 
 function bindCustomize(): void {
@@ -1368,10 +1382,6 @@ function bindEvents(): void {
   $('hide-btn').addEventListener('click', toggleHidden);
   window.addEventListener('resize', () => { if (!drawer.hidden) placeDrawer(); });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      if (!drawer.hidden) closeDrawer();
-      if (!$('customize').hidden) closeCustomize();
-    }
     // In edit mode the keys are the forms'.
     if (board && board.isEditing()) return;
     // Slash reaches the search box from anywhere on the page.

@@ -92,7 +92,7 @@
     </div>
 
     <div id="drawer-backdrop" hidden></div>
-    <aside id="drawer" class="drawer" hidden aria-modal="true" role="dialog">
+    <aside id="drawer" class="drawer" hidden aria-modal="true" role="dialog" aria-labelledby="drawer-name">
         <header class="drawer-head">
             <img id="drawer-logo" src="icons/icon128.png" alt="">
             <div>
@@ -142,10 +142,10 @@
     </aside>
 
     <div id="customize-backdrop" hidden></div>
-    <aside id="customize" class="drawer customize" hidden aria-modal="true" role="dialog">
+    <aside id="customize" class="drawer customize" hidden aria-modal="true" role="dialog" aria-labelledby="customize-title">
         <header class="drawer-head">
             <i class="fas fa-paint-brush drawer-icon"></i>
-            <div><h3 data-i18n="web.board.appearance">Appearance</h3></div>
+            <div><h3 id="customize-title" data-i18n="web.board.appearance">Appearance</h3></div>
             <button type="button" id="customize-close" class="secondary icon-only" data-i18n-title="common.close" title="Close"><i class="fas fa-times"></i></button>
         </header>
         <div class="drawer-body">

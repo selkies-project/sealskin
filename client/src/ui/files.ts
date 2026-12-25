@@ -9,7 +9,7 @@ import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch } from '../lib/api.ts';
 import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
-import { confirmDialog } from '../lib/modal.ts';
+import { confirmDialog, holdFocus } from '../lib/modal.ts';
 import { fields, isElement, isRecord, isTag, listOf, messageOf, numberOr, recordsOf, type Fields } from '../lib/narrow.ts';
 import {
   announce, byCodeUnits, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
@@ -158,6 +158,22 @@ const SHARED_MOUNT = '/Desktop/files';
 
 /** The latest listing asked for in each view, and whether its answer is still out; the answer of an earlier one is dropped. */
 const listings = { files: { asked: 0, loading: false }, shares: { asked: 0, loading: false } };
+
+/** What ends the focus held in each open window. */
+const releases = new Map<HTMLElement, () => void>();
+
+/** Open one of the page's windows; Escape closes it where `dismiss` allows. */
+function showModal(modal: HTMLElement, dismiss = (): void => hideModal(modal)): void {
+  modal.style.display = 'block';
+  releases.get(modal)?.();
+  releases.set(modal, holdFocus(modal, dismiss));
+}
+
+function hideModal(modal: HTMLElement): void {
+  modal.style.display = 'none';
+  releases.get(modal)?.();
+  releases.delete(modal);
+}
 
 const displayStatus = (message: string, isError = false): void => showToast(message, isError, 5000);
 
@@ -485,7 +501,7 @@ function handleItemClick(e: Event): void {
     const filename = query(row, '.file-item-name span').textContent;
     state.fileToShare = { home: state.currentHome, path };
     shareFileInfo.innerHTML = t('files.modals.share.sharingFile', { filename: escapeHtml(filename) });
-    shareFileModal.style.display = 'block';
+    showModal(shareFileModal);
     return;
   }
 
@@ -637,7 +653,7 @@ async function handleShareFormSubmit(e: Event): Promise<void> {
   } catch (error) {
     displayStatus(t('files.status.shareCreateFailed', { error: messageOf(error) }), true);
   } finally {
-    shareFileModal.style.display = 'none';
+    hideModal(shareFileModal);
     shareFileForm.reset();
   }
 }
@@ -708,6 +724,7 @@ async function uploadAll(home: string, tasks: UploadTask[]): Promise<void> {
   await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, sendNext));
   if (--batches > 0) return;
   uploadModalFooter.style.display = 'flex';
+  closeUploadModalBtn.focus();
   void fetchFiles();
 }
 
@@ -750,10 +767,17 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
   }
 }
 
+/** Close the upload window, once every upload has ended. */
+function closeUploads(): void {
+  if (uploadModalFooter.style.display === 'none') return;
+  hideModal(uploadProgressModal);
+  state.uploadQueue.clear();
+}
+
 /** Open the upload window on the uploads as they stand. */
 function renderUploads(): void {
-  uploadProgressModal.style.display = 'block';
   uploadModalFooter.style.display = 'none';
+  showModal(uploadProgressModal, closeUploads);
   uploadProgressList.innerHTML = Array.from(state.uploadQueue.entries()).map(([id, upload]) => {
     const name = escapeHtml(upload.displayName);
     return `
@@ -982,7 +1006,7 @@ async function init(): Promise<void> {
     }
   });
 
-  newFolderBtn.addEventListener('click', () => { newFolderModal.style.display = 'block'; });
+  newFolderBtn.addEventListener('click', () => showModal(newFolderModal));
   newFolderForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const folderName = byId('new-folder-name', 'input').value;
@@ -996,7 +1020,7 @@ async function init(): Promise<void> {
     } catch (error) {
       displayStatus(t('files.status.folderCreateFailed', { error: messageOf(error) }), true);
     }
-    newFolderModal.style.display = 'none';
+    hideModal(newFolderModal);
     newFolderForm.reset();
   });
 
@@ -1082,13 +1106,10 @@ async function init(): Promise<void> {
   });
 
   queryAll(document, '.close-button').forEach((btn) => {
-    btn.addEventListener('click', () => { byId(btn.dataset.modalId ?? '').style.display = 'none'; });
+    btn.addEventListener('click', () => hideModal(byId(btn.dataset.modalId ?? '')));
   });
 
-  closeUploadModalBtn.addEventListener('click', () => {
-    uploadProgressModal.style.display = 'none';
-    state.uploadQueue.clear();
-  });
+  closeUploadModalBtn.addEventListener('click', closeUploads);
   sharesSearchInput.addEventListener('input', renderPublicShares);
 }
 

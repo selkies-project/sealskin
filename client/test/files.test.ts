@@ -201,3 +201,22 @@ void test('a page whose files are all gone gives way to the last one', async () 
   await settle();
   assert.match(element('file-list-body').innerHTML, /many99\.txt/);
 });
+
+void test('the keyboard stays in an open window, and is back where it was once Escape closed it', () => {
+  const [opener, modal] = [element('new-folder-btn'), element('new-folder-modal')];
+  const controls = [element('new-folder-name'), new Stand('button')];
+  modal.inside.set('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])', controls);
+  const page: unknown = document;
+  const press = (more: object): void => { if (page instanceof Stand) page.send('keydown', opener, more); };
+  opener.focus();
+  opener.send('click');
+  assert.equal(modal.style.display, 'block');
+  assert.equal(Stand.focused, controls[0]);
+  press({ key: 'Tab', shiftKey: true });
+  assert.equal(Stand.focused, controls[1], 'back from the first control to the last');
+  press({ key: 'Tab', shiftKey: false });
+  assert.equal(Stand.focused, controls[0], 'on from the last control to the first');
+  press({ key: 'Escape' });
+  assert.equal(modal.style.display, 'none');
+  assert.equal(Stand.focused, opener);
+});

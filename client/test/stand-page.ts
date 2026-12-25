@@ -17,10 +17,12 @@ const markIds = (markup: string): void => {
 export class Stand {
   /** Everything put on the page or in an element of it since, in order. */
   static appended: Stand[] = [];
+  /** The element that has the focus. */
+  static focused: Stand | null = null;
   tagName: string;
   className = '';
   dataset: Record<string, string> = {};
-  style = { setProperty() {}, removeProperty() {} };
+  style: { setProperty(): void; removeProperty(): void; display?: string } = { setProperty() {}, removeProperty() {} };
   hidden = false;
   files: unknown[] = [];
   disabled = false;
@@ -68,8 +70,9 @@ export class Stand {
     this.#parts.set(selector, part);
     return part;
   }
-  contains() { return false; }
+  contains(other: Stand | null) { return other !== null && [...this.inside.values()].some((parts) => parts.includes(other)); }
   matches() { return false; }
+  getClientRects() { return [{}]; }
   append() {}
   prepend() {}
   appendChild(child: Stand) { Stand.appended.push(child); }
@@ -78,7 +81,8 @@ export class Stand {
   insertBefore() {}
   replaceChildren() {}
   remove() {}
-  focus() {}
+  focus() { Stand.focused = this; }
+  scrollIntoView() {}
 }
 
 /** A call of the server a page made. */
@@ -134,6 +138,7 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
     getElementById: (id: string) => ids.get(id) ?? null,
     createElement: (tag: string) => Object.assign(new Stand(tag), { content: new Stand() }),
   });
+  Object.defineProperty(document, 'activeElement', { get: () => Stand.focused });
   const address = { origin: 'https://seal.example.org', pathname: `/ui/${page}`, search: '', href: document.baseURI };
   const kept = new Map<string, string>();
   const every = setInterval;

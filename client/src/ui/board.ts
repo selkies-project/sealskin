@@ -39,7 +39,7 @@ import type { FetchOptions, HelloInfo } from '../lib/bridge.ts';
 import { downloadBlob, escapeHtml, hydrateLogos, apiUrl } from '../lib/dom.ts';
 import { byId as $, closestTo, control, findById, named, query, queryAll } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
-import { confirmDialog } from '../lib/modal.ts';
+import { confirmDialog, holdFocus } from '../lib/modal.ts';
 import {
   BANDS, COLUMNS, FA_ICON, HEADING_SCALES, ICON_DATA_MAX, LOOK, MAX_H, PACK_ICON,
   firstFit, insideAddress, newId, opmlFeeds, ownBoard, ownTile, parseBookmarks, placed, readLook, reflow, resolveBoard, settle, snapshot, tidy, typedLink,
@@ -630,6 +630,8 @@ export function createBoard(host: BoardHost): Dashboard {
     return persist();
   }
 
+  let releaseWindow = (): void => {};
+
   /** A centered window over the page: a form with a title and the buttons given. */
   function openWindow({ title, icon = 'fa-pen', body, confirm = t('common.save'), onConfirm, wide = false }: WindowOptions): HTMLElement {
     closeWindow();
@@ -640,8 +642,9 @@ export function createBoard(host: BoardHost): Dashboard {
     win.className = `drawer window${wide ? ' wide' : ''}`;
     win.setAttribute('role', 'dialog');
     win.setAttribute('aria-modal', 'true');
+    win.setAttribute('aria-labelledby', 'board-window-title');
     win.innerHTML = `
-      <header class="drawer-head"><i class="fas ${icon} drawer-icon"></i><div><h3>${escapeHtml(title)}</h3></div>
+      <header class="drawer-head"><i class="fas ${icon} drawer-icon"></i><div><h3 id="board-window-title">${escapeHtml(title)}</h3></div>
         <button type="button" class="secondary icon-only" data-role="close" title="${escapeHtml(t('common.close'))}"><i class="fas fa-times"></i></button></header>
       <form class="drawer-body" novalidate>${body}<p class="form-error" hidden></p></form>
       <footer class="drawer-foot"><button type="button" class="secondary" data-role="close">${escapeHtml(t('common.cancel'))}</button>
@@ -670,12 +673,13 @@ export function createBoard(host: BoardHost): Dashboard {
     backdrop.addEventListener('click', closeWindow);
     document.body.append(backdrop, win);
     const first = win.querySelector('.drawer-body input:not([type="hidden"]):not([type="file"]), .drawer-body select, .drawer-body textarea');
-    if (first instanceof HTMLElement) first.focus();
+    releaseWindow = holdFocus(win, closeWindow, first instanceof HTMLElement ? first : undefined);
     return win;
   }
 
   function closeWindow(): void {
     ['board-window', 'board-window-backdrop'].forEach((id) => { findById(id)?.remove(); });
+    releaseWindow();
   }
 
   const field = (label: string, control: string, hint = ''): string => `<div class="form-group"><label>${escapeHtml(label)}</label>${control}${hint ? `<small class="field-hint">${escapeHtml(hint)}</small>` : ''}</div>`;
@@ -1451,9 +1455,7 @@ export function createBoard(host: BoardHost): Dashboard {
     });
     document.addEventListener('click', (event) => { if (!closestTo(event, '.menu-wrap')) $('edit-menu').hidden = true; });
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      if (findById('board-window')) closeWindow();
-      else if (editing && !document.querySelector('.modal[style*="block"]')) setEditing(false);
+      if (event.key === 'Escape' && editing && !document.querySelector('.modal[style*="block"]')) setEditing(false);
     });
     for (const [id, name] of [['look-style', 'style'], ['look-density', 'density'], ['look-width', 'width']]) {
       $(id).addEventListener('click', (event) => {

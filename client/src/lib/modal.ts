@@ -7,11 +7,76 @@
  * resolves when the dialog closes: `confirmDialog` with whether the action was
  * confirmed, `choiceDialog` with which of two was chosen, `noticeDialog` once
  * it was read.
+ *
+ * `holdFocus` gives any window over a page what the keyboard needs of one:
+ * the focus goes in, stays in, and goes back, and Escape closes the topmost.
  * @module
  */
 
 import type { Translator } from './i18n.ts';
 import { isElement, isTag } from './narrow.ts';
+
+/** A window over the page that holds the focus. */
+interface Held {
+  window: HTMLElement;
+  dismiss: (() => void) | undefined;
+}
+
+/** The windows open over the page, the topmost last. */
+const held: Held[] = [];
+let listening = false;
+
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/** The controls of a window the Tab key stops at, in order. */
+function stops(window: HTMLElement): HTMLElement[] {
+  return [...window.querySelectorAll(FOCUSABLE)].filter(isFocusable)
+    .filter((control) => !control.matches(':disabled, [tabindex="-1"]') && control.getClientRects().length > 0);
+}
+
+/** Close the topmost window on Escape, and turn Tab round at its ends. */
+function onKey(event: KeyboardEvent): void {
+  const top = held.at(-1);
+  if (!top) return;
+  if (event.key === 'Escape' && top.dismiss && !event.isComposing) {
+    // One key closes one window, not the page's own under it as well.
+    event.preventDefault();
+    event.stopPropagation();
+    top.dismiss();
+  } else if (event.key === 'Tab') {
+    const controls = stops(top.window);
+    const at = controls.findIndex((control) => control === document.activeElement);
+    const inside = top.window.contains(document.activeElement);
+    if (inside && (event.shiftKey ? at > 0 : at !== controls.length - 1)) return;
+    event.preventDefault();
+    controls.at(event.shiftKey ? -1 : 0)?.focus();
+  }
+}
+
+/**
+ * Give an open window the focus and keep it there until it closes.
+ * @param window The window, already shown.
+ * @param dismiss What Escape does; left out, the window stays open on it.
+ * @param first The control to focus, else the window's first that is no close button.
+ * @returns Ends the hold and gives the focus back, once the window is hidden.
+ */
+export function holdFocus(window: HTMLElement, dismiss?: () => void, first?: HTMLElement): () => void {
+  if (!listening) document.addEventListener('keydown', onKey, true);
+  listening = true;
+  const previous = document.activeElement;
+  const hold: Held = { window, dismiss };
+  held.push(hold);
+  const controls = stops(window);
+  // A window with nothing to press yet takes the focus itself.
+  if (controls.length === 0) window.tabIndex = -1;
+  (first ?? controls.find((control) => !control.matches('.close-button, .drawer-head *')) ?? controls[0] ?? window).focus({ preventScroll: true });
+  return () => {
+    const at = held.indexOf(hold);
+    if (at < 0) return;
+    held.splice(at, 1);
+    if (previous && isFocusable(previous)) previous.focus({ preventScroll: true });
+  };
+}
 
 let dialog: HTMLDivElement | null = null;
 /** The button pressed, or null for a dialog dismissed. */
@@ -25,11 +90,12 @@ function build(): HTMLDivElement {
   built.setAttribute('role', 'dialog');
   built.setAttribute('aria-modal', 'true');
   built.setAttribute('aria-labelledby', 'dialog-modal-title');
+  built.setAttribute('aria-describedby', 'dialog-modal-message');
   built.innerHTML = `
     <div class="modal-content" style="max-width: 460px;">
       <div class="modal-header">
         <h3 id="dialog-modal-title"></h3>
-        <span class="close-button" data-role="dismiss">&times;</span>
+        <span class="close-button" data-role="dismiss" aria-hidden="true">&times;</span>
       </div>
       <p id="dialog-modal-message" style="white-space: pre-line;"></p>
       <input id="dialog-modal-value" type="text" readonly hidden style="width: 100%; font-family: var(--font-mono); font-size: 0.85rem;">
@@ -44,9 +110,6 @@ function build(): HTMLDivElement {
     if (event.target === built || target?.closest('[data-role="dismiss"]')) close?.(null);
     else if (target?.closest('[data-role="other"]')) close?.('other');
     else if (target?.closest('[data-role="confirm"]')) close?.('confirm');
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && close) close(null);
   });
   document.body.appendChild(built);
   dialog = built;
@@ -111,15 +174,16 @@ function open(t: Translator, { title, message, confirm, other = '', danger = fal
   cancelButton.hidden = !cancel;
   field.hidden = !value;
   field.value = value;
-  const previous = document.activeElement;
   shown.style.display = 'block';
+  const start = value ? field : (danger && cancel ? cancelButton : confirmButton);
+  const release = holdFocus(shown, () => close?.(null), start);
+  start.scrollIntoView({ block: 'nearest' });
   if (value) field.select();
-  else (danger && cancel ? cancelButton : confirmButton).focus();
   return new Promise((resolve) => {
     close = (choice) => {
       close = null;
       shown.style.display = 'none';
-      if (previous && isFocusable(previous)) previous.focus();
+      release();
       resolve(choice);
     };
   });
