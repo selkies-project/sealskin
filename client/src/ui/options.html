@@ -1061,7 +1061,7 @@
                             <div class="field-text"><label for="vpn-import-kind" data-i18n="options.vpn.kindLabel">Type</label></div>
                             <div class="field-control"><select id="vpn-import-kind"><option value="wireguard">WireGuard</option><option value="openvpn">OpenVPN</option><option value="tailscale">Tailscale or Headscale</option></select></div>
                         </div>
-                        <div class="field wide">
+                        <div class="field wide vpn-file-only">
                             <div class="field-text"><div class="caption" id="vpn-source-caption" data-i18n="options.vpn.sourceLabel">Config</div><p class="description" data-i18n="options.vpn.importHelp">One .ovpn or .conf file, a zip of them as the provider hands it out, or the config pasted in. Files that share a template become one profile with an endpoint per server; a template of its own becomes a profile of its own.</p></div>
                             <div class="field-control" role="group" aria-labelledby="vpn-source-caption">
                                 <div class="vpn-source-choice">
