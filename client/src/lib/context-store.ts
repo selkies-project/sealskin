@@ -28,12 +28,28 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+/**
+ * The last file taken, and the connection it came through. Firefox reads a File
+ * whose record is gone, also in a frame it was handed to, only while the
+ * connection is open and the page that took the File still holds it.
+ */
+let taken: { file: Blob; db: IDBDatabase } | null = null;
+
 function run(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => { readonly result: unknown }): Promise<unknown> {
   return openDb().then((db) => new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
     const store = tx.objectStore(STORE);
     const req = fn(store);
-    tx.oncomplete = () => { db.close(); resolve(req && req.result); };
+    tx.oncomplete = () => {
+      const result = req && req.result;
+      if (result instanceof Blob) {
+        taken?.db.close();
+        taken = { file: result, db };
+      } else {
+        db.close();
+      }
+      resolve(result);
+    };
     // An abort with no failure behind it leaves the transaction's error null.
     const failed = (): void => { db.close(); reject(tx.error ?? new Error('The transaction was aborted.')); };
     tx.onerror = failed;
@@ -76,7 +92,7 @@ export async function storePendingFile(file: File | Blob): Promise<void> {
 }
 
 /**
- * Take the parked file back.
+ * Take the parked file back. It can be read until this page closes or takes another.
  * @returns The stored file, removed on read; undefined where none is parked.
  */
 export async function takePendingFile(): Promise<File | Blob | undefined> {
