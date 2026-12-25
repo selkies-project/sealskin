@@ -220,6 +220,63 @@ async fn a_user_holds_a_bounded_number_of_uploads_and_old_ones_go() {
     assert!(!stale.exists());
 }
 
+/// Uploads that broke off do not keep a user from uploading: the one idle the longest gives way,
+/// never one that is under way.
+#[tokio::test]
+async fn an_upload_that_broke_off_gives_way_at_the_limit() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers) = signed_in(state.path()).await;
+    let root = Path::new(&app.settings.upload_dir).join("admin");
+    let mut opened = Vec::new();
+    for _ in 0..super::uploads::MAX_OPEN_UPLOADS {
+        opened.push(root.join(start_upload(&app, &headers, 2).await));
+    }
+    let idle = |upload: &Path, minutes: u64| {
+        let since = std::time::SystemTime::now() - std::time::Duration::from_secs(minutes * 60);
+        std::fs::File::open(upload)
+            .and_then(|directory| directory.set_modified(since))
+            .expect("aged");
+    };
+    let start = || async {
+        let body = json!({ "filename": "f.bin", "total_size": 1 });
+        post(&app, &headers, "/api/upload/initiate", body).await.0
+    };
+    idle(&opened[3], 20);
+    assert_eq!(start().await, StatusCode::TOO_MANY_REQUESTS);
+    for (upload, minutes) in [(4, 40), (5, 90), (6, 60)] {
+        idle(&opened[upload], minutes);
+    }
+    // The longest idle one is writing a chunk that is slow to reach the disk.
+    let slow = (1, "chunk_0".to_owned(), 1);
+    let writing = || app.running.writing.lock().expect("the writes");
+    writing().insert(opened[5].clone(), vec![slow]);
+    // The server ended while it deleted the files of one that had given way.
+    std::fs::create_dir(root.join("gone-before")).expect("a directory");
+    assert_eq!(start().await, StatusCode::OK);
+    let left = std::fs::read_dir(&root).expect("the uploads").count();
+    assert_eq!(left, super::uploads::MAX_OPEN_UPLOADS);
+    let gone = || -> Vec<usize> {
+        (0..opened.len())
+            .filter(|at| !opened[*at].exists())
+            .collect()
+    };
+    assert_eq!(gone(), [6]);
+    // A chunk that arrives has the upload under way again.
+    writing().clear();
+    let resumed = opened[5]
+        .file_name()
+        .expect("an id")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        send(&app, &headers, &resumed, 0, b"x").await,
+        StatusCode::OK
+    );
+    assert_eq!(start().await, StatusCode::OK);
+    assert_eq!(gone(), [4, 6]);
+    assert_eq!(start().await, StatusCode::TOO_MANY_REQUESTS);
+}
+
 /// The shared files of a user no session of whom ever ran: listed as empty, and written to.
 #[tokio::test]
 async fn shared_files_are_there_before_the_first_session() {

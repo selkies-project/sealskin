@@ -30,6 +30,11 @@ const MAX_CHUNKS: usize = 1_000_000;
 pub(super) const MAX_OPEN_UPLOADS: usize = 16;
 /// Seconds an upload may sit unfinished before the next one its user starts clears it.
 const UPLOAD_TTL_SECONDS: f64 = 24.0 * 3600.0;
+/// Seconds without a new chunk after which an upload gives way to a new one of its user's that
+/// would be one too many. A chunk takes far less on any connection an upload ends on.
+const GIVES_WAY_SECONDS: f64 = 30.0 * 60.0;
+/// What the name of an upload that gave way starts with until its files are deleted.
+const GONE: &str = "gone-";
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -125,6 +130,9 @@ pub(in crate::api) async fn reassemble(
     let root = user_upload_root(app, username)?;
     let upload_id = upload_id.to_owned();
     tokio::task::spawn_blocking(move || {
+        // Put together, which takes a large one a while, it is under way.
+        let _ = std::fs::File::open(&directory)
+            .and_then(|directory| directory.set_modified(std::time::SystemTime::now()));
         let joined = (|| -> std::io::Result<PathBuf> {
             let file = tempfile::Builder::new()
                 .prefix("reassembled-")
@@ -154,13 +162,15 @@ pub(in crate::api) async fn reassemble(
     })
 }
 
-/// A user's unfinished uploads, after clearing those idle past [`UPLOAD_TTL_SECONDS`].
-fn open_uploads(root: &Path) -> usize {
+/// Room for one more of a user's uploads, after clearing those idle past [`UPLOAD_TTL_SECONDS`].
+/// Where as many are open as a user may have, the one idle the longest gives way, if it has been
+/// for [`GIVES_WAY_SECONDS`]: it broke off, as nothing under way sends so little.
+fn make_room(app: &Shared, root: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(root) else {
-        return 0;
+        return true;
     };
     let now = std::time::SystemTime::now();
-    let mut kept = 0;
+    let mut open = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
         if !path.is_dir() {
@@ -170,14 +180,37 @@ fn open_uploads(root: &Path) -> usize {
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|idle| idle.as_secs_f64() > UPLOAD_TTL_SECONDS);
-        if idle {
+            .map_or(0.0, |idle| idle.as_secs_f64());
+        let gone = entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(GONE.as_bytes());
+        if gone || idle > UPLOAD_TTL_SECONDS {
             let _ = std::fs::remove_dir_all(&path);
         } else {
-            kept += 1;
+            open.push((idle, path));
         }
     }
-    kept
+    if open.len() < MAX_OPEN_UPLOADS {
+        return true;
+    }
+    let taken_out = root.join(format!("{GONE}{}", crate::catalog::random_uuid()));
+    let writing = app
+        .running
+        .writing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let broken_off = open
+        .iter()
+        .filter(|(idle, path)| *idle > GIVES_WAY_SECONDS && !writing.contains_key(path))
+        .max_by(|(one, _), (other, _)| one.total_cmp(other));
+    let gave_way = broken_off.is_some_and(|(_, path)| std::fs::rename(path, &taken_out).is_ok());
+    drop(writing);
+    // Every user's chunks wait for that lock, and an upload may hold a great many files.
+    if gave_way {
+        let _ = std::fs::remove_dir_all(&taken_out);
+    }
+    gave_way && open.len() == MAX_OPEN_UPLOADS
 }
 
 /// `POST /api/upload/initiate`: start an upload that fits the user's storage limit.
@@ -212,7 +245,9 @@ async fn initiate(
         ));
     }
     let root = user_upload_root(&app, &user.username)?;
-    if open_uploads(&root) >= MAX_OPEN_UPLOADS {
+    let of = app.clone();
+    let room = tokio::task::spawn_blocking(move || make_room(&of, &root)).await;
+    if !room.unwrap_or(false) {
         return Err(HttpError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many uploads in progress; finish or wait for one.",
