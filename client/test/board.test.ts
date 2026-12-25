@@ -100,3 +100,31 @@ void test('Enter that ends a word of an input method opens nothing', () => {
   search.send('keydown', search, { key: 'Enter', isComposing: false });
   assert.equal(element('drawer').hidden, false);
 });
+
+/** The board's window that was opened last. */
+const boardWindow = (): Stand => {
+  const found = Stand.appended.findLast(({ id }) => id === 'board-window');
+  if (!found) throw new Error('no window');
+  return found;
+};
+/** Open the window that asks a new page's name, and type one. */
+function askPage(name: string): { win: Stand; confirm: () => void } {
+  const item = new Stand('button');
+  item.dataset.act = 'new-page';
+  item.near.set('[data-act]', item);
+  element('edit-menu').send('click', item);
+  const win = boardWindow();
+  Object.assign(win.querySelector('[name="name"]'), { tagName: 'INPUT', value: name });
+  const button = win.querySelector('[data-role="confirm"]');
+  button.near.set('[data-role="confirm"]', button);
+  return { win, confirm: () => { if (!button.disabled) win.send('click', button); } };
+}
+
+void test('a page confirmed twice while it is kept is made once', async () => {
+  const { confirm } = askPage('Reports');
+  confirm();
+  confirm();
+  await settle();
+  const own = listOf(fields(kept.at(-1)).own).map((page) => fields(page).name);
+  assert.deepEqual(own.filter((name) => name === 'Reports'), ['Reports']);
+});

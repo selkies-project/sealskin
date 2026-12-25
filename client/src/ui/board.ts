@@ -38,6 +38,7 @@
 import type { FetchOptions, HelloInfo } from '../lib/bridge.ts';
 import { downloadBlob, escapeHtml, hydrateLogos, apiUrl } from '../lib/dom.ts';
 import { byId as $, closestTo, composing, control, findById, named, query, queryAll } from '../lib/elements.ts';
+import { holding } from '../lib/holding.ts';
 import type { Translator } from '../lib/i18n.ts';
 import { confirmDialog, holdFocus } from '../lib/modal.ts';
 import {
@@ -667,14 +668,14 @@ export function createBoard(host: BoardHost): Dashboard {
       line.textContent = message;
       line.hidden = !message;
     };
-    const submit = async (): Promise<void> => {
+    const submit = (): Promise<void> => holding(query(win, '[data-role="confirm"]', 'button'), async () => {
       fail('');
       try {
         if (onConfirm && (await onConfirm(win, fail)) !== false) closeWindow();
       } catch (error) {
         fail(messageOf(error) ?? '');
       }
-    };
+    });
     win.addEventListener('click', (event) => {
       if (closestTo(event, '[data-role="close"]')) closeWindow();
       else if (closestTo(event, '[data-role="confirm"]')) void submit();
