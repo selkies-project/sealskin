@@ -236,6 +236,26 @@ void test('a chunk on a slow uplink and a large file being put together are wait
   assert.equal(shownStatus(), 'files.uploadStatus.completed');
 });
 
+void test('a proxy that finds no server for a moment does not end an upload, and a refusal does', async () => {
+  const { setTimeout: later } = globalThis;
+  Object.assign(globalThis, { setTimeout: (run: () => void, ms: number) => later(run, ms >= 1000 ? ms / 100 : ms) });
+  answers['/api/files/upload_to_dir/work'] = {};
+  const sent = async (failures: string[]): Promise<[string, number]> => {
+    const before = statuses().filter((step) => step === 'chunk').length;
+    answers['/api/upload/chunk'] = () => { const failure = failures.shift(); return failure ? Promise.reject(new Error(failure)) : {}; };
+    pick('file-upload-input', [new File(['a'], 'a.txt')]);
+    await settle(400);
+    return [shownStatus(), statuses().filter((step) => step === 'chunk').length - before];
+  };
+  try {
+    assert.deepEqual(await sent(['HTTP error! status: 502 - Bad Gateway', 'HTTP error! status: 503 - ']), ['files.uploadStatus.completed', 3]);
+    assert.deepEqual(await sent(['HTTP error! status: 413 - {"detail":"Chunk too large."}']), ['files.uploadStatus.error', 1]);
+    assert.deepEqual(await sent(Array.from({ length: 9 }, () => 'HTTP error! status: 502 - ')), ['files.uploadStatus.error', 5]);
+  } finally {
+    globalThis.setTimeout = later;
+  }
+});
+
 void test('a chunk that is stuck on its way does not hold the canceling up', async () => {
   answers['/api/upload/chunk'] = () => new Promise(() => {});
   pick('file-upload-input', [new File(['stuck'], 'stuck.txt')]);

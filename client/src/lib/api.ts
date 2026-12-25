@@ -8,7 +8,7 @@
  */
 
 import { bridge, request, type FetchOptions, type RequestOptions } from './bridge.ts';
-import { apiError } from './api-error.ts';
+import { GATEWAY_STATUSES, apiError } from './api-error.ts';
 import { fields } from './narrow.ts';
 
 /**
@@ -135,6 +135,9 @@ export function mayLeave(question: string): boolean {
   return true;
 }
 
+/** The pauses before a chunk is sent again, as long as the shells wait for a lost network. */
+const CHUNK_RETRY_MS = [1000, 2000, 3000, 4000];
+
 /**
  * Send one chunk of an upload, for as long as its way takes: on a slow uplink that is minutes.
  * @param uploadId The upload.
@@ -143,7 +146,16 @@ export function mayLeave(question: string): boolean {
  */
 export async function sendChunk(uploadId: unknown, index: number, chunk: Blob): Promise<void> {
   const body = JSON.stringify({ upload_id: uploadId, chunk_index: index, chunk_data_b64: await readBlobAsBase64(chunk) });
-  await secureFetch('/api/upload/chunk', { method: 'POST', body }, { timeout: 0 });
+  for (const pause of [...CHUNK_RETRY_MS, null]) {
+    try {
+      await secureFetch('/api/upload/chunk', { method: 'POST', body }, { timeout: 0 });
+      return;
+    } catch (error) {
+      // A proxy in front found no server for a moment, as while it starts again. A chunk sent twice takes its own place.
+      if (pause === null || !GATEWAY_STATUSES.has(Number(fields(error).status))) throw error;
+      await new Promise((resolve) => { setTimeout(resolve, pause); });
+    }
+  }
 }
 
 /** How `uploadInChunks` sends a file. */
