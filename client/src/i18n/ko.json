@@ -2554,6 +2554,7 @@
       "uploading": "업로드 중...",
       "finalizing": "마무리 중...",
       "completed": "완료됨",
+      "canceled": "취소됨",
       "error": "오류"
     },
     "files": {

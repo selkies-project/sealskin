@@ -43,7 +43,7 @@ interface Share {
 interface Upload {
   file: File;
   displayName: string;
-  /** `pending`, `initiating`, `uploading`, `finalizing`, `completed`, or `error`. */
+  /** `pending`, `initiating`, `uploading`, `finalizing`, `completed`, `canceled`, or `error`. */
   status: string;
   /** Percent. */
   progress: number;
@@ -150,7 +150,7 @@ const shareFileForm = byId('share-file-form', 'form');
 const dropZoneOverlay = byId('drop-zone-overlay');
 const uploadProgressModal = byId('upload-progress-modal');
 const uploadProgressList = byId('upload-progress-list');
-const uploadModalFooter = byId('upload-modal-footer');
+const cancelUploadBtn = byId('cancel-upload-btn', 'button');
 const closeUploadModalBtn = byId('close-upload-modal-btn');
 
 const SPECIAL_HOME = '_sealskin_shared_files';
@@ -726,6 +726,8 @@ const CHUNK_SIZE = 2 * 1024 * 1024;
 /** Files sent at once: the server takes no more than 16 unfinished uploads of a user. */
 const UPLOADS_AT_ONCE = 4;
 let uploadCount = 0;
+/** The uploads under way, for the user to cancel. */
+let uploading: AbortController | null = null;
 /** The uploads under way that were started apart, which share the window. */
 let batches = 0;
 
@@ -745,21 +747,26 @@ interface UploadTask {
 async function uploadAll(home: string, tasks: UploadTask[]): Promise<void> {
   if (tasks.length === 0) return;
   if (batches++ === 0) state.uploadQueue.clear();
+  if (!uploading || uploading.signal.aborted) uploading = new AbortController();
+  const { signal } = uploading;
   const waiting = tasks.map((task): [string, UploadTask] => [`upload-${++uploadCount}`, task]);
   waiting.forEach(([id, { file, displayName }]) => state.uploadQueue.set(id, { file, displayName: displayName || file.name, status: 'pending', progress: 0 }));
   renderUploads();
   const sendNext = async (): Promise<void> => {
-    for (let next = waiting.shift(); next; next = waiting.shift()) await uploadFile(next[0], home, next[1]);
+    for (let next = waiting.shift(); next; next = waiting.shift()) await uploadFile(next[0], home, next[1], signal);
   };
   await whileSending(() => Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, sendNext)));
   if (--batches > 0) return;
-  uploadModalFooter.style.display = 'flex';
+  uploading = null;
+  cancelUploadBtn.hidden = true;
+  closeUploadModalBtn.hidden = false;
   closeUploadModalBtn.focus();
   void fetchFiles();
 }
 
-async function uploadFile(uploadId: string, home: string, { file, path }: UploadTask): Promise<void> {
+async function uploadFile(uploadId: string, home: string, { file, path }: UploadTask, canceled: AbortSignal): Promise<void> {
   try {
+    canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'initiating', 0);
     const serverUploadId = fields(await secureFetch('/api/upload/initiate', {
       method: 'POST',
@@ -776,6 +783,7 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
         reader.readAsDataURL(chunk);
       });
 
+      canceled.throwIfAborted();
       await secureFetch('/api/upload/chunk', {
         method: 'POST',
         body: JSON.stringify({ upload_id: serverUploadId, chunk_index: i, chunk_data_b64: chunkDataB64 }),
@@ -784,6 +792,7 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
       updateUploadStatus(uploadId, 'uploading', progress);
     }
 
+    canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'finalizing', 98);
     await secureFetch(`/api/files/upload_to_dir/${home}`, {
       method: 'POST',
@@ -792,6 +801,10 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
 
     updateUploadStatus(uploadId, 'completed', 100);
   } catch (error) {
+    if (canceled.aborted) {
+      updateUploadStatus(uploadId, 'canceled', state.uploadQueue.get(uploadId)?.progress || 0);
+      return;
+    }
     console.error('Upload error:', error);
     updateUploadStatus(uploadId, 'error', state.uploadQueue.get(uploadId)?.progress || 0, messageOf(error));
   }
@@ -799,14 +812,16 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
 
 /** Close the upload window, once every upload has ended. */
 function closeUploads(): void {
-  if (uploadModalFooter.style.display === 'none') return;
+  if (uploading) return;
   hideModal(uploadProgressModal);
   state.uploadQueue.clear();
 }
 
 /** Open the upload window on the uploads as they stand. */
 function renderUploads(): void {
-  uploadModalFooter.style.display = 'none';
+  cancelUploadBtn.hidden = false;
+  cancelUploadBtn.disabled = false;
+  closeUploadModalBtn.hidden = true;
   showModal(uploadProgressModal, closeUploads);
   uploadProgressList.innerHTML = Array.from(state.uploadQueue.entries()).map(([id, upload]) => {
     const name = escapeHtml(upload.displayName);
@@ -1145,6 +1160,10 @@ async function init(): Promise<void> {
   });
 
   closeUploadModalBtn.addEventListener('click', closeUploads);
+  cancelUploadBtn.addEventListener('click', () => {
+    uploading?.abort();
+    cancelUploadBtn.disabled = true;
+  });
   sharesSearchInput.addEventListener('input', renderPublicShares);
 }
 

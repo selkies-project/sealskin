@@ -2554,6 +2554,7 @@
       "uploading": "アップロード中...",
       "finalizing": "最終処理中...",
       "completed": "完了",
+      "canceled": "キャンセル済み",
       "error": "エラー"
     },
     "files": {

@@ -2554,6 +2554,7 @@
       "uploading": "上传中...",
       "finalizing": "正在完成...",
       "completed": "已完成",
+      "canceled": "已取消",
       "error": "错误"
     },
     "files": {

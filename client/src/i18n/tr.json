@@ -2554,6 +2554,7 @@
       "uploading": "Yükleniyor...",
       "finalizing": "Tamamlanıyor...",
       "completed": "Tamamlandı",
+      "canceled": "İptal edildi",
       "error": "Hata"
     },
     "files": {

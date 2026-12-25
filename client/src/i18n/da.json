@@ -2554,6 +2554,7 @@
       "uploading": "Uploader...",
       "finalizing": "Afslutter...",
       "completed": "Fuldført",
+      "canceled": "Annulleret",
       "error": "Fejl"
     },
     "files": {

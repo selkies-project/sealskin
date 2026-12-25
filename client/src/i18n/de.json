@@ -2554,6 +2554,7 @@
       "uploading": "Wird hochgeladen...",
       "finalizing": "Wird abgeschlossen...",
       "completed": "Abgeschlossen",
+      "canceled": "Abgebrochen",
       "error": "Fehler"
     },
     "files": {

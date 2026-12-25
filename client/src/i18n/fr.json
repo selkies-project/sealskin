@@ -2554,6 +2554,7 @@
       "uploading": "Téléversement...",
       "finalizing": "Finalisation...",
       "completed": "Terminé",
+      "canceled": "Annulé",
       "error": "Erreur"
     },
     "files": {

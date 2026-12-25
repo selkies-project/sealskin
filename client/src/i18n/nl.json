@@ -2554,6 +2554,7 @@
       "uploading": "Uploaden...",
       "finalizing": "Afronden...",
       "completed": "Voltooid",
+      "canceled": "Geannuleerd",
       "error": "Fout"
     },
     "files": {

@@ -2554,6 +2554,7 @@
       "uploading": "Đang tải lên...",
       "finalizing": "Đang hoàn tất...",
       "completed": "Hoàn thành",
+      "canceled": "Đã hủy",
       "error": "Lỗi"
     },
     "files": {

@@ -2554,6 +2554,7 @@
       "uploading": "Загрузка...",
       "finalizing": "Завершение...",
       "completed": "Завершено",
+      "canceled": "Отменено",
       "error": "Ошибка"
     },
     "files": {

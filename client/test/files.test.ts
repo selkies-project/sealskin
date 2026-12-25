@@ -129,6 +129,20 @@ void test('a folder still being read when another home is opened goes to the one
   assert.deepEqual(finished().slice(before), [['work', '/', 'a.txt']]);
 });
 
+void test('uploads started apart share the window until the last one ends', async () => {
+  answers['/api/upload/initiate'] = async () => { await settle(60); return { upload_id: 'u' }; };
+  openHome('work');
+  await settle(100);
+  pick('file-upload-input', [new File([], 'a.txt')]);
+  await settle(40);
+  pick('file-upload-input', [new File([], 'b.txt')]);
+  assert.match(element('upload-progress-list').innerHTML, /a\.txt[^]*b\.txt/);
+  await settle(45);
+  assert.equal(element('close-upload-modal-btn').hidden, true, 'the second is still on its way');
+  await settle(150);
+  assert.equal(element('close-upload-modal-btn').hidden, false);
+});
+
 void test('the browser and the shell ask before a running upload is left, and not once it has ended, however it did', async () => {
   const told: unknown[] = [];
   const agrees: ((data: object) => void)[] = [];
@@ -158,6 +172,29 @@ void test('the browser and the shell ask before a running upload is left, and no
   assert.deepEqual([told.slice(4), asking.size], [[true, false], 0]);
   await settle(300);
   assert.equal(told.length, 6);
+});
+
+void test('an upload is canceled between its pieces, and what is waiting never begins', async () => {
+  delete answers.hold;
+  const before = finished().length;
+  answers['/api/upload/initiate'] = async () => { await settle(60); return { upload_id: 'u' }; };
+  openHome('work');
+  await settle(100);
+  const sent = (): number => calls.filter(({ url }) => url === '/api/upload/initiate').length;
+  const begun = sent();
+  pick('file-upload-input', Array.from({ length: 9 }, (_, index) => new File([], `${index}.txt`)));
+  await settle(20);
+  assert.deepEqual([element('cancel-upload-btn').hidden, element('close-upload-modal-btn').hidden], [false, true]);
+  element('cancel-upload-btn').send('click');
+  await settle(200);
+  assert.deepEqual([sent() - begun, finished().length - before], [4, 0]);
+  assert.deepEqual([element('cancel-upload-btn').hidden, element('close-upload-modal-btn').hidden], [true, false]);
+  // Closed, and the next upload is not canceled with it.
+  element('close-upload-modal-btn').send('click');
+  assert.equal(element('upload-progress-modal').style.display, 'none');
+  pick('file-upload-input', [new File([], 'next.txt')]);
+  await settle(200);
+  assert.equal(finished().length - before, 1);
 });
 
 /** Tick a file of the list. */

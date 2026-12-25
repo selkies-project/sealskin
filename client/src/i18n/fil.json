@@ -2554,6 +2554,7 @@
       "uploading": "Nag-a-upload...",
       "finalizing": "Tinatapos...",
       "completed": "Kumpleto",
+      "canceled": "Kinansela",
       "error": "Error"
     },
     "files": {

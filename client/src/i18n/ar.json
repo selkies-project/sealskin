@@ -2554,6 +2554,7 @@
       "uploading": "جارٍ الرفع...",
       "finalizing": "جارٍ الإنهاء...",
       "completed": "مكتمل",
+      "canceled": "أُلغي",
       "error": "خطأ"
     },
     "files": {
