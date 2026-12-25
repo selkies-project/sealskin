@@ -70,6 +70,8 @@ interface Session {
   key: CryptoKey;
   id: string;
   baseUrl: string;
+  /** The connection it was agreed over, whose user signs its requests. */
+  config: Config;
 }
 
 /** The session in use, or null until a call needs one and after anything that ends it. */
@@ -230,7 +232,7 @@ async function decryptAesGcm(key: CryptoKey, iv: unknown, ciphertext: unknown): 
  * `chrome.storage.local`, out of the bridge's reach, and from then on, like a
  * server whose key file says `"e2ee": 2`, must answer in that version.
  * @param config The stored connection.
- * @returns The session, which is the one in use from here on.
+ * @returns The session.
  * @throws HandshakeRefused For an answer the handshake refuses.
  * @throws Error With the HTTPS_HELD prefix where plain http waits for the user, else what each port failed with.
  */
@@ -253,7 +255,7 @@ async function performHandshake(config: Config): Promise<Session> {
     });
     console.log(`[SealSkin E2EE] Handshake version ${agreed.version}${agreed.kem ? ' with ML-KEM-768 and RSA' : ' with RSA'}.`);
     if (!agreed.id) throw new Error('Handshake failed: the server named no session.');
-    return { key: agreed.key, id: agreed.id, baseUrl };
+    return { key: agreed.key, id: agreed.id, baseUrl, config };
   };
 
   const server = serverOf(config);
@@ -269,7 +271,6 @@ async function performHandshake(config: Config): Promise<Session> {
   for (const url of endpoints) {
     try {
       const agreed = await tryHandshake(url);
-      session = agreed;
       console.log(`[SealSkin E2EE] Handshake successful using ${url}`);
       if (server && url.startsWith('https://')) await markHttpsSeen(server);
       return agreed;
@@ -303,12 +304,17 @@ async function getConfig(): Promise<Config | null> {
   return isRecord(sealskinConfig) ? sealskinConfig : null;
 }
 
+/** What a session stands on: with any of it changed, the session is another connection's. */
+const CONNECTION = ['serverIp', 'apiPort', 'sessionPort', 'serverPublicKey', 'e2ee', 'username', 'clientPrivateKey'];
+
 /** The session in use, agreed first where there is none; again where the connection changed meanwhile. */
 async function ensureSession(): Promise<Session> {
   while (!session) {
-    const sealskinConfig = await getConfig();
-    if (!sealskinConfig) throw new Error('Extension is not configured.');
-    await performHandshake(sealskinConfig);
+    const config = await getConfig();
+    if (!config) throw new Error('Extension is not configured.');
+    const agreed = await performHandshake(config);
+    const now = await getConfig();
+    if (now && CONNECTION.every((name) => now[name] === config[name])) session = agreed;
   }
   return session;
 }
@@ -442,7 +448,7 @@ async function secureFetchInBackground(url: string, options: FetchOptions = {}):
 
       const currentSession = await ensureSession();
       if (url.startsWith('/api/') && !url.startsWith('/api/handshake')) {
-        const jwt = await generateJwtNative(String(sealskinConfig.clientPrivateKey), String(sealskinConfig.username), currentSession.id);
+        const jwt = await generateJwtNative(String(currentSession.config.clientPrivateKey), String(currentSession.config.username), currentSession.id);
         options.headers = {
           ...options.headers,
           'Authorization': `Bearer ${jwt}`
