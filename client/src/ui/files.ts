@@ -95,7 +95,6 @@ const state: {
   publicShares: Share[];
   fileToShare: { home: string | null; path: string } | null;
   sharingAllowed: boolean;
-  isLoading: boolean;
   currentView: string;
   uploadQueue: Map<string, Upload>;
   /** The `/api/cluster` answer in a cluster: which node holds each home. */
@@ -113,7 +112,6 @@ const state: {
   publicShares: [],
   fileToShare: null,
   sharingAllowed: false,
-  isLoading: false,
   currentView: 'files',
   uploadQueue: new Map(),
   cluster: null,
@@ -155,6 +153,9 @@ const closeUploadModalBtn = byId('close-upload-modal-btn');
 
 const SPECIAL_HOME = '_sealskin_shared_files';
 
+/** The latest listing asked for in each view, and whether its answer is still out; the answer of an earlier one is dropped. */
+const listings = { files: { asked: 0, loading: false }, shares: { asked: 0, loading: false } };
+
 const displayStatus = (message: string, isError = false): void => showToast(message, isError, 5000);
 
 function shareBaseUrl(): string {
@@ -176,8 +177,9 @@ async function fetchHomeDirs(): Promise<string[]> {
 }
 
 async function fetchFiles(): Promise<void> {
-  if (!state.currentHome || state.isLoading) return;
-  setLoading(true);
+  if (!state.currentHome) return;
+  const latest = startLoading('files');
+  state.currentFileList = [];
   try {
     const params = new URLSearchParams({
       path: state.currentPath,
@@ -185,30 +187,29 @@ async function fetchFiles(): Promise<void> {
       per_page: String(state.perPage),
     });
     const data = fields(await secureFetch(`/api/files/list/${state.currentHome}?${params.toString()}`, { method: 'GET' }));
+    if (!latest()) return;
     state.currentFileList = recordsOf(data.items).map(itemOf);
     renderFileList();
     renderPagination(data);
     updateSelectionUI();
   } catch (error) {
+    if (!latest()) return;
     displayStatus(t('files.status.filesLoadFailed', { error: messageOf(error) }), true);
-    fileListBody.innerHTML = `<tr class="empty-row"><td colspan="4">${t('files.placeholders.errorLoading')}</td></tr>`;
-  } finally {
-    setLoading(false);
+    fileListBody.innerHTML = `<tr class="empty-row"><td colspan="5">${t('files.placeholders.errorLoading')}</td></tr>`;
   }
 }
 
 async function fetchPublicShares(): Promise<void> {
-  if (state.isLoading) return;
-  setLoading(true, 'shares');
+  const latest = startLoading('shares');
   try {
     const data = await secureFetch('/api/files/shares', { method: 'GET' });
+    if (!latest()) return;
     state.publicShares = recordsOf(data).map(shareOf);
     renderPublicShares();
   } catch (error) {
+    if (!latest()) return;
     displayStatus(t('files.status.sharesLoadFailed', { error: messageOf(error) }), true);
     sharesListBody.innerHTML = `<tr class="empty-row"><td colspan="7">${t('files.placeholders.errorLoading')}</td></tr>`;
-  } finally {
-    setLoading(false, 'shares');
   }
 }
 
@@ -275,6 +276,7 @@ function renderBreadcrumbs(): void {
 }
 
 function renderFileList(): void {
+  if (listings.files.loading) return;
   const searchTerm = filesSearchInput.value.toLowerCase();
   const items = searchTerm
     ? state.currentFileList.filter((item) => item.name.toLowerCase().includes(searchTerm))
@@ -319,6 +321,7 @@ function renderFileList(): void {
 }
 
 function renderPublicShares(): void {
+  if (listings.shares.loading) return;
   const searchTerm = sharesSearchInput.value.toLowerCase();
   const filteredShares = searchTerm
     ? state.publicShares.filter((s) => s.original_filename.toLowerCase().includes(searchTerm) || s.share_id.toLowerCase().includes(searchTerm))
@@ -399,13 +402,22 @@ function updateSelectionUIShares(): void {
 
 // --- LOGIC & EVENT HANDLERS ---
 
-function setLoading(isLoading: boolean, view = 'files'): void {
-  state.isLoading = isLoading;
-  const body = view === 'files' ? fileListBody : sharesListBody;
-  const colSpan = view === 'files' ? 5 : 7;
-  if (isLoading) {
-    body.innerHTML = `<tr><td colspan="${colSpan}"><div class="spinner-container"><div class="spinner-small"></div></div></td></tr>`;
-  }
+/**
+ * Show a view as loading and make its listing the latest.
+ * @param view The view.
+ * @returns Whether that listing still is the latest, which ends the loading; asked once its answer is there.
+ */
+function startLoading(view: 'files' | 'shares'): () => boolean {
+  const listing = listings[view];
+  const asked = ++listing.asked;
+  listing.loading = true;
+  const [body, colSpan] = view === 'files' ? [fileListBody, 5] : [sharesListBody, 7];
+  body.innerHTML = `<tr class="empty-row"><td colspan="${colSpan}"><div class="spinner-container"><div class="spinner-small"></div></div></td></tr>`;
+  return () => {
+    if (asked !== listing.asked) return false;
+    listing.loading = false;
+    return true;
+  };
 }
 
 function switchView(view: string, homeDir: string | null = null): void {

@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 
-import { fields } from '../src/lib/narrow.ts';
+import { fields, messageOf } from '../src/lib/narrow.ts';
 
 /** The page's elements by id: its markup's, and those of the markup its code writes. */
 const ids = new Map<string, Stand>();
@@ -79,10 +79,13 @@ interface Call {
   body: unknown;
 }
 
+/** Whether an answer is worked out from the call. */
+const isAnswering = (answer: unknown): answer is (call: Call) => unknown => typeof answer === 'function';
+
 /**
  * Stand the globals of a page up, in place of a browser's.
  * @param page The page's file under `src/ui`.
- * @param answers What the server answers, by address.
+ * @param answers What the server answers, by address: a value, or a function of the call that returns one or a promise of it, a rejection being the error's message.
  * @param refused The bridge requests the host refuses, by type.
  * @returns The page's elements by id, and the calls it makes.
  */
@@ -104,10 +107,17 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
       if (type === 'hello') data = { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', username: 'ada', userSettings: {} } };
       if (type === 'secureFetch') {
         const { method, body } = fields(fields(payload).options);
-        calls.push({ method: String(method), url, body: typeof body === 'string' ? JSON.parse(body) : undefined });
-        data = answers[url] ?? null;
+        const sent: unknown = typeof body === 'string' ? JSON.parse(body) : undefined;
+        const call = { method: String(method), url, body: sent };
+        calls.push(call);
+        const answer = answers[url] ?? null;
+        data = isAnswering(answer) ? answer(call) : answer;
       }
-      setTimeout(() => { answered({ data: { sealskin, id, ok: !refused.includes(String(type)), data, error: 'refused' }, source: parent, origin: 'https://seal.example.org' }); }, 5);
+      const reply = (outcome: object): void => { answered({ data: { sealskin, id, ...outcome }, source: parent, origin: 'https://seal.example.org' }); };
+      const refuse = refused.includes(String(type));
+      setTimeout(() => {
+        Promise.resolve(data).then((value) => { reply({ ok: !refuse, data: value, error: 'refused' }); }, (error: unknown) => { reply({ ok: false, error: messageOf(error) }); });
+      }, 5);
     },
   };
   const document = Object.assign(new Stand(), {
