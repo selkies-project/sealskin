@@ -299,11 +299,11 @@ export function createHost(options: HostOptions): Host {
     },
 
     // Connect page only: the full config including the private key, and whether it came from a key file just imported.
-    saveConfig({ config, keyFile }) {
+    saveConfig({ config, keyFile, trial }) {
       if (!(options.isConnectPage && options.isConnectPage())) {
         throw new Error('saveConfig is only accepted from the connect page.');
       }
-      return callBackground(transport, 'saveConfig', { config, keyFile: keyFile === true });
+      return callBackground(transport, 'saveConfig', { config, keyFile: keyFile === true, trial: trial === true });
     },
 
     getConnectConfig() {

@@ -155,11 +155,37 @@ function showConnected(config: Fields): void {
   showView('connected');
 }
 
+/** What the login under way signs in with; null while there is none. */
+let connecting: string | null = null;
+let logins = 0;
+
+/**
+ * Run a login. A second click on the one under way starts no other, but one
+ * with something else takes its place: an address that swallows what it is
+ * sent keeps the first waiting for minutes.
+ * @param what What it signs in with.
+ * @param login The login, told whether it still is the last one: from an earlier one nothing is saved or shown any more.
+ * @returns Whether it signed in.
+ */
+async function connectWith(what: string, login: (isLast: () => boolean) => Promise<boolean>): Promise<boolean> {
+  if (connecting === what) return false;
+  connecting = what;
+  const turn = ++logins;
+  const isLast = (): boolean => turn === logins;
+  try {
+    return await login(isLast);
+  } finally {
+    if (isLast()) connecting = null;
+  }
+}
+
 /**
  * Save the application key, and the server it names, as the configuration and ask the server who the key is.
+ * A key that does not sign in leaves the connection there was before it, also where the page is closed over it.
+ * @param isLast Whether no other login was started since.
  * @returns True when the server took the key.
  */
-async function handleKeyLogin(): Promise<boolean> {
+async function keyLogin(isLast: () => boolean): Promise<boolean> {
   const { key, address: named } = splitKey(applicationKeyInput.value);
   if (!key) {
     displayStatus(t('options.status.keyMissing'), true);
@@ -180,12 +206,13 @@ async function handleKeyLogin(): Promise<boolean> {
     searchEngineUrl: (currentConfig && currentConfig.searchEngineUrl) || DEFAULT_SEARCH_ENGINE,
   };
   try {
-    await request('saveConfig', { config });
-    await bridge.storageRemove(['sealskinPendingConfig']);
+    await request('saveConfig', { config, trial: true });
     const statusData = fields(await bridge.secureFetch('/api/admin/status', { method: 'POST', body: JSON.stringify({}) }));
+    if (!isLast()) return false;
     config.username = statusData.username;
     config.userSettings = { ...fields(statusData.settings), is_admin: statusData.is_admin };
     await request('saveConfig', { config });
+    await bridge.storageRemove(['sealskinPendingConfig']);
     currentConfig = config;
     applicationKeyInput.value = '';
     displayStatus(t(statusData.is_admin ? 'options.status.loggedInAdmin' : 'options.status.loggedInUser', { username: statusData.username }), false);
@@ -194,6 +221,8 @@ async function handleKeyLogin(): Promise<boolean> {
     await bridge.openPage('options');
     return true;
   } catch (error) {
+    if (!isLast()) return false;
+    if (currentConfig) await request('saveConfig', { config: currentConfig }).catch(() => {});
     const { status, detail } = apiError(error);
     // A refused key is a 401 with its code; a locked-out address is a 429 with `locked`.
     const reason = (status === 401 || status === 429) && /^[a-z]+$/.test(detail) ? t(`options.status.keyRefused.${detail}`) : null;
@@ -202,6 +231,8 @@ async function handleKeyLogin(): Promise<boolean> {
     return false;
   }
 }
+
+const handleKeyLogin = (): Promise<boolean> => connectWith(applicationKeyInput.value, keyLogin);
 
 /** Read an application key from the QR code the web app shows and sign in with it. */
 async function handleScan(): Promise<void> {
@@ -225,9 +256,10 @@ async function handleScan(): Promise<void> {
 
 /**
  * Save the form as the active configuration and test it against the server.
+ * @param isLast Whether no other login was started since.
  * @returns True when `/api/admin/status` answered.
  */
-async function handleLogin(): Promise<boolean> {
+async function login(isLast: () => boolean): Promise<boolean> {
   displayStatus(t('options.status.loggingIn'));
   const config: Fields = {
     ...formConfig(),
@@ -243,6 +275,7 @@ async function handleLogin(): Promise<boolean> {
       method: 'POST',
       body: JSON.stringify({}),
     }));
+    if (!isLast()) return false;
     config.userSettings = { ...fields(statusData.settings), is_admin: statusData.is_admin };
     await bridge.updateConfig({ userSettings: config.userSettings });
     currentConfig = config;
@@ -254,11 +287,14 @@ async function handleLogin(): Promise<boolean> {
     await bridge.openPage('options');
     return true;
   } catch (error) {
+    if (!isLast()) return false;
     currentConfig = config;
     displayStatus(t('options.status.loginFailed', { error: messageOf(error) }), true);
     return false;
   }
 }
+
+const handleLogin = (): Promise<boolean> => connectWith(JSON.stringify(formConfig()), login);
 
 function readFileAsText(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

@@ -79,3 +79,46 @@ void test('what became of a login is brought into view, and the focus follows a 
   assert.equal(element('status').textContent, 'options.status.loginFailed');
   assert.equal(scrolled.at(-1), 'status');
 });
+
+void test('a key the server refuses leaves the connection that worked', async () => {
+  await open(WORKING);
+  answer = (type) => { if (type === 'secureFetch') throw new Error('HTTP error! status: 401 - {"detail":"unknown"}'); return {}; };
+  element('applicationKey').value = 'ssk_aa_bb@seal.example.org:8443';
+  element('connectKey').send('click');
+  await settle(60);
+  const saved = asked.filter(({ type }) => type === 'saveConfig').map(({ payload }) => fields(payload.config));
+  assert.equal(saved[0].applicationKey, 'ssk_aa_bb');
+  assert.deepEqual(saved.at(-1), WORKING);
+  assert.ok(!asked.some(({ type }) => type === 'storageRemove'), 'nor is the draft of another lost');
+});
+
+void test('a second click while a login is under way starts no other', async () => {
+  await open(null);
+  answer = async (type) => { if (type === 'secureFetch') await settle(40); return { username: 'ada', settings: {} }; };
+  element('applicationKey').value = 'ssk_aa_bb@seal.example.org:8443';
+  element('connectKey').send('click');
+  await settle(20);
+  element('connectKey').send('click');
+  await settle(120);
+  assert.deepEqual(asked.map(({ type }) => type), ['saveConfig', 'secureFetch', 'saveConfig', 'storageRemove', 'openPage']);
+});
+
+void test('a corrected key takes the place of one whose server does not answer', async () => {
+  await open(WORKING);
+  let first: (value: object) => void = () => {};
+  answer = (type) => {
+    if (type !== 'secureFetch') return {};
+    const address = fields(asked.findLast((call) => call.type === 'saveConfig')?.payload.config).serverIp;
+    return address === 'silent.example.org' ? new Promise((resolve) => { first = resolve; }) : { username: 'ada', settings: {} };
+  };
+  element('applicationKey').value = 'ssk_aa_bb@silent.example.org';
+  element('connectKey').send('click');
+  await settle(30);
+  element('applicationKey').value = 'ssk_aa_bb@seal.example.org';
+  element('connectKey').send('click');
+  await settle(60);
+  first({ username: 'eve', settings: {} });
+  await settle(30);
+  const saved = asked.filter(({ type }) => type === 'saveConfig').map(({ payload }) => [fields(payload.config).serverIp, fields(payload.config).username, payload.trial]);
+  assert.deepEqual(saved, [['silent.example.org', undefined, true], ['seal.example.org', undefined, true], ['seal.example.org', 'ada', undefined]]);
+});

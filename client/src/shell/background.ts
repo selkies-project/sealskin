@@ -573,6 +573,23 @@ async function openSessionTab(sess: Fields): Promise<void> {
   if (newTab && newTab.id) await keepSessionTab(String(sess.session_id), newTab.id);
 }
 
+/** The connection that worked, while another is tried in its place. */
+const BEFORE_KEY = 'sealskinConfigBefore';
+
+async function keepBefore(): Promise<void> {
+  const config = await getConfig();
+  if (config && !(await chrome.storage.local.get(BEFORE_KEY))[BEFORE_KEY]) await chrome.storage.local.set({ [BEFORE_KEY]: config });
+}
+
+/** A page that starts while a connection is on trial finds the one before it again: the page that tried is gone, or saves the new one whole once it is taken. */
+async function endTrial(): Promise<void> {
+  const { [BEFORE_KEY]: before } = await chrome.storage.local.get(BEFORE_KEY);
+  if (!before) return;
+  await chrome.storage.local.set({ sealskinConfig: before });
+  session = null;
+  await chrome.storage.local.remove(BEFORE_KEY);
+}
+
 const handlers: Record<string, Handler | undefined> = {
   async secureFetch(payload) {
     const url = String(payload.url);
@@ -611,6 +628,7 @@ const handlers: Record<string, Handler | undefined> = {
   },
 
   async getPublicConfig() {
+    await endTrial();
     const config = await getConfig();
     if (!config) return null;
     const publicConfig = { ...config };
@@ -621,14 +639,18 @@ const handlers: Record<string, Handler | undefined> = {
   },
 
   async getFullConfig() {
+    await endTrial();
     const { sealskinConfig, sealskinPendingConfig } = await chrome.storage.local.get(['sealskinConfig', 'sealskinPendingConfig']);
     return { config: sealskinConfig || null, pendingConfig: sealskinPendingConfig || null };
   },
 
   // `keyFile`: the connect page took the configuration from a key file just imported, which lifts the
   // server's E2EE pin (`lib/e2ee.ts`): the file's `e2ee` says what the server is taken at from now on.
-  async saveConfig({ config, keyFile }) {
+  // `trial`: the connect page has yet to hear whether the server takes it, so the one before it is kept.
+  async saveConfig({ config, keyFile, trial }) {
     if (!isRecord(config)) throw new Error('Invalid configuration.');
+    if (trial === true) await keepBefore();
+    else await chrome.storage.local.remove(BEFORE_KEY);
     await chrome.storage.local.set({ sealskinConfig: config });
     session = null;
     if (keyFile === true && typeof config.serverPublicKey === 'string' && config.serverPublicKey) {
@@ -640,7 +662,7 @@ const handlers: Record<string, Handler | undefined> = {
   },
 
   async clearConfig() {
-    await chrome.storage.local.remove(['sealskinConfig', 'sealskinPendingConfig']);
+    await chrome.storage.local.remove(['sealskinConfig', 'sealskinPendingConfig', BEFORE_KEY]);
     session = null;
     return {};
   },
