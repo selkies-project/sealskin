@@ -109,19 +109,21 @@ interface Library {
  */
 export function attachAdmin(core: AdminCore): void {
   const { t, host, openWindow, closeWindow, field, input, select } = core;
-  // The dashboards and the library as the server keeps them, read when edit mode first needs them.
+  // The dashboards and the library as the server kept them when last read.
   const data: Library = { boards: [], widgets: [], groups: [], secrets: [], types: [] };
-  let loaded = false;
 
   const put = (path: string, body: unknown): Promise<unknown> => host.fetch(`/api/admin/dashboards/${path}`, { method: 'PUT', body: JSON.stringify(body) });
   const load = async (): Promise<Library> => {
-    if (!loaded) {
-      const kept = fields(await host.fetch('/api/admin/dashboards', { method: 'GET' }));
-      Object.assign(data, { boards: recordsOf(kept.boards), widgets: recordsOf(kept.widgets), groups: listOf(kept.groups), secrets: listOf(kept.secrets), types: listOf(kept.types) });
-      loaded = true;
-    }
-    return data;
+    const kept = fields(await host.fetch('/api/admin/dashboards', { method: 'GET' }));
+    return Object.assign(data, { boards: recordsOf(kept.boards), widgets: recordsOf(kept.widgets), groups: listOf(kept.groups), secrets: listOf(kept.secrets), types: listOf(kept.types) });
   };
+  /** Change one of the lists, which are written whole, as the server has it now: another administrator may have written it since. */
+  const change = async (name: 'boards' | 'widgets', edit: (kept: Fields[]) => Fields[]): Promise<void> => {
+    await load();
+    data[name] = recordsOf(fields(await put(name, { [name]: edit(data[name]) }))[name]);
+  };
+  /** A list with an item in the place of the one of its id, or at the end. */
+  const withItem = (items: Fields[], item: Fields): Fields[] => (items.some((other) => other.id === item.id) ? items.map((other) => (other.id === item.id ? item : other)) : [...items, item]);
 
   /** The tiles of a dashboard as the server keeps them; a user's own widget has no place on one. */
   const cleanTiles = (tiles: Fields[]): Fields[] => tiles.filter((tile) => tile.kind !== 'widget' || tile.widget).map((tile) => Object.fromEntries(TILE_FIELDS.filter((name) => tile[name] !== undefined).map((name) => [name, tile[name]])));
@@ -177,9 +179,8 @@ export function attachAdmin(core: AdminCore): void {
     const shared = core.shared();
     if (!shared) return;
     const board: Fields = { ...shared.board, tiles: cleanTiles(core.tiles()) };
-    const boards = data.boards.some((candidate) => candidate.id === board.id) ? data.boards.map((candidate) => (candidate.id === board.id ? board : candidate)) : [...data.boards, board];
     try {
-      data.boards = recordsOf(fields(await put('boards', { boards })).boards);
+      await change('boards', (boards) => withItem(boards, board));
     } catch (error) {
       host.notify(messageOf(error) ?? '', true);
       return;
@@ -243,8 +244,6 @@ export function attachAdmin(core: AdminCore): void {
       const row = closestTo(event, 'li');
       if (!button || !row) return;
       const { id } = row.dataset;
-      const at = data.boards.findIndex((board) => board.id === id);
-      const next = [...data.boards];
       const action = button.dataset.row;
       if (action === 'edit') {
         closeWindow();
@@ -254,12 +253,18 @@ export function attachAdmin(core: AdminCore): void {
         }
         return;
       }
-      if (action === 'up' || action === 'down') next.splice(at + (action === 'up' ? -1 : 1), 0, next.splice(at, 1)[0]);
-      else if (action === 'copy') next.splice(at + 1, 0, { ...copy(next[at]), id: newId('d'), name: t('web.board.copyOf', { name: next[at].name }) });
-      else if (!(await confirmDialog(t, { title: t('web.board.deleteDashboard'), message: t('web.board.deleteDashboardConfirm', { name: next[at].name }), confirm: t('common.delete'), danger: true }))) return;
-      else next.splice(at, 1);
+      const named = data.boards.find((board) => board.id === id)?.name;
+      if (action === 'delete' && !(await confirmDialog(t, { title: t('web.board.deleteDashboard'), message: t('web.board.deleteDashboardConfirm', { name: named }), confirm: t('common.delete'), danger: true }))) return;
       try {
-        data.boards = recordsOf(fields(await put('boards', { boards: next })).boards);
+        await change('boards', (boards) => {
+          const next = [...boards];
+          const at = next.findIndex((board) => board.id === id);
+          if (at < 0) return next;
+          if (action === 'copy') next.splice(at + 1, 0, { ...copy(next[at]), id: newId('d'), name: t('web.board.copyOf', { name: next[at].name }) });
+          else if (action === 'delete') next.splice(at, 1);
+          else next.splice(Math.max(0, at + (action === 'up' ? -1 : 1)), 0, next.splice(at, 1)[0]);
+          return next;
+        });
         query(win, '.admin-rows').innerHTML = rows();
         if (!core.shared()) await core.reload();
       } catch (error) {
@@ -392,8 +397,7 @@ export function attachAdmin(core: AdminCore): void {
       onConfirm: async (form) => {
         const made = read(form);
         if (!made.name) throw new Error(t('web.board.needName'));
-        const next = data.widgets.some((candidate) => candidate.id === made.id) ? data.widgets.map((candidate) => (candidate.id === made.id ? made : candidate)) : [...data.widgets, made];
-        data.widgets = recordsOf(fields(await put('widgets', { widgets: next })).widgets);
+        await change('widgets', (widgets) => withItem(widgets, made));
         await core.reload();
         void libraryWindow();
         return false;
@@ -476,7 +480,7 @@ export function attachAdmin(core: AdminCore): void {
       if (!widget) return null;
       if (!(await confirmDialog(t, { title: t('web.board.deleteWidget'), message: t('web.board.deleteWidgetConfirm', { name: widget.name }), confirm: t('common.delete'), danger: true }))) return null;
       try {
-        data.widgets = recordsOf(fields(await put('widgets', { widgets: data.widgets.filter((candidate) => candidate !== widget) })).widgets);
+        await change('widgets', (widgets) => widgets.filter((candidate) => candidate.id !== widget.id));
         await core.reload();
       } catch (error) {
         host.notify(messageOf(error) ?? '', true);
