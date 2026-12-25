@@ -60,4 +60,16 @@ mod tests {
         );
         assert!(roxmltree::Document::parse_with_options(&groups, options(false)).is_ok());
     }
+
+    #[test]
+    fn a_carriage_return_before_a_reference_is_a_line_feed() {
+        for (text, read) in [
+            ("<a>x\r&amp;</a>", "x\n&"),
+            ("<a>x\r\n&amp;</a>", "x\n&"),
+            ("<a>x\r&#13;</a>", "x\n\r"),
+        ] {
+            let tree = roxmltree::Document::parse_with_options(text, options(false)).expect("XML");
+            assert_eq!(tree.root_element().text(), Some(read), "{text:?}");
+        }
+    }
 }

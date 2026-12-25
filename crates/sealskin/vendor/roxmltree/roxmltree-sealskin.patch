@@ -29,7 +29,7 @@ index a715962..2cd0fdb 100644
          if uri == NS_XML_URI {
              return Some(NS_XML_PREFIX);
 diff --git a/src/parse.rs b/src/parse.rs
-index 63d9c96..999722b 100644
+index 63d9c96..fecaef0 100644
 --- a/src/parse.rs
 +++ b/src/parse.rs
 @@ -1,6 +1,7 @@
@@ -464,7 +464,40 @@ index 63d9c96..999722b 100644
  fn process_text<'input>(
      text: &'input str,
      range: Range<usize>,
-@@ -1288,7 +1461,7 @@ fn get_ns_idx_by_prefix(
+@@ -1078,17 +1251,11 @@ fn process_text<'input>(
+     }
+ 
+     let mut text_buffer = TextBuffer::new();
+-    let mut is_as_is = false; // TODO: explain
+     let mut stream = Stream::from_substr(ctx.doc.text, range.clone());
+     while !stream.at_end() {
+         match parse_next_chunk(&mut stream, &ctx.entities)? {
+             NextChunk::Byte(c) => {
+-                if is_as_is {
+-                    text_buffer.push_raw(c);
+-                    is_as_is = false;
+-                } else {
+-                    text_buffer.push_from_text(c, stream.at_end());
+-                }
++                text_buffer.push_from_text(c, stream.at_end());
+             }
+             NextChunk::Char(c) => {
+                 for b in CharToBytes::new(c) {
+@@ -1098,13 +1265,10 @@ fn process_text<'input>(
+                         // Characters not from entity should be added as is.
+                         // Not sure why... At least `lxml` produces the same result.
+                         text_buffer.push_raw(b);
+-                        is_as_is = true;
+                     }
+                 }
+             }
+             NextChunk::Text(fragment) => {
+-                is_as_is = false;
+-
+                 if !text_buffer.is_empty() {
+                     ctx.append_text(Cow::Owned(text_buffer.finish()), range.clone())?;
+                 }
+@@ -1288,7 +1452,7 @@ fn get_ns_idx_by_prefix(
      namespaces: ShortRange,
      prefix_pos: usize,
      prefix: &str,
@@ -473,7 +506,7 @@ index 63d9c96..999722b 100644
  ) -> Result<Option<NamespaceIdx>> {
      // Prefix CAN be empty when the default namespace was defined.
      //
-@@ -1300,12 +1473,21 @@ fn get_ns_idx_by_prefix(
+@@ -1300,12 +1464,21 @@ fn get_ns_idx_by_prefix(
          Some(prefix)
      };
  
@@ -499,6 +532,91 @@ index 63d9c96..999722b 100644
          None => {
              if !prefix.is_empty() {
                  // If an URI was not found and prefix IS NOT empty than
+@@ -1373,6 +1546,9 @@ impl Iterator for CharToBytes {
+ 
+ struct TextBuffer {
+     buffer: Vec<u8>,
++    // A literal \r from the text that has not been translated yet,
++    // because a following \n would be dropped.
++    pending_cr: bool,
+ }
+ 
+ impl TextBuffer {
+@@ -1380,14 +1556,25 @@ impl TextBuffer {
+     fn new() -> Self {
+         TextBuffer {
+             buffer: Vec::with_capacity(32),
++            pending_cr: false,
+         }
+     }
+ 
+     #[inline]
+     fn push_raw(&mut self, c: u8) {
++        self.flush_cr();
+         self.buffer.push(c);
+     }
+ 
++    // A pending \r that is not followed by \n becomes a single \n.
++    #[inline]
++    fn flush_cr(&mut self) {
++        if self.pending_cr {
++            self.pending_cr = false;
++            self.buffer.push(b'\n');
++        }
++    }
++
+     fn push_from_attr(&mut self, mut current: u8, next: Option<u8>) {
+         // \r in \r\n should be ignored.
+         if current == b'\r' && next == Some(b'\n') {
+@@ -1407,17 +1594,21 @@ impl TextBuffer {
+     //
+     // https://www.w3.org/TR/xml/#sec-line-ends
+     fn push_from_text(&mut self, c: u8, at_end: bool) {
+-        if self.buffer.last() == Some(&b'\r') {
+-            let idx = self.buffer.len() - 1;
+-            self.buffer[idx] = b'\n';
++        if self.pending_cr {
++            self.pending_cr = false;
++            self.buffer.push(b'\n');
++
++            if c == b'\n' {
++                return;
++            }
++        }
+ 
+-            if at_end && c == b'\r' {
++        if c == b'\r' {
++            if at_end {
+                 self.buffer.push(b'\n');
+-            } else if c != b'\n' {
+-                self.buffer.push(c);
++            } else {
++                self.pending_cr = true;
+             }
+-        } else if at_end && c == b'\r' {
+-            self.buffer.push(b'\n');
+         } else {
+             self.buffer.push(c);
+         }
+@@ -1426,15 +1617,17 @@ impl TextBuffer {
+     #[inline]
+     fn clear(&mut self) {
+         self.buffer.clear();
++        self.pending_cr = false;
+     }
+ 
+     #[inline]
+     fn is_empty(&self) -> bool {
+-        self.buffer.is_empty()
++        self.buffer.is_empty() && !self.pending_cr
+     }
+ 
+     #[inline]
+     fn finish(&mut self) -> String {
++        self.flush_cr();
+         // `unwrap` is safe, because buffer must contain a valid UTF-8 string.
+         String::from_utf8(take(&mut self.buffer)).unwrap()
+     }
 diff --git a/src/tokenizer.rs b/src/tokenizer.rs
 index d81578f..1f64d67 100644
 --- a/src/tokenizer.rs
@@ -535,10 +653,41 @@ index 64f559d..b0366c5 100644
  test!(
      declaration_err_01,
 diff --git a/tests/api.rs b/tests/api.rs
-index 284566a..1414cce 100644
+index 284566a..2171f78 100644
 --- a/tests/api.rs
 +++ b/tests/api.rs
-@@ -522,3 +522,94 @@ fn duplicated_attributes_with_equal_local_names_are_found() {
+@@ -53,6 +53,30 @@ fn get_text_02() {
+     assert_eq!(root.text(), Some("'"));
+ }
+ 
++#[test]
++fn get_text_03() {
++    // A CR that is not followed by LF becomes LF, also before a reference.
++    // A CR that comes from a character reference is kept.
++    for (data, text) in [
++        ("<a>x\ry</a>", "x\ny"),
++        ("<a>x\r&amp;</a>", "x\n&"),
++        ("<a>x\r&#38;</a>", "x\n&"),
++        ("<a>x\r&#65;</a>", "x\nA"),
++        ("<a>x\r&#13;</a>", "x\n\r"),
++        ("<a>x\r\n&amp;</a>", "x\n&"),
++        ("<a>&#65;\ry</a>", "A\ny"),
++        ("<a>&#13;\ny</a>", "\r\ny"),
++        ("<!DOCTYPE a [<!ENTITY e \"y\">]><a>x\r&e;</a>", "x\ny"),
++    ] {
++        let opt = ParsingOptions {
++            allow_dtd: true,
++            ..ParsingOptions::default()
++        };
++        let doc = Document::parse_with_options(data, opt).unwrap();
++        assert_eq!(doc.root_element().text(), Some(text), "{data:?}");
++    }
++}
++
+ #[test]
+ fn api_01() {
+     let data = "\
+@@ -522,3 +546,94 @@ fn duplicated_attributes_with_equal_local_names_are_found() {
          );
      }
  }
