@@ -72,4 +72,11 @@ mod tests {
             assert_eq!(tree.root_element().text(), Some(read), "{text:?}");
         }
     }
+
+    #[test]
+    fn a_processing_instruction_without_a_space_is_refused_as_libxml2_refuses_it() {
+        let parsed = |text| roxmltree::Document::parse_with_options(text, options(false)).is_ok();
+        assert!(!parsed("<a><?pi\"x?></a>"));
+        assert!(parsed("<a><?pi x?><?pi?></a>"));
+    }
 }

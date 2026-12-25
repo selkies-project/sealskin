@@ -618,7 +618,7 @@ index 63d9c96..fecaef0 100644
          String::from_utf8(take(&mut self.buffer)).unwrap()
      }
 diff --git a/src/tokenizer.rs b/src/tokenizer.rs
-index d81578f..1f64d67 100644
+index d81578f..713cc93 100644
 --- a/src/tokenizer.rs
 +++ b/src/tokenizer.rs
 @@ -298,7 +298,11 @@ fn parse_declaration(s: &mut Stream) -> Result<()> {
@@ -634,11 +634,46 @@ index d81578f..1f64d67 100644
          return Ok(())
      }
  
+@@ -380,7 +384,11 @@ fn parse_pi<'input>(s: &mut Stream<'input>, events: &mut impl XmlEvents<'input>)
+     if target.eq_ignore_ascii_case("xml") {
+         return Err(Error::InvalidName(s.gen_text_pos_from(target_start)));
+     }
+-    s.skip_spaces();
++    // The target must be followed by whitespace before the content: `<?target"x?>` is not
++    // well-formed, only `<?target?>` has no whitespace.
++    if !s.starts_with(b"?>") {
++        s.consume_spaces()?;
++    }
+     let content = s.consume_chars(|s, c| !(c == '?' && s.starts_with(b"?>")))?;
+     let content = if !content.is_empty() {
+         Some(content)
 diff --git a/src/tokenizer_tests.rs b/src/tokenizer_tests.rs
-index 64f559d..b0366c5 100644
+index 64f559d..a16c7b5 100644
 --- a/src/tokenizer_tests.rs
 +++ b/src/tokenizer_tests.rs
-@@ -867,6 +867,13 @@ test!(declaration_09, "<?xml version='1.0' standalone='no'?>",);
+@@ -841,6 +841,21 @@ test!(
+     Token::Error("invalid name token at 1:3".to_string())
+ );
+ 
++// A PI target must be followed by whitespace or by `?>`.
++test!(
++    pi_err_05,
++    "<?pi\"x?>",
++    Token::Error("expected a whitespace not '\"' at 1:5".to_string())
++);
++
++test!(
++    pi_err_06,
++    "<?pi?x?>",
++    Token::Error("expected a whitespace not '?' at 1:5".to_string())
++);
++
++test!(pi_06, "<?pi\tx?>", Token::PI("pi", Some("x"), 0..8));
++
+ test!(declaration_01, "<?xml version=\"1.0\"?>",);
+ 
+ test!(declaration_02, "<?xml version='1.0'?>",);
+@@ -867,6 +882,13 @@ test!(declaration_09, "<?xml version='1.0' standalone='no'?>",);
  
  test!(declaration_10, "<?xml version='1.0' standalone='no' ?>",);
  
@@ -653,7 +688,7 @@ index 64f559d..b0366c5 100644
  test!(
      declaration_err_01,
 diff --git a/tests/api.rs b/tests/api.rs
-index 284566a..2171f78 100644
+index 284566a..fe7d6c4 100644
 --- a/tests/api.rs
 +++ b/tests/api.rs
 @@ -53,6 +53,30 @@ fn get_text_02() {
@@ -687,7 +722,40 @@ index 284566a..2171f78 100644
  #[test]
  fn api_01() {
      let data = "\
-@@ -522,3 +546,94 @@ fn duplicated_attributes_with_equal_local_names_are_found() {
+@@ -112,6 +136,32 @@ fn get_pi() {
+     );
+ }
+ 
++#[test]
++fn pi_target_must_be_followed_by_whitespace() {
++    // `PI ::= '<?' PITarget (S (Char* - (Char* '?>' Char*)))? '?>'`
++    for data in [
++        "<root><?pi\"x?></root>",
++        "<root><?pi;x?></root>",
++        "<root><?pi?x?></root>",
++        "<?pi\"x?><root/>",
++        "<!DOCTYPE root [<?pi\"x?>]><root/>",
++    ] {
++        let opt = ParsingOptions {
++            allow_dtd: true,
++            ..ParsingOptions::default()
++        };
++        assert!(Document::parse_with_options(data, opt).is_err(), "{}", data);
++    }
++
++    for data in [
++        "<root><?pi?></root>",
++        "<root><?pi x?></root>",
++        "<root><?pi\nx?></root>",
++    ] {
++        assert!(Document::parse(data).is_ok(), "{}", data);
++    }
++}
++
+ #[test]
+ fn lookup_prefix_01() {
+     let data = "<e xmlns:n1='http://www.w3.org' n1:a='b1'/>";
+@@ -522,3 +572,94 @@ fn duplicated_attributes_with_equal_local_names_are_found() {
          );
      }
  }
