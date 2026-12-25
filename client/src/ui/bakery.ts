@@ -801,7 +801,7 @@ function stepCard(step: Step, index: number): string {
     <div class="bk-step${open ? ' open' : ''}${step.enabled ? '' : ' off'}${problem ? ' bad' : ''}${summary(step) ? '' : ' todo'}" data-id="${step.id}">
       <div class="bk-step-head" data-toggle>
         <i class="fas ${kind ? kind.icon : ''} fa-fw"></i>
-        <div class="bk-step-title"><strong>${escapeHtml(step.note || tk(`kinds.${step.kind}.title`))}</strong><span data-summary>${escapeHtml(summary(step))}</span></div>
+        <div class="bk-step-title" role="button" tabindex="0" aria-expanded="${open}"><strong>${escapeHtml(step.note || tk(`kinds.${step.kind}.title`))}</strong><span data-summary>${escapeHtml(summary(step))}</span></div>
         <div class="bk-step-tools">
           <button type="button" data-move="-1" ${index === 0 ? 'disabled' : ''} title="${escapeHtml(tk('moveUp'))}"><i class="fas fa-arrow-up"></i></button>
           <button type="button" data-move="1" ${index === editing().steps.length - 1 ? 'disabled' : ''} title="${escapeHtml(tk('moveDown'))}"><i class="fas fa-arrow-down"></i></button>

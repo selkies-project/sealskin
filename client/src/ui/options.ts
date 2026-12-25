@@ -4406,7 +4406,7 @@ function renderAvailableAppsGrid(): void {
 
   if (filteredData.length > 0) {
     availableAppsContainer.innerHTML = filteredData.map((app) => `
-            <div class="app-card" data-appid="${escapeHtml(app.id)}" title="${t('options.modals.installAppTitle', { appName: escapeHtml(app.name) })}">
+            <div class="app-card" role="button" tabindex="0" data-appid="${escapeHtml(app.id)}" title="${t('options.modals.installAppTitle', { appName: escapeHtml(app.name) })}">
                 <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="" class="app-card-logo">
                 <div class="app-card-name">${escapeHtml(app.name)}</div>
             </div>
@@ -4531,9 +4531,10 @@ function renderProotRemoteGrid(): void {
   }
   grid.innerHTML = apps.map((app, i) => {
     const classes = ['app-card-popup'];
-    if (prootSelected(prootEditor.remote, String(app.name))) classes.push('selected');
+    const selected = prootSelected(prootEditor.remote, String(app.name));
+    if (selected) classes.push('selected');
     return `
-      <div class="${classes.join(' ')}" style="--i: ${i}" data-name="${escapeHtml(app.name)}" title="${escapeHtml(app.description)}">
+      <div class="${classes.join(' ')}" role="button" tabindex="0" aria-pressed="${selected}" style="--i: ${i}" data-name="${escapeHtml(app.name)}" title="${escapeHtml(app.description)}">
         <img src="${escapeHtml(app.icon ? apiUrl(app.icon) : 'icons/icon128.png')}" alt="">
         <span>${escapeHtml(app.full_name || app.name)}</span>
       </div>`;
@@ -4565,7 +4566,10 @@ function toggleProotApp(remote: string, name: string): void {
   // Flip the one card rather than rebuild the grid, which would animate every card again.
   if (prootRemoteKey(remote) === prootRemoteKey(prootEditor.remote)) {
     const card = queryAll(document, '#proot-remote-grid .app-card-popup[data-name]').find((c) => c.dataset.name === name);
-    if (card) card.classList.toggle('selected', selected);
+    if (card) {
+      card.classList.toggle('selected', selected);
+      card.setAttribute('aria-pressed', String(selected));
+    }
   }
 }
 
@@ -5476,6 +5480,13 @@ function bindEvents(): void {
     }
   });
 
+  // A card or a step's title that acts as a button is pressed as one.
+  document.addEventListener('keydown', (event) => {
+    const { target } = event;
+    if ((event.key !== 'Enter' && event.key !== ' ') || !(target instanceof HTMLElement) || target.getAttribute('role') !== 'button') return;
+    event.preventDefault();
+    target.click();
+  });
   // On the page, for a close button drawn later.
   document.addEventListener('click', (event) => {
     const modal = closestTo(event, '.close-button')?.dataset.modalId;

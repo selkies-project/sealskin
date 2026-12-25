@@ -855,6 +855,7 @@ span.close-button:hover, .modal-content .modal-header .close-button:hover { tran
   box-shadow: var(--shadow-md);
 }
 .app-card:hover::after { opacity: 1; }
+.app-card:focus-visible, .app-card-popup:focus-visible, .bk-step-title:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .app-card-logo {
   width: 72px;
