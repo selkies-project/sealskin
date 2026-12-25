@@ -29,6 +29,7 @@ const en = {
         unlabeledDevice: '{kind} device {number}',
     },
     tooltips: {
+        toggleBar: 'Show or hide the bar',
         toggleRemoteAudio: 'Mute/Unmute Audio',
         toggleRemoteVideo: 'Mute/Unmute Video',
         toggleLocalMic: 'Mute/Unmute Microphone',
@@ -55,6 +56,7 @@ const en = {
         joinButton: 'Join',
     },
     chat: {
+        send: 'Send',
         inputPlaceholder: 'Type a message...',
         selfUsername: 'You',
         replyingTo: 'Replying to <b>{sender}</b>',
@@ -134,6 +136,7 @@ const es: Strings<typeof en> = {
         unlabeledDevice: 'Dispositivo {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'Mostrar u ocultar la barra',
         toggleRemoteAudio: 'Silenciar/Activar audio',
         toggleRemoteVideo: 'Silenciar/Activar video',
         toggleLocalMic: 'Silenciar/Activar micrófono',
@@ -160,6 +163,7 @@ const es: Strings<typeof en> = {
         joinButton: 'Unirse',
     },
     chat: {
+        send: 'Enviar',
         inputPlaceholder: 'Escribe un mensaje...',
         selfUsername: 'Tú',
         replyingTo: 'Respondiendo a <b>{sender}</b>',
@@ -239,6 +243,7 @@ const zh: Strings<typeof en> = {
         unlabeledDevice: '{kind} 设备 {number}',
     },
     tooltips: {
+        toggleBar: '显示或隐藏工具栏',
         toggleRemoteAudio: '静音/取消静音音频',
         toggleRemoteVideo: '静音/取消静音视频',
         toggleLocalMic: '静音/取消静音麦克风',
@@ -265,6 +270,7 @@ const zh: Strings<typeof en> = {
         joinButton: '加入',
     },
     chat: {
+        send: '发送',
         inputPlaceholder: '输入消息...',
         selfUsername: '您',
         replyingTo: '回复 <b>{sender}</b>',
@@ -344,6 +350,7 @@ const hi: Strings<typeof en> = {
         unlabeledDevice: '{kind} डिवाइस {number}',
     },
     tooltips: {
+        toggleBar: 'बार दिखाएँ या छिपाएँ',
         toggleRemoteAudio: 'ऑडियो म्यूट/अनम्यूट करें',
         toggleRemoteVideo: 'वीडियो म्यूट/अनम्यूट करें',
         toggleLocalMic: 'माइक्रोफ़ोन म्यूट/अनम्यूट करें',
@@ -370,6 +377,7 @@ const hi: Strings<typeof en> = {
         joinButton: 'शामिल हों',
     },
     chat: {
+        send: 'भेजें',
         inputPlaceholder: 'एक संदेश लिखें...',
         selfUsername: 'आप',
         replyingTo: '<b>{sender}</b> को उत्तर दे रहे हैं',
@@ -449,6 +457,7 @@ const pt: Strings<typeof en> = {
         unlabeledDevice: 'Dispositivo {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'Mostrar ou ocultar a barra',
         toggleRemoteAudio: 'Ativar/Desativar áudio',
         toggleRemoteVideo: 'Ativar/Desativar vídeo',
         toggleLocalMic: 'Ativar/Desativar microfone',
@@ -475,6 +484,7 @@ const pt: Strings<typeof en> = {
         joinButton: 'Entrar',
     },
     chat: {
+        send: 'Enviar',
         inputPlaceholder: 'Digite uma mensagem...',
         selfUsername: 'Você',
         replyingTo: 'Respondendo a <b>{sender}</b>',
@@ -554,6 +564,7 @@ const fr: Strings<typeof en> = {
         unlabeledDevice: 'Appareil {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'Afficher ou masquer la barre',
         toggleRemoteAudio: 'Activer/Désactiver l\'audio',
         toggleRemoteVideo: 'Activer/Désactiver la vidéo',
         toggleLocalMic: 'Activer/Désactiver le microphone',
@@ -580,6 +591,7 @@ const fr: Strings<typeof en> = {
         joinButton: 'Rejoindre',
     },
     chat: {
+        send: 'Envoyer',
         inputPlaceholder: 'Saisissez un message...',
         selfUsername: 'Vous',
         replyingTo: 'En réponse à <b>{sender}</b>',
@@ -659,6 +671,7 @@ const ru: Strings<typeof en> = {
         unlabeledDevice: 'Устройство {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'Показать или скрыть панель',
         toggleRemoteAudio: 'Включить/выключить звук',
         toggleRemoteVideo: 'Включить/выключить видео',
         toggleLocalMic: 'Включить/выключить микрофон',
@@ -685,6 +698,7 @@ const ru: Strings<typeof en> = {
         joinButton: 'Присоединиться',
     },
     chat: {
+        send: 'Отправить',
         inputPlaceholder: 'Введите сообщение...',
         selfUsername: 'Вы',
         replyingTo: 'Ответ пользователю <b>{sender}</b>',
@@ -764,6 +778,7 @@ const de: Strings<typeof en> = {
         unlabeledDevice: '{kind}-Gerät {number}',
     },
     tooltips: {
+        toggleBar: 'Leiste ein- oder ausblenden',
         toggleRemoteAudio: 'Audio stummschalten/aktivieren',
         toggleRemoteVideo: 'Video stummschalten/aktivieren',
         toggleLocalMic: 'Mikrofon stummschalten/aktivieren',
@@ -790,6 +805,7 @@ const de: Strings<typeof en> = {
         joinButton: 'Beitreten',
     },
     chat: {
+        send: 'Senden',
         inputPlaceholder: 'Nachricht eingeben...',
         selfUsername: 'Sie',
         replyingTo: 'Antwort an <b>{sender}</b>',
@@ -869,6 +885,7 @@ const tr: Strings<typeof en> = {
         unlabeledDevice: '{kind} cihazı {number}',
     },
     tooltips: {
+        toggleBar: 'Çubuğu göster veya gizle',
         toggleRemoteAudio: 'Sesi Aç/Kapat',
         toggleRemoteVideo: 'Videoyu Aç/Kapat',
         toggleLocalMic: 'Mikrofonu Aç/Kapat',
@@ -895,6 +912,7 @@ const tr: Strings<typeof en> = {
         joinButton: 'Katıl',
     },
     chat: {
+        send: 'Gönder',
         inputPlaceholder: 'Bir mesaj yazın...',
         selfUsername: 'Siz',
         replyingTo: '<b>{sender}</b> adlı kişiye yanıt veriliyor',
@@ -974,6 +992,7 @@ const it: Strings<typeof en> = {
         unlabeledDevice: 'Dispositivo {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'Mostra o nascondi la barra',
         toggleRemoteAudio: 'Attiva/Disattiva audio',
         toggleRemoteVideo: 'Attiva/Disattiva video',
         toggleLocalMic: 'Attiva/Disattiva microfono',
@@ -1000,6 +1019,7 @@ const it: Strings<typeof en> = {
         joinButton: 'Partecipa',
     },
     chat: {
+        send: 'Invia',
         inputPlaceholder: 'Scrivi un messaggio...',
         selfUsername: 'Tu',
         replyingTo: 'In risposta a <b>{sender}</b>',
@@ -1079,6 +1099,7 @@ const nl: Strings<typeof en> = {
         unlabeledDevice: '{kind}-apparaat {number}',
     },
     tooltips: {
+        toggleBar: 'Balk tonen of verbergen',
         toggleRemoteAudio: 'Audio dempen/dempen opheffen',
         toggleRemoteVideo: 'Video dempen/dempen opheffen',
         toggleLocalMic: 'Microfoon dempen/dempen opheffen',
@@ -1105,6 +1126,7 @@ const nl: Strings<typeof en> = {
         joinButton: 'Deelnemen',
     },
     chat: {
+        send: 'Verzenden',
         inputPlaceholder: 'Typ een bericht...',
         selfUsername: 'Jij',
         replyingTo: 'Antwoord op <b>{sender}</b>',
@@ -1184,6 +1206,7 @@ const ar: Strings<typeof en> = {
         unlabeledDevice: 'جهاز {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'إظهار الشريط أو إخفاؤه',
         toggleRemoteAudio: 'كتم/إلغاء كتم الصوت',
         toggleRemoteVideo: 'كتم/إلغاء كتم الفيديو',
         toggleLocalMic: 'كتم/إلغاء كتم الميكروفون',
@@ -1210,6 +1233,7 @@ const ar: Strings<typeof en> = {
         joinButton: 'انضمام',
     },
     chat: {
+        send: 'إرسال',
         inputPlaceholder: 'اكتب رسالة...',
         selfUsername: 'أنت',
         replyingTo: 'ردًا على <b>{sender}</b>',
@@ -1289,6 +1313,7 @@ const ko: Strings<typeof en> = {
         unlabeledDevice: '{kind} 장치 {number}',
     },
     tooltips: {
+        toggleBar: '막대 표시 또는 숨기기',
         toggleRemoteAudio: '오디오 음소거/음소거 해제',
         toggleRemoteVideo: '비디오 음소거/음소거 해제',
         toggleLocalMic: '마이크 음소거/음소거 해제',
@@ -1315,6 +1340,7 @@ const ko: Strings<typeof en> = {
         joinButton: '참여',
     },
     chat: {
+        send: '보내기',
         inputPlaceholder: '메시지를 입력하세요...',
         selfUsername: '나',
         replyingTo: '<b>{sender}</b>에게 답장 중',
@@ -1394,6 +1420,7 @@ const ja: Strings<typeof en> = {
         unlabeledDevice: '{kind}デバイス{number}',
     },
     tooltips: {
+        toggleBar: 'バーの表示を切り替え',
         toggleRemoteAudio: '音声のミュート/ミュート解除',
         toggleRemoteVideo: 'ビデオのミュート/ミュート解除',
         toggleLocalMic: 'マイクのミュート/ミュート解除',
@@ -1420,6 +1447,7 @@ const ja: Strings<typeof en> = {
         joinButton: '参加',
     },
     chat: {
+        send: '送信',
         inputPlaceholder: 'メッセージを入力...',
         selfUsername: 'あなた',
         replyingTo: '<b>{sender}</b>に返信中',
@@ -1499,6 +1527,7 @@ const vi: Strings<typeof en> = {
         unlabeledDevice: 'Thiết bị {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'Hiện hoặc ẩn thanh',
         toggleRemoteAudio: 'Tắt/Bật âm thanh',
         toggleRemoteVideo: 'Tắt/Bật video',
         toggleLocalMic: 'Tắt/Bật micrô',
@@ -1525,6 +1554,7 @@ const vi: Strings<typeof en> = {
         joinButton: 'Tham gia',
     },
     chat: {
+        send: 'Gửi',
         inputPlaceholder: 'Nhập tin nhắn...',
         selfUsername: 'Bạn',
         replyingTo: 'Đang trả lời <b>{sender}</b>',
@@ -1604,6 +1634,7 @@ const th: Strings<typeof en> = {
         unlabeledDevice: 'อุปกรณ์ {kind} {number}',
     },
     tooltips: {
+        toggleBar: 'แสดงหรือซ่อนแถบ',
         toggleRemoteAudio: 'ปิด/เปิดเสียง',
         toggleRemoteVideo: 'ปิด/เปิดวิดีโอ',
         toggleLocalMic: 'ปิด/เปิดไมโครโฟน',
@@ -1630,6 +1661,7 @@ const th: Strings<typeof en> = {
         joinButton: 'เข้าร่วม',
     },
     chat: {
+        send: 'ส่ง',
         inputPlaceholder: 'พิมพ์ข้อความ...',
         selfUsername: 'คุณ',
         replyingTo: 'กำลังตอบกลับ <b>{sender}</b>',
@@ -1709,6 +1741,7 @@ const fil: Strings<typeof en> = {
         unlabeledDevice: '{kind} device {number}',
     },
     tooltips: {
+        toggleBar: 'Ipakita o itago ang bar',
         toggleRemoteAudio: 'I-mute/I-unmute ang Audio',
         toggleRemoteVideo: 'I-mute/I-unmute ang Video',
         toggleLocalMic: 'I-mute/I-unmute ang Mikropono',
@@ -1735,6 +1768,7 @@ const fil: Strings<typeof en> = {
         joinButton: 'Sumali',
     },
     chat: {
+        send: 'Ipadala',
         inputPlaceholder: 'Mag-type ng mensahe...',
         selfUsername: 'Ikaw',
         replyingTo: 'Sumasagot kay <b>{sender}</b>',
@@ -1814,6 +1848,7 @@ const da: Strings<typeof en> = {
         unlabeledDevice: '{kind}-enhed {number}',
     },
     tooltips: {
+        toggleBar: 'Vis eller skjul bjælken',
         toggleRemoteAudio: 'Slå lyd til/fra',
         toggleRemoteVideo: 'Slå video til/fra',
         toggleLocalMic: 'Slå mikrofon til/fra',
@@ -1840,6 +1875,7 @@ const da: Strings<typeof en> = {
         joinButton: 'Deltag',
     },
     chat: {
+        send: 'Send',
         inputPlaceholder: 'Skriv en besked...',
         selfUsername: 'Dig',
         replyingTo: 'Svarer til <b>{sender}</b>',

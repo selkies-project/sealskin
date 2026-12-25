@@ -55,7 +55,7 @@
     <div id="video-grid">
         <div id="video-strip">
             <div id="video-grid-content">
-                <div id="start-menu-btn" class="video-container pinned start-menu-trigger" data-i18n-title="startMenu.appsTitle">
+                <div id="start-menu-btn" class="video-container pinned start-menu-trigger" role="button" tabindex="0" aria-expanded="false" data-i18n-title="startMenu.appsTitle">
                     <div class="start-btn-inner">
                         <i class="fas fa-th"></i>
                         <span data-i18n="startMenu.appsButton"></span>
@@ -110,22 +110,22 @@
     <div id="chat-dock">
         <button id="chat-tab" type="button" data-i18n-title="chat.inputPlaceholder"><i class="fas fa-comment"></i></button>
         <div id="chat-messages-scroll">
-            <div id="chat-messages"></div>
+            <div id="chat-messages" role="log"></div>
         </div>
         <div id="chat-reply-banner"></div>
         <form id="chat-form">
             <input type="text" id="chat-input" data-i18n-placeholder="chat.inputPlaceholder" autocomplete="off" maxlength="500" data-i18n-aria-label="chat.inputPlaceholder" aria-label="Type a message...">
-            <button type="submit"><i class="fas fa-paper-plane"></i></button>
+            <button type="submit" data-i18n-title="chat.send"><i class="fas fa-paper-plane"></i></button>
         </form>
     </div>
 
-    <div id="video-toggle-handle" class="video-toggle-handle" title="Toggle Video Bar">
+    <div id="video-toggle-handle" class="video-toggle-handle" role="button" tabindex="0" data-i18n-title="tooltips.toggleBar">
         <div class="toggle-indicator-horizontal"></div>
     </div>
 
-    <div id="username-modal-overlay" class="modal-overlay hidden">
+    <div id="username-modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="username-modal-title">
         <div class="modal-content username-prompt">
-            <h3 data-i18n="usernamePrompt.title">Welcome!</h3>
+            <h3 id="username-modal-title" data-i18n="usernamePrompt.title">Welcome!</h3>
             <p data-i18n="usernamePrompt.description"></p>
             <form id="username-form">
                 <input type="text" id="username-input" data-i18n-placeholder="usernamePrompt.placeholder" maxlength="25" required data-i18n-aria-label="usernamePrompt.placeholder" aria-label="Your Name">
@@ -134,7 +134,7 @@
         </div>
     </div>
 
-    <div id="notice-modal-overlay" class="modal-overlay hidden">
+    <div id="notice-modal-overlay" class="modal-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="notice-modal-title" aria-describedby="notice-modal-message">
         <div class="modal-content username-prompt">
             <h3 id="notice-modal-title"></h3>
             <p id="notice-modal-message"></p>
@@ -142,11 +142,11 @@
         </div>
     </div>
 
-    <div id="settings-modal-overlay" class="modal-overlay hidden">
+    <div id="settings-modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
         <div class="modal-content">
             <div class="modal-header">
-                <h2 data-i18n="settings.title">Settings</h2>
-                <button id="settings-modal-close" class="modal-close-button">&times;</button>
+                <h2 id="settings-modal-title" data-i18n="settings.title">Settings</h2>
+                <button id="settings-modal-close" class="modal-close-button" data-i18n-aria-label="alerts.dismiss">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="settings-group">

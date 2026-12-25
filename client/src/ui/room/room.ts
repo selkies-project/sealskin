@@ -11,6 +11,7 @@ import { getTranslator } from './translation.ts';
 import { browserTimezone } from '../../lib/timezone.ts';
 import type { Translator } from '../../lib/i18n.ts';
 import { byId as $, closestTo, findById, query } from '../../lib/elements.ts';
+import { holdFocus } from '../../lib/modal.ts';
 import { fields, isRecord, messageOf, recordsOf, stringOr, type Fields } from '../../lib/narrow.ts';
 
 // ---------------------------------------------------------------------------
@@ -1544,13 +1545,30 @@ document.addEventListener('DOMContentLoaded', () => {
     const settingsModalCloseBtn = $('settings-modal-close');
     const usernameModalOverlay = $('username-modal-overlay');
     const noticeModalOverlay = $('notice-modal-overlay');
+    // What gives the focus back as each window over the room closes.
+    const releases = new Map<HTMLElement, () => void>();
+    const closeWindow = (overlay: HTMLElement): void => {
+        overlay.classList.add('hidden');
+        releases.get(overlay)?.();
+        releases.delete(overlay);
+    };
+    const openWindow = (overlay: HTMLElement, dismiss?: () => void, first?: HTMLElement): void => {
+        overlay.classList.remove('hidden');
+        releases.get(overlay)?.();
+        releases.set(overlay, holdFocus(overlay, dismiss, first));
+    };
+    /** Have a part of the page that is no button press as one from the keyboard. */
+    const pressByKey = (part: HTMLElement): void => part.addEventListener('keydown', (e) => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || e.target !== part) return;
+        e.preventDefault();
+        part.click();
+    });
     const showNotice = (message: string, title = t('alerts.errorTitle')): void => {
         $('notice-modal-title').textContent = title;
         $('notice-modal-message').textContent = message;
-        noticeModalOverlay.classList.remove('hidden');
-        $('notice-modal-close').focus();
+        openWindow(noticeModalOverlay, () => closeWindow(noticeModalOverlay), $('notice-modal-close'));
     };
-    $('notice-modal-close').addEventListener('click', () => noticeModalOverlay.classList.add('hidden'));
+    $('notice-modal-close').addEventListener('click', () => closeWindow(noticeModalOverlay));
     const audioInputSelect = $('audio-input-select', 'select');
     const videoInputSelect = $('video-input-select', 'select');
     const reloadStreamBtn = $('reload-stream-btn');
@@ -2985,12 +3003,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (username) {
             usernameInput.value = username;
         }
-        usernameModalOverlay.classList.remove('hidden');
-        usernameInput.focus();
+        openWindow(usernameModalOverlay, undefined, usernameInput);
     };
 
     const renderMainRoom = (): void => {
-        usernameModalOverlay.classList.add('hidden');
+        closeWindow(usernameModalOverlay);
         const isController = COLLAB_DATA.userRole === 'controller';
         const isParticipant = COLLAB_DATA.userRole === 'viewer' && COLLAB_DATA.userPermission === 'participant';
 
@@ -3086,7 +3103,7 @@ document.addEventListener('DOMContentLoaded', () => {
         settingsBtn.addEventListener('click', () => {
             unlockAllAudio();
             void populateDeviceLists();
-            settingsModalOverlay.classList.remove('hidden');
+            openWindow(settingsModalOverlay, closeModal);
         });
         localContainer.addEventListener('click', (e) => {
             if (closestTo(e, 'button, .gamepad-icon')) return;
@@ -3404,13 +3421,15 @@ document.addEventListener('DOMContentLoaded', () => {
         renderReplyBanner();
     };
 
-    const closeModal = (): void => settingsModalOverlay.classList.add('hidden');
+    const closeModal = (): void => closeWindow(settingsModalOverlay);
 
     const updateMediaButtonUI = (): void => {
         toggleMicBtn.classList.toggle('inactive', !isMicOn);
+        toggleMicBtn.setAttribute('aria-pressed', String(isMicOn));
         query(toggleMicBtn, 'i').className = isMicOn ? 'fas fa-microphone' : 'fas fa-microphone-slash';
 
         toggleVideoBtn.classList.toggle('inactive', !isWebcamOn);
+        toggleVideoBtn.setAttribute('aria-pressed', String(isWebcamOn));
         query(toggleVideoBtn, 'i').className = isWebcamOn ? 'fas fa-video' : 'fas fa-video-slash';
         localContainer.classList.toggle('camera-off', !isWebcamOn);
     };
@@ -3458,6 +3477,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const btn = document.getElementById('start-menu-btn');
         const modal = document.getElementById('start-menu-modal');
         if(!btn || !modal) return;
+        pressByKey(btn);
+        new MutationObserver(() => btn.setAttribute('aria-expanded', String(!modal.classList.contains('hidden')))).observe(modal, { attributes: true, attributeFilter: ['class'] });
+        modal.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            modal.classList.add('hidden');
+            btn.focus();
+        });
 
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -3521,6 +3547,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 card.innerHTML = `${overlay}${iconHtml}<span>${escapeHTML(app.name)}</span>`;
                 if (!app.active) {
+                    card.tabIndex = 0;
+                    card.setAttribute('role', 'button');
+                    pressByKey(card);
                     card.onclick = (e) => {
                         e.stopPropagation();
                         pendingActions.add(`swap_${app.id}`);
@@ -3840,6 +3869,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (videoToggleHandle) {
         videoToggleHandle.addEventListener('click', toggleVideoGrid);
+        pressByKey(videoToggleHandle);
     }
 
     initGestures();

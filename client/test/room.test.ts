@@ -75,6 +75,7 @@ before(async () => {
   });
   Object.assign(globalThis, {
     WebSocket: Socket,
+    MutationObserver: class { observe() {} },
     OffscreenCanvas: class { getContext() { return null; } },
     localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value) },
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
@@ -133,6 +134,17 @@ void test('a network that is away uses up no attempt, and the room is back with 
   }
   network.onLine = true;
   assert.equal(Socket.all.length, sockets + 20);
+});
+
+void test('the room says with the buttons whether camera and microphone are on, and closes its settings on Escape', () => {
+  for (const id of ['toggle-mic-btn', 'toggle-video-btn']) assert.equal(element(id).attributes.get('aria-pressed'), 'true', id);
+  element('settings-btn').focus();
+  element('settings-btn').send('click');
+  assert.equal(element('settings-modal-overlay').classes.has('hidden'), false);
+  const page: unknown = document;
+  if (page instanceof Stand) page.send('keydown', page, { key: 'Escape' });
+  assert.equal(element('settings-modal-overlay').classes.has('hidden'), true);
+  assert.equal(Stand.focused, element('settings-btn'));
 });
 
 void test('an invitation copied twice keeps the name of its button', async () => {

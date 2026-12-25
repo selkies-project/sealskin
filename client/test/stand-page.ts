@@ -56,6 +56,7 @@ export class Stand {
     for (const [, tag, role] of markup.matchAll(/<(\w+)\b[^>]*?\b(data-role="[\w-]+")/g)) if (!this.#parts.has(`[${role}]`)) this.#parts.set(`[${role}]`, new Stand(tag));
   }
   addEventListener(type: string, listener: (event: object) => void) { this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]); }
+  removeEventListener(type: string, listener: (event: object) => void) { this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((other) => other !== listener)); }
   /** Send an event through the element, from the part of it a user would touch, with what else the event says. */
   send(type: string, target: Stand = this, more: object = {}) {
     if (this.disabled) return;
