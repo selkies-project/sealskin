@@ -19,6 +19,7 @@ export class Stand {
   dataset: Record<string, string> = {};
   style = { setProperty() {}, removeProperty() {} };
   hidden = false;
+  files: unknown[] = [];
   disabled = false;
   value = '';
   textContent = '';
@@ -47,10 +48,10 @@ export class Stand {
     markIds(markup);
   }
   addEventListener(type: string, listener: (event: object) => void) { this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]); }
-  /** Send an event through the element, from the part of it a user would touch. */
-  send(type: string, target: Stand = this) {
+  /** Send an event through the element, from the part of it a user would touch, with what else the event says. */
+  send(type: string, target: Stand = this, more: object = {}) {
     if (this.disabled) return;
-    for (const listener of this.#listeners.get(type) ?? []) listener({ type, target, preventDefault() {}, stopPropagation() {} });
+    for (const listener of this.#listeners.get(type) ?? []) listener({ type, target, preventDefault() {}, stopPropagation() {}, ...more });
   }
   closest(selector: string) { return this.near.get(selector) ?? null; }
   querySelectorAll(selector: string) { return this.inside.get(selector) ?? []; }
@@ -63,6 +64,7 @@ export class Stand {
   contains() { return false; }
   matches() { return false; }
   append() {}
+  prepend() {}
   appendChild() {}
   setAttribute() {}
   getAttribute() { return null; }

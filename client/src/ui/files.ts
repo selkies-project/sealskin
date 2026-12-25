@@ -47,6 +47,8 @@ interface Upload {
   status: string;
   /** Percent. */
   progress: number;
+  /** Why it failed, in the server's words. */
+  reason?: string;
 }
 
 /** Where the homes live in a cluster, from `/api/cluster`. */
@@ -639,11 +641,41 @@ function isDirectoryEntry(entry: FileSystemEntry): entry is FileSystemDirectoryE
 // --- UPLOAD LOGIC ---
 const CHUNK_SIZE = 2 * 1024 * 1024;
 
-async function uploadFile(file: File, home: string | null, path: string, displayName?: string): Promise<void> {
-  const uploadId = `${file.name}-${file.size}-${Date.now()}`;
-  state.uploadQueue.set(uploadId, { file, displayName: displayName || file.name, status: 'pending', progress: 0 });
-  updateUploadModal();
+/** Files sent at once: the server takes no more than 16 unfinished uploads of a user. */
+const UPLOADS_AT_ONCE = 4;
+let uploadCount = 0;
+/** The uploads under way that were started apart, which share the window. */
+let batches = 0;
 
+/** A file to upload and the folder it goes to. */
+interface UploadTask {
+  file: File;
+  path: string;
+  /** What the upload window calls it, where that is not its name. */
+  displayName?: string;
+}
+
+/**
+ * Upload files into a home, a few at a time, with the upload window over the page.
+ * @param home The home.
+ * @param tasks The files.
+ */
+async function uploadAll(home: string, tasks: UploadTask[]): Promise<void> {
+  if (tasks.length === 0) return;
+  if (batches++ === 0) state.uploadQueue.clear();
+  const waiting = tasks.map((task): [string, UploadTask] => [`upload-${++uploadCount}`, task]);
+  waiting.forEach(([id, { file, displayName }]) => state.uploadQueue.set(id, { file, displayName: displayName || file.name, status: 'pending', progress: 0 }));
+  renderUploads();
+  const sendNext = async (): Promise<void> => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) await uploadFile(next[0], home, next[1]);
+  };
+  await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, sendNext));
+  if (--batches > 0) return;
+  uploadModalFooter.style.display = 'flex';
+  void fetchFiles();
+}
+
+async function uploadFile(uploadId: string, home: string, { file, path }: UploadTask): Promise<void> {
   try {
     updateUploadStatus(uploadId, 'initiating', 0);
     const serverUploadId = fields(await secureFetch('/api/upload/initiate', {
@@ -678,115 +710,83 @@ async function uploadFile(file: File, home: string | null, path: string, display
     updateUploadStatus(uploadId, 'completed', 100);
   } catch (error) {
     console.error('Upload error:', error);
-    updateUploadStatus(uploadId, 'error', state.uploadQueue.get(uploadId)?.progress || 0);
-  } finally {
-    checkAllUploadsDone();
+    updateUploadStatus(uploadId, 'error', state.uploadQueue.get(uploadId)?.progress || 0, messageOf(error));
   }
 }
 
-function updateUploadModal(): void {
-  if (state.uploadQueue.size === 0) {
-    uploadProgressModal.style.display = 'none';
-    return;
-  }
+/** Open the upload window on the uploads as they stand. */
+function renderUploads(): void {
   uploadProgressModal.style.display = 'block';
-
-  const uploads = Array.from(state.uploadQueue.entries());
-  const statusOrder: Record<string, number> = { pending: 0, initiating: 1, uploading: 2, finalizing: 3, completed: 4, error: 5 };
-  uploads.sort(([, a], [, b]) => statusOrder[a.status] - statusOrder[b.status]);
-
-  uploadProgressList.innerHTML = uploads.map(([id, upload]) => {
-    const statusClass = upload.status === 'error' ? 'error' : (upload.status === 'completed' ? 'success' : '');
+  uploadModalFooter.style.display = 'none';
+  uploadProgressList.innerHTML = Array.from(state.uploadQueue.entries()).map(([id, upload]) => {
     const name = escapeHtml(upload.displayName);
     return `
-            <div class="upload-item" data-upload-id="${escapeHtml(id)}">
+            <div class="upload-item" data-upload-id="${id}">
                 <div class="upload-info">
                     <span class="filename" title="${name}">${name}</span>
-                    <span class="status ${statusClass}">${t(`files.uploadStatus.${upload.status}`)}</span>
+                    <span class="status">${t(`files.uploadStatus.${upload.status}`)}</span>
                 </div>
                 <progress value="${upload.progress}" max="100"></progress>
+                <p class="reason" hidden></p>
             </div>
         `;
   }).join('');
-
-  checkAllUploadsDone();
+  // Those of an earlier start may have come further.
+  for (const [id, { status, progress, reason }] of state.uploadQueue) if (status !== 'pending') updateUploadStatus(id, status, progress, reason);
 }
 
-function updateUploadStatus(uploadId: string, status: string, progress: number): void {
+function updateUploadStatus(uploadId: string, status: string, progress: number, reason = ''): void {
   const upload = state.uploadQueue.get(uploadId);
   if (!upload) return;
-  upload.status = status;
-  upload.progress = progress;
+  Object.assign(upload, { status, progress, reason });
 
-  const itemEl = uploadProgressList.querySelector(`[data-upload-id="${CSS.escape(uploadId)}"]`);
-  if (itemEl) {
-    query(itemEl, '.status').textContent = t(`files.uploadStatus.${status}`);
-    query(itemEl, 'progress', 'progress').value = progress;
-    const statusClass = status === 'error' ? 'error' : (status === 'completed' ? 'success' : '');
-    query(itemEl, '.status').className = `status ${statusClass}`;
-  } else {
-    updateUploadModal();
-  }
+  const item = uploadProgressList.querySelector(`[data-upload-id="${uploadId}"]`);
+  if (!item) return;
+  const line = query(item, '.status');
+  line.textContent = t(`files.uploadStatus.${status}`);
+  line.className = `status ${status === 'error' ? 'error' : (status === 'completed' ? 'success' : '')}`;
+  query(item, 'progress', 'progress').value = progress;
+  query(item, '.reason').textContent = reason;
+  query(item, '.reason').hidden = !reason;
+  // Among many files, those that failed are seen first.
+  if (status === 'error') uploadProgressList.prepend(item);
 }
 
-function checkAllUploadsDone(): void {
-  const allDone = [...state.uploadQueue.values()].every((u) => u.status === 'completed' || u.status === 'error');
-  if (allDone) {
-    uploadModalFooter.style.display = 'flex';
-    void fetchFiles();
-  } else {
-    uploadModalFooter.style.display = 'none';
-  }
-}
-
-async function handleFolderUpload(files: File[] | FileList): Promise<void> {
-  if (files.length === 0) return;
-  state.uploadQueue.clear();
-
+/**
+ * Upload files with the folders they are in, made where they are missing.
+ * @param files The files, their folders in `webkitRelativePath`.
+ * @param target The home and the folder they go to: those open now, whatever is opened while the folders are made.
+ */
+async function handleFolderUpload(files: File[], { currentHome: home, currentPath }: Pick<typeof state, 'currentHome' | 'currentPath'> = state): Promise<void> {
+  if (files.length === 0 || !home) return;
+  const base = currentPath.endsWith('/') ? currentPath : `${currentPath}/`;
   displayStatus(t('files.status.preparingUpload', { count: files.length }));
 
-  const creationPromises = new Map<string, Promise<unknown>>();
-  const uploadTasks: Promise<void>[] = [];
-  const ensureTrailingSlash = (path: string): string => (path.endsWith('/') ? path : path + '/');
-
-  for (const file of files) {
-    const task = (async () => {
-      const pathParts = file.webkitRelativePath.split('/');
-      pathParts.pop();
-      const parentPath = pathParts.join('/');
-
-      const normalizedBasePath = ensureTrailingSlash(state.currentPath);
-      const serverPathForFile = normalizedBasePath + (parentPath ? parentPath + '/' : '');
-
-      if (parentPath) {
-        let cumulativePath = normalizedBasePath;
-        for (const part of pathParts) {
-          const parentForThisPart = cumulativePath;
-          cumulativePath += part + '/';
-          const simplePathKey = cumulativePath.replace(normalizedBasePath, '');
-          if (!creationPromises.has(simplePathKey)) {
-            const promise = secureFetch(`/api/files/create_folder/${state.currentHome}`, {
-              method: 'POST',
-              body: JSON.stringify({ path: parentForThisPart, folder_name: part }),
-            }).catch((e: unknown) => {
-              if (!(messageOf(e) ?? '').includes('already exists')) throw e;
-            });
-            creationPromises.set(simplePathKey, promise);
-          }
-          await creationPromises.get(simplePathKey);
-        }
+  const creations = new Map<string, Promise<unknown>>();
+  const taskOf = async (file: File): Promise<UploadTask> => {
+    let path = base;
+    for (const part of file.webkitRelativePath.split('/').slice(0, -1)) {
+      const parent = path;
+      path += `${part}/`;
+      let creation = creations.get(path);
+      if (!creation) {
+        creation = secureFetch(`/api/files/create_folder/${home}`, {
+          method: 'POST',
+          body: JSON.stringify({ path: parent, folder_name: part }),
+        }).catch((e: unknown) => {
+          if (!(messageOf(e) ?? '').includes('already exists')) throw e;
+        });
+        creations.set(path, creation);
       }
+      await creation;
+    }
+    return { file, path, displayName: file.webkitRelativePath };
+  };
 
-      void uploadFile(file, state.currentHome, serverPathForFile, file.webkitRelativePath);
-    })();
-    uploadTasks.push(task);
-  }
-
-  try {
-    await Promise.all(uploadTasks);
-  } catch (error) {
-    displayStatus(t('files.status.uploadPrepFailed', { error: messageOf(error) }), true);
-  }
+  const prepared = await Promise.allSettled(files.map(taskOf));
+  const failed = prepared.find((outcome) => outcome.status === 'rejected');
+  if (failed) displayStatus(t('files.status.uploadPrepFailed', { error: messageOf(failed.reason) }), true);
+  await uploadAll(home, prepared.filter((outcome) => outcome.status === 'fulfilled').map(({ value }) => value));
 }
 
 // --- INITIALIZATION ---
@@ -979,14 +979,14 @@ async function init(): Promise<void> {
 
   uploadFileBtn.addEventListener('click', () => fileUploadInput.click());
   fileUploadInput.addEventListener('change', () => {
-    state.uploadQueue.clear();
-    for (const file of fileUploadInput.files ?? []) void uploadFile(file, state.currentHome, state.currentPath);
+    const { currentHome, currentPath } = state;
+    if (currentHome) void uploadAll(currentHome, Array.from(fileUploadInput.files ?? [], (file) => ({ file, path: currentPath })));
     fileUploadInput.value = '';
   });
 
   uploadFolderBtn.addEventListener('click', () => folderUploadInput.click());
   folderUploadInput.addEventListener('change', () => {
-    void handleFolderUpload(folderUploadInput.files ?? []);
+    void handleFolderUpload([...folderUploadInput.files ?? []]);
     folderUploadInput.value = '';
   });
 
@@ -1004,6 +1004,8 @@ async function init(): Promise<void> {
   fileContentArea.addEventListener('drop', async (e) => {
     const items = e.dataTransfer?.items;
     if (!items) return;
+    // Reading a large folder takes a while, in which another may be opened.
+    const target = { currentHome: state.currentHome, currentPath: state.currentPath };
 
     const getFile = (entry: FileSystemFileEntry): Promise<File> => new Promise((resolve, reject) => entry.file(resolve, reject));
 
@@ -1040,7 +1042,7 @@ async function init(): Promise<void> {
       Array.from(items).map((item) => traverseFileTree(item.webkitGetAsEntry())),
     )).flat();
 
-    if (allFiles.length > 0) void handleFolderUpload(allFiles);
+    if (allFiles.length > 0) void handleFolderUpload(allFiles, target);
   });
 
   queryAll(document, '.close-button').forEach((btn) => {

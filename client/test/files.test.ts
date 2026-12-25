@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 
+import { fields } from '../src/lib/narrow.ts';
 import { settle, Stand, standPage } from './stand-page.ts';
 
 /** The names a folder of the stand-in server holds, by the start of its listing's address, and how long that takes to say. */
@@ -77,4 +78,39 @@ void test('a folder whose name begins like the shared files is not taken for the
   openFolder('/Desktop/files/reports');
   await settle();
   assert.match(element('file-list-body').innerHTML, /shared\.txt/);
+});
+
+/** Let the user pick files for an input of the page. */
+function pick(input: string, files: File[]): void {
+  element(input).files = files;
+  element(input).send('change');
+}
+const finished = (): unknown[] => calls.filter(({ url }) => url.startsWith('/api/files/upload_to_dir/')).map(({ url, body }) => [url.split('/').pop(), fields(body).path, fields(body).filename]);
+
+void test('more files than the server takes at once all arrive', async () => {
+  let open = 0;
+  answers['/api/upload/initiate'] = () => {
+    if (open >= 16) return Promise.reject(new Error('Too many uploads in progress; finish or wait for one.'));
+    open += 1;
+    return { upload_id: 'u' };
+  };
+  answers['/api/files/upload_to_dir/work'] = () => { open -= 1; };
+  openHome('work');
+  await settle(100);
+  // An empty file has no chunk, which keeps the stand-in's reading out of it.
+  pick('file-upload-input', Array.from({ length: 40 }, (_, index) => new File([], `${index}.txt`)));
+  await settle(1000);
+  assert.equal(finished().length, 40);
+});
+
+void test('a folder goes to the home it was dropped on, whatever is opened while its folders are made', async () => {
+  answers['/api/files/create_folder/work'] = async () => settle(60);
+  const before = finished().length;
+  openHome('work');
+  await settle(100);
+  const file = Object.defineProperty(new File([], 'a.txt'), 'webkitRelativePath', { value: 'reports/a.txt' });
+  pick('folder-upload-input', [file]);
+  openHome('play');
+  await settle(300);
+  assert.deepEqual(finished().slice(before), [['work', '/reports/', 'a.txt']]);
 });

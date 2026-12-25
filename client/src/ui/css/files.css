@@ -158,7 +158,8 @@
 #upload-progress-list .filename { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
 #upload-progress-list .status { color: var(--text-muted); }
 #upload-progress-list .status.success { color: var(--color-success-text); }
-#upload-progress-list .status.error { color: var(--color-danger-text); }
+#upload-progress-list .status.error, #upload-progress-list .reason { color: var(--color-danger-text); }
+#upload-progress-list .reason { margin: 0.25rem 0 0; font-size: 0.8rem; overflow-wrap: anywhere; }
 
 .sidebar-nav .nav-link.special-homedir { color: var(--color-warning-text); font-weight: 600; }
 .sidebar-nav .nav-link.special-homedir i { color: var(--color-warning-text); }
