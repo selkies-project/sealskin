@@ -1128,6 +1128,9 @@ function populateLabDropdowns(): void {
 
 const LAB_POLL_MS = 15000;
 
+/** Whether a section is the one shown: what it waits for may come after the user has left it. */
+const showing = (tab: string): boolean => $(tab).classList.contains('active');
+
 /**
  * An element of the web app's laboratory.
  * @param name Its id without the `wlab-` prefix.
@@ -1429,6 +1432,8 @@ async function openWebLab(): Promise<void> {
   populateWebLab();
   renderLabGpus();
   await refreshLab();
+  if (!showing('WebLaboratory')) return;
+  clearInterval(labPoll);
   labPoll = setInterval(() => { if (!document.hidden && !labBusy) void refreshLab(); }, LAB_POLL_MS);
 }
 
@@ -4313,11 +4318,8 @@ async function refreshInstalledApps(): Promise<void> {
       installedAppsPollingInterval = null;
     }
   } catch (error) {
+    // The next one asks again: an image is still being pulled.
     console.error('Failed to poll installed apps:', error);
-    if (installedAppsPollingInterval) {
-      clearInterval(installedAppsPollingInterval);
-      installedAppsPollingInterval = null;
-    }
   }
 }
 
@@ -4447,12 +4449,11 @@ async function refreshProotCatalogs(): Promise<void> {
     renderTable('prootCatalogs');
     populateCatalogDropdowns();
     const syncing = adminData.prootCatalogs.some((c) => c.state === 'syncing');
-    if (syncing && !prootPoll) prootPoll = setInterval(refreshProotCatalogs, 3000);
+    if (syncing && !prootPoll && showing('ProotApps')) prootPoll = setInterval(refreshProotCatalogs, 3000);
     if (!syncing && prootPoll) { clearInterval(prootPoll); prootPoll = undefined; }
   } catch (error) {
-    clearInterval(prootPoll);
-    prootPoll = undefined;
-    displayStatus(t('options.status.catalogsRefreshFailed', { error: messageOf(error) }), true);
+    // One answer lost while a catalog syncs does not end the watch over it.
+    if (!prootPoll) displayStatus(t('options.status.catalogsRefreshFailed', { error: messageOf(error) }), true);
   }
 }
 
@@ -5282,7 +5283,7 @@ async function openTab(tabName: string): Promise<void> {
     await refreshSessions();
   } else if (tabName === 'InstalledApps') {
     if (adminData.installedApps.length === 0) await refreshAppData();
-    if (adminData.installedApps.some((app) => app.pull_status === 'pulling')) {
+    if (!installedAppsPollingInterval && showing('InstalledApps') && adminData.installedApps.some((app) => app.pull_status === 'pulling')) {
       installedAppsPollingInterval = setInterval(refreshInstalledApps, 3000);
     }
   } else if (tabName === 'AppStore') {
