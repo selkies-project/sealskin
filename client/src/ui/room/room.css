@@ -1051,7 +1051,9 @@ iframe {
   left: 20px;
   z-index: 2000;
   width: 380px;
+  max-width: calc(100vw - 40px);
   height: 450px;
+  max-height: calc(100dvh - 240px);
   background-color: var(--sidebar-bg);
   border: 1px solid var(--sidebar-border);
   border-radius: var(--radius-lg);
@@ -1060,11 +1062,6 @@ iframe {
   flex-direction: column;
   overflow: hidden;
   animation: slideUp 0.2s ease-out;
-}
-
-/* Where the window is narrower than the panel, its lines would start outside. */
-[dir="rtl"] #start-menu-modal {
-  max-width: calc(100vw - 40px);
 }
 
 @keyframes slideUp {

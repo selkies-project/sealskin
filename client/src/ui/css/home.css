@@ -571,6 +571,9 @@ body.board-dragging .tile-grid > .tile { transition: none; }
   #board { --gap: 0.55rem; }
   .tile-grid > .app-tile.wide { padding: 0.5rem 0.75rem; }
   .edit-bar { top: 0.25rem; }
+  /* Under the whole bar: from its own button, the menu would run out of the window. */
+  .menu-wrap { position: static; }
+  .menu { inset-inline: 0; min-width: 0; }
   .edit-bar button span { display: none; }
   .edit-title span, .edit-bar .seg button span, .menu button span, #edit-done span, #admin-save span { display: inline !important; }
   .drawer.window, .drawer.window.wide { top: auto; inset-inline-start: 0; inset-inline-end: 0; bottom: 0; width: 100%; max-height: 92dvh; transform: none; border: none; border-top: 1px solid var(--border-strong); border-radius: var(--radius-lg) var(--radius-lg) 0 0; animation: sheetIn var(--dur) var(--ease-out); }
