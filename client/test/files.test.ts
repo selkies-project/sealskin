@@ -183,3 +183,21 @@ void test('a deletion is told as done once the server has made it, and as failed
   await settle(100);
   assert.equal(toasts(), told + 1, 'that it began, and not that it is done');
 });
+
+void test('a page whose files are all gone gives way to the last one', async () => {
+  const items = (count: number): object[] => Array.from({ length: count }, (_, index) => ({ name: `many${index}.txt`, path: `/many${index}.txt` }));
+  answers[listing('work', '/')] = { items: items(100), page: 1, per_page: 100, total: 101 };
+  answers[listing('work', '/', 2)] = { items: items(1), page: 2, per_page: 100, total: 101 };
+  openHome('play');
+  openHome('work');
+  await settle();
+  const next = Object.assign(new Stand('button'), { dataset: { page: '2' } });
+  next.near.set('button', next);
+  element('pagination-controls').send('click', next);
+  await settle();
+  answers[listing('work', '/')] = { items: items(100), page: 1, per_page: 100, total: 100 };
+  answers[listing('work', '/', 2)] = { items: [], page: 2, per_page: 100, total: 100 };
+  element('pagination-controls').send('click', next);
+  await settle();
+  assert.match(element('file-list-body').innerHTML, /many99\.txt/);
+});

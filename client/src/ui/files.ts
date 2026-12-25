@@ -191,7 +191,15 @@ async function fetchFiles(): Promise<void> {
     });
     const data = fields(await secureFetch(`/api/files/list/${state.currentHome}?${params.toString()}`, { method: 'GET' }));
     if (!latest()) return;
-    state.currentFileList = recordsOf(data.items).map(itemOf);
+    const items = recordsOf(data.items);
+    const lastPage = Math.max(1, Math.ceil(Number(data.total) / state.perPage));
+    if (items.length === 0 && state.currentPage > lastPage) {
+      // The page went with its last files.
+      state.currentPage = lastPage;
+      void fetchFiles();
+      return;
+    }
+    state.currentFileList = items.map(itemOf);
     renderFileList();
     renderPagination(data);
     updateSelectionUI();
