@@ -1646,7 +1646,7 @@ function renderClusterNodes(): void {
                     <small title="${id}">${escapeHtml(node.public_url || node.address || '')}</small>
                 </td>
                 <td>
-                    <select data-node="${id}" style="min-width: 8rem;">
+                    <select data-node="${id}" aria-label="${escapeHtml(`${t('options.cluster.pool')}: ${nodeLabel(node)}`)}" style="min-width: 8rem;">
                         ${[...new Set([...pools, node.pool])].map((pool) => `<option value="${escapeHtml(pool)}"${pool === node.pool ? ' selected' : ''}>${escapeHtml(pool)}</option>`).join('')}
                     </select>
                 </td>
@@ -2596,7 +2596,7 @@ function renderBrandApps(): void {
   tbody.innerHTML = brandShown().draft.apps.map((app, at) => `
       <tr data-app="${at}">
         <td><span class="brand-app-name">${escapeHtml(t(`options.users.clients.${String(app.client)}`))}</span></td>
-        <td><input type="url" data-field="url" maxlength="2000" value="${escapeHtml(app.url)}" placeholder="https://"></td>
+        <td><input type="url" data-field="url" maxlength="2000" value="${escapeHtml(app.url)}" placeholder="https://" aria-label="${escapeHtml(t(`options.users.clients.${String(app.client)}`))}"></td>
         <td class="actions-cell"><input type="checkbox" data-field="enabled"${app.enabled ? ' checked' : ''} aria-label="${escapeHtml(t('options.branding.appShow'))}"></td>
       </tr>`).join('');
 }
@@ -2610,10 +2610,10 @@ function renderBrandLinks(): void {
   }
   tbody.innerHTML = links.map((link, at) => `
     <tr data-at="${at}">
-        <td><input type="text" data-field="name" maxlength="60" value="${escapeHtml(link.name)}" placeholder="${escapeHtml(t('options.branding.linkName'))}"></td>
-        <td><input type="url" data-field="url" maxlength="2000" value="${escapeHtml(link.url)}" placeholder="https://"></td>
-        <td><input type="text" data-field="icon" maxlength="300" value="${escapeHtml(link.icon || '')}" placeholder="fa-link"></td>
-        <td><select data-field="open">
+        <td><input type="text" aria-label="${escapeHtml(t('options.branding.linkName'))}" data-field="name" maxlength="60" value="${escapeHtml(link.name)}" placeholder="${escapeHtml(t('options.branding.linkName'))}"></td>
+        <td><input type="url" aria-label="${escapeHtml(t('options.branding.linkUrl'))}" data-field="url" maxlength="2000" value="${escapeHtml(link.url)}" placeholder="https://"></td>
+        <td><input type="text" aria-label="${escapeHtml(t('options.branding.linkIcon'))}" data-field="icon" maxlength="300" value="${escapeHtml(link.icon || '')}" placeholder="fa-link"></td>
+        <td><select data-field="open" aria-label="${escapeHtml(t('options.branding.linkOpen'))}">
             <option value="tab"${link.open !== 'isolated' ? ' selected' : ''}>${escapeHtml(t('options.branding.openTab'))}</option>
             <option value="isolated"${link.open === 'isolated' ? ' selected' : ''}>${escapeHtml(t('options.branding.openIsolated'))}</option>
         </select></td>
@@ -3118,7 +3118,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
                 <td class="pubkey-cell" title="${pubkey}">
                     <div class="cell-wrapper">
                         <span class="key-text">${shortKey(item.public_key)}</span>
-                        <button class="secondary copy-btn" data-pubkey="${pubkey}"><i class="fas fa-copy"></i></button>
+                        <button class="secondary copy-btn" data-pubkey="${pubkey}" title="${escapeHtml(t('common.copy'))}"><i class="fas fa-copy"></i></button>
                     </div>
                 </td>
                 <td class="actions-cell">
@@ -3149,7 +3149,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
                     <td class="pubkey-cell" title="${pubkey}">
                         <div class="cell-wrapper">
                             <span class="key-text">${item.public_key ? shortKey(item.public_key) : t('options.users.signInOnly')}</span>
-                            ${item.public_key ? `<button class="secondary copy-btn" data-pubkey="${pubkey}"><i class="fas fa-copy"></i></button>` : ''}
+                            ${item.public_key ? `<button class="secondary copy-btn" data-pubkey="${pubkey}" title="${escapeHtml(t('common.copy'))}"><i class="fas fa-copy"></i></button>` : ''}
                         </div>
                     </td>
                     <td class="actions-cell">
@@ -4887,6 +4887,8 @@ function renderVpnEndpoints(focusLast = false): void {
     .filter(({ endpoint }) => !term || endpoint.label.toLowerCase().includes(term) || endpoint.host.toLowerCase().includes(term))
     .slice(0, 500);
   $('vpn-endpoints-summary').textContent = `${t('options.vpn.allEndpoints', { count: shown.length, total: all.length })} · ${t('options.vpn.publishedCount', { count: vpnEditor.published.length, total: all.length })}`;
+  // The heads over the columns are for the eye; each field says its own, and whose it is.
+  const said = (key: string, endpoint: VpnEndpoint): string => `aria-label="${escapeHtml(`${t(`options.vpn.${key}`)}: ${endpoint.label || endpoint.host || endpoint.id}`)}"`;
   const field = (index: number, name: string, value: unknown, extra = ''): string => `<input type="text" data-index="${index}" data-field="${name}" value="${escapeHtml(value)}" ${extra}>`;
   const head = `
       <div class="vpn-endpoint head">
@@ -4899,13 +4901,13 @@ function renderVpnEndpoints(focusLast = false): void {
     const pskHint = endpoint.has_preshared_key && endpoint.preshared_key === null ? t('options.vpn.keyKept') : '';
     return `
       <div class="vpn-endpoint">
-        <label class="vpn-endpoint-pick"><input type="checkbox" data-endpoint="${escapeHtml(endpoint.id)}"${order >= 0 ? ' checked' : ''}>${order >= 0 ? `<span class="vpn-endpoint-order">#${order + 1}</span>` : ''}</label>
-        ${field(index, 'label', endpoint.label, 'maxlength="120"')}
-        ${field(index, 'host', endpoint.host, 'required maxlength="253"')}
-        <input type="number" data-index="${index}" data-field="port" value="${Number(endpoint.port) || ''}" min="1" max="65535" required>
+        <label class="vpn-endpoint-pick"><input type="checkbox" ${said('offer', endpoint)} data-endpoint="${escapeHtml(endpoint.id)}"${order >= 0 ? ' checked' : ''}>${order >= 0 ? `<span class="vpn-endpoint-order">#${order + 1}</span>` : ''}</label>
+        ${field(index, 'label', endpoint.label, `maxlength="120" ${said('label', endpoint)}`)}
+        ${field(index, 'host', endpoint.host, `required maxlength="253" ${said('host', endpoint)}`)}
+        <input type="number" data-index="${index}" data-field="port" ${said('port', endpoint)} value="${Number(endpoint.port) || ''}" min="1" max="65535" required>
         ${wireguard
-    ? `${field(index, 'public_key', endpoint.public_key, 'required maxlength="120" spellcheck="false"')}<input type="password" data-index="${index}" data-field="preshared_key" value="${escapeHtml(psk)}" placeholder="${escapeHtml(pskHint)}" maxlength="120" autocomplete="new-password">`
-    : `<select data-index="${index}" data-field="proto"><option value="udp"${endpoint.proto === 'udp' ? ' selected' : ''}>UDP</option><option value="tcp"${endpoint.proto === 'tcp' ? ' selected' : ''}>TCP</option></select>`}
+    ? `${field(index, 'public_key', endpoint.public_key, `required maxlength="120" spellcheck="false" ${said('publicKey', endpoint)}`)}<input type="password" data-index="${index}" ${said('presharedKey', endpoint)} data-field="preshared_key" value="${escapeHtml(psk)}" placeholder="${escapeHtml(pskHint)}" maxlength="120" autocomplete="new-password">`
+    : `<select data-index="${index}" data-field="proto" ${said('proto', endpoint)}><option value="udp"${endpoint.proto === 'udp' ? ' selected' : ''}>UDP</option><option value="tcp"${endpoint.proto === 'tcp' ? ' selected' : ''}>TCP</option></select>`}
         <button type="button" class="danger icon" data-remove="${index}" title="${escapeHtml(t('options.vpn.removeEndpoint'))}"><i class="fas fa-times"></i></button>
       </div>`;
   }).join('');
@@ -5288,10 +5290,14 @@ async function openTab(tabName: string): Promise<void> {
   }
 
   document.querySelectorAll('.tab-content').forEach((tab) => tab.classList.remove('active'));
-  document.querySelectorAll('.nav-link').forEach((link) => link.classList.remove('active'));
+  document.querySelectorAll('.nav-link').forEach((link) => {
+    link.classList.remove('active');
+    link.removeAttribute('aria-current');
+  });
   $(tabName).classList.add('active');
   const link = query(document, `.nav-link[data-tabname="${tabName}"]`);
   link.classList.add('active');
+  link.setAttribute('aria-current', 'page');
   // On a phone the sections are a strip, and one opened by the page itself may be past its end.
   link.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   markClampedDescriptions($(tabName));
