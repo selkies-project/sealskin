@@ -97,12 +97,12 @@ interface Call {
 }
 
 /** Whether an answer is worked out from the call. */
-const isAnswering = (answer: unknown): answer is (call: Call) => unknown => typeof answer === 'function';
+const isAnswering = (answer: unknown): answer is (call: object) => unknown => typeof answer === 'function';
 
 /**
  * Stand the globals of a page up, in place of a browser's.
  * @param page The page's file under `src/ui`.
- * @param answers What the server answers, by address: a value, or a function of the call that returns one or a promise of it, a rejection being the error's message.
+ * @param answers What the server answers, by address, and the shell, by the request's type: a value, or a function of the call that returns one or a promise of it, a rejection being the error's message.
  * @param refused The bridge requests the host refuses, by type.
  * @returns The page's elements by id, and the calls it makes.
  */
@@ -122,8 +122,9 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
       const url = String(fields(payload).url);
       let data: unknown = {};
       if (type === 'hello') data = { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', username: 'ada', userSettings: {} } };
-      // What the shell opened the page with.
-      if (type === 'getContext') data = answers.getContext ?? {};
+      // What the shell keeps, and what it opened the page with.
+      const shells = answers[String(type)];
+      if (shells !== undefined) data = isAnswering(shells) ? shells(fields(payload)) : shells;
       if (type === 'secureFetch') {
         const { method, body } = fields(fields(payload).options);
         const sent: unknown = typeof body === 'string' ? JSON.parse(body) : undefined;

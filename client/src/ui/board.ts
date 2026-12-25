@@ -265,7 +265,19 @@ export function createBoard(host: BoardHost): Dashboard {
     return host.saveLayout();
   }
 
+  /** Notes typed and not kept yet, waiting for a pause in the typing. */
+  let notesTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function keepNotes(): void {
+    if (notesTimer === undefined) return;
+    clearTimeout(notesTimer);
+    notesTimer = undefined;
+    void persist();
+  }
+
   function selectBoard(id: unknown): void {
+    // The page left takes its notes with it, before its tiles are read again.
+    keepNotes();
     const all = boards();
     const chosen = all.find((board) => board.id === id) || all[0] || { id: 'default', name: '', tiles: [] };
     active = chosen;
@@ -576,11 +588,10 @@ export function createBoard(host: BoardHost): Dashboard {
     body.innerHTML = `<textarea class="w-notes" maxlength="4000" placeholder="${escapeHtml(t('web.board.notesPlaceholder'))}"></textarea>`;
     const area = query(body, 'textarea', 'textarea');
     area.value = String(fields(tile.config).text || '');
-    let timer: ReturnType<typeof setTimeout> | undefined;
     area.addEventListener('input', () => {
       tile.config = { ...fields(tile.config), text: area.value };
-      clearTimeout(timer);
-      timer = setTimeout(persist, 600);
+      clearTimeout(notesTimer);
+      notesTimer = setTimeout(keepNotes, 600);
     });
   }
 
@@ -1431,6 +1442,8 @@ export function createBoard(host: BoardHost): Dashboard {
         event.stopPropagation();
       }
     }, true);
+    window.addEventListener('pagehide', keepNotes);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) keepNotes(); });
     $('board-tabs').addEventListener('click', (event) => {
       const tab = closestTo(event, '[data-board]');
       if (tab) {
