@@ -4960,6 +4960,10 @@ async function saveVpnProfile(stay = false): Promise<Fields | null> {
   const profile = vpnEditor.profile;
   if (!profile) return null;
   const form = $('vpn-editor-form', 'form');
+  // The kept user name and password are replaced together, or one of the two would be lost.
+  const [userField, passwordField] = [$('vpn-username', 'input'), $('vpn-password', 'input')];
+  userField.required = passwordField.value !== '';
+  passwordField.required = userField.value.trim() !== '';
   if (!form.reportValidity()) return null;
   // A mesh profile's endpoint follows its plane, so the editor neither shows nor sends one.
   const mesh = isVpnMeshKind(profile.kind);

@@ -2,7 +2,7 @@
  * A page's own markup as a small document, for the pages whose code builds
  * tables and forms from markup of its own and finds its way in them: enough
  * of the DOM to parse it, select in it, and send events up through it. It
- * lays nothing out, and every form is valid.
+ * lays nothing out, and checks of a form only that what it requires is there.
  * @module
  */
 import fs from 'node:fs';
@@ -162,8 +162,8 @@ export class Element_ {
     });
     this.dispatchEvent(new Sent('reset'));
   }
-  checkValidity(): boolean { return true; }
-  reportValidity(): boolean { return true; }
+  checkValidity(): boolean { return ![this, ...this.all].some((element) => element.required && !element.disabled && element.value === ''); }
+  reportValidity(): boolean { return this.checkValidity(); }
   select(): void {}
 
   // --- Finding
