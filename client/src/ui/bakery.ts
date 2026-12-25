@@ -469,27 +469,6 @@ async function onListClick(event: Event): Promise<void> {
 const namesIn = (id: string): string[] => $(id, 'input').value.split(',').map((name) => name.trim()).filter(Boolean);
 
 /**
- * Show one of the tab's dialogs until it is closed, with Escape too, and then give the focus back.
- * @param id The dialog.
- * @param first What the focus starts on.
- */
-function showModal(id: string, first: HTMLElement): void {
-  const modal = $(id);
-  const opener = document.activeElement;
-  const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') modal.style.display = 'none'; };
-  const watcher = new MutationObserver(() => {
-    if (modal.style.display !== 'none') return;
-    watcher.disconnect();
-    document.removeEventListener('keydown', onKey);
-    if (opener instanceof HTMLElement) opener.focus();
-  });
-  modal.style.display = 'block';
-  watcher.observe(modal, { attributeFilter: ['style'] });
-  document.addEventListener('keydown', onKey);
-  first.focus();
-}
-
-/**
  * Open the dialog of the users and groups a baked application is open to.
  * @param baked The application as the server lists it.
  */
@@ -499,7 +478,7 @@ function openAccess(baked: Fields): void {
   $('bk-access-title').textContent = `${String(baked.app_name || accessed)} · ${t('options.modals.permissions')}`;
   $('bk-access-users', 'input').value = listOf(app.users).join(', ');
   $('bk-access-groups', 'input').value = listOf(app.groups).join(', ');
-  showModal('bk-access-modal', $('bk-access-users'));
+  $('bk-access-modal').style.display = 'block';
 }
 
 async function saveAccess(event: Event): Promise<void> {
@@ -541,7 +520,6 @@ function openBake(recipe: Fields): void {
   if (base && base.logo) void formatLogoSrc(stringOr(base.logo)).then((src) => { if (!bakeIcon) icon.src = src; });
   paintBakeChoice();
   $('bk-bake-modal').style.display = 'block';
-  $('bk-bake-name').focus();
 }
 
 function paintBakeChoice(): void {
@@ -1458,7 +1436,7 @@ async function openCompare(): Promise<void> {
   from.value = picked === to.value && versions.length > 1 ? String(versions[1].version) : picked;
   $('bk-compare-title').textContent = tk('compareTitle', { name: compared.name });
   paintCompare();
-  showModal('bk-compare-modal', from);
+  $('bk-compare-modal').style.display = 'block';
 }
 
 const stepTitle = (step: Fields): string => String(step.note || tk(`kinds.${String(step.kind)}.title`));

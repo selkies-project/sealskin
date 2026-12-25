@@ -197,6 +197,7 @@ export class Element_ {
   focus(): void { if (this.isConnected && !this.disabled) giveFocus(this); }
   blur(): void { if (focused === this) giveFocus(null); }
   scrollIntoView(): void {}
+  getClientRects(): object[] { return [{}]; }
   getBoundingClientRect(): object { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 }
 

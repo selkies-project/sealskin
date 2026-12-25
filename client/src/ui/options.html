@@ -1585,11 +1585,11 @@
         </main>
     </div>
 
-    <div id="user-edit-modal" class="modal">
+    <div id="user-edit-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="user-edit-title">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="user-edit-title">Edit User</h3>
-                <span class="close-button" data-modal-id="user-edit-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="user-edit-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <form id="user-edit-form">
                 <input type="hidden" id="editUsername">
@@ -1603,11 +1603,11 @@
         </div>
     </div>
 
-    <div id="user-approve-modal" class="modal">
+    <div id="user-approve-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="user-approve-title">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="user-approve-title"></h3>
-                <span class="close-button" data-modal-id="user-approve-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="user-approve-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <form id="user-approve-form">
                 <input type="hidden" id="approveUsername">
@@ -1627,17 +1627,17 @@
         </div>
     </div>
 
-    <div id="bk-bake-modal" class="modal">
+    <div id="bk-bake-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="bk-bake-title">
         <div class="modal-content" style="max-width: 520px;">
             <div class="modal-header">
                 <h3 id="bk-bake-title"></h3>
-                <span class="close-button" data-modal-id="bk-bake-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="bk-bake-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <div class="bk-bake-form">
                 <label class="bk-field"><span data-i18n="options.bakery.versions">Version</span><select id="bk-bake-version"></select></label>
                 <label class="bk-check"><input type="radio" name="bk-bake-into" id="bk-bake-new" checked> <span data-i18n="options.bakery.bakeNew">Into a new application</span></label>
                 <div id="bk-bake-fresh" class="bk-bar-row">
-                    <label class="bk-field"><span><span data-i18n="options.bakery.name">Name</span> <em class="bk-required">*</em></span><input type="text" id="bk-bake-name" maxlength="80"></label>
+                    <label class="bk-field"><span><span data-i18n="options.bakery.name">Name</span> <em class="bk-required">*</em></span><input type="text" id="bk-bake-name" maxlength="80" autofocus></label>
                     <div class="bk-field"><span data-i18n="options.bakery.icon">Icon</span>
                         <div class="bk-icon"><img id="bk-bake-icon" src="icons/icon128.png" alt=""><label class="button secondary"><i class="fas fa-upload"></i> <span data-i18n="options.appLaboratory.uploadIcon">Upload</span><input type="file" id="bk-bake-upload" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/x-icon" hidden></label></div>
                     </div>
@@ -1655,7 +1655,7 @@
         <div class="modal-content" style="max-width: 520px;">
             <div class="modal-header">
                 <h3 id="bk-access-title"></h3>
-                <span class="close-button" data-modal-id="bk-access-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="bk-access-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <form id="bk-access-form">
                 <label class="bk-field"><span data-i18n="options.modals.allowedUsersLabel">Allowed Users (comma-separated, 'all' for everyone)</span><input type="text" id="bk-access-users"></label>
@@ -1669,7 +1669,7 @@
         <div class="modal-content" style="max-width: 900px;">
             <div class="modal-header">
                 <h3 id="bk-compare-title"></h3>
-                <span class="close-button" data-modal-id="bk-compare-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="bk-compare-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <div class="bk-bar-row">
                 <label class="bk-field"><span data-i18n="options.bakery.compareFrom">From</span><select id="bk-compare-from"></select></label>
@@ -1681,11 +1681,11 @@
         </div>
     </div>
 
-    <div id="group-edit-modal" class="modal">
+    <div id="group-edit-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="group-edit-title">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="group-edit-title">Edit Group</h3>
-                <span class="close-button" data-modal-id="group-edit-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="group-edit-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <p class="description" id="group-edit-note" style="display: none;"></p>
             <form id="group-edit-form">
@@ -1696,11 +1696,11 @@
         </div>
     </div>
 
-    <div id="user-config-modal" class="modal">
+    <div id="user-config-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="user-config-title">
         <div class="modal-content">
             <div class="modal-header">
-                <h3 data-i18n="options.modals.userConfigTitle"><i class="fas fa-file-export"></i> User Configuration</h3>
-                <span class="close-button" data-modal-id="user-config-modal">&times;</span>
+                <h3 id="user-config-title" data-i18n="options.modals.userConfigTitle"><i class="fas fa-file-export"></i> User Configuration</h3>
+                <button type="button" class="close-button" data-modal-id="user-config-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <p id="config-modal-warning" style="color: var(--color-warning-text); font-weight: 500; border-left: 3px solid var(--color-warning); padding-left: 1rem; margin-bottom: 1.5rem;">
                 <i class="fas fa-exclamation-triangle"></i> <span data-i18n="options.modals.warning">This is the only time this configuration will be shown.
@@ -1720,11 +1720,11 @@
         </div>
     </div>
 
-    <div id="user-keys-modal" class="modal">
+    <div id="user-keys-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="user-keys-title">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="user-keys-title"></h3>
-                <span class="close-button" data-modal-id="user-keys-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="user-keys-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <div class="table-container">
                 <table id="user-keys-table">
@@ -1736,11 +1736,11 @@
         </div>
     </div>
 
-    <div id="user-homedir-modal" class="modal">
+    <div id="user-homedir-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="user-homedir-title">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="user-homedir-title" data-i18n="options.modals.manageHomeDirs">Manage Home Directories</h3>
-                <span class="close-button" data-modal-id="user-homedir-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="user-homedir-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <div class="card">
                  <div class="card-header">
@@ -1768,11 +1768,11 @@
         </div>
     </div>
 
-    <div id="node-pick-modal" class="modal">
+    <div id="node-pick-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="node-pick-title">
         <div class="modal-content" style="max-width: 480px;">
             <div class="modal-header">
                 <h3 id="node-pick-title"></h3>
-                <span class="close-button" data-modal-id="node-pick-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="node-pick-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <form id="node-pick-form">
                 <div class="field-list single">
@@ -1786,11 +1786,11 @@
         </div>
     </div>
 
-    <div id="app-install-modal" class="modal">
+    <div id="app-install-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="app-install-modal-title">
         <div class="modal-content" style="max-width: 900px;">
             <div class="modal-header">
                 <h3 id="app-install-modal-title">Install Application</h3>
-                <span class="close-button" data-modal-id="app-install-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="app-install-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <form id="app-install-form">
                 <input type="hidden" id="install-app-id">
@@ -1871,11 +1871,11 @@
         </div>
     </div>
 
-    <div id="image-update-modal" class="modal">
+    <div id="image-update-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="image-update-modal-title">
         <div class="modal-content" style="max-width: 600px;">
             <div class="modal-header">
                 <h3 id="image-update-modal-title">Image Update Status</h3>
-                <span class="close-button" data-modal-id="image-update-modal">&times;</span>
+                <button type="button" class="close-button" data-modal-id="image-update-modal" data-i18n-aria-label="common.close" aria-label="Close">&times;</button>
             </div>
             <div id="image-update-modal-body">
             </div>

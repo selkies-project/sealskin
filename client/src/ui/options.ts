@@ -16,7 +16,7 @@ import { browserTimezone } from '../lib/timezone.ts';
 import { supportedLangs } from '../lib/languages.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
 import { namedBy, reachableSessionOrigin, sessionHost, sessionsOutOfReach } from '../lib/session-origin.ts';
-import { confirmDialog } from '../lib/modal.ts';
+import { confirmDialog, holdFocus } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { arrayBufferToBase64 } from '../lib/crypto-utils.ts';
 import { qrSvg } from '../lib/qr.ts';
@@ -5429,6 +5429,24 @@ function applyWebLayout(): void {
   $('web-protocol-button').addEventListener('click', () => navigator.registerProtocolHandler('web+sealskin', `${app}?url=%s`));
 }
 
+/**
+ * Give a dialog of the page the keyboard for as long as it shows, whoever shows or hides it.
+ * @param modal The dialog.
+ */
+function tendModal(modal: HTMLElement): void {
+  let release: (() => void) | null = null;
+  new MutationObserver(() => {
+    const shown = modal.style.display === 'block';
+    if (shown && !release) {
+      const first = modal.querySelector('[autofocus]');
+      release = holdFocus(modal, () => { modal.style.display = 'none'; }, first instanceof HTMLElement ? first : undefined);
+    } else if (!shown && release) {
+      release();
+      release = null;
+    }
+  }).observe(modal, { attributeFilter: ['style'] });
+}
+
 function bindEvents(): void {
   queryAll(document, '.nav-link').forEach((button) => {
     button.addEventListener('click', () => openTab(button.dataset.tabname ?? ''));
@@ -5456,9 +5474,13 @@ function bindEvents(): void {
     const modal = closestTo(event, '.close-button')?.dataset.modalId;
     if (modal) $(modal).style.display = 'none';
   });
+  // A click outside a dialog closes it; a selection dragged out of a field ends there too, and is not one.
+  let pressed: EventTarget | null = null;
+  window.addEventListener('mousedown', (event) => { pressed = event.target; });
   window.addEventListener('click', (event) => {
-    if (event.target instanceof HTMLElement && event.target.classList.contains('modal')) event.target.style.display = 'none';
+    if (event.target === pressed && event.target instanceof HTMLElement && event.target.classList.contains('modal')) event.target.style.display = 'none';
   });
+  queryAll(document, '.modal').forEach(tendModal);
 
   copyConfigBtn.addEventListener('click', () => navigator.clipboard.writeText(generatedConfigText.value)
     .then(() => displayStatus(t('options.status.copySuccess')), () => displayStatus(t('options.status.copyFailed'), true)));

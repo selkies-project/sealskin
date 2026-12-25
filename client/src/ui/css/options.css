@@ -800,8 +800,8 @@ tbody tr.empty-row:hover { background-color: transparent; }
   background: transparent;
   border: none;
 }
-span.close-button { font-size: 1.75rem; line-height: 1; padding: 0 0.25rem; }
-span.close-button:hover { transform: rotate(90deg); }
+span.close-button, .modal-content .modal-header .close-button { font-size: 1.75rem; line-height: 1; padding: 0 0.25rem; border: none; }
+span.close-button:hover, .modal-content .modal-header .close-button:hover { transform: rotate(90deg); }
 .modal-content button.close-button { font-size: 0.9rem; border: 1px solid var(--border-color); }
 .close-button:hover, .close-button:focus { color: var(--text-primary); }
 
