@@ -243,3 +243,13 @@ void test('a folder takes every name the server does', () => {
   for (const name of ['보고서', 'My documents', 'Übung (2)', '100% & more', '.config']) assert.ok(taken.test(name), name);
   for (const name of ['a/b', 'a\\b', '']) assert.ok(!taken.test(name), name);
 });
+
+void test('a share whose address could not be copied shows it', async () => {
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: () => Promise.reject(new Error('NotAllowedError')) } }, configurable: true });
+  const copy = new Stand('button');
+  copy.dataset.url = 'https://seal.example.org/share/1';
+  copy.near = new Map([['tr', new Stand('tr')], ['.copy-url-btn', copy]]);
+  element('shares-list-body').send('click', copy);
+  await settle(20);
+  assert.equal(element('dialog-modal-value').value, 'https://seal.example.org/share/1');
+});

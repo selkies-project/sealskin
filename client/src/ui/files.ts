@@ -9,7 +9,7 @@ import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch } from '../lib/api.ts';
 import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
-import { confirmDialog, holdFocus } from '../lib/modal.ts';
+import { confirmDialog, holdFocus, noticeDialog } from '../lib/modal.ts';
 import { fields, isElement, isRecord, isTag, listOf, messageOf, numberOr, recordsOf, type Fields } from '../lib/narrow.ts';
 import {
   announce, byCodeUnits, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
@@ -648,6 +648,20 @@ async function handleDeleteSelected(): Promise<void> {
   void fetchFiles();
 }
 
+/**
+ * Copy a share's address and say so, or show it to copy by hand where the browser refuses.
+ * @param address The address.
+ * @param done What to say once it is copied.
+ */
+async function copyAddress(address: string, done: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(address);
+    displayStatus(done);
+  } catch (error) {
+    void noticeDialog(t, { title: t('common.copyUrl'), message: t('web.home.copyLinkManual'), value: address });
+  }
+}
+
 async function handleShareFormSubmit(e: Event): Promise<void> {
   e.preventDefault();
   if (!state.fileToShare) return;
@@ -661,11 +675,11 @@ async function handleShareFormSubmit(e: Event): Promise<void> {
 
   try {
     const response = fields(await secureFetch('/api/files/share', { method: 'POST', body: JSON.stringify(payload) }));
-    void navigator.clipboard.writeText(`${shareBaseUrl()}${String(response.url)}`);
-    displayStatus(t('files.status.shareCreated'));
+    hideModal(shareFileModal);
     switchView('shares');
     sharesSearchInput.value = inputText(response.share_id);
     sharesSearchInput.dispatchEvent(new Event('input'));
+    void copyAddress(`${shareBaseUrl()}${String(response.url)}`, t('files.status.shareCreated'));
   } catch (error) {
     displayStatus(t('files.status.shareCreateFailed', { error: messageOf(error) }), true);
   } finally {
@@ -1000,8 +1014,7 @@ async function init(): Promise<void> {
     if (!row || row.classList.contains('empty-row')) return;
     const copyBtn = closestTo(e, '.copy-url-btn');
     if (copyBtn) {
-      void navigator.clipboard.writeText(copyBtn.dataset.url ?? '');
-      displayStatus(t('files.status.urlCopied'));
+      void copyAddress(copyBtn.dataset.url ?? '', t('files.status.urlCopied'));
       return;
     }
     const checkbox = query(row, 'input[type="checkbox"]', 'input');

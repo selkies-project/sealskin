@@ -88,6 +88,7 @@ export class Stand {
   remove() {}
   focus() { Stand.focused = this; }
   scrollIntoView() {}
+  select() {}
 }
 
 /** A call of the server a page made. */
