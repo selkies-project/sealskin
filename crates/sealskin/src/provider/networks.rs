@@ -71,6 +71,9 @@ pub const BITS: u32 = 27;
 pub const INFRA_HOST: u32 = 2;
 /// Seconds a network with no running container may still belong to a launch in progress.
 const GRACE_SECONDS: f64 = super::ORPHAN_GRACE;
+/// Seconds within which a launch starts the container it made: one started later was started again.
+/// Where the engine takes longer than that, the route is set twice, which changes nothing.
+const LAUNCHED_SECONDS: f64 = 2.0;
 /// Subnets tried for a network where the engine refuses one after another as taken.
 const SUBNET_TRIES: u32 = 32;
 /// Tries at removing a network whose containers are still being removed.
@@ -101,6 +104,10 @@ static NO_MACVLAN: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>>
 /// pass, then the router's address on the server's network it points at, or none where it was
 /// removed.
 static HOST_ROUTE: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
+    LazyLock::new(Default::default);
+
+/// The start of a session's container [`route_again`] set the route for, by the container's id.
+static ROUTED_AGAIN: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Value>>> =
     LazyLock::new(Default::default);
 
 /// The sessions a launch is under way for, by how many: their networks wait for a container, for
@@ -891,10 +898,12 @@ fn no_macvlan(name: &str, pool: &str, failure: &Failure) -> Option<Own> {
     None
 }
 
-/// Whether a network has a running container of a session: the infrastructure on it (the server,
-/// the router, a VPN gateway), which carries no session's label, aside.
-async fn in_use(client: &Client, host: &Host, network: &Value) -> Result<bool, Failure> {
+/// The running containers of a session on a network, several in a room, as an inspection shows
+/// them: the infrastructure on it (the server, the router, a VPN gateway), which carries no
+/// session's label, aside.
+async fn running_on(client: &Client, host: &Host, network: &Value) -> Result<Vec<Value>, Failure> {
     let router = router_name(host);
+    let mut running = Vec::new();
     for (id, endpoint) in network["Containers"].as_object().into_iter().flatten() {
         let name = endpoint["Name"].as_str().unwrap_or_default();
         if name == host.instance_name
@@ -910,10 +919,50 @@ async fn in_use(client: &Client, host: &Host, network: &Value) -> Result<bool, F
                 .as_str()
                 .is_some_and(|session| !session.is_empty())
         {
-            return Ok(true);
+            running.push(container);
         }
     }
-    Ok(false)
+    Ok(running)
+}
+
+/// Set a session container's default route again, to the router or to its VPN gateway, whichever
+/// its network holds, where it was started again since the launch set it: the container came back
+/// with its network namespace made anew, and the engine gives it no route on an internal network.
+async fn route_again(
+    client: &Client,
+    host: &Host,
+    router: &Router<'_>,
+    network: &Value,
+    container: &Value,
+) {
+    let at = |time: &Value| time.as_str().and_then(super::epoch).unwrap_or_default();
+    let started = &container["State"]["StartedAt"];
+    let launched = at(started) - at(&container["Created"]) < LAUNCHED_SECONDS;
+    let id = container["Id"].as_str().unwrap_or_default();
+    let mut routed = ROUTED_AGAIN.lock().await;
+    if launched || routed.get(id) == Some(started) {
+        return;
+    }
+    let infrastructure = subnets(network).first().and_then(|net| infra_address(net));
+    let via = infrastructure.unwrap_or_default();
+    let name = container["Name"].as_str().unwrap_or(id);
+    // The launch named the session's resolver to the engine. One behind a VPN mounts a file that
+    // names its gateway, which the helper leaves as it is.
+    let resolver = container["HostConfig"]["Dns"][0].as_str().unwrap_or(&via);
+    let own = Own {
+        network: network["Name"].as_str().unwrap_or_default().to_owned(),
+        via: via.clone(),
+        resolver: resolver.to_owned(),
+    };
+    match super::route_to(client, id, router.image, &own, &host.instance_name).await {
+        Ok(_) => {
+            log::info!("Routed {name} through {via} again, which was started again.");
+            routed.insert(id.to_owned(), started.clone());
+        }
+        Err(failure) => {
+            log::warn!("Could not route {name} again, which was started again: {failure}")
+        }
+    }
 }
 
 /// Remove a session's network once none of its containers runs: everything on it is taken off
@@ -923,7 +972,7 @@ async fn release_network(client: &Client, host: &Host, name: &str) -> Result<(),
         let Some(network) = inspect(client, "networks", name).await? else {
             return Ok(());
         };
-        if in_use(client, host, &network).await? {
+        if !running_on(client, host, &network).await?.is_empty() {
             return Ok(());
         }
         for (id, endpoint) in network["Containers"].as_object().into_iter().flatten() {
@@ -1021,6 +1070,8 @@ pub async fn release(client: &Client, host: &Host, session_id: &str) -> Result<(
 /// included, but for those a launch of this server still waits to use; the router goes with the
 /// last of them.
 ///
+/// A session's container that was started again gets its route again ([`route_again`]).
+///
 /// # Errors
 ///
 /// The engine's refusals.
@@ -1051,7 +1102,8 @@ pub async fn reconcile(
             .flatten()
             .filter_map(|(_, endpoint)| endpoint["Name"].as_str())
             .collect();
-        if in_use(client, host, &network).await? {
+        let running = running_on(client, host, &network).await?;
+        if !running.is_empty() {
             kept += 1;
             if let Err(failure) = hold_server(client, host, router).await {
                 log::error!(
@@ -1069,6 +1121,9 @@ pub async fn reconcile(
                     .and_then(|subnet| infra_address(subnet));
                 join(client, &network_name, &name, via.as_deref(), json!({})).await?;
                 log::info!("The router joined {network_name} again.");
+            }
+            for container in &running {
+                route_again(client, host, router, &network, container).await;
             }
             continue;
         }

@@ -207,7 +207,8 @@ guessing and the scrypt work it costs the server.
    host holds no address on it), which the node's router joins
    at `.2` and the server's container joins with forwarding off there, and
    runs the container (removed on exit) on it with the router as its default
-   route. The router, the gateway image run as `router` on the server's
+   route, which the reconcile pass sets again for a container that was started
+   again. The router, the gateway image run as `router` on the server's
    network and every session's, forwards a session's traffic out to the
    server's network and beyond, masqueraded, never from one session's network
    to another's, and answers the session's names as Docker does on the

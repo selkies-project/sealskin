@@ -579,6 +579,10 @@ mod tests {
         routers: Map<String, Value>,
         /// The session the container `c1` was made for.
         session_of: String,
+        /// When the sessions' containers, made at the start of 2026, were started.
+        started: &'static str,
+        /// The DNS servers they were made with.
+        dns: Value,
     }
 
     /// The stand-in's answer to a call on its networks, none for a call elsewhere.
@@ -712,11 +716,13 @@ mod tests {
         } else {
             "sealskin"
         };
+        let (started, dns) = (engine.started, engine.dns.clone());
         let container = |id: &str, status: &str, session: &str| {
             json!({
-                "Id": format!("{id}0000000000"), "State": { "Status": status, "Running": status == "running" },
+                "Id": format!("{id}0000000000"), "Created": "2026-01-01T00:00:00Z",
+                "State": { "Status": status, "Running": status == "running", "StartedAt": started },
                 "Config": { "Labels": { SESSION_LABEL: session }, "Tty": false },
-                "HostConfig": { "NetworkMode": mode },
+                "HostConfig": { "NetworkMode": mode, "Dns": dns },
                 "NetworkSettings": { "Networks": { "sealskin": { "IPAddress": "127.0.0.1" } } },
             })
         };
@@ -2052,6 +2058,81 @@ mod tests {
         let pattern = regex::Regex::new("^sealskin-0123abcd-[0-9a-f]{6}$").expect("a pattern");
         assert!(names.iter().all(|name| pattern.is_match(name)), "{names:?}");
         assert_ne!(names[0], names[1]);
+    }
+
+    #[tokio::test]
+    async fn a_session_started_again_is_routed_again() {
+        let route = json!(["route", "10.232.0.2"]);
+        let names =
+            |resolver: &str| json!(["sh", "-c", ROUTE_AND_NAMES, "sh", "10.232.0.2", resolver]);
+        // A session behind the router with two applications of a room, one behind a VPN gateway,
+        // and one with a resolver of its own on an engine that asks none.
+        for (network, members, release, dns, wanted) in [
+            (
+                networks::name_of("live"),
+                &["c1", "c2"][..],
+                "",
+                json!([]),
+                route.clone(),
+            ),
+            (
+                networks::vpn_name("live", "key"),
+                &["c3"][..],
+                "",
+                json!([]),
+                route,
+            ),
+            (
+                networks::name_of("live"),
+                &["c4"][..],
+                "25.0.5",
+                json!(["10.232.0.3"]),
+                names("10.232.0.3"),
+            ),
+        ] {
+            let engine = Shared::default();
+            servers_network(&engine);
+            {
+                let mut engine = engine.lock().expect("not poisoned");
+                engine.session_of = "live".into();
+                engine.dns = dns;
+                let mut on = json!({ "sealskin": { "Name": "sealskin" } });
+                for id in members {
+                    on[id] = json!({ "Name": format!("sealskin-live-{id}") });
+                }
+                engine.networks.insert(
+                    network.clone(),
+                    json!({ "Name": network, "Containers": on, "Created": "2026-01-01T00:00:00Z",
+                            "IPAM": { "Config": [{ "Subnet": "10.232.0.0/27" }] } }),
+                );
+            }
+            let running = engine_stand(&engine).await;
+            running.held().release = release;
+            let client = client().await.expect("the stand-in");
+            // When the containers were started -> how often they are routed, all passes together.
+            for (started, routed) in [
+                ("2026-01-01T00:00:01Z", 0),
+                ("2026-01-01T00:20:00Z", 1),
+                ("2026-01-01T00:20:00Z", 1),
+                ("2026-01-01T00:40:00Z", 2),
+            ] {
+                engine.lock().expect("not poisoned").started = started;
+                let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+                networks::reconcile(&client, &container_host(), &router("10.232.0.0/16"), now)
+                    .await
+                    .expect("reconciled");
+                let helpers = made_of(&engine.lock().expect("not poisoned"), "helper");
+                for id in members {
+                    let within = format!("container:{id}0000000000");
+                    let set: Vec<&Value> = helpers
+                        .iter()
+                        .filter(|helper| helper["HostConfig"]["NetworkMode"] == within.as_str())
+                        .map(|helper| &helper["Cmd"])
+                        .collect();
+                    assert_eq!(set, vec![&wanted; routed], "{id} started at {started}");
+                }
+            }
+        }
     }
 
     #[tokio::test]
