@@ -2728,7 +2728,24 @@ async function brandPictureData(file: File, kind: string): Promise<string> {
   throw new Error(t('options.branding.pictureTooLarge'));
 }
 
+/**
+ * Whether the accent and the links typed can be saved as they stand: what the draft does not take is shown, not left out.
+ * @returns False where the browser now asks for something.
+ */
+function brandingValid(): boolean {
+  const asked: Control[] = [$('brand-accent-text', 'input')];
+  queryAll(document, '#brand-links-table tr[data-at]').forEach((row) => {
+    const [name, url] = ['name', 'url'].map((field) => query(row, `[data-field="${field}"]`, 'input'));
+    // An empty row is no link; half of one is not finished.
+    name.required = url.value.trim() !== '';
+    url.required = name.value.trim() !== '';
+    asked.push(name, url);
+  });
+  return asked.every((control) => control.reportValidity());
+}
+
 async function saveBranding(): Promise<void> {
+  if (!brandingValid()) return;
   const button = $('branding-save-btn', 'button');
   button.disabled = true;
   try {
@@ -2795,8 +2812,12 @@ function bindBrandingEvents(): void {
   form.addEventListener('submit', (event) => event.preventDefault());
   $('branding-save-btn').addEventListener('click', saveBranding);
   $('branding-reset-btn').addEventListener('click', resetBranding);
-  which.addEventListener('change', () => showBrand(Number(which.value)));
-  $('brand-add').addEventListener('click', addBrand);
+  // What is not finished is asked about while its brand is in the form: the save takes them all.
+  which.addEventListener('change', () => {
+    if (brandingValid()) showBrand(Number(which.value));
+    else which.value = String(brandAt);
+  });
+  $('brand-add').addEventListener('click', () => { if (brandingValid()) addBrand(); });
   $('brand-remove').addEventListener('click', () => {
     if (brandAt > 0) brandAll.splice(brandAt, 1);
     showBrand(brandAt - 1);
