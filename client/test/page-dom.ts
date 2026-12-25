@@ -6,6 +6,7 @@
  * @module
  */
 import fs from 'node:fs';
+import { BroadcastChannel as BroadcastChannel_ } from 'node:worker_threads';
 
 import { fields } from '../src/lib/narrow.ts';
 
@@ -303,7 +304,7 @@ export function openPage(file: string, answers: Answers): Page {
     postMessage(message: unknown) {
       const { sealskin, id, type, payload } = fields(message);
       const tell = (ok: boolean, data: unknown): void => { spoke = performance.now(); setTimeout(() => { spoke = performance.now(); hear({ data: { sealskin, id, ok, data, error: ok ? '' : String(fields(data).message) }, source: parent, origin }); }, 1); };
-      if (type === 'hello') { tell(true, { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', sessionPort: 443, username: 'ada', userSettings: {} } }); return; }
+      if (type === 'hello') { tell(true, { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', sessionPort: 443, username: 'ada', userSettings: {} }, ...fields(answers.hello) }); return; }
       if (type !== 'secureFetch') { tell(true, {}); return; }
       const { url, options } = fields(payload);
       const { method, body: sent } = fields(options);
@@ -346,6 +347,7 @@ export function openPage(file: string, answers: Answers): Page {
     setInterval: (run: () => void, wait: number) => every(run, wait).unref(),
     // A request the test leaves unanswered does not keep it running.
     setTimeout: (run: () => void, wait: number) => (wait > 1000 ? after(run, wait).unref() : after(run, wait)),
+    BroadcastChannel: class extends BroadcastChannel_ { constructor(name: string) { super(name); this.unref(); } },
   });
   const get = (selector: string): Element_ => {
     const found = root.querySelector(selector);

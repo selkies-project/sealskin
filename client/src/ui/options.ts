@@ -803,6 +803,7 @@ function initializeAppLaboratoryTab(): void {
   const updateBtn = $('lab-update-btn', 'button');
 
   function resetLabForm(): void {
+    iconAsked();
     labState = { isEditing: false, currentApp: null, currentSessionId: null, base64Icon: '', isDirty: false };
     appNameInput.value = '';
     appNameInput.disabled = false;
@@ -819,6 +820,19 @@ function initializeAppLaboratoryTab(): void {
     updateBtn.disabled = true;
   }
 
+  const iconAsked = latest();
+  // A save waits for the icon of the application in the form, not to take the one before it along.
+  let iconShown = Promise.resolve();
+  function showLabIcon(logo: unknown): Promise<void> {
+    const isLast = iconAsked();
+    iconShown = formatLogoSrc(stringOr(logo)).then((src) => {
+      if (!isLast()) return;
+      iconPreview.src = src;
+      labState.base64Icon = src;
+    });
+    return iconShown;
+  }
+
   async function loadLabData(app: Fields): Promise<void> {
     labState.isEditing = true;
     labState.currentApp = app;
@@ -827,9 +841,6 @@ function initializeAppLaboratoryTab(): void {
     appNameInput.disabled = true;
     baseAppSelect.value = String(app.base_app_id);
     baseAppSelect.disabled = true;
-    const iconSrc = await formatLogoSrc(stringOr(app.logo));
-    iconPreview.src = iconSrc;
-    labState.base64Icon = iconSrc;
     usersInput.value = listOf(app.users).join(',');
     groupsInput.value = listOf(app.groups).join(',');
 
@@ -839,9 +850,10 @@ function initializeAppLaboratoryTab(): void {
 
     labState.isDirty = false;
     updateBtn.disabled = true;
+    await showLabIcon(app.logo);
   }
 
-  labAppSelect.addEventListener('change', () => {
+  function showChosenApp(): void {
     const appId = labAppSelect.value;
     if (appId === 'new') {
       resetLabForm();
@@ -849,30 +861,36 @@ function initializeAppLaboratoryTab(): void {
       const app = adminData.installedApps.find((a) => a.id === appId);
       if (app) void loadLabData(app);
     }
+  }
+
+  // Edit on the Installed Apps page chooses an application here even while a save holds the list.
+  let chosenInSave = false;
+  labAppSelect.addEventListener('change', () => {
+    if (labAppSelect.disabled) chosenInSave = true;
+    else showChosenApp();
   });
+  function releaseChoice(): void {
+    labAppSelect.disabled = false;
+    if (!chosenInSave) return;
+    chosenInSave = false;
+    showChosenApp();
+  }
 
   baseAppSelect.addEventListener('change', async () => {
     if (baseAppSelect.disabled) return;
 
     const selectedBaseAppId = baseAppSelect.value;
     const baseApp = selectedBaseAppId ? adminData.installedApps.find((app) => app.id === selectedBaseAppId) : null;
-    let scriptContent = '';
-    let waylandScriptContent = '';
-
+    const provider = fields(baseApp?.provider_config);
+    autostartScriptTextarea.value = decodeB64(provider.custom_autostart_script_b64, 'base app autostart script');
+    autostartWaylandScriptTextarea.value = decodeB64(provider.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
     if (baseApp) {
-      const provider = fields(baseApp.provider_config);
-      scriptContent = decodeB64(provider.custom_autostart_script_b64, 'base app autostart script');
-      waylandScriptContent = decodeB64(provider.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
-      const iconSrc = await formatLogoSrc(stringOr(baseApp.logo));
-      iconPreview.src = iconSrc;
-      labState.base64Icon = iconSrc;
+      await showLabIcon(baseApp.logo);
     } else {
+      iconAsked();
       iconPreview.src = 'icons/icon128.png';
       labState.base64Icon = '';
     }
-
-    autostartScriptTextarea.value = scriptContent;
-    autostartWaylandScriptTextarea.value = waylandScriptContent;
   });
 
   function setLabDirty(): void {
@@ -891,6 +909,7 @@ function initializeAppLaboratoryTab(): void {
     const picked = await readIconFile(iconUploadInput.files?.[0]);
     iconUploadInput.value = '';
     if (!picked) return;
+    iconAsked();
     labState.base64Icon = picked;
     iconPreview.src = picked;
     setLabDirty();
@@ -902,8 +921,11 @@ function initializeAppLaboratoryTab(): void {
 
     displayStatus('Updating application settings...');
     updateBtn.disabled = true;
+    // Another application would take the form, and what was changed in it, away.
+    labAppSelect.disabled = true;
 
     try {
+      await iconShown;
       const providerConfig: Fields = { ...fields(app.provider_config) };
       const payload: Fields = { ...app, provider_config: providerConfig };
       if (labState.base64Icon.startsWith('data:image')) {
@@ -923,11 +945,12 @@ function initializeAppLaboratoryTab(): void {
 
       const appIndex = adminData.installedApps.findIndex((a) => a.id === updatedApp.id);
       if (appIndex > -1) adminData.installedApps[appIndex] = updatedApp;
-      labState.currentApp = updatedApp;
-      const iconSrc = await formatLogoSrc(stringOr(updatedApp.logo));
-      iconPreview.src = iconSrc;
-      labState.base64Icon = iconSrc;
-      labState.isDirty = false;
+      // Another application may have been put into the form since; it is not the one that was saved.
+      if (labState.currentApp?.id === app.id) {
+        labState.currentApp = updatedApp;
+        labState.isDirty = false;
+        await showLabIcon(updatedApp.logo);
+      }
       displayStatus(t('options.status.appSaved', { name: updatedApp.name, action: t('options.status.appSaveActions.updated') }));
       return true;
     } catch (error) {
@@ -935,6 +958,7 @@ function initializeAppLaboratoryTab(): void {
       return false;
     } finally {
       updateBtn.disabled = !labState.isDirty;
+      releaseChoice();
     }
   }
 
@@ -994,6 +1018,8 @@ function initializeAppLaboratoryTab(): void {
       let appToLaunch: Fields;
 
       if (isCreatingNew) {
+        labAppSelect.disabled = true;
+        await iconShown;
         const payload = {
           name: appNameInput.value,
           base_app_id: baseAppSelect.value,
@@ -1006,15 +1032,18 @@ function initializeAppLaboratoryTab(): void {
         appToLaunch = fields(await secureFetch('/api/admin/apps/meta', { method: 'POST', body: JSON.stringify(payload) }));
         displayStatus(t('options.status.appCreated', { name: appToLaunch.name }));
         populateLabDropdowns();
+        // The new application is the one whose session opens, whatever was chosen meanwhile.
+        chosenInSave = false;
+        labAppSelect.disabled = false;
         labAppSelect.value = String(appToLaunch.id);
         labAppSelect.dispatchEvent(new Event('change'));
       } else {
+        appToLaunch = fields(labState.currentApp);
         if (labState.isDirty) {
           displayStatus('Saving application settings before launch...');
           const success = await handleLabUpdate();
           if (!success) throw new Error('Failed to save app settings before launching.');
         }
-        appToLaunch = fields(labState.currentApp);
       }
 
       const launchPayload = {
@@ -1049,6 +1078,7 @@ function initializeAppLaboratoryTab(): void {
     } finally {
       spinner.style.display = 'none';
       launchBtn.disabled = false;
+      releaseChoice();
     }
   }
 
@@ -1108,9 +1138,14 @@ function wlab<K extends keyof HTMLElementTagNameMap>(name: string, tag?: K): HTM
 let labSession: Fields | null = null;
 let labApp: Fields | null = null;
 let labIcon = '';
+const labIconAsked = latest();
+// A save waits for the icon of the application in the form, not to take the one before it along.
+let labIconShown = Promise.resolve();
 let labPoll: ReturnType<typeof setInterval> | undefined;
 // Whether the form is on its way to the server, alone or with the launch of its session.
 let labBusy = false;
+// The application that Edit on the Installed Apps page chose meanwhile.
+let labNext: unknown;
 
 function labGpus(): ClusterGpu[] {
   const base = adminData.installedApps.find((app) => app.id === (labApp ? labApp.base_app_id : wlab('base-app-select', 'select').value));
@@ -1129,6 +1164,20 @@ function renderLabGpus(): void {
 }
 
 /**
+ * Show an application's icon in the form, which saves it with the application.
+ * @param logo The icon as the server lists it; none for the page's own.
+ */
+function showLabFormIcon(logo: unknown): Promise<void> {
+  const isLast = labIconAsked();
+  labIconShown = (logo === undefined ? Promise.resolve('') : formatLogoSrc(stringOr(logo))).then((src) => {
+    if (!isLast()) return;
+    labIcon = src;
+    wlab('icon-preview', 'img').src = src || 'icons/icon128.png';
+  });
+  return labIconShown;
+}
+
+/**
  * Put a meta-app into the form to edit, or clear the form for a new one.
  * @param app The meta-app, or none for a new one.
  */
@@ -1142,10 +1191,18 @@ async function loadLabApp(app: Fields | null | undefined): Promise<void> {
   wlab('app-groups', 'input').value = app ? listOf(app.groups).join(',') : 'all';
   wlab('autostart-script', 'textarea').value = decodeB64(config.custom_autostart_script_b64, 'autostart script');
   wlab('autostart-wayland-script', 'textarea').value = decodeB64(config.custom_autostart_wayland_script_b64, 'wayland autostart script');
-  labIcon = app ? await formatLogoSrc(stringOr(app.logo)) : '';
-  wlab('icon-preview', 'img').src = labIcon || 'icons/icon128.png';
   renderLabGpus();
   renderLabState();
+  await showLabFormIcon(app ? app.logo ?? '' : undefined);
+}
+
+/** Give the form back after a save or a launch, to the application chosen meanwhile if there is one. */
+async function releaseLab(): Promise<void> {
+  labBusy = false;
+  const next = adminData.installedApps.find((app) => app.id === labNext);
+  labNext = undefined;
+  if (next && !labSession) await loadLabApp(next);
+  else renderLabState();
 }
 
 function populateWebLab(): void {
@@ -1214,6 +1271,7 @@ async function refreshLab(): Promise<void> {
  * @returns The saved application.
  */
 async function saveLabApp(): Promise<Fields> {
+  await labIconShown;
   const users = splitList(wlab('app-users', 'input').value);
   const groups = splitList(wlab('app-groups', 'input').value);
   const scripts = {
@@ -1255,7 +1313,7 @@ async function launchLab(): Promise<void> {
   try {
     await request('reserveTab', { reserve: true, launch: { id, app: name, logo: labApp?.logo || '', room: false } });
   } catch (error) {
-    labBusy = false;
+    await releaseLab();
     const message = messageOf(error);
     const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), popupBlocked: t('web.home.popupBlocked') };
     displayStatus(String((message === undefined ? undefined : reasons[message]) || message), true);
@@ -1289,9 +1347,9 @@ async function launchLab(): Promise<void> {
     setTimeout(() => channel.close(), 120000);
     displayStatus(t('options.status.launchFailed', { error: messageOf(error) }), true);
   }
-  labBusy = false;
   wlab('spinner').style.display = 'none';
   await refreshLab();
+  await releaseLab();
 }
 
 // Whether the open session is being closed, so the panel keeps showing that through refreshes.
@@ -1378,14 +1436,14 @@ function bindWebLabEvents(): void {
     const config = fields(base?.provider_config);
     wlab('autostart-script', 'textarea').value = decodeB64(config.custom_autostart_script_b64, 'base app autostart script');
     wlab('autostart-wayland-script', 'textarea').value = decodeB64(config.custom_autostart_wayland_script_b64, 'base app wayland autostart script');
-    labIcon = base ? await formatLogoSrc(stringOr(base.logo)) : '';
-    wlab('icon-preview', 'img').src = labIcon || 'icons/icon128.png';
     renderLabGpus();
+    await showLabFormIcon(base ? base.logo ?? '' : undefined);
   });
   iconUpload.addEventListener('change', async () => {
     const picked = await readIconFile(iconUpload.files?.[0]);
     iconUpload.value = '';
     if (!picked) return;
+    labIconAsked();
     labIcon = picked;
     wlab('icon-preview', 'img').src = picked;
   });
@@ -1399,8 +1457,7 @@ function bindWebLabEvents(): void {
     } catch (error) {
       displayStatus(t('options.status.appSaveFailed', { error: messageOf(error) }), true);
     }
-    labBusy = false;
-    renderLabState();
+    await releaseLab();
   });
   wlab('launch-btn').addEventListener('click', launchLab);
   wlab('reopen-btn').addEventListener('click', async () => {
@@ -6097,7 +6154,8 @@ function bindEvents(): void {
       } else if (app.is_meta_app) {
         if (info.shell === 'web') {
           await openTab('WebLaboratory');
-          if (!labSession) await loadLabApp(app);
+          if (labBusy) labNext = app.id;
+          else if (!labSession) await loadLabApp(app);
         } else {
           await openTab('AppLaboratory');
           const labAppSelect = $('lab-app-select', 'select');
