@@ -38,7 +38,7 @@
  * @module
  */
 
-import { LEFT_FOR_SESSION, adoptLaunchTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.ts';
+import { LEFT_FOR_SESSION, adoptLaunchTab, closeSessionTab, hooks, openLaunchTab, reserveTab } from './web-polyfill.ts';
 import '../shell/background.ts';
 import { initHost, pageTransport, type HostApi } from '../shell/host.ts';
 import type { FetchOptions } from '../lib/bridge.ts';
@@ -994,6 +994,7 @@ async function start(): Promise<void> {
     launcher: 'home',
     reserveTab: reserveLaunchTab,
     adoptLaunch: adoptLaunchTab,
+    closeTab: closeSessionTab,
     connect,
     streamDownload: (await worker) && streamsTransfer() ? streamDownload : undefined,
     onPageChange: showDestination,

@@ -83,6 +83,8 @@ export interface HostOptions {
   reserveTab?: (reserve: boolean, launch?: unknown) => Promise<unknown> | void;
   /** Web app: whether the launch's tab is the session's. */
   adoptLaunch?: (launchId: unknown, sessionId: unknown) => boolean;
+  /** Web app: closes the tab of a session about to end, where it holds one. */
+  closeTab?: (sessionId: unknown) => void;
   /** Web app: the framed page is growing a session over itself, or gave up. */
   onLeave?: (leaving: boolean) => void;
   /** The framed page began sending a file, which leaving it would lose, or is done with it. The first is answered when the page may be left. */
@@ -235,6 +237,7 @@ export function createHost(options: HostOptions): Host {
     },
 
     closeSession({ sessionId }) {
+      options.closeTab?.(sessionId);
       return callBackground(transport, 'closeSession', { sessionId });
     },
 

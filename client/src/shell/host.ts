@@ -151,7 +151,7 @@ export function pageTransport(message: BackgroundMessage): Promise<unknown> {
 }
 
 /** What a shell gives the host it starts, each in place of the extension's own way. */
-export interface HostOverrides extends Pick<HostOptions, 'saveBlob' | 'scanCode' | 'reserveTab' | 'streamDownload' | 'adoptLaunch' | 'onLeave'> {
+export interface HostOverrides extends Pick<HostOptions, 'saveBlob' | 'scanCode' | 'reserveTab' | 'streamDownload' | 'adoptLaunch' | 'closeTab' | 'onLeave'> {
   /** `extension`, `mobile`, or `web`; the build target by default. */
   shell?: string;
   transport?: Transport;
@@ -549,6 +549,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     scanCode: overrides.scanCode,
     reserveTab: overrides.reserveTab,
     adoptLaunch: overrides.adoptLaunch,
+    closeTab: overrides.closeTab,
     streamDownload: overrides.streamDownload,
     onLeave: overrides.onLeave,
     onHold: hold,

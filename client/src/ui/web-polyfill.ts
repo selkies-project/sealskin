@@ -41,6 +41,11 @@ export function reserveTab(reserve: boolean): void {
 // Tabs showing the launching page, by launch id, until their session is known.
 const launchTabs = new Map<unknown, Window>();
 
+/** Let go of the tabs the user closed: the handle of a tab keeps its last page in memory. */
+function dropClosed<K>(tabs: Map<K, Window>): void {
+  for (const [id, tab] of tabs) if (tab.closed) tabs.delete(id);
+}
+
 /**
  * Open the launching page in a tab while the click that launches a session
  * still allows one. The page takes itself to the session.
@@ -49,6 +54,8 @@ const launchTabs = new Map<unknown, Window>();
  * @returns False when the browser blocked the tab.
  */
 export function openLaunchTab(id: unknown, url: string): boolean {
+  dropClosed(launchTabs);
+  dropClosed(sessionTabs);
   const tab = window.open(url);
   if (!tab) return false;
   tab.opener = null;
@@ -68,6 +75,17 @@ export function adoptLaunchTab(id: unknown, sessionId: unknown): boolean {
   if (!tab || tab.closed) return false;
   sessionTabs.set(String(sessionId), tab);
   return true;
+}
+
+/**
+ * Close the tab of a session that ends. The background knows no tab a launch
+ * took itself to its session in. A browser closes it on this origin alone: on
+ * the session's own, a tab without an opener is out of this page's reach.
+ * @param sessionId The session.
+ */
+export function closeSessionTab(sessionId: unknown): void {
+  sessionTabs.get(String(sessionId))?.close();
+  sessionTabs.delete(String(sessionId));
 }
 
 /**
@@ -111,11 +129,7 @@ installPolyfill({
   openExternal: async (url) => openTab(url),
   closeExternal: (url) => {
     const session = new URL(url, location.href).pathname.match(SESSION_ID);
-    const tab = session && sessionTabs.get(session[0]);
-    if (session && tab) {
-      tab.close();
-      sessionTabs.delete(session[0]);
-    }
+    if (session) closeSessionTab(session[0]);
   },
   openPopup: () => hooks.openPopup(),
 });
