@@ -35,6 +35,7 @@ import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '..
 import { contextMenuTitles } from 'sealskin-i18n/context-menu';
 // The web app signs in with a cookie and calls the plain API of its own origin.
 const WEB = typeof __SHELL_TARGET__ !== 'undefined' && __SHELL_TARGET__ === 'ui';
+const EXTENSION = typeof __SHELL_TARGET__ === 'undefined' || __SHELL_TARGET__ === 'extension';
 // What this shell calls itself to the server when it signs in with an application key.
 const CLIENT = detectPlatform(typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension');
 // Thrown where a session's own origin cannot be reached; the pages translate it.
@@ -42,7 +43,7 @@ const NO_SESSION_ORIGIN = 'noSessionOrigin';
 
 const isServiceWorker = typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope;
 
-/** Pending launch context kept in memory (Firefox, mobile, and File payloads). */
+/** The launch context waiting for the popup; see `contextStore`. */
 let pendingContext: unknown = null;
 
 /** The stored connection, each field as the store holds it. */
@@ -517,33 +518,35 @@ function sessionHref(config: Config, sessionId: unknown, sessionUrl: unknown, na
 
 // --- Pending launch context ---------------------------------------------------
 
-/** True when the context can round-trip through chrome.storage (no File). */
-function isJsonSafeContext(context: unknown): boolean {
-  return !isRecord(context) || !(context.file instanceof Blob);
-}
+/**
+ * Where a context waits besides the memory, in the extension alone: the
+ * browser ends an idle background, a service worker or an event page, within
+ * a minute, and the popup may open later. It is for this run of the browser.
+ */
+const contextStore = EXTENSION ? sessionStore || chrome.storage.local : null;
+const CONTEXT_KEY = 'sealskinContext';
 
+/** Hold a context for the popup in place of any before it: in memory at once, so a popup opened in the same click finds it. */
 async function setPendingContext(context: unknown): Promise<void> {
   pendingContext = context || null;
-  if (context && isServiceWorker && isJsonSafeContext(context)) {
-    await chrome.storage.local.set({ sealskinContext: context });
-  } else if (isServiceWorker) {
-    await chrome.storage.local.remove('sealskinContext');
-  }
+  if (context) await contextStore?.set({ [CONTEXT_KEY]: context });
+  else await contextStore?.remove(CONTEXT_KEY);
 }
 
 async function takePendingContext(): Promise<unknown> {
-  if (pendingContext) {
-    const ctx = pendingContext;
-    pendingContext = null;
-    if (isServiceWorker) await chrome.storage.local.remove('sealskinContext');
-    return ctx;
-  }
-  const data = await chrome.storage.local.get('sealskinContext');
-  if (data.sealskinContext) {
-    await chrome.storage.local.remove('sealskinContext');
-    return data.sealskinContext;
-  }
-  return null;
+  const held = pendingContext;
+  pendingContext = null;
+  if (!contextStore) return held;
+  const stored = held ? null : (await contextStore.get(CONTEXT_KEY))[CONTEXT_KEY];
+  await contextStore.remove(CONTEXT_KEY);
+  return held || stored || null;
+}
+
+/** Hold a context the user made in the browser itself and open the popup on it, or leave it waiting where the browser opens none. */
+function openWith(context: Fields): void {
+  setPendingContext(context).catch((e: unknown) => { console.warn('[SealSkin] The context is held in memory alone:', e); });
+  // Asked for within the click, which is when Firefox opens a popup.
+  chrome.action.openPopup?.().catch((e: unknown) => { console.log('[SealSkin] The popup waits for the user:', messageOf(e)); });
 }
 
 // --- Message handling ---------------------------------------------------------
@@ -898,16 +901,7 @@ if (contextMenus && contextMenus.onClicked) {
       };
     }
 
-    if (context) {
-      if (isServiceWorker) {
-        void chrome.storage.local.set({
-          'sealskinContext': context
-        }, () => void chrome.action.openPopup?.());
-      } else {
-        pendingContext = context;
-        void chrome.action.openPopup?.();
-      }
-    }
+    if (context) openWith(context);
   });
 }
 
@@ -923,14 +917,7 @@ if (downloads && downloads.onDeterminingFilename) {
           text: ''
         });
         await downloads.cancel(downloadItem.id);
-        await chrome.storage.local.set({
-          'sealskinContext': {
-            action: 'file',
-            targetUrl: downloadItem.url,
-            filename: downloadItem.filename
-          }
-        });
-        void chrome.action.openPopup?.();
+        openWith({ action: 'file', targetUrl: downloadItem.url, filename: downloadItem.filename });
       } else suggest();
     })();
     return true;

@@ -155,7 +155,7 @@ export class StandBrowser {
   /** Ask the background as a page of the extension does. */
   call(type: string, payload: object = {}): Promise<Items> {
     return new Promise((resolve) => {
-      this.#messages.fire({ type, payload }, {}, (answer: unknown) => { resolve(isRecord(answer) ? answer : {}); });
+      this.#messages.fire({ type, payload }, {}, (answer: unknown) => { resolve(isRecord(answer) ? structuredClone(answer) : {}); });
     });
   }
 
