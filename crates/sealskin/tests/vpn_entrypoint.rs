@@ -9,14 +9,16 @@
 //! were asked, so the commands the hub, the spoke and the gateway run are checked here: a
 //! preshared key reaches `wg` on its stdin, never on a command line; OpenVPN takes a profile with
 //! a static key, which OpenVPN 2.7 refuses unless told, and runs without its kernel data channel
-//! (DCO); a gateway Docker starts again waits for a tunnel of its own rather than the last
-//! run's; a gateway forwards from every session's network into its tunnel and from none to
-//! another; and the router forwards the sessions to the server's network alone.
+//! (DCO); a gateway whose OpenVPN ends does not wait for a tunnel, one whose OpenVPN is slow to
+//! write its PID file does, and one Docker starts again waits for a tunnel of its own rather than
+//! the last run's; a gateway forwards from every session's network into its tunnel and from none
+//! to another; and the router forwards the sessions to the server's network alone.
 
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const ENTRYPOINT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vpn/entrypoint.sh");
 const OLD: &str = "b2xkc3Bva2Utb2xkc3Bva2Utb2xkc3Bva2Utb2xkc3Bv";
@@ -713,4 +715,45 @@ fn a_gateway_docker_starts_again_waits_for_a_tunnel_of_its_own() {
         done.output
     );
     assert!(!state.join("healthy").exists());
+}
+
+#[test]
+fn a_gateway_whose_openvpn_ends_does_not_wait_for_its_tunnel() {
+    // OpenVPN removes its PID file as it exits, which it does once a provider refuses its sign-in.
+    let gateway = Gateway::new();
+    openvpn_profile(&gateway, "client\ndev tun\n");
+    gateway.fake("openvpn", "#!/bin/sh\nexit 0\n");
+    let started = Instant::now();
+    let done = gateway.run(&["gateway"], "", &SESSIONS);
+    assert!(
+        done.output.contains("OpenVPN did not come up"),
+        "{}",
+        done.output
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "noticed after {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_gateway_waits_for_an_openvpn_slow_to_write_its_pid_file() {
+    // The daemon writes it on its own, after the command that started it has returned.
+    let gateway = Gateway::new();
+    openvpn_profile(&gateway, "client\ndev tun\n");
+    gateway.fake(
+        "openvpn",
+        "#!/bin/sh\nwhile [ \"$1\" != --writepid ]; do shift; done\n\
+         { sleep 2; sleep 20 & echo $! > \"$2\"; touch \"${2%/*}/tun-up\"; } > /dev/null 2>&1 &\n",
+    );
+    let done = gateway.run(&["gateway"], "", &SESSIONS);
+    assert!(
+        done.calls
+            .iter()
+            .any(|call| call.starts_with("ip rule add from ")),
+        "its sessions are routed: {:?}\n{}",
+        done.calls,
+        done.output
+    );
 }

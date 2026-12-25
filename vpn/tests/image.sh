@@ -10,7 +10,8 @@
 # server knows, again after Docker starts the gateway anew, and neither reaches the other; the key
 # exchange is X25519MLKEM768 with the 2.7 server and X25519 with the 2.6. A gateway started as a
 # 0.5.3 server starts one, told of no range and on its sessions' one network from the start,
-# carries a session too: that release runs whatever `latest` is.
+# carries a session too: that release runs whatever `latest` is. And a gateway whose OpenVPN ends
+# stops, for the server to start it again.
 #
 # A Kubernetes hub and its spokes run as containers on one network that stands for the pod network,
 # the hub leaving through the 2.7 server. A spoke with a preshared key, added to the running hub
@@ -69,6 +70,8 @@ healthy() {
   done
   fail "$name is gone"
 }
+
+stopped() { [[ "$(docker inspect -f '{{.State.Running}}' "$1")" = false ]]; }
 
 diagnose() {
   local id name
@@ -187,6 +190,8 @@ gateway_against() {
     healthy "$TAG-gateway"
     session_reaches_the_server
   fi
+  docker exec "$TAG-gateway" sh -c 'kill "$(cat /run/sealskin-vpn-state/openvpn.pid)"'
+  within 20 stopped "$TAG-gateway" || fail "the gateway goes on without its OpenVPN $version"
   docker rm -f "$TAG-gateway" "$TAG-session-0" "$TAG-session-1" > /dev/null
   say "ok: OpenVPN $version"
 }

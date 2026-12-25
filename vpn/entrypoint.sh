@@ -716,11 +716,15 @@ UP
     --dev "$TUN" --dev-type tun $AUTH $COMPAT --auth-nocache $REDIRECT \
     --pull-filter ignore "route-ipv6" --pull-filter ignore "ifconfig-ipv6" --pull-filter ignore "redirect-gateway ipv6" \
     --script-security 2 --up "$STATE/up.sh" --log "$STATE/openvpn.log" --daemon --writepid "$STATE/openvpn.pid"
+  # OpenVPN removes its PID file as it exits, and BusyBox's `kill -0` succeeds on an empty word.
+  openvpn_runs() { [ -s "$STATE/openvpn.pid" ] && kill -0 "$(cat "$STATE/openvpn.pid")" 2>/dev/null; }
   waited=0
   until [ -f "$STATE/tun-up" ]; do
     sleep 1
     waited=$((waited + 1))
-    if [ "$waited" -ge 60 ] || ! kill -0 "$(cat "$STATE/openvpn.pid" 2>/dev/null || echo 0)" 2>/dev/null; then
+    # The daemon writes the file after the command has returned, a while after on a busy node.
+    [ -s "$STATE/openvpn.pid" ] || [ "$waited" -ge 5 ] || continue
+    if [ "$waited" -ge 60 ] || ! openvpn_runs; then
       log "OpenVPN did not come up"
       tail -n 20 "$STATE/openvpn.log" || true
       exit 1
@@ -809,7 +813,7 @@ if [ "$KIND" = tailscale ]; then
   exit 1
 fi
 if [ "$KIND" = openvpn ]; then
-  while kill -0 "$(cat "$STATE/openvpn.pid")" 2>/dev/null; do sleep 5; done
+  while openvpn_runs; do sleep 5; done
   log "OpenVPN exited"
   tail -n 20 "$STATE/openvpn.log" || true
   exit 1
