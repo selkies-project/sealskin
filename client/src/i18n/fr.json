@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Créer un Nouveau Dossier",
         "folderNameLabel": "Nom du Dossier",
-        "nameTitle": "Utilisez uniquement des lettres, des chiffres, des traits de soulignement, des tirets ou des points.",
+        "nameTitle": "Utilisez n’importe quel nom sans / ni \\.",
         "createButton": "Créer"
       },
       "confirmDelete": {

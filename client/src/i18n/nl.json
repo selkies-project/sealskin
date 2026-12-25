@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Nieuwe map maken",
         "folderNameLabel": "Mapnaam",
-        "nameTitle": "Gebruik alleen letters, cijfers, underscore, koppelteken of punt.",
+        "nameTitle": "Gebruik een willekeurige naam zonder / of \\.",
         "createButton": "Maken"
       },
       "confirmDelete": {

@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Neuen Ordner erstellen",
         "folderNameLabel": "Ordnername",
-        "nameTitle": "Verwenden Sie nur Buchstaben, Zahlen, Unterstrich, Bindestrich oder Punkt.",
+        "nameTitle": "Verwenden Sie einen beliebigen Namen ohne / oder \\.",
         "createButton": "Erstellen"
       },
       "confirmDelete": {

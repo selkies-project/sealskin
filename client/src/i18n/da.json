@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Opret ny mappe",
         "folderNameLabel": "Mappenavn",
-        "nameTitle": "Brug kun bogstaver, tal, understregning, bindestreg eller punktum.",
+        "nameTitle": "Brug et vilkårligt navn uden / eller \\.",
         "createButton": "Opret"
       },
       "confirmDelete": {

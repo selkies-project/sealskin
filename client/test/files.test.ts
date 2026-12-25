@@ -234,3 +234,12 @@ void test('what the page tells in passing is told to a screen reader too', () =>
   const css = fs.readFileSync(new URL('../src/ui/css/options.css', import.meta.url), 'utf8');
   assert.match(css, new RegExp(`body > \\.${Stand.appended[at].className} \\{ position: static; z-index: auto; \\}`), 'and over an open window');
 });
+
+void test('a folder takes every name the server does', () => {
+  const markup = fs.readFileSync(new URL('../src/ui/files.html', import.meta.url), 'utf8');
+  const pattern = /id="new-folder-name"[^>]*pattern="([^"]+)"/.exec(markup)?.[1] ?? '';
+  // As a browser reads the attribute.
+  const taken = new RegExp(`^(?:${pattern})$`, 'v');
+  for (const name of ['보고서', 'My documents', 'Übung (2)', '100% & more', '.config']) assert.ok(taken.test(name), name);
+  for (const name of ['a/b', 'a\\b', '']) assert.ok(!taken.test(name), name);
+});

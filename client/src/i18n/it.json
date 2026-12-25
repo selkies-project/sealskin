@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Crea Nuova Cartella",
         "folderNameLabel": "Nome Cartella",
-        "nameTitle": "Usa solo lettere, numeri, trattino basso, trattino o punto.",
+        "nameTitle": "Usa qualsiasi nome senza / o \\.",
         "createButton": "Crea"
       },
       "confirmDelete": {

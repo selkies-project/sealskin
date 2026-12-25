@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Crear Nueva Carpeta",
         "folderNameLabel": "Nombre de la Carpeta",
-        "nameTitle": "Usa solo letras, números, guion bajo, guion o punto.",
+        "nameTitle": "Usa cualquier nombre sin / ni \\.",
         "createButton": "Crear"
       },
       "confirmDelete": {

@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Gumawa ng Bagong Folder",
         "folderNameLabel": "Pangalan ng Folder",
-        "nameTitle": "Gumamit lamang ng mga letra, numero, underscore, hyphen, o tuldok.",
+        "nameTitle": "Gumamit ng anumang pangalan na walang / o \\.",
         "createButton": "Gawin"
       },
       "confirmDelete": {

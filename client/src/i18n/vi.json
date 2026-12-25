@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Tạo thư mục mới",
         "folderNameLabel": "Tên thư mục",
-        "nameTitle": "Chỉ sử dụng chữ cái, số, dấu gạch dưới, dấu gạch ngang hoặc dấu chấm.",
+        "nameTitle": "Dùng bất kỳ tên nào không chứa / hoặc \\.",
         "createButton": "Tạo"
       },
       "confirmDelete": {

@@ -2494,7 +2494,7 @@
       "newFolder": {
         "title": "Create New Folder",
         "folderNameLabel": "Folder Name",
-        "nameTitle": "Use only letters, numbers, underscore, hyphen, or period.",
+        "nameTitle": "Use any name without / or \\.",
         "createButton": "Create"
       },
       "confirmDelete": {

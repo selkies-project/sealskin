@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "创建新文件夹",
         "folderNameLabel": "文件夹名称",
-        "nameTitle": "只能使用字母、数字、下划线、连字符或句点。",
+        "nameTitle": "可使用任何不含 / 或 \\ 的名称。",
         "createButton": "创建"
       },
       "confirmDelete": {

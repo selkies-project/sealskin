@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "Yeni Klasör Oluştur",
         "folderNameLabel": "Klasör Adı",
-        "nameTitle": "Yalnızca harf, sayı, alt çizgi, tire veya nokta kullanın.",
+        "nameTitle": "/ veya \\ içermeyen herhangi bir ad kullanın.",
         "createButton": "Oluştur"
       },
       "confirmDelete": {

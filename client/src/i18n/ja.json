@@ -2447,7 +2447,7 @@
       "newFolder": {
         "title": "新しいフォルダーを作成",
         "folderNameLabel": "フォルダー名",
-        "nameTitle": "文字、数字、アンダースコア、ハイフン、またはピリオドのみを使用してください。",
+        "nameTitle": "/ と \\ を含まない名前を使用してください。",
         "createButton": "作成"
       },
       "confirmDelete": {
