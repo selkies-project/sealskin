@@ -77,7 +77,8 @@
             "preferred_username",
             "email",
             "groups"
-          ]
+          ],
+          "short_sign_in": false
         }
       }
     },
@@ -724,7 +725,8 @@
             "preferred_username",
             "email",
             "groups"
-          ]
+          ],
+          "short_sign_in": false
         }
       }
     },

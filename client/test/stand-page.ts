@@ -86,7 +86,7 @@ export class Stand {
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
   getAttribute() { return null; }
   insertBefore() {}
-  replaceChildren() {}
+  replaceChildren(...children: Stand[]) { this.children = children; }
   remove() {}
   focus() { Stand.focused = this; }
   scrollIntoView() {}

@@ -2030,6 +2030,8 @@ async fn a_sign_in_short_for_want_of_a_refresh_token_is_logged_with_the_remedy()
         lines.len() == 1 && lines[0].contains("offline_access"),
         "{lines:?}"
     );
+    let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc").await;
+    assert_eq!(answer["short_sign_in"], true);
     // Said once an hour, and never for a sign-in that refreshes.
     sign_in(
         &app,

@@ -327,6 +327,16 @@ fn float(value: &Value) -> Option<f64> {
     }
 }
 
+/// Whether a sign-in since the server's start ended with a short-lived ID token, since no refresh
+/// token came.
+#[must_use]
+pub fn signed_in_short() -> bool {
+    SHORT_SIGN_IN_LOGGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+}
+
 /// Forget when the short sign-in was last logged.
 #[cfg(test)]
 pub(crate) fn forget_short_sign_in() {

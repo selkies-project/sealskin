@@ -2401,8 +2401,9 @@ async function testSignIn(kind: string): Promise<void> {
     return line;
   }));
   const shown = [ok];
-  // Without a refresh token a sign-in ends with its ID token, which some providers issue for minutes.
-  if (kind === 'oidc' && answer.offline_access === 'offered') {
+  // Some providers give a refresh token without the scope, and Keycloak ends no offline session at a logout: it is
+  // advised only where a sign-in came back without one, and ends with an ID token of minutes.
+  if (kind === 'oidc' && answer.offline_access === 'offered' && answer.short_sign_in) {
     const hint = document.createElement('p');
     hint.className = 'status-message error';
     hint.textContent = t('options.signin.refreshHint');

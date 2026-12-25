@@ -623,6 +623,7 @@ pub async fn test(settings: &Settings, flows: &Flows, kind: &str) -> Value {
             json!({
                 "ok": true,
                 "offline_access": offline,
+                "short_sign_in": super::oidc::signed_in_short(),
                 "issuer": doc.get("issuer").cloned().unwrap_or(Value::Null),
                 "authorization_endpoint": doc.get("authorization_endpoint").cloned().unwrap_or(Value::Null),
                 "backchannel_logout": crate::users::truthy(doc.get("backchannel_logout_supported")),
