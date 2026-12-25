@@ -852,15 +852,7 @@ if (contextMenus && contextMenus.onClicked) {
       selectionText
     } = info;
     if (menuItemId === 'sealskin-intercept-next-download') {
-      void chrome.storage.local.set({
-        'interceptNextDownload': {
-          active: true,
-          timestamp: Date.now()
-        }
-      });
-      chrome.action.setBadgeText({
-        text: '...'
-      });
+      void whileAwake(awaitDownload);
       return;
     }
 
@@ -905,17 +897,33 @@ if (contextMenus && contextMenus.onClicked) {
   });
 }
 
+/** How long "Send next download" waits for one. */
+const INTERCEPT_MS = 60000;
+const INTERCEPT_KEY = 'interceptNextDownload';
+
+/** Wait for the next download, the badge saying so until it comes or the wait is over. */
+async function awaitDownload(): Promise<void> {
+  const timestamp = Date.now();
+  chrome.action.setBadgeText({ text: '...' });
+  await chrome.storage.local.set({ [INTERCEPT_KEY]: { active: true, timestamp } });
+  await sleep(INTERCEPT_MS);
+  // Asked for again meanwhile, the wait is the later one's to end.
+  if (fields((await chrome.storage.local.get(INTERCEPT_KEY))[INTERCEPT_KEY]).timestamp === timestamp) await endInterception();
+}
+
+async function endInterception(): Promise<void> {
+  chrome.action.setBadgeText({ text: '' });
+  await chrome.storage.local.remove(INTERCEPT_KEY);
+}
+
 const downloads = chrome.downloads;
 if (downloads && downloads.onDeterminingFilename) {
   downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
     void (async () => {
-      const data = await chrome.storage.local.get('interceptNextDownload');
-      const interceptConfig = data.interceptNextDownload;
-      if (isRecord(interceptConfig) && interceptConfig.active && (Date.now() - Number(interceptConfig.timestamp) < 60000)) {
-        await chrome.storage.local.remove('interceptNextDownload');
-        chrome.action.setBadgeText({
-          text: ''
-        });
+      const asked = (await chrome.storage.local.get(INTERCEPT_KEY))[INTERCEPT_KEY];
+      if (asked) await endInterception();
+      // What a page made in itself (`blob:`) nobody else can fetch: canceled, it would be lost.
+      if (isRecord(asked) && Date.now() - Number(asked.timestamp) < INTERCEPT_MS && !downloadItem.url.startsWith('blob:')) {
         await downloads.cancel(downloadItem.id);
         openWith({ action: 'file', targetUrl: downloadItem.url, filename: downloadItem.filename });
       } else suggest();
