@@ -499,6 +499,41 @@ index 63d9c96..999722b 100644
          None => {
              if !prefix.is_empty() {
                  // If an URI was not found and prefix IS NOT empty than
+diff --git a/src/tokenizer.rs b/src/tokenizer.rs
+index d81578f..1f64d67 100644
+--- a/src/tokenizer.rs
++++ b/src/tokenizer.rs
+@@ -298,7 +298,11 @@ fn parse_declaration(s: &mut Stream) -> Result<()> {
+         s.advance(3);
+     }
+ 
+-    if !s.starts_with(b"<?xml ") {
++    // The target must be followed by whitespace, otherwise this is a processing instruction.
++    let has_declaration = [b"<?xml ", b"<?xml\t", b"<?xml\n", b"<?xml\r"]
++        .iter()
++        .any(|prefix| s.starts_with(*prefix));
++    if !has_declaration {
+         return Ok(())
+     }
+ 
+diff --git a/src/tokenizer_tests.rs b/src/tokenizer_tests.rs
+index 64f559d..b0366c5 100644
+--- a/src/tokenizer_tests.rs
++++ b/src/tokenizer_tests.rs
+@@ -867,6 +867,13 @@ test!(declaration_09, "<?xml version='1.0' standalone='no'?>",);
+ 
+ test!(declaration_10, "<?xml version='1.0' standalone='no' ?>",);
+ 
++// Any whitespace is allowed after the target.
++test!(declaration_11, "<?xml\tversion='1.0'?>",);
++
++test!(declaration_12, "<?xml\nversion='1.0'?>",);
++
++test!(declaration_13, "<?xml\r\nversion='1.0'?>",);
++
+ // Declaration with an invalid order
+ test!(
+     declaration_err_01,
 diff --git a/tests/api.rs b/tests/api.rs
 index 284566a..1414cce 100644
 --- a/tests/api.rs

@@ -32,6 +32,12 @@ fn a_providers_metadata_names_its_entity_its_sign_on_and_logout_and_its_certific
         Err("The provider's configuration is not usable; the server's log says why.")
     );
     assert!(matches!(parse_metadata(b"<a>"), Err(Failure::Xml(_))));
+    // The declaration's target ends at any white space, as lxml reads it.
+    for space in ["\n", "\r\n", "\t"] {
+        let spaced = METADATA.replacen("<?xml ", &format!("<?xml{space}"), 1);
+        assert_ne!(spaced, METADATA);
+        assert!(parse_metadata(spaced.as_bytes()).is_ok(), "{space:?}");
+    }
     let without_redirect = METADATA.replace(REDIRECT, "urn:other");
     assert!(matches!(
         parse_metadata(without_redirect.as_bytes()),
