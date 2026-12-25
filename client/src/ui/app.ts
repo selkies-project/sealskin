@@ -52,7 +52,7 @@ import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { fields, isRecord, listOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 import { overlays } from '../lib/overlay.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
-import { downloadWorker } from '../lib/web-download.ts';
+import { downloadFrame, downloadWorker } from '../lib/web-download.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 // Firefox stops a service worker 30 s after its last event, cutting a download short without an error.
@@ -915,6 +915,12 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
   const active = await downloadWorker();
   if (!active) throw new Error('no-stream-worker');
   const keepalive = setInterval(() => active.postMessage(null), KEEPALIVE_MS);
+  const id = crypto.randomUUID();
+  let drop: (() => void) | null = null;
+  const ended = (): void => {
+    clearInterval(keepalive);
+    drop?.();
+  };
   let index = 0;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -925,22 +931,17 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
         if (data) controller.enqueue(fromBase64(data));
         if (chunk.is_last_chunk) {
           controller.close();
-          clearInterval(keepalive);
+          ended();
         }
       } catch (e) {
         controller.error(e);
-        clearInterval(keepalive);
+        ended();
       }
     },
-    cancel: () => clearInterval(keepalive),
+    cancel: ended,
   });
-  const id = crypto.randomUUID();
   active.postMessage({ id, filename, stream }, [stream]);
-  // WebKit starts a download from a frame, not from a link.
-  const frame = document.createElement('iframe');
-  frame.hidden = true;
-  frame.src = `/ui/download/${id}`;
-  document.body.append(frame);
+  drop = downloadFrame(`/ui/download/${id}`);
 }
 
 /** Hand the popup what this page was opened with: a link, a search, or a share. */
