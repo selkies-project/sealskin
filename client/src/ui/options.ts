@@ -20,6 +20,7 @@ import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { groupsHeld } from '../lib/user-groups.ts';
+import { latest } from '../lib/latest.ts';
 import { gpuLabel } from '../lib/gpus.ts';
 import { clusterOf, gpuOf, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
@@ -4183,6 +4184,7 @@ function syncAppStoreControls(): void {
   appStoreUrlInput.value = selected;
   for (const control of [appStoreUrlInput, saveAppStoreUrlBtn, removeAppStoreBtn, refreshAppStoreBtn]) control.disabled = !selected;
   if (!selected) {
+    storeAsked();
     $('available-apps-title').textContent = t('options.appStore.availableTitle');
     availableAppsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${t('options.appStore.noStores')}</p>`;
   }
@@ -4206,12 +4208,17 @@ function keepAvailableApps(storeName: string, storeUrl: string, apps: Fields[]):
   } catch (error) { /* the list is asked for again next time */ }
 }
 
+const storeAsked = latest();
+// The store whose apps the grid shows, which an application installed from it names as its source.
+let shownStore = '';
+
 /**
  * Shows a store's apps: from the page's copy while it is fresh, else from the server's.
  * @param storeUrl The selected store's address.
  * @param refresh Have the server fetch the store again, as the refresh button asks.
  */
 async function fetchAndRenderAvailableApps(storeUrl: string, refresh = false): Promise<void> {
+  const isLast = storeAsked();
   try {
     const selectedStoreName = appStoreSelect.options[appStoreSelect.selectedIndex].text;
     let apps = refresh ? null : cachedAvailableApps(selectedStoreName, storeUrl);
@@ -4220,11 +4227,14 @@ async function fetchAndRenderAvailableApps(storeUrl: string, refresh = false): P
       const url = `/api/admin/apps/available?url=${encodeURIComponent(storeUrl)}&store_name=${encodeURIComponent(selectedStoreName)}${refresh ? '&refresh=true' : ''}`;
       apps = recordsOf(await secureFetch(url, { method: 'GET' }));
       keepAvailableApps(selectedStoreName, storeUrl, apps);
+      if (!isLast()) return;
     }
+    shownStore = selectedStoreName;
     adminData.availableApps = apps;
     $('available-apps-title').textContent = t('options.appStore.availableFrom', { storeName: selectedStoreName });
     renderAvailableAppsGrid();
   } catch (error) {
+    if (!isLast()) return;
     displayStatus(t('options.status.fetchAppsFailed', { error: messageOf(error) }), true);
     availableAppsContainer.innerHTML = `<p style="text-align: center; color: var(--text-muted);">${t('options.appStore.couldNotLoad')}</p>`;
   }
@@ -4910,7 +4920,7 @@ function showInstallModal(appData: Fields | null, existingInstall: Fields | null
   $('install-app-id', 'input').value = editing ? inputText(editing.id) : '';
   $('install-source-app-id', 'input').value = inputText(editing ? editing.source_app_id : appData?.id);
   $('install-source-name', 'input').value = editing ? inputText(editing.source)
-    : (isManual ? 'manual' : appStoreSelect.options[appStoreSelect.selectedIndex].text);
+    : (isManual ? 'manual' : shownStore);
   $('install-app-name', 'input').value = inputText(editing ? editing.name : appData?.name);
   $('install-app-image', 'input').value = inputText(editing ? editingConfig.image : storeConfig.image);
   const storeApp = editing ? adminData.availableApps.find((a) => a.id === editing.source_app_id) : appData;
