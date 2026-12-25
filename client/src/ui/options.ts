@@ -3691,25 +3691,35 @@ function bindKeysEvents(): void {
 
 const userKeysModal = $('user-keys-modal');
 
+const userKeysAsked = latest();
+/** The user whose keys were asked for last. */
+let userKeysFor = '';
+
 /**
  * Fill the keys modal with a user's keys, each with a revoke.
  * @param username The user.
+ * @returns Whether the modal now shows them: not where they could not be read, or another user's were asked for since.
  */
-async function renderUserKeys(username: string): Promise<void> {
+async function renderUserKeys(username: string): Promise<boolean> {
+  userKeysFor = username;
+  const isLast = userKeysAsked();
   const tbody = query(document, '#user-keys-table tbody');
-  $('user-keys-title').textContent = t('options.users.keysTitle', { username });
-  userKeysModal.dataset.username = username;
   let keys;
   try {
     keys = recordsOf(await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys`, { method: 'GET' }));
   } catch (error) {
+    if (!isLast()) return false;
+    userKeysFor = userKeysModal.dataset.username ?? '';
     displayStatus(t('options.users.keysLoadFailed', { error: messageOf(error) }), true);
-    return;
+    return false;
   }
+  if (!isLast()) return false;
+  $('user-keys-title').textContent = t('options.users.keysTitle', { username });
+  userKeysModal.dataset.username = username;
   $('user-keys-revoke-all', 'button').disabled = !keys.length;
   if (!keys.length) {
     tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="text-align:center; padding: 2rem;">${escapeHtml(t('options.users.noKeys'))}</td></tr>`;
-    return;
+    return true;
   }
   tbody.innerHTML = keys.map((key) => `
             <tr>
@@ -3719,11 +3729,16 @@ async function renderUserKeys(username: string): Promise<void> {
                 <td>${key.expires ? escapeHtml(formatDate(Number(key.expires))) : escapeHtml(t('options.users.keyNever'))}</td>
                 <td class="actions-cell"><button class="danger" data-keyid="${escapeHtml(key.id)}">${t('options.keys.revoke')}</button></td>
             </tr>`).join('');
+  return true;
 }
 
 async function openUserKeys(username: string): Promise<void> {
-  await renderUserKeys(username);
-  userKeysModal.style.display = 'block';
+  if (await renderUserKeys(username)) userKeysModal.style.display = 'block';
+}
+
+/** Show a user's keys again after one was revoked, unless the modal has moved on to another user. */
+async function reloadUserKeys(username: string): Promise<void> {
+  if (userKeysFor === username) await renderUserKeys(username);
 }
 
 function bindUserKeysEvents(): void {
@@ -3734,7 +3749,7 @@ function bindUserKeysEvents(): void {
     try {
       await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys/${String(button.dataset.keyid)}`, { method: 'DELETE' });
       displayStatus(t('options.users.keyRevoked'));
-      await renderUserKeys(username);
+      await reloadUserKeys(username);
     } catch (error) {
       displayStatus(t('options.users.keyRevokeFailed', { error: messageOf(error) }), true);
     }
@@ -3751,7 +3766,7 @@ function bindUserKeysEvents(): void {
     try {
       await secureFetch(`/api/admin/users/${encodeURIComponent(username)}/keys`, { method: 'DELETE' });
       displayStatus(t('options.users.keyRevoked'));
-      await renderUserKeys(username);
+      await reloadUserKeys(username);
     } catch (error) {
       displayStatus(t('options.users.keyRevokeFailed', { error: messageOf(error) }), true);
     }
@@ -4010,7 +4025,16 @@ function renderHomeDirsTable(dirs: unknown): void {
   }
 }
 
-async function refreshAdminUserHomeDirs(username: string, isAdminUser = false): Promise<void> {
+const managedHomesAsked = latest();
+
+/**
+ * Fill the homes modal with an account's home directories.
+ * @param username The account.
+ * @param isAdminUser Whether it is an administrator's.
+ * @returns Whether the modal shows them, and not another account's asked for since.
+ */
+async function refreshAdminUserHomeDirs(username: string, isAdminUser = false): Promise<boolean> {
+  const isLast = managedHomesAsked();
   currentAdminManagedUser = { username, isAdmin: isAdminUser };
   $('homedir-list-title').textContent = isAdminUser
     ? t('options.modals.dirsForAdmin', { username })
@@ -4021,13 +4045,21 @@ async function refreshAdminUserHomeDirs(username: string, isAdminUser = false): 
       secureFetch(`/api/admin/${path}/${username}/homedirs`, { method: 'GET' }),
       clustered ? secureFetch(`/api/admin/cluster/users/${encodeURIComponent(username)}/homes`, { method: 'GET' }).catch(() => null) : null,
     ]);
-    managedHomes = fields(fields(held).homes);
     if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).then(adminClusterOf, () => null);
+    if (!isLast()) return false;
+    managedHomes = fields(fields(held).homes);
     renderAdminUserHomeDirsTable(fields(data).home_dirs);
   } catch (error) {
+    if (!isLast()) return false;
     displayStatus(t('options.status.homedirLoadFailed', { error: messageOf(error) }), true);
     userHomeDirsTbody.innerHTML = `<tr><td colspan="3" class="empty-row" style="text-align:center;">${t('options.placeholders.errorLoading')}</td></tr>`;
   }
+  return true;
+}
+
+/** Show an account's homes again after one changed, unless the modal has moved on to another account. */
+async function reloadManagedHomes(username: string, isAdminUser: boolean): Promise<void> {
+  if (currentAdminManagedUser?.username === username && currentAdminManagedUser.isAdmin === isAdminUser) await refreshAdminUserHomeDirs(username, isAdminUser);
 }
 
 function renderAdminUserHomeDirsTable(dirs: unknown): void {
@@ -5403,8 +5435,7 @@ function bindEvents(): void {
         }
       }
     } else if (button.classList.contains('secondary')) {
-      await refreshAdminUserHomeDirs(username, true);
-      userHomeDirModal.style.display = 'block';
+      if (await refreshAdminUserHomeDirs(username, true)) userHomeDirModal.style.display = 'block';
     }
   });
 
@@ -5481,8 +5512,7 @@ function bindEvents(): void {
       userEditModal.style.display = 'block';
       markClampedDescriptions(userEditModal);
     } else if (button.classList.contains('secondary')) {
-      await refreshAdminUserHomeDirs(username, false);
-      userHomeDirModal.style.display = 'block';
+      if (await refreshAdminUserHomeDirs(username, false)) userHomeDirModal.style.display = 'block';
     }
   });
 
@@ -5650,7 +5680,7 @@ function bindEvents(): void {
         await secureFetch(`/api/admin/${path}/${username}/homedirs`, { method: 'POST', body: JSON.stringify({ home_name: homeName }) });
         displayStatus(t('options.status.homedirCreatedFor', { homeName, username }));
         homeNameInput.value = '';
-        await refreshAdminUserHomeDirs(username, isAdminUser);
+        await reloadManagedHomes(username, isAdminUser);
       } catch (error) {
         displayStatus(t('options.status.homedirCreateFailed', { error: messageOf(error) }), true);
       }
@@ -5666,7 +5696,7 @@ function bindEvents(): void {
       if (!clusterData) await refreshCluster();
       const nodes = clusterData ? clusterData.nodes.filter((node) => node.approved && node.id !== managedHomes[homeName]) : [];
       const url = `/api/admin/cluster/users/${encodeURIComponent(username)}/homedirs/${encodeURIComponent(homeName)}/move`;
-      await moveHome(url, homeName, nodes, () => refreshAdminUserHomeDirs(username, isAdminUser));
+      await moveHome(url, homeName, nodes, () => reloadManagedHomes(username, isAdminUser));
     } else if (await confirmDialog(t, {
       title: t('options.home.deleteTitle'),
       message: t('options.modals.confirmDeleteDir', { homeName, username }),
@@ -5677,7 +5707,7 @@ function bindEvents(): void {
         const path = isAdminUser ? 'admins' : 'users';
         await secureFetch(`/api/admin/${path}/${username}/homedirs/${homeName}`, { method: 'DELETE' });
         displayStatus(t('options.status.homedirDeletedFor', { homeName, username }));
-        await refreshAdminUserHomeDirs(username, isAdminUser);
+        await reloadManagedHomes(username, isAdminUser);
       } catch (error) {
         displayStatus(t('options.status.homedirDeleteFailed', { error: messageOf(error) }), true);
       }
