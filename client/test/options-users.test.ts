@@ -69,3 +69,21 @@ void test('the homes in the dialog are those of the user it names', async () => 
   await settle();
   assert.deepEqual(page.find('#user-homedirs-table [data-homedir-name]').map((home) => home.dataset.homedirName), ['bobs']);
 });
+
+void test('a save that is answered late leaves the dialog of the next user open', async () => {
+  const slow = held();
+  page.answers['PUT /api/admin/users/alice'] = slow.answer;
+  button('alice', '.warning');
+  page.get('#user-edit-form button[type="submit"]').click();
+  await settle();
+  page.get('#user-edit-modal .close-button').click();
+  button('bob', '.warning');
+  slow.give({});
+  await settle();
+  assert.equal(page.get('#editUsername').value, 'bob');
+  assert.equal(page.get('#user-edit-modal').style.display, 'block');
+  page.answers['PUT /api/admin/users/bob'] = {};
+  page.get('#user-edit-form button[type="submit"]').click();
+  await settle();
+  assert.equal(page.get('#user-edit-modal').style.display, 'none', 'its own save closes it');
+});

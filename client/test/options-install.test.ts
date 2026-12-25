@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import { fields } from '../src/lib/narrow.ts';
 import { openOptions, openSection } from './options-page.ts';
-import { settle } from './page-dom.ts';
+import { held, settle } from './page-dom.ts';
 
 const OFFICE = {
   id: 'office', name: 'Office', source: 'A store that is gone', source_app_id: 'office', url: 'https://office.example.org', provider: 'docker', logo: '', users: ['all'], groups: ['all'],
@@ -50,4 +50,22 @@ void test('an autostart script keeps its letters, whatever their alphabet', asyn
     page.get('#installed-apps-table button.warning').click();
     assert.equal(page.get('#install-autostart-script').value, shown);
   }
+});
+
+void test('a save that is answered late leaves the dialog opened since, and its section', async () => {
+  const slow = held();
+  page.answers['PUT /api/admin/apps/installed/office'] = slow.answer;
+  await openSection(page, 'InstalledApps');
+  page.get('#installed-apps-table button.warning').click();
+  page.get('#app-install-form button[type="submit"]').click();
+  await settle();
+  page.get('#app-install-modal .close-button').click();
+  await openSection(page, 'AppStore');
+  page.get('#add-manual-app-btn').click();
+  page.get('#install-app-name').value = 'Paint';
+  slow.give(OFFICE);
+  await settle();
+  assert.equal(page.get('#app-install-modal').style.display, 'block');
+  assert.equal(page.get('#install-app-name').value, 'Paint');
+  assert.ok(page.get('.nav-link[data-tabname="AppStore"]').classList.contains('active'));
 });

@@ -41,6 +41,29 @@ let config: PublicConfig = {};
 
 const displayStatus = (message: string, isError = false): void => showToast(message, isError);
 
+/** How often each form's dialog has been opened, to tell the opening a late answer belongs to. */
+const openings = new Map<HTMLElement, number>();
+
+/** Show the dialog of a form. */
+function showForm(modal: HTMLElement): void {
+  openings.set(modal, (openings.get(modal) ?? 0) + 1);
+  modal.style.display = 'block';
+}
+
+/**
+ * Tie a form's answer to the dialog it was sent from.
+ * @param modal The dialog, as it is when the form is sent.
+ * @returns Closes the dialog, unless it has been opened again since, and says whether it did.
+ */
+function closing(modal: HTMLElement): () => boolean {
+  const opening = openings.get(modal);
+  return () => {
+    if (openings.get(modal) !== opening) return false;
+    modal.style.display = 'none';
+    return true;
+  };
+}
+
 /**
  * Run a form's submission with its button held down until it is answered.
  * @param form The form submitted.
@@ -3693,7 +3716,7 @@ function openGroupEditor(group: Fields): void {
   note.textContent = builtin ? t('options.groups.defaultHelp') : '';
   note.style.display = builtin ? 'block' : 'none';
   query(groupEditForm, 'button[type="submit"]').style.display = builtin ? 'none' : '';
-  groupEditModal.style.display = 'block';
+  showForm(groupEditModal);
   markClampedDescriptions(groupEditModal);
 }
 
@@ -3710,7 +3733,7 @@ function openApproval(user: Fields): void {
   const named = listOf(fields(user.settings).provider_groups);
   provided.textContent = t('options.users.providerGroups', { groups: named.join(', ') });
   provided.style.display = named.length ? 'block' : 'none';
-  userApproveModal.style.display = 'block';
+  showForm(userApproveModal);
 }
 
 // --- THE USER'S OWN APPLICATION KEYS (the web app alone: a key cannot manage keys) ---
@@ -5174,7 +5197,7 @@ function showInstallModal(appData: Fields | null, existingInstall: Fields | null
   autostartTextArea.value = decodeB64(source.custom_autostart_script_b64, 'autostart script');
   autostartWaylandTextArea.value = decodeB64(source.custom_autostart_wayland_script_b64, 'wayland autostart script');
 
-  appInstallModal.style.display = 'block';
+  showForm(appInstallModal);
   markClampedDescriptions(appInstallModal);
 }
 
@@ -5702,7 +5725,7 @@ function bindEvents(): void {
       };
       userEditForm.oninput = updateEffectiveSettingsDisplay;
       updateEffectiveSettingsDisplay();
-      userEditModal.style.display = 'block';
+      showForm(userEditModal);
       markClampedDescriptions(userEditModal);
     } else if (button.classList.contains('secondary')) {
       if (await refreshAdminUserHomeDirs(username, false)) userHomeDirModal.style.display = 'block';
@@ -5713,15 +5736,16 @@ function bindEvents(): void {
     e.preventDefault();
     const username = $('approveUsername', 'input').value;
     const groups = [...$('approve-groups', 'select').selectedOptions].map((option) => option.value);
+    const close = closing(userApproveModal);
     await submitOnce(userApproveForm, async () => {
       try {
         await secureFetch(`/api/admin/users/${username}/approve`, { method: 'POST', body: JSON.stringify({ groups }) });
         displayStatus(t('options.status.userApproved', { username }));
-        userApproveModal.style.display = 'none';
+        close();
         await refreshAdminData();
       } catch (error) {
         await writeFailed(error, t('options.status.userApproveFailed', { error: messageOf(error) }), async () => {
-          userApproveModal.style.display = 'none';
+          close();
           await refreshAdminData();
         });
       }
@@ -5731,6 +5755,7 @@ function bindEvents(): void {
   userEditForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const username = $('editUsername', 'input').value;
+    const close = closing(userEditModal);
     await submitOnce(userEditForm, async () => {
       try {
         await secureFetch(`/api/admin/users/${username}`, {
@@ -5738,11 +5763,11 @@ function bindEvents(): void {
           body: JSON.stringify({ settings: readUserSettings('editUser') }),
         });
         displayStatus(t('options.status.userUpdated', { username }));
-        userEditModal.style.display = 'none';
+        close();
         await refreshAdminData();
       } catch (error) {
         await writeFailed(error, t('options.status.userUpdateFailed', { error: messageOf(error) }), async () => {
-          userEditModal.style.display = 'none';
+          close();
           await refreshAdminData();
         });
       }
@@ -5798,15 +5823,16 @@ function bindEvents(): void {
     e.preventDefault();
     const groupName = $('editGroupName', 'input').value;
     const payload = { settings: readGroupSettings('editGroup') };
+    const close = closing(groupEditModal);
     await submitOnce(groupEditForm, async () => {
       try {
         await secureFetch(`/api/admin/groups/${groupName}`, { method: 'PUT', body: JSON.stringify(payload) });
         displayStatus(t('options.status.groupUpdated', { groupName }));
-        groupEditModal.style.display = 'none';
+        close();
         await refreshAdminData();
       } catch (error) {
         await writeFailed(error, t('options.status.groupUpdateFailed', { error: messageOf(error) }), async () => {
-          groupEditModal.style.display = 'none';
+          close();
           await refreshAdminData();
         });
       }
@@ -6216,6 +6242,7 @@ function bindEvents(): void {
       providerConfig.custom_autostart_wayland_script_b64 = '';
     }
 
+    const close = closing(appInstallModal);
     await submitOnce(appInstallForm, async () => {
       try {
         const method = isEditing ? 'PUT' : 'POST';
@@ -6223,8 +6250,9 @@ function bindEvents(): void {
         await secureFetch(url, { method, body: JSON.stringify(payload) });
         const action = isEditing ? t('options.status.appSaveActions.updated') : t('options.status.appSaveActions.installed');
         displayStatus(t('options.status.appSaved', { name: payload.name, action }));
-        appInstallModal.style.display = 'none';
+        const closed = close();
         await refreshAppData();
+        if (!closed) return;
         await openTab('InstalledApps');
         const searchInput = $('installedApps-search', 'input');
         searchInput.value = payload.name;
