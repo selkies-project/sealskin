@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { held, openPage, settle } from './page-dom.ts';
+import { held, openPage, settle, until } from './page-dom.ts';
 
 // The page has no language file here, so it says its keys.
 Object.assign(console, { error() {}, warn() {} });
@@ -18,7 +18,7 @@ const page = openPage('home.html', {
   'GET /api/admin/dashboards': library,
 });
 await import('../src/ui/home.ts');
-await settle();
+await until(() => page.find('#board-tabs .board-tab').length > 0);
 const press = async (selector: string): Promise<void> => {
   page.get(selector).click();
   await settle();

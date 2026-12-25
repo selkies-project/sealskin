@@ -392,6 +392,15 @@ export async function settle(ms = 25): Promise<void> {
   while (performance.now() - spoke < ms) await new Promise((resolve) => { setTimeout(resolve, 5); });
 }
 
+/**
+ * Wait for what the page draws once its modules and its language are read, which on a busy machine outlasts any quiet.
+ * @param done Whether it is there; ten seconds at most.
+ */
+export async function until(done: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 1000 && !done(); tries++) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  await settle();
+}
+
 /** An answer that comes when the test says so. */
 export function held(): { answer: () => Promise<unknown>; give: (data: unknown) => void; fail: (message: string) => void } {
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { openPage, settle } from './page-dom.ts';
+import { openPage, settle, until } from './page-dom.ts';
 
 // The page has no language file here, so it says its keys.
 Object.assign(console, { error() {}, warn() {} });
@@ -17,7 +17,7 @@ const page = openPage('home.html', {
   '/api/app_icon/paint': { icon_data_b64: 'b2xk' }, '/api/app_icon/print': { icon_data_b64: 'cHJpbnQ=' },
 });
 await import('../src/ui/home.ts');
-await settle();
+await until(() => page.find('#app-grid [data-app] img').length === 3);
 const asked = (id: string): number => page.calls.filter(({ url }) => url === `/api/app_icon/${id}`).length;
 const shown = (id: string): string => page.get(`#app-grid [data-app="${id}"] img`).src;
 const search = async (term: string): Promise<void> => {
