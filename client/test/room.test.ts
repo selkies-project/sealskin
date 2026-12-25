@@ -92,6 +92,7 @@ before(async () => {
 });
 
 const told = (action: string): unknown[] => recordsOf(latest().sent).filter((message) => message.action === action).map(({ state }) => state);
+const live = (): number => Track.all.filter(({ readyState }) => readyState === 'live').length;
 
 void test('a microphone chosen once and unplugged since gives way to the one there is', async () => {
   devices.camera = false;
@@ -105,4 +106,11 @@ void test('the camera is asked for again where the room was joined without one',
   element('toggle-video-btn').send('click');
   await settle(20);
   assert.deepEqual(told('video_state'), [true]);
+});
+
+void test('looking at the settings leaves no camera or microphone running', async () => {
+  const running = live();
+  element('settings-btn').send('click');
+  await settle(20);
+  assert.equal(live(), running);
 });

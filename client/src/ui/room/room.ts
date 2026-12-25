@@ -2476,7 +2476,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const populateDeviceLists = async (): Promise<void> => {
         try {
-            await navigator.mediaDevices.getUserMedia({audio:true, video:true});
+            // Asked for the devices' names alone: left running, it would hold the camera and microphone on.
+            const asked = await navigator.mediaDevices.getUserMedia({ audio: RULES.microphones, video: RULES.webcams });
+            asked.getTracks().forEach(track => track.stop());
         } catch (err) {
             console.warn("Could not get media stream for device enumeration:", messageOf(err));
         }
