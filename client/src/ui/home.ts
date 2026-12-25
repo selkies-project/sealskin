@@ -982,6 +982,44 @@ function drawerOptions(): LaunchOptions {
 // --- Launching ----------------------------------------------------------------
 
 /**
+ * Upload the file being opened, its progress shown as the launch's.
+ * @param opening The file, from a drop, the picker, or the shell.
+ * @param progress Told of each chunk sent.
+ * @returns The upload as the server's routes take one.
+ * @throws Error Where the shell hands over no file, or the upload fails.
+ */
+async function uploadOpened(opening: Fields, progress: (done: number, total: number) => void): Promise<{ filename: string; upload_id: unknown; total_chunks: number }> {
+  const blob = await getContextBlob({ file: opening.file instanceof Blob ? opening.file : undefined, targetUrl: stringOr(opening.targetUrl) });
+  if (!(blob instanceof Blob)) throw new Error('The shell handed over no file.');
+  const filename = String(opening.filename || 'uploaded.file');
+  const { uploadId, totalChunks } = await uploadInChunks(blob, filename, { onProgress: progress });
+  return { filename, upload_id: uploadId, total_chunks: totalChunks };
+}
+
+/**
+ * Hand what is being opened to a session that already runs.
+ * @param session The session.
+ * @param opening The link or file.
+ * @param flight The launch it takes the place of, whose card shows an upload.
+ * @returns Whether it was handed over: false for a session whose application opens no addresses, and for a file every session has.
+ * @throws Error Where the session did not take it.
+ */
+async function handToSession(session: Fields, opening: Fields, flight: Flight): Promise<boolean> {
+  const at = `/api/sessions/${String(session.session_id)}`;
+  if (opening.action === 'url' && apps.find((app) => app.id === session.app_id)?.url_support) {
+    await secureFetch(`${at}/open_url`, { method: 'POST', body: JSON.stringify({ url: opening.targetUrl }) });
+    return true;
+  }
+  if (opening.action !== 'file') return false;
+  const upload = await uploadOpened(opening, (done, total) => {
+    Object.assign(flight, { stage: 'uploading', detail: { done, total } });
+    showFlight(flight);
+  });
+  await secureFetch(`${at}/send_file`, { method: 'POST', body: JSON.stringify(upload) });
+  return true;
+}
+
+/**
  * Launch an application with what is being opened, if anything. The web
  * app goes to the session once it runs; for a session in a new tab, the
  * tab is taken first, at the click, and its launching page then follows the
@@ -1014,7 +1052,20 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
   const using = await homeInUse(home, () => sessionUsing(sessions.filter((s) => !stopping.has(s.session_id)), home, app.id), refreshSessions, options.newTab);
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {
-    giveUp();
+    let handed = false;
+    try {
+      if (using && choice === 'open' && opening) handed = await handToSession(using, opening, flight);
+    } catch (error) {
+      // The session's page would take the message and what was being opened away with this one.
+      giveUp();
+      notify(t('popup.status.error', { message: messageOf(error) }), true);
+      return;
+    }
+    if (handed) {
+      flights.delete(id);
+      renderApps();
+      renderSessions();
+    } else giveUp();
     if (using && choice === 'open') void openSession(using, sessionsRow.querySelector(`[data-session-id="${CSS.escape(String(using.session_id))}"]`));
     return;
   }
@@ -1084,19 +1135,14 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
       endpoint = '/api/launch/url';
       payload.url = opening.targetUrl;
     } else if (opening && opening.action === 'file') {
-      const blob = await getContextBlob({ file: opening.file instanceof Blob ? opening.file : undefined, targetUrl: stringOr(opening.targetUrl) });
-      if (!(blob instanceof Blob)) throw new Error('The shell handed over no file.');
-      const filename = String(opening.filename || 'uploaded.file');
-      const { uploadId, totalChunks } = await uploadInChunks(blob, filename, {
-        onProgress: (done, total) => {
-          flight.stage = 'uploading';
-          flight.detail = { done, total };
-          showFlight(flight);
-          tell({ uploading: { done, total } });
-        },
+      const upload = await uploadOpened(opening, (done, total) => {
+        flight.stage = 'uploading';
+        flight.detail = { done, total };
+        showFlight(flight);
+        tell({ uploading: { done, total } });
       });
       endpoint = '/api/launch/file';
-      Object.assign(payload, { filename, upload_id: uploadId, total_chunks: totalChunks, open_file_on_launch: options.openFile });
+      Object.assign(payload, upload, { open_file_on_launch: options.openFile });
       flight.stage = 'requesting';
     } else if (opening && opening.action === 'server-file') {
       if (home === 'cleanroom') throw new Error(t('web.home.serverFileNeedsHome'));

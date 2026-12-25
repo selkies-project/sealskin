@@ -616,6 +616,26 @@ async function handleSendFileToSession(sessionId: string): Promise<void> {
   }
 }
 
+/**
+ * Bring a running session forward with what the launcher was opened with, a file or, where its application opens addresses, a link.
+ * @param session The session.
+ */
+async function openWith(session: Fields): Promise<void> {
+  if (sealskinContext.action === 'file') {
+    await handleSendFileToSession(String(session.session_id));
+    return;
+  }
+  if (sealskinContext.action === 'url' && availableApps.find((app) => app.id === session.app_id)?.url_support) {
+    try {
+      await secureFetch(`/api/sessions/${String(session.session_id)}/open_url`, { method: 'POST', body: JSON.stringify({ url: sealskinContext.targetUrl }) });
+    } catch (error) {
+      setStatus(t('popup.status.error', { message: messageOf(error) }), true);
+      return;
+    }
+  }
+  await reopenOrFocusSession(session);
+}
+
 async function handleUploadToStorage(): Promise<void> {
   uploadStorageBtn.disabled = true;
   uploadStorageSpinner.style.display = 'block';
@@ -680,10 +700,10 @@ async function handleLaunch(): Promise<void> {
   const using = await homeInUse(home, () => sessionUsing(activeSessions, home, selectedAppId), refreshActiveSessions, info?.shell === 'web');
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {
+    if (using && choice === 'open') await openWith(using);
     spinner.style.display = 'none';
     launchBtnText.textContent = t('popup.launchView.launchButton');
     launchBtn.disabled = false;
-    if (using && choice === 'open') await reopenOrFocusSession(using);
     return;
   }
 

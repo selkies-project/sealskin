@@ -122,6 +122,8 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
       const url = String(fields(payload).url);
       let data: unknown = {};
       if (type === 'hello') data = { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', username: 'ada', userSettings: {} } };
+      // What the shell opened the page with.
+      if (type === 'getContext') data = answers.getContext ?? {};
       if (type === 'secureFetch') {
         const { method, body } = fields(fields(payload).options);
         const sent: unknown = typeof body === 'string' ? JSON.parse(body) : undefined;
@@ -132,9 +134,8 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
       }
       const reply = (outcome: object): void => { answered({ data: { sealskin, id, ...outcome }, source: parent, origin: 'https://seal.example.org' }); };
       const refuse = refused.includes(String(type));
-      setTimeout(() => {
-        Promise.resolve(data).then((value) => { reply({ ok: !refuse, data: value, error: 'refused' }); }, (error: unknown) => { reply({ ok: false, error: messageOf(error) }); });
-      }, 5);
+      const outcome = Promise.resolve(data).then((value) => ({ ok: !refuse, data: value, error: 'refused' }), (error: unknown) => ({ ok: false, error: messageOf(error) }));
+      setTimeout(() => { void outcome.then(reply); }, 5);
     },
   };
   const document = Object.assign(new Stand(), {
@@ -161,3 +162,10 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
 
 /** Let the page and its host answer each other for a while. */
 export const settle = (ms = 150): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Press the confirming button of the dialog the page opened last. */
+export function confirmed(): void {
+  const button = new Stand('button');
+  button.near.set('[data-role="confirm"]', button);
+  Stand.appended.findLast((node) => node.className.includes('dialog-modal'))?.send('click', button);
+}

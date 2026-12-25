@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { before, test } from 'node:test';
 
 import { fields } from '../src/lib/narrow.ts';
-import { settle, Stand, standPage } from './stand-page.ts';
+import { confirmed, settle, Stand, standPage } from './stand-page.ts';
 
 /** The names a folder of the stand-in server holds, by the start of its listing's address, and how long that takes to say. */
 const folders = new Map<string, { names: string[]; ms: number }>();
@@ -135,13 +135,6 @@ function select(path: string): void {
   Object.assign(box, { type: 'checkbox', checked: true });
   box.dataset.path = path;
   element('file-list-body').send('change', box);
-}
-/** Press the confirming button of the dialog the page opened. */
-function confirmed(): void {
-  const button = new Stand('button');
-  button.near.set('[data-role="confirm"]', button);
-  const dialog = Stand.appended.findLast((node) => node.className.includes('dialog-modal'));
-  dialog?.send('click', button);
 }
 const toast = (): string => String(Stand.appended.findLast((node) => node.className.startsWith('status-toast'))?.className);
 
