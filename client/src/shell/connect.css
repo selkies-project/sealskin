@@ -133,6 +133,9 @@ html.shell-mobile .connect-container { padding-top: max(40px, env(safe-area-inse
   font-size: 0.9rem;
   animation: riseIn var(--dur) var(--ease-out);
 }
+/* Kept in the page while it says nothing, as a screen reader hears only a region it knew before. */
+.status { scroll-margin: 1rem; }
+.status:empty { padding: 0; border: none; margin: 0; animation: none; }
 .status.error { background-color: var(--color-danger-soft); border-color: rgba(239, 68, 68, 0.35); color: var(--color-danger-text); }
 
 .form-grid {
@@ -171,7 +174,10 @@ input:focus, textarea:focus {
   background-color: var(--bg-1);
 }
 
-input[type="file"] { display: none; }
+/* The label beside it is what shows; the input keeps its place in the order of the keyboard. */
+input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+input[type="file"]:focus-visible + .button { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent-primary); }
+.card-header h3:focus { outline: none; }
 
 .file-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .key-row { display: flex; gap: 0.75rem; }

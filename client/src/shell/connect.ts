@@ -27,7 +27,7 @@ import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.
 import { generateRsaKeyPair } from '../lib/crypto-utils.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
-import { byId as $, inputText } from '../lib/elements.ts';
+import { byId as $, inputText, query } from '../lib/elements.ts';
 import { fields, isRecord, messageOf, type Fields } from '../lib/narrow.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
@@ -58,16 +58,22 @@ let e2eeFor: { serverPublicKey: string; version: number } | null = null;
 let importedKeyFor: string | null = null;
 
 function displayStatus(message: string | undefined, isError = false): void {
-  statusDiv.textContent = message ?? null;
   statusDiv.classList.toggle('error', isError);
-  statusDiv.hidden = !message;
+  statusDiv.textContent = message ?? '';
+  // The button that asked may be a screen below it.
+  if (message) statusDiv.scrollIntoView({ block: 'nearest' });
 }
 
-function showView(view: string): void {
-  connectedView.hidden = view !== 'connected';
-  keyConfigView.hidden = view !== 'key';
-  simpleConfigView.hidden = view !== 'simple';
-  advancedConfigView.hidden = view !== 'advanced';
+const VIEWS = { connected: connectedView, key: keyConfigView, simple: simpleConfigView, advanced: advancedConfigView };
+
+/** Show one card, the focus going to its title where it was in the card that goes. */
+function showView(view: keyof typeof VIEWS): void {
+  const focused = Object.values(VIEWS).some((card) => card !== VIEWS[view] && card.contains(document.activeElement));
+  for (const card of Object.values(VIEWS)) card.hidden = card !== VIEWS[view];
+  if (!focused) return;
+  const title = query(VIEWS[view], 'h3');
+  title.tabIndex = -1;
+  title.focus();
 }
 
 /** Whether a configuration signs in with an application key rather than a key file. */
