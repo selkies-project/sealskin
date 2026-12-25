@@ -698,6 +698,9 @@ async function signInPanel(failure?: string, known?: Fields): Promise<void> {
     <img class="host-logo" src="${escapeHtml(brandLogo)}" alt="${escapeHtml(brandName)}">
     <h2></h2>
     <p class="host-error" data-part="error" role="alert" hidden></p>
+    <div class="host-actions" data-part="again" hidden>
+      <button type="button" class="primary" data-part="retry"></button>
+    </div>
     <div class="host-actions" data-part="providers" hidden>
       <button type="button" class="primary" data-via="oidc" hidden></button>
       <button type="button" class="primary" data-via="saml" hidden></button>
@@ -735,13 +738,19 @@ async function signInPanel(failure?: string, known?: Fields): Promise<void> {
   const provided = Boolean(offered.oidc || offered.saml);
   providers.hidden = !provided;
   root.hidden = !offered.root || (provided && location.hash !== '#root');
-  submit.className = provided ? 'secondary' : 'primary';
+  submit.className = provided || failure ? 'secondary' : 'primary';
   // The providers' buttons come first; the key sits close under the title otherwise.
   root.classList.toggle('host-field-tight', !provided);
   nothing.hidden = Boolean(failure) || provided || !root.hidden;
-  // A server that could not be asked still takes root's key; sending it is the retry.
-  if (failure) say(failure);
-  else if (notice) say(t(`web.signIn.${notice}`) === `web.signIn.${notice}` ? t('web.signIn.failed') : t(`web.signIn.${notice}`));
+  // A server that could not be asked still takes root's key, and whoever is signed in, or signs in another way, asks it again.
+  if (failure) {
+    say(failure);
+    const retry = query(form, '[data-part="retry"]', 'button');
+    retry.textContent = t('shell.host.retry');
+    retry.addEventListener('click', () => location.reload());
+    query(form, '[data-part="again"]').hidden = false;
+    window.addEventListener('online', () => { if (form.isConnected && !keyField.value) location.reload(); });
+  } else if (notice) say(t(`web.signIn.${notice}`) === `web.signIn.${notice}` ? t('web.signIn.failed') : t(`web.signIn.${notice}`));
   notice = null;
 
   form.addEventListener('submit', async (event) => {
