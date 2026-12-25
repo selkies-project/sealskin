@@ -168,3 +168,38 @@
 
 /* Where a directory lives, in a cluster: a tag on each entry of the sidebar. */
 .sidebar-nav .node-chip { margin-left: auto; padding: 0.05rem 0.5rem; border: 1px solid var(--border-color); border-radius: var(--radius-pill); font-size: 0.68rem; font-weight: 600; color: var(--text-muted); background-color: var(--glass); white-space: nowrap; cursor: help; }
+
+/* A phone: the homes in a row across the top, as options.css draws the sidebar there, and the files under them.
+   The mobile shell has a layout of its own (mobile-overrides.css). */
+@media (max-width: 600px) {
+  .file-manager-container { flex-direction: column; }
+  #homedir-sidebar { flex-direction: row; align-items: center; gap: 0.35rem; flex-shrink: 0; max-height: none; padding: 0.5rem 0.75rem; overflow-x: auto; }
+  #homedir-sidebar .sidebar-header { margin: 0 0.5rem 0 0; }
+  #homedir-sidebar .sidebar-nav { flex: none; padding-bottom: 0; overflow: visible; }
+  #homedir-sidebar .nav-separator { display: none; }
+  .main-panel { flex: 1; width: 100%; height: auto; min-height: 0; }
+}
+/* Beside the homes the toolbar has no room for its buttons and the path on one line. */
+@media (max-width: 1000px) {
+  html:not(.shell-mobile) .file-manager-header { flex-wrap: wrap; gap: 0.5rem; }
+  html:not(.shell-mobile) #breadcrumb-nav { flex: 1 1 100%; overflow-x: auto; }
+  html:not(.shell-mobile) .header-actions, html:not(.shell-mobile) .header-actions .default-actions { flex-wrap: wrap; }
+  html:not(.shell-mobile) .header-actions { flex: 1 1 auto; }
+}
+@media (max-width: 600px) {
+  html:not(.shell-mobile) .file-manager-header { padding: 0.5rem 0.75rem; }
+  html:not(.shell-mobile) .file-manager-header h3 { white-space: normal; }
+  html:not(.shell-mobile) .header-actions { flex-basis: 100%; }
+  html:not(.shell-mobile) .header-actions .search-input { flex: 1 1 100%; max-width: none; }
+  html:not(.shell-mobile) .file-content-area .table-container { margin: 0.75rem; }
+  html:not(.shell-mobile) #file-list-table .col-modified { display: none; }
+  html:not(.shell-mobile) #file-list-table th, html:not(.shell-mobile) #file-list-table td { padding: 0.6rem 0.5rem; }
+  html:not(.shell-mobile) #file-list-table .col-name { width: auto; }
+  html:not(.shell-mobile) #file-list-table .col-size { width: 1%; white-space: nowrap; }
+  html:not(.shell-mobile) .file-item-name { gap: 0.5rem; overflow-wrap: anywhere; }
+}
+/* The narrowest phones leave the room to the names; the buttons keep their words for a screen reader. */
+@media (max-width: 400px) {
+  html:not(.shell-mobile) #file-list-table .col-actions, html:not(.shell-mobile) #file-list-table .col-actions button { font-size: 0; }
+  html:not(.shell-mobile) #file-list-table .col-actions button i { font-size: 0.85rem; }
+}
