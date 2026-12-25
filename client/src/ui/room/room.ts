@@ -3479,11 +3479,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if(!btn || !modal) return;
         pressByKey(btn);
         new MutationObserver(() => btn.setAttribute('aria-expanded', String(!modal.classList.contains('hidden')))).observe(modal, { attributes: true, attributeFilter: ['class'] });
-        modal.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape') return;
-            modal.classList.add('hidden');
-            btn.focus();
-        });
+        // The button keeps the focus when it opens the menu.
+        for (const part of [btn, modal]) {
+            part.addEventListener('keydown', (e) => {
+                if (e.key !== 'Escape') return;
+                modal.classList.add('hidden');
+                btn.focus();
+            });
+        }
 
         btn.addEventListener('click', (e) => {
             e.stopPropagation();

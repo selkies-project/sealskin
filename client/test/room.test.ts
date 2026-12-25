@@ -147,6 +147,16 @@ void test('the room says with the buttons whether camera and microphone are on, 
   assert.ok(Stand.focused === element('settings-btn'), 'the focus is back on the button');
 });
 
+void test('Escape closes the start menu from the button that opened it and from within', () => {
+  const [button, menu] = [element('start-menu-btn'), element('start-menu-modal')];
+  for (const from of [button, menu]) {
+    menu.classes.delete('hidden');
+    from.send('keydown', from, { key: 'Escape' });
+    assert.ok(menu.classes.has('hidden'));
+    assert.ok(Stand.focused === button);
+  }
+});
+
 void test('an invitation copied twice keeps the name of its button', async () => {
   invite.send('click');
   await settle(20);
