@@ -373,6 +373,7 @@
       "deleteTitle": "Eliminar plantilla",
       "deleteDisabled": "Esta plantilla no se puede eliminar.",
       "enterName": "Por favor, ingrese un nombre para la nueva plantilla.",
+      "nameTaken": "Ya existe una plantilla llamada '{name}'. Cárguela para cambiarla o elija otro nombre.",
       "dockerAdminOnly": "Solo un administrador puede cambiar estos ajustes.",
       "sessionLimitsTitle": "Límites de sesión",
       "sessionLimitsHelp": "Un límite fijado aquí sustituye al del usuario o del grupo en las sesiones de esta plantilla, que conservan el valor con el que se iniciaron. -1 es sin límite, aunque un grupo fije uno; en blanco lo deja al usuario o al grupo.",

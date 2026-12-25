@@ -373,6 +373,7 @@
       "deleteTitle": "Supprimer le modèle",
       "deleteDisabled": "Ce modèle ne peut pas être supprimé.",
       "enterName": "Veuillez entrer un nom pour le nouveau modèle.",
+      "nameTaken": "Un modèle nommé '{name}' existe déjà. Chargez-le pour le modifier, ou choisissez un autre nom.",
       "dockerAdminOnly": "Seul un administrateur peut modifier ces paramètres.",
       "sessionLimitsTitle": "Limites de session",
       "sessionLimitsHelp": "Une limite définie ici remplace celle de l'utilisateur ou du groupe dans les sessions de ce modèle, qui gardent la valeur avec laquelle elles ont démarré. -1 signifie aucune limite, même si un groupe en fixe une ; laissée vide, elle revient à l'utilisateur ou au groupe.",

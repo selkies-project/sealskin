@@ -373,6 +373,7 @@
       "deleteTitle": "Sjabloon verwijderen",
       "deleteDisabled": "Dit sjabloon kan niet worden verwijderd.",
       "enterName": "Voer een naam in voor het nieuwe sjabloon.",
+      "nameTaken": "Er is al een sjabloon met de naam '{name}'. Laad het om het te wijzigen, of kies een andere naam.",
       "dockerAdminOnly": "Alleen een beheerder kan deze instellingen wijzigen.",
       "sessionLimitsTitle": "Sessielimieten",
       "sessionLimitsHelp": "Een limiet die hier is ingesteld, vervangt die van de gebruiker of groep in de sessies van dit sjabloon; een sessie houdt de waarde waarmee ze is gestart. -1 is geen limiet, ook als een groep er een instelt; een leeg veld laat het aan de gebruiker of groep.",

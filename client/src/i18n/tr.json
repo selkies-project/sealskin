@@ -373,6 +373,7 @@
       "deleteTitle": "Şablonu sil",
       "deleteDisabled": "Bu şablon silinemez.",
       "enterName": "Lütfen yeni şablon için bir isim girin.",
+      "nameTaken": "'{name}' adlı bir şablon zaten var. Değiştirmek için onu yükleyin veya başka bir ad seçin.",
       "dockerAdminOnly": "Bu ayarları yalnızca bir yönetici değiştirebilir.",
       "sessionLimitsTitle": "Oturum sınırları",
       "sessionLimitsHelp": "Burada ayarlanan bir sınır, bu şablonun oturumlarında kullanıcının veya grubun sınırının yerini alır; oturum başladığı değeri korur. -1, bir grup sınır koysa bile sınır yok demektir; boş bırakılırsa kullanıcıya veya gruba bırakılır.",

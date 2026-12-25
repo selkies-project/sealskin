@@ -373,6 +373,7 @@
       "deleteTitle": "Xóa mẫu",
       "deleteDisabled": "Mẫu này không thể bị xóa.",
       "enterName": "Vui lòng nhập tên cho mẫu mới.",
+      "nameTaken": "Đã có mẫu tên '{name}'. Hãy tải mẫu đó để thay đổi, hoặc chọn tên khác.",
       "dockerAdminOnly": "Chỉ quản trị viên mới có thể thay đổi các cài đặt này.",
       "sessionLimitsTitle": "Giới hạn phiên",
       "sessionLimitsHelp": "Giới hạn đặt ở đây thay cho giới hạn của người dùng hoặc nhóm trong các phiên của mẫu này, và mỗi phiên giữ giá trị lúc nó bắt đầu. -1 nghĩa là không giới hạn, kể cả khi nhóm có đặt giới hạn; để trống thì theo người dùng hoặc nhóm.",

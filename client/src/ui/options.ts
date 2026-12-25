@@ -602,6 +602,11 @@ async function saveTemplateProfile(): Promise<void> {
     displayStatus(t('options.appTemplates.enterName'), true);
     return;
   }
+  // The server replaces a template of the same name, which is not what making a new one asks for.
+  if (isNew && adminData.appTemplates.some((template) => template.name === templateName)) {
+    displayStatus(t('options.appTemplates.nameTaken', { name: templateName }), true);
+    return;
+  }
 
   const settingsBlob: Record<string, string> = {};
   APP_TEMPLATE_SETTINGS.forEach((setting) => {

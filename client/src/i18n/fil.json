@@ -373,6 +373,7 @@
       "deleteTitle": "Burahin ang template",
       "deleteDisabled": "Hindi maaaring burahin ang template na ito.",
       "enterName": "Mangyaring maglagay ng pangalan para sa bagong template.",
+      "nameTaken": "Mayroon nang template na '{name}'. I-load ito para baguhin, o pumili ng ibang pangalan.",
       "dockerAdminOnly": "Isang administrator lamang ang makapagbabago ng mga setting na ito.",
       "sessionLimitsTitle": "Mga limitasyon ng sesyon",
       "sessionLimitsHelp": "Ang limitasyong itinakda rito ang papalit sa limitasyon ng user o ng grupo sa mga sesyon ng template na ito, at pinananatili ng bawat sesyon ang halagang sinimulan nito. Ang -1 ay walang limitasyon, kahit may itinakda ang isang grupo; kapag blangko, ipinauubaya ito sa user o grupo.",

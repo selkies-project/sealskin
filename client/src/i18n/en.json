@@ -373,6 +373,7 @@
       "deleteTitle": "Delete template",
       "deleteDisabled": "This template cannot be deleted.",
       "enterName": "Please enter a name for the new template.",
+      "nameTaken": "There is a template named '{name}' already. Load it to change it, or choose another name.",
       "dockerAdminOnly": "Only an administrator can change these settings.",
       "sessionLimitsTitle": "Session limits",
       "sessionLimitsHelp": "A limit set here takes the place of the user's or group's in this template's sessions, which keep the value they started with. -1 is no limit, even where a group sets one; blank leaves it to the user or group.",
