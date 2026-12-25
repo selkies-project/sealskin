@@ -21,6 +21,7 @@
  * @module
  */
 
+import { addressHost, parseAddress, splitKey } from '../lib/app-key.ts';
 import { bridge, request, type HelloInfo } from '../lib/bridge.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { generateRsaKeyPair } from '../lib/crypto-utils.ts';
@@ -72,43 +73,6 @@ function showView(view: string): void {
 /** Whether a configuration signs in with an application key rather than a key file. */
 const usesKey = (config: Fields | null): boolean => Boolean(config && config.applicationKey);
 
-/**
- * Split a key as the web app hands it out, `ssk_<id>_<secret>@<host>:<port>`,
- * into the key the server takes and the server's address.
- * @param text The key as handed out.
- * @returns The key and the address, which is empty where the text names none.
- */
-function splitKey(text: string): { key: string; address: string } {
-  const [key, address = ''] = text.trim().split('@', 2);
-  return { key, address };
-}
-
-/**
- * Split a server address as typed, `host`, `host:port`, or a URL, into host and port; the port is 443 unless given.
- * @param text The address as typed.
- * @returns The host and the port, or null for a text that names no server.
- */
-function parseAddress(text: string): { host: string; port: string } | null {
-  let value = text.trim().replace(/^[a-z]+:\/\//i, '');
-  const path = value.search(/[/?#]/);
-  if (path >= 0) value = value.slice(0, path);
-  if (!value) return null;
-  let port = '443';
-  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(value);
-  if (bracketed) {
-    value = bracketed[1];
-    if (bracketed[2]) port = bracketed[2];
-  } else {
-    const at = value.lastIndexOf(':');
-    if (at > 0 && value.indexOf(':') === at) {
-      port = value.slice(at + 1);
-      value = value.slice(0, at);
-    }
-  }
-  if (!value || !/^\d+$/.test(port)) return null;
-  return { host: value, port };
-}
-
 function fillForm(config: Fields | null): void {
   if (!config) return;
   serverIpInput.value = String(config.serverIp || '');
@@ -122,7 +86,7 @@ function fillForm(config: Fields | null): void {
 
 function formConfig(): Fields {
   return {
-    serverIp: serverIpInput.value.trim(),
+    serverIp: addressHost(serverIpInput.value.trim()),
     apiPort: apiPortInput.value.trim(),
     sessionPort: sessionPortInput.value.trim(),
     username: usernameInput.value.trim(),
