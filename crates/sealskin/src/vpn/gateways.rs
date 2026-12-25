@@ -1110,16 +1110,14 @@ async fn rejoin(client: &Client, app: &App, key: &str, id: &Value) -> Result<(),
     Ok(())
 }
 
-/// Have the engine not start the gateway of `key` again by itself, on its sessions' networks:
-/// [`mend`] does, off them.
-async fn leave_down(client: &Client, key: &str) {
-    let path = format!("/containers/{}/update", escaped(&name_of(key)));
+/// Have the engine not start the container `name` of the gateway image again by itself: a gateway
+/// on its sessions' networks, where [`mend`] starts it off them, or the sessions' router or a
+/// resolver with the engine itself ([`crate::provider::networks`]).
+pub(crate) async fn leave_down(client: &Client, name: &str) {
+    let path = format!("/containers/{}/update", escaped(name));
     let body = json!({ "RestartPolicy": { "Name": "no", "MaximumRetryCount": 0 } });
     if let Err(failure) = client.call(Method::POST, &path, Some(&body)).await {
-        log::warn!(
-            "The engine may start the VPN gateway {} again by itself: {failure}",
-            name_of(key)
-        );
+        log::warn!("The engine may start {name} again by itself: {failure}");
     }
 }
 
@@ -1146,7 +1144,7 @@ pub async fn attach(
     labels.insert(KEY_LABEL.into(), json!(key));
     let labels = Value::Object(labels);
     let drivers = sessions_drivers(client).await;
-    leave_down(client, key).await;
+    leave_down(client, &name_of(key)).await;
     let mut gateway_ip = String::new();
     let mut server_joined = false;
     for (index, driver) in drivers.iter().enumerate() {
@@ -1708,7 +1706,7 @@ pub async fn mend(app: &Arc<App>) -> bool {
             start_apart(&client, &container).await
         } else if status == "running" && health == Some("healthy") {
             if container["HostConfig"]["RestartPolicy"]["Name"] == "on-failure" {
-                leave_down(&client, key).await;
+                leave_down(&client, &name).await;
             }
             rejoin(&client, app, key, &container["Id"]).await
         } else {

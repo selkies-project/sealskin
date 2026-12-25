@@ -132,11 +132,27 @@ pub async fn reap_helpers(app: &App) {
 /// Keep the sessions' own networks in step with their containers, on Docker
 /// ([`crate::provider::networks::reconcile`]).
 pub async fn reconcile_session_networks(app: &App) {
+    keep_session_networks(app, false).await;
+}
+
+/// The same pass where the router or a resolver of those networks ended
+/// ([`crate::provider::networks::ended`]), which only a node with sessions looks for: whether one
+/// had.
+pub async fn mend_session_networks(app: &App) -> bool {
+    let idle = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty();
+    !idle && keep_session_networks(app, true).await
+}
+
+async fn keep_session_networks(app: &App, where_ended: bool) -> bool {
     if kube(app).is_some() {
-        return;
+        return false;
     }
     let Ok(client) = crate::docker::client().await else {
-        return;
+        return false;
     };
     let host = app
         .running
@@ -150,11 +166,15 @@ pub async fn reconcile_session_networks(app: &App) {
         registry_auth_path: &app.settings.registry_auth_path,
         pool: crate::provider::networks::pool_of(&app.settings.session_subnets),
     };
+    if where_ended && !crate::provider::networks::ended(&client, &host, &router).await {
+        return false;
+    }
     if let Err(failure) =
         crate::provider::networks::reconcile(&client, &host, &router, crate::running::now()).await
     {
         log::warn!("Could not reconcile the sessions' networks: {failure}");
     }
+    true
 }
 
 /// Whether an instance runs.

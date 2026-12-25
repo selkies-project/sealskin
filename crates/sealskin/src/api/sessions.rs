@@ -303,8 +303,8 @@ pub(super) async fn end_shut_out_streams(
 
 /// Seconds between two passes of [`reconcile_sessions`].
 const RECONCILE_SECONDS: u64 = 30;
-/// Between two looks at the VPN gateways sessions use, whose sessions reach nothing while one is
-/// down.
+/// Between two looks at the VPN gateways sessions use, and at the router of the sessions' own
+/// networks, whose sessions reach nothing while one is down.
 const MEND_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 /// The same while one is coming up.
 const MEND_SOON: std::time::Duration = std::time::Duration::from_secs(1);
@@ -463,9 +463,10 @@ pub(super) async fn shut_down(app: &Shared) {
 }
 
 /// Start the jobs of sessions and shares: the reconcile pass every [`RECONCILE_SECONDS`], the end
-/// of shut-out users' streams every [`SHUT_OUT_SECONDS`], the VPN gateways looked at every
-/// [`MEND_INTERVAL`], the usage written and shared files synced every `usage_flush_seconds`, and
-/// expired shares removed every `share_cleanup_interval_seconds`.
+/// of shut-out users' streams every [`SHUT_OUT_SECONDS`], the router of the sessions' networks and
+/// the VPN gateways looked at every [`MEND_INTERVAL`], the usage written and shared files synced
+/// every `usage_flush_seconds`, and expired shares removed every
+/// `share_cleanup_interval_seconds`.
 pub(super) fn start_jobs(app: &Shared) {
     let usage = app.clone();
     tokio::spawn(async move {
@@ -477,8 +478,14 @@ pub(super) fn start_jobs(app: &Shared) {
     });
     let reconciled = app.clone();
     tokio::spawn(async move {
+        let interval = std::time::Duration::from_secs(RECONCILE_SECONDS);
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(RECONCILE_SECONDS)).await;
+            let (begun, mut mended) = (tokio::time::Instant::now(), false);
+            while begun.elapsed() < interval {
+                tokio::time::sleep(MEND_INTERVAL).await;
+                // Once between two passes: one that ends again and again is started with those.
+                mended = mended || crate::backend::mend_session_networks(&reconciled).await;
+            }
             reconcile_sessions(&reconciled).await;
         }
     });

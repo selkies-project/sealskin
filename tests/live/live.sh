@@ -215,6 +215,7 @@ launches() {
   answers "$(container_of "$session")" || fail "the session does not answer"
   docker network inspect "sealskin-session-$session" > /dev/null || fail "the session has no network of its own"
   docker run --rm --network host "$GATEWAY_IMAGE" ip route show exact "$NET.128.0/17" | grep -q proto || fail "the host has no route to the sessions"
+  [[ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$ROUTER")" = no ]] || fail "the engine starts the router with itself, which may take the server's address"
   stop "$session"
   within 120 gone || fail "the router or a network outlives the last session"
   say "ok: they come with the first session and go with the last"

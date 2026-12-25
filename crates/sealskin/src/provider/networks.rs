@@ -38,7 +38,10 @@
 //!
 //! The networks go with the session's last running container; [`reconcile`] joins the server and
 //! the router again after either was made anew, and removes the networks no running session
-//! container uses, the router with the last of them.
+//! container uses, the router with the last of them. The engine starts neither the router nor a
+//! resolver again once it is up: started with the engine itself, beside the server's container, one
+//! could be given the address a compose file fixes for the server, whose start then fails for good.
+//! The same pass starts one that ended, and runs as soon as one did ([`ended`]).
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -690,7 +693,8 @@ async fn start_again(
 
 /// A container of the gateway image running `mode` on the server's network, labelled `label`,
 /// with `more` options: started where it stopped, made where it is missing, and waited for, as is
-/// one that is coming up already.
+/// one that is coming up already. Once it is up the engine leaves it down
+/// ([`crate::vpn::gateways::leave_down`]).
 async fn infrastructure(
     client: &Client,
     host: &Host,
@@ -703,7 +707,10 @@ async fn infrastructure(
     let stopped = match inspect(client, "containers", name).await? {
         Some(found) if found["State"]["Running"] == true => {
             if is_restarting(&found) || found["State"]["Health"]["Status"] == "starting" {
-                return up(client, name, name, router.image).await;
+                up(client, name, name, router.image).await?;
+            }
+            if found["HostConfig"]["RestartPolicy"]["Name"] != "no" {
+                crate::vpn::gateways::leave_down(client, name).await;
             }
             return Ok(());
         }
@@ -737,7 +744,9 @@ async fn infrastructure(
             made_once(client, name, &options).await?
         }
     };
-    up(client, &id, name, router.image).await
+    up(client, &id, name, router.image).await?;
+    crate::vpn::gateways::leave_down(client, name).await;
+    Ok(())
 }
 
 /// Make and start the container `name`, or take the one the engine is still making for a request
@@ -1065,10 +1074,10 @@ pub async fn release(client: &Client, host: &Host, session_id: &str) -> Result<(
 }
 
 /// This server's session networks: the server and the router join those a running session uses
-/// again (after either was made anew, the router after an update of its image), and those none
-/// uses are removed once past a launch's grace, leftovers of a server that stopped first
-/// included, but for those a launch of this server still waits to use; the router goes with the
-/// last of them.
+/// again (after either was made anew, the router after an update of its image or once it ended),
+/// and those none uses are removed once past a launch's grace, leftovers of a server that stopped
+/// first included, but for those a launch of this server still waits to use; the router goes with
+/// the last of them. A resolver that ended is started again, and goes with its session's network.
 ///
 /// A session's container that was started again gets its route again ([`route_again`]).
 ///
@@ -1157,13 +1166,19 @@ pub async fn reconcile(
             .as_str()
             .unwrap_or_default()
             .trim_start_matches('/');
-        if let Some(session_id) = resolver_session(resolver)
-            && inspect(client, "networks", &name_of(session_id))
-                .await?
-                .is_none()
+        let Some(session_id) = resolver_session(resolver) else {
+            continue;
+        };
+        if inspect(client, "networks", &name_of(session_id))
+            .await?
+            .is_none()
         {
             log::info!("Removing {resolver}, whose session's network is gone.");
             remove_container(client, resolver).await?;
+        } else if found["State"] == "exited"
+            && start_again(client, resolver, found).await?.is_some()
+        {
+            log::info!("Started {resolver} again, which had ended.");
         }
     }
     if kept == 0 {
@@ -1178,6 +1193,33 @@ pub async fn reconcile(
     }
     sync_host_route(client, host, router).await;
     Ok(())
+}
+
+/// Whether this server's router or a session's resolver ended, which the engine leaves down until
+/// [`reconcile`] starts it again. There is neither where the sessions share the server's network.
+pub async fn ended(client: &Client, host: &Host, router: &Router<'_>) -> bool {
+    if !isolated(client, host, router).await {
+        return false;
+    }
+    let filters = crate::audit::python_dumps(
+        &json!({
+            "label": [format!("{INSTANCE_LABEL}={}", host.instance_name), format!("{MANAGED_BY_LABEL}=sealskin")],
+            "status": ["exited"],
+        }),
+        false,
+    );
+    let path = format!(
+        "/containers/json?{}",
+        query(&[("all", "1"), ("filters", &filters)])
+    );
+    let listed = client.call(Method::GET, &path, None).await;
+    listed.is_ok_and(|listed| {
+        listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|found| is_infrastructure(&found["Labels"]))
+    })
 }
 
 /// The router's address on the server's network, where it runs.

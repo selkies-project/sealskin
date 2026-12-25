@@ -243,7 +243,11 @@ guessing and the scrypt work it costs the server.
    with the session's last container, and the reconcile pass joins the server
    and the router to the networks of running sessions again after a restart
    (the router also after its image changes), removes those no running
-   container uses, and the router with the last of them;
+   container uses, and the router with the last of them. Docker starts the
+   router and the resolvers again only until they are up: started as Docker
+   starts, beside the server's container, one could be given the address a
+   compose file fixes for the server, which then does not start. The server
+   looks every two seconds while sessions run, and starts one that ended;
    the Kubernetes provider creates a pod and waits for it to be scheduled and
    pull its image. Either then polls it over HTTP with the session
    credentials until it answers, up to a minute.

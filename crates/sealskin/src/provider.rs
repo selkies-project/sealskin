@@ -575,8 +575,10 @@ mod tests {
         leaves: Vec<(String, Value)>,
         /// What the next start of the router is refused with.
         start_refused: Option<String>,
-        /// The node's router by name, as an inspection shows it, where one runs.
+        /// The node's router and the sessions' resolvers by name, as an inspection shows them.
         routers: Map<String, Value>,
+        /// The restart policies given to one of them after it was made, in order.
+        policies: Vec<(String, Value)>,
         /// The session the container `c1` was made for.
         session_of: String,
         /// When the sessions' containers, made at the start of 2026, were started.
@@ -763,6 +765,7 @@ mod tests {
                         "Id": name, "Name": format!("/{name}"),
                         "State": { "Status": "running", "Running": true, "Health": { "Status": "healthy" } },
                         "Config": { "Image": body["Image"], "Labels": body["Labels"] },
+                        "HostConfig": { "RestartPolicy": body["HostConfig"]["RestartPolicy"] },
                         "NetworkSettings": { "Networks": { served: { "IPAddress": "172.18.0.9" } } },
                     });
                     if engine.router_held > 0 {
@@ -810,6 +813,20 @@ mod tests {
                 }
                 Reply::Json(201, json!({ "Id": "c1" }))
             }
+            ("GET", "/containers/json") => {
+                let resolvers = query.contains("sealskin.resolver");
+                let ended = query.contains("exited");
+                let listed = engine
+                    .routers
+                    .iter()
+                    .filter(|(name, _)| !resolvers || name.starts_with("sealskin-resolver-"))
+                    .filter(|(_, router)| !ended || router["State"]["Status"] == "exited")
+                    .map(|(name, router)| {
+                        json!({ "Id": name, "Names": [format!("/{name}")], "State": router["State"]["Status"], "Labels": router["Config"]["Labels"] })
+                    })
+                    .collect();
+                Reply::Json(200, Value::Array(listed))
+            }
             ("GET", route) if route.starts_with("/containers/") && route.ends_with("/json") => {
                 let id = route
                     .trim_start_matches("/containers/")
@@ -854,8 +871,23 @@ mod tests {
                     .take_if(|_| route.contains("sealskin-router-"))
                 {
                     Some(why) => Reply::Json(500, json!({ "message": why })),
-                    None => Reply::Text(204, String::new()),
+                    None => {
+                        let id = route.split('/').nth(2).unwrap_or_default();
+                        if let Some(router) = engine.routers.get_mut(id) {
+                            router["State"] = json!({ "Status": "running", "Running": true, "Health": { "Status": "healthy" } });
+                        }
+                        Reply::Text(204, String::new())
+                    }
                 }
+            }
+            ("POST", route) if route.ends_with("/update") => {
+                let id = route.split('/').nth(2).unwrap_or_default().to_owned();
+                let policy = call.body.clone().unwrap_or_default()["RestartPolicy"].clone();
+                engine.policies.push((id.clone(), policy["Name"].clone()));
+                if let Some(router) = engine.routers.get_mut(&id) {
+                    router["HostConfig"]["RestartPolicy"] = policy;
+                }
+                Reply::Json(200, json!({ "Warnings": null }))
             }
             ("POST", route) if route.ends_with("/stop") => {
                 if engine.stop_fails {
@@ -1104,6 +1136,11 @@ mod tests {
         assert_eq!(
             router["HostConfig"]["RestartPolicy"]["Name"],
             "unless-stopped"
+        );
+        assert_eq!(
+            engine.policies,
+            [(ROUTER.to_owned(), json!("no"))],
+            "once it is up, the engine starts it no more beside the server's container"
         );
         assert!(
             router["Env"]
@@ -1750,6 +1787,57 @@ mod tests {
                 .iter()
                 .any(|(_, body)| body["Container"] == ROUTER)
         );
+    }
+
+    #[tokio::test]
+    async fn a_router_and_a_resolver_that_ended_are_started_again() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        let port = free_port();
+        engine.lock().expect("not poisoned").serve_port = Some(port);
+        let _engine = engine_stand(&engine).await;
+        let client = client().await.expect("the stand-in");
+        let (host, pool) = (container_host(), router("10.232.0.0/16"));
+        let spec = spec(port, json!({ "dns": ["9.9.9.9"] }), None);
+        let _launched = launched_from(SESSION, &spec, container_host(), pool.pool)
+            .await
+            .map_err(|_| "refused")
+            .expect("launched");
+        let resolver = networks::resolver_name(SESSION, &["9.9.9.9".to_owned()]);
+        let made = [ROUTER.to_owned(), resolver];
+        assert_eq!(
+            engine.lock().expect("not poisoned").policies,
+            made.clone().map(|name| (name, json!("no"))),
+            "the engine starts neither again"
+        );
+        assert!(!networks::ended(&client, &host, &pool).await);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            for name in &made {
+                engine.routers[name]["State"] = json!({ "Status": "exited", "Running": false });
+                // An inspection of a network shows the containers that run.
+                if let Value::Object(members) =
+                    &mut engine.networks[&networks::name_of(SESSION)]["Containers"]
+                {
+                    members.shift_remove(name);
+                }
+            }
+        }
+        assert!(networks::ended(&client, &host, &pool).await);
+        networks::reconcile(&client, &host, &pool, crate::running::now())
+            .await
+            .expect("reconciled");
+        assert!(!networks::ended(&client, &host, &pool).await);
+        let engine = engine.lock().expect("not poisoned");
+        for name in &made {
+            assert_eq!(engine.routers[name]["State"]["Running"], true, "{name}");
+        }
+        assert_eq!(
+            made_of(&engine, "router").len(),
+            1,
+            "started, not made anew"
+        );
+        assert_eq!(made_of(&engine, "resolver").len(), 1);
     }
 
     #[tokio::test]
