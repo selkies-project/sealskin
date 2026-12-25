@@ -1396,6 +1396,7 @@ pub async fn refresh_store_caches(catalog: &tokio::sync::RwLock<Catalog>) {
 /// Fetch one autostart script into the cache with its `ETag`; an address that answers 404 leaves
 /// an empty file.
 pub(crate) async fn fetch_script(
+    client: &crate::fetch::Pool,
     directory: PathBuf,
     netrc: String,
     store: String,
@@ -1442,7 +1443,8 @@ pub(crate) async fn fetch_script(
         .map(|etag| vec![("If-None-Match", etag)])
         .unwrap_or_default();
     let url = format!("{base}/autostart/{app_id}{suffix}");
-    let answer = match crate::fetch::get(
+    let answer = match crate::fetch::get_with(
+        client,
         &url,
         true,
         Duration::from_secs(10),
@@ -1498,14 +1500,17 @@ pub async fn refresh_autostart_caches(catalog: &tokio::sync::RwLock<Catalog>) {
         )
     };
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(AUTOSTART_FETCHES));
+    // Two scripts an application, most from one host: a connection each would be a handshake each.
+    let client = crate::fetch::pool();
     let mut fetches = tokio::task::JoinSet::new();
     for (store, base, app_id) in jobs {
         for suffix in ["", "-wayland"] {
-            let (gate, directory, netrc) = (gate.clone(), directory.clone(), netrc.clone());
+            let (gate, client) = (gate.clone(), client.clone());
+            let (directory, netrc) = (directory.clone(), netrc.clone());
             let (store, base, app_id) = (store.clone(), base.clone(), app_id.clone());
             fetches.spawn(async move {
                 let _permit = gate.acquire().await;
-                fetch_script(directory, netrc, store, base, app_id, suffix).await;
+                fetch_script(&client, directory, netrc, store, base, app_id, suffix).await;
             });
         }
     }
@@ -1547,8 +1552,10 @@ pub async fn refresh_autostart_for_app(
         .rsplit_once('/')
         .map_or(url, |(base, _)| base)
         .to_owned();
+    let client = crate::fetch::pool();
     for suffix in ["", "-wayland"] {
         fetch_script(
+            &client,
             directory.clone(),
             netrc.clone(),
             text(&store, "name").to_owned(),

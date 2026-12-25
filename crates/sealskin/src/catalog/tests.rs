@@ -193,38 +193,35 @@ async fn the_autostart_refresh_fetches_a_few_at_a_time_over_one_client() {
         .await
         .expect("a port");
     let port = socket.local_addr().expect("an address").port();
-    let (running, most) = (
-        std::sync::Arc::new(AtomicUsize::new(0)),
-        std::sync::Arc::new(AtomicUsize::new(0)),
-    );
-    let (counting, peak) = (running.clone(), most.clone());
+    let counter = || std::sync::Arc::new(AtomicUsize::new(0));
+    let (running, most, opened) = (counter(), counter(), counter());
+    let (counting, peak, accepted) = (running.clone(), most.clone(), opened.clone());
     // Answers every script after a moment, and leaves one unanswered.
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = socket.accept().await {
+            accepted.fetch_add(1, Ordering::SeqCst);
             let (counting, peak) = (counting.clone(), peak.clone());
             tokio::spawn(async move {
                 let mut request = vec![0u8; 4096];
-                let read = stream.read(&mut request).await.unwrap_or_default();
-                let text = String::from_utf8_lossy(&request[..read]).into_owned();
-                let path = text
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or_default()
-                    .to_owned();
-                let now = counting.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(now, Ordering::SeqCst);
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                counting.fetch_sub(1, Ordering::SeqCst);
-                if path.ends_with("/app7-wayland") {
-                    return;
+                while let Ok(read @ 1..) = stream.read(&mut request).await {
+                    let text = String::from_utf8_lossy(&request[..read]).into_owned();
+                    let path = text
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let now = counting.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    counting.fetch_sub(1, Ordering::SeqCst);
+                    if path.ends_with("/app7-wayland") {
+                        return;
+                    }
+                    let body = "#!/bin/sh\n";
+                    let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body.as_bytes()).await;
                 }
-                let body = "#!/bin/sh\n";
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes()).await;
-                let _ = stream.write_all(body.as_bytes()).await;
             });
         }
     });
@@ -244,6 +241,12 @@ async fn the_autostart_refresh_fetches_a_few_at_a_time_over_one_client() {
     refresh_autostart_caches(&tokio::sync::RwLock::new(catalog)).await;
     let most = most.load(Ordering::SeqCst);
     assert!(1 < most && most <= AUTOSTART_FETCHES, "{most}");
+    // One more for the one left unanswered, and one may open while another comes free.
+    let opened = opened.load(Ordering::SeqCst);
+    assert!(
+        opened <= 2 * AUTOSTART_FETCHES,
+        "{opened} connections for 60 scripts"
+    );
     assert_eq!(
         std::fs::read_to_string(scripts.join("app0-wayland")).expect("a script"),
         "#!/bin/sh\n"

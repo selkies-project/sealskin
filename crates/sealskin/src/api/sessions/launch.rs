@@ -2216,6 +2216,7 @@ mod tests {
         // A store that has no script for the id, which empties the cache file.
         let (port, _) = crate::fetch::tests::listener(Vec::new()).await;
         crate::catalog::fetch_script(
+            &crate::fetch::pool(),
             PathBuf::from(&app.settings.autostart_cache_path),
             String::new(),
             "SealSkin Apps".into(),

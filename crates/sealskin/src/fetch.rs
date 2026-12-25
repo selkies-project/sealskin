@@ -185,25 +185,15 @@ fn tls() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
-async fn send_with<R>(
-    connector: hyper_rustls::HttpsConnector<HttpConnector<R>>,
-    url: &url::Url,
-    headers: &HeaderMap,
-) -> Result<hyper::Response<hyper::body::Incoming>, String>
-where
-    R: tower_service::Service<Name> + Clone + Send + Sync + 'static,
-    R::Response: Iterator<Item = SocketAddr>,
-    R::Future: Send,
-    R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-{
-    let mut request = hyper::Request::get(url.as_str())
-        .body(Empty::<Bytes>::new())
-        .map_err(|error| error.to_string())?;
-    *request.headers_mut() = headers.clone();
-    let route = route(url)?;
-    send_routed(connector, route, request, None)
-        .await
-        .map_err(|error| describe(&error))
+/// The connections that the fetches of one client share, as those of one httpx client do.
+pub type Pool = Client<hyper_rustls::HttpsConnector<HttpConnector>, Empty<Bytes>>;
+
+/// A client for several fetches from one host ([`get_with`]).
+#[must_use]
+pub fn pool() -> Pool {
+    Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector(
+        hyper_util::client::legacy::connect::dns::GaiResolver::new(),
+    ))
 }
 
 /// Send `request` straight with `direct`, or through the proxy `route` names; through a proxy,
@@ -1207,6 +1197,23 @@ pub async fn get(
     extra: &[(&str, String)],
     most: Option<usize>,
 ) -> Result<Answer, String> {
+    get_with(&pool(), url, follow, timeout, netrc, extra, most).await
+}
+
+/// [`get`] over the connections of `client`; one through a proxy opens its own.
+///
+/// # Errors
+///
+/// As [`get`].
+pub async fn get_with(
+    client: &Pool,
+    url: &str,
+    follow: bool,
+    timeout: Duration,
+    netrc: &str,
+    extra: &[(&str, String)],
+    most: Option<usize>,
+) -> Result<Answer, String> {
     let exchange = async {
         let mut url = parse(url)?;
         let first = url.clone();
@@ -1232,12 +1239,11 @@ pub async fn get(
             headers.insert(hyper::header::AUTHORIZATION, authorization);
         }
         for _ in 0..=MAX_REDIRECTS {
-            let response = send_with(
-                connector(hyper_util::client::legacy::connect::dns::GaiResolver::new()),
-                &url,
-                &headers,
-            )
-            .await?;
+            let mut request = hyper::Request::get(url.as_str())
+                .body(Empty::new())
+                .map_err(|error| error.to_string())?;
+            *request.headers_mut() = headers.clone();
+            let response = send_pooled(client, request).await?;
             if follow
                 && let Some(next) = redirect(response.status().as_u16(), response.headers(), &url)
             {
