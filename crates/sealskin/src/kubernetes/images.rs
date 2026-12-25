@@ -18,22 +18,13 @@ use serde_json::{Map, Value, json};
 use super::pods::{container_state, pull_policy};
 use super::{Auths, Kube, KubeError, instance_name};
 use crate::provider::{INSTANCE_LABEL, MANAGED_BY_LABEL};
-use crate::registries::distribution::{self, ask};
+use crate::registries::distribution;
 use crate::server::App;
 
 /// Seconds the session template's pull secrets are kept before they are read again.
 const PULL_SECRET_SECONDS: u64 = 60;
-/// How long a registry may take to answer, as the Python provider's client waits.
-const REGISTRY_TIMEOUT: Duration = Duration::from_secs(15);
 /// The deadline an export pod runs under, in seconds.
 const EXPORT_DEADLINE: i64 = 900;
-/// The kinds of manifest a registry is asked for.
-const MANIFEST_TYPES: [&str; 4] = [
-    "application/vnd.oci.image.index.v1+json",
-    "application/vnd.docker.distribution.manifest.list.v2+json",
-    "application/vnd.oci.image.manifest.v1+json",
-    "application/vnd.docker.distribution.manifest.v2+json",
-];
 
 /// The digest pinned for an image, none before its first pull.
 #[must_use]
@@ -185,69 +176,15 @@ pub async fn registry_auths(app: &App, kube: &Kube) -> Auths {
 /// refuses or cannot be asked.
 pub async fn registry_digest(app: &App, kube: &Kube, image: &str) -> Option<String> {
     let reference = crate::registries::mirror(image, &app.settings.image_mirrors);
-    let (registry, repository, tag) = crate::registries::split_reference(&reference);
+    let (_, _, tag) = crate::registries::split_reference(&reference);
     if tag.starts_with("sha256:") {
         return Some(tag);
     }
     let auths = registry_auths(app, kube).await;
-    let found = crate::registries::credential(&registry, &auths);
-    let url = format!("https://{registry}/v2/{repository}/manifests/{tag}");
-    let client = distribution::pool(REGISTRY_TIMEOUT);
-    let asked = async {
-        let mut headers = vec![("Accept", MANIFEST_TYPES.join(", "))];
-        let mut answer = ask(&client, &Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
-        if answer.status == 401 {
-            let Some(authorization) =
-                distribution::authorize(&client, &answer.headers, found.as_ref(), REGISTRY_TIMEOUT)
-                    .await?
-            else {
-                return Ok(None);
-            };
-            headers.push(("Authorization", authorization));
-            answer = ask(&client, &Method::HEAD, &url, &headers, REGISTRY_TIMEOUT).await?;
-        }
-        if answer.status != 200 {
-            log::warn!("Registry answered {} for image '{image}'.", answer.status);
-            return Ok(None);
-        }
-        if let Some(digest) = answer
-            .headers
-            .get("docker-content-digest")
-            .and_then(|digest| digest.to_str().ok())
-            .filter(|digest| !digest.is_empty())
-        {
-            return Ok(Some(digest.to_owned()));
-        }
-        let manifest = ask(&client, &Method::GET, &url, &headers, REGISTRY_TIMEOUT).await?;
-        crate::fetch::error_for_status(manifest.status, &url)?;
-        Ok::<_, String>(Some(
-            manifest
-                .headers
-                .get("docker-content-digest")
-                .and_then(|digest| digest.to_str().ok())
-                .filter(|digest| !digest.is_empty())
-                .map_or_else(
-                    || {
-                        let hash =
-                            aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &manifest.body);
-                        let hex: String = hash
-                            .as_ref()
-                            .iter()
-                            .map(|byte| format!("{byte:02x}"))
-                            .collect();
-                        format!("sha256:{hex}")
-                    },
-                    str::to_owned,
-                ),
-        ))
-    };
-    match asked.await {
-        Ok(digest) => digest,
-        Err(error) => {
-            log::warn!("Could not resolve the digest of image '{image}': {error}");
-            None
-        }
-    }
+    distribution::digest(&reference, &auths)
+        .await
+        .map_err(|error| log::warn!("Could not resolve the digest of image '{image}': {error}"))
+        .ok()
 }
 
 /// Pin the registry's current digest; nodes pull it when a session needs it.

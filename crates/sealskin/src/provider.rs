@@ -2491,6 +2491,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn podman_without_the_endpoint_leaves_the_digest_to_the_registry() {
+        use axum::http::StatusCode;
+        // One image, for the credential of the node's file alone.
+        let registry = axum::Router::new().fallback(async |request: axum::extract::Request| {
+            let signed_in = request
+                .headers()
+                .get("authorization")
+                .is_some_and(|sent| sent == "Basic dTpw");
+            match (signed_in, request.uri().path()) {
+                (false, _) => (
+                    StatusCode::UNAUTHORIZED,
+                    [("www-authenticate", "Basic realm=\"r\"")],
+                ),
+                (true, "/v2/x/y/manifests/latest") => {
+                    (StatusCode::OK, [("docker-content-digest", "sha256:new")])
+                }
+                _ => (StatusCode::NOT_FOUND, [("content-type", "text/plain")]),
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let host = listener.local_addr().expect("an address").to_string();
+        tokio::spawn(async move { axum::serve(listener, registry).await });
+        let directory = tempfile::tempdir().expect("a directory");
+        let auths = directory.path().join("config.json");
+        let held = json!({ "auths": { &host: { "username": "u", "password": "p" } } });
+        std::fs::write(&auths, held.to_string()).expect("the credentials");
+        for (podman, tag, digest) in [
+            (true, "latest", Some("sha256:new")),
+            (true, "gone", None),
+            // Docker has the endpoint: a 404 of its is the image's.
+            (false, "latest", None),
+        ] {
+            let _engine = stand_in::start(stand_in::Engine {
+                podman,
+                on_call: Some(Box::new(|call| {
+                    call.path
+                        .starts_with("/distribution/")
+                        .then(|| Reply::Text(404, "Not Found\n".into()))
+                })),
+                ..stand_in::Engine::default()
+            })
+            .await;
+            let image = format!("{host}/x/y:{tag}");
+            let found = remote_image_digest(&image, "", auths.to_str().expect("a path"))
+                .await
+                .expect("an engine");
+            assert_eq!(found.as_deref(), digest, "Podman: {podman}, {tag}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_container_that_does_not_stop_is_removed_by_force_or_its_session_keeps_it() {
         let engine = Arc::new(Mutex::new(Engine {
             stop_fails: true,
@@ -4442,6 +4495,16 @@ pub async fn remote_image_digest(
         Ok(bytes) => Ok(serde_json::from_slice::<Value>(&bytes)
             .ok()
             .and_then(|found| found["Descriptor"]["digest"].as_str().map(str::to_owned))),
+        // Podman before 6.2 has no such endpoint, and its 404 says nothing about the image.
+        Err(failure) if failure.not_found() && client.is_podman().await => {
+            let auths = crate::registries::registry_auths(HashMap::new(), registry_auth_path);
+            Ok(crate::registries::distribution::digest(&reference, &auths)
+                .await
+                .map_err(|error| {
+                    log::warn!("Could not resolve the digest of image '{image}': {error}");
+                })
+                .ok())
+        }
         Err(failure) if failure.not_found() => {
             log::warn!("Image '{image}' not found in remote registry.");
             Ok(None)

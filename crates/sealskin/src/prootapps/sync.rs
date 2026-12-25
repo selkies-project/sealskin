@@ -38,8 +38,6 @@ const MANIFEST_TYPES: [&str; 4] = [
     "application/vnd.docker.distribution.manifest.list.v2+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 ];
-/// How a registry is reached: TLS, plain for the tests' stand-ins on loopback.
-const SCHEME: &str = if cfg!(test) { "http" } else { "https" };
 /// How long one read of a registry or a remote may wait.
 const READ_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -73,7 +71,7 @@ impl Registry {
     pub fn new(image: &str, auths: &Auths) -> Self {
         let (registry, repository, tag) = crate::registries::split_reference(image);
         Self {
-            origin: format!("{SCHEME}://{registry}"),
+            origin: format!("{}://{registry}", distribution::SCHEME),
             credential: crate::registries::credential(&registry, auths),
             registry,
             repository,

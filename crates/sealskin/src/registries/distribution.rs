@@ -4,7 +4,8 @@
 
 //! A client of a registry's distribution API, as the Python server asks one with httpx: redirects
 //! followed with the credential kept to its own origin, and a `401` answered with the bearer token
-//! its challenge asks for, or with basic authentication.
+//! its challenge asks for, or with basic authentication. [`digest`] asks for an image's where no
+//! engine does.
 
 use std::time::Duration;
 
@@ -13,6 +14,20 @@ use http_body_util::{BodyExt as _, Empty};
 use hyper::Method;
 use hyper::body::{Bytes, Incoming};
 use serde_json::Value;
+
+use super::Auths;
+
+/// How a registry is reached: TLS, plain for the tests' stand-ins on loopback.
+pub const SCHEME: &str = if cfg!(test) { "http" } else { "https" };
+/// How long a registry may take to answer for a digest, as the Python provider's client waits.
+const DIGEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// The kinds of manifest a digest is asked for.
+const MANIFEST_TYPES: [&str; 4] = [
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+];
 
 /// A registry's answer: its status, headers, and body.
 pub struct Answer {
@@ -250,6 +265,58 @@ pub async fn authorize(
         ("basic", _, Some(found)) => Ok(Some(basic(found))),
         _ => Ok(None),
     }
+}
+
+/// The digest `reference` points to now, asked with the credential `auths` hold for its registry
+/// where that wants one.
+///
+/// # Errors
+///
+/// The registry refused, or could not be asked.
+pub async fn digest(reference: &str, auths: &Auths) -> Result<String, String> {
+    let (registry, repository, tag) = super::split_reference(reference);
+    let found = super::credential(&registry, auths);
+    let url = format!("{SCHEME}://{registry}/v2/{repository}/manifests/{tag}");
+    let client = pool(DIGEST_TIMEOUT);
+    let mut headers = vec![("Accept", MANIFEST_TYPES.join(", "))];
+    let mut answer = ask(&client, &Method::HEAD, &url, &headers, DIGEST_TIMEOUT).await?;
+    if answer.status == 401
+        && let Some(authorization) =
+            authorize(&client, &answer.headers, found.as_ref(), DIGEST_TIMEOUT).await?
+    {
+        headers.push(("Authorization", authorization));
+        answer = ask(&client, &Method::HEAD, &url, &headers, DIGEST_TIMEOUT).await?;
+    }
+    if answer.status != 200 {
+        return Err(format!("the registry answered {}", answer.status));
+    }
+    if let Some(digest) = answer
+        .headers
+        .get("docker-content-digest")
+        .and_then(|digest| digest.to_str().ok())
+        .filter(|digest| !digest.is_empty())
+    {
+        return Ok(digest.to_owned());
+    }
+    let manifest = ask(&client, &Method::GET, &url, &headers, DIGEST_TIMEOUT).await?;
+    crate::fetch::error_for_status(manifest.status, &url)?;
+    Ok(manifest
+        .headers
+        .get("docker-content-digest")
+        .and_then(|digest| digest.to_str().ok())
+        .filter(|digest| !digest.is_empty())
+        .map_or_else(
+            || {
+                let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &manifest.body);
+                let hex: String = hash
+                    .as_ref()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                format!("sha256:{hex}")
+            },
+            str::to_owned,
+        ))
 }
 
 #[cfg(test)]
