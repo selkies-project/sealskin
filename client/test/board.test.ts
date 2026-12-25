@@ -10,17 +10,24 @@ import { fields, listOf } from '../src/lib/narrow.ts';
 import { settle, Stand, standPage } from './stand-page.ts';
 
 const kept: unknown[] = [];
+const profiles: unknown[] = [];
 const answers: Record<string, unknown> = {
   storageGet: { home_layout: { active: 'one', own: [
     { id: 'one', name: 'One', tiles: [{ id: 'n1', kind: 'widget', type: 'notes', w: 3, h: 2, config: { text: '' } }] },
     { id: 'two', name: 'Two', tiles: [{ id: 'apps', kind: 'apps', y: 0, name: 'Tools' }] },
+    { id: 'links', name: 'Links', tiles: [{ id: 'l1', kind: 'link', name: 'Wiki', url: 'https://wiki.example.org/', open: 'isolated', app: 'firefox', vpn: 'office' }] },
     { id: 'three', name: 'Three', tiles: [{ id: 'apps', kind: 'apps', y: 0 }] },
   ] } },
-  storageSet: (sent: unknown) => { kept.push(structuredClone(fields(fields(sent).items).home_layout)); },
-  '/api/admin/status': { settings: {} }, '/api/applications': [], '/api/sessions': [],
+  storageSet: (sent: unknown) => {
+    const items = fields(fields(sent).items);
+    if (items.home_layout) kept.push(structuredClone(items.home_layout));
+    if (items.simple_launch_profile) profiles.push(structuredClone(items.simple_launch_profile));
+  },
+  '/api/admin/status': { settings: {}, vpns: [{ id: 'office', name: 'Office', endpoints: [] }] }, '/api/applications': [{ id: 'firefox', name: 'Firefox', url_support: true }], '/api/sessions': [],
+  '/api/launch/url': { session_id: '1', session_url: '/1/' },
   '/api/dashboard': { boards: [], widgets: [], policy: { customize: true, links: true }, user_types: ['notes'] },
 };
-const { element } = standPage('home.html', answers);
+const { element, calls } = standPage('home.html', answers);
 /** The note's body, empty until the page writes its text area into it. */
 const area = new Stand('textarea');
 const body = Object.assign(new Stand(), { querySelector: (): Stand | null => (body.innerHTML ? area : null) });
@@ -57,4 +64,15 @@ void test('the title a page gives the applications does not follow to the next p
   assert.equal(title?.textContent, 'Tools');
   openTab('three');
   assert.equal(title?.textContent, 'web.home.applications');
+});
+
+void test('a link through a VPN does not make its application leave that way from then on', async () => {
+  openTab('links');
+  const tile = new Stand('button');
+  tile.dataset.tile = 'l1';
+  tile.near.set('.tile-grid [data-tile]', tile);
+  element('board').send('click', tile);
+  await settle(300);
+  assert.deepEqual(calls.filter(({ url }) => url === '/api/launch/url').map(({ body: sent }) => fields(sent).vpn), ['office']);
+  assert.equal(fields(fields(fields(profiles.at(-1)).apps).firefox).vpn, null);
 });

@@ -1027,8 +1027,9 @@ async function handToSession(session: Fields, opening: Fields, flight: Flight): 
  * A home directory in use is asked about first.
  * @param app The application.
  * @param options See `optionsFor`.
+ * @param remembered The options kept as those last used, where they are not the ones launched with.
  */
-async function launch(app: Fields, options: LaunchOptions): Promise<void> {
+async function launch(app: Fields, options: LaunchOptions, remembered = options): Promise<void> {
   const id = crypto.randomUUID();
   const opening = context;
   const typed = heroInput.value;
@@ -1155,7 +1156,7 @@ async function launch(app: Fields, options: LaunchOptions): Promise<void> {
     // The server answers once the session runs, which a first image pull can delay for minutes.
     const data = fields(await postLaunch(endpoint, payload));
     flight.view.finish();
-    memory.apps[String(app.id)] = options;
+    memory.apps[String(app.id)] = remembered;
     memory.recent = [app.id, ...memory.recent.filter((recent) => recent !== app.id)].slice(0, RECENT_MAX);
     await saveMemory();
     // Opened in this tab, the session takes the web app's place now, growing out of its card.
@@ -1345,7 +1346,8 @@ async function openIsolated(url: string, appId: unknown = '', network: { vpn?: u
   context = { action: 'url', targetUrl: url };
   const options = optionsFor(app);
   const [first] = profile ? recordsOf(profile.endpoints) : [];
-  void launch(app, profile ? { ...options, vpn: profile.id, vpnEndpoint: network.vpnEndpoint || (first ? first.id : null) } : options);
+  // The way out is the link's: the application's next launch does not take it.
+  void launch(app, profile ? { ...options, vpn: profile.id, vpnEndpoint: network.vpnEndpoint || (first ? first.id : null) } : options, options);
 }
 
 function takeFile(file: File | undefined): void {
