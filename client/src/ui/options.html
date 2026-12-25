@@ -789,17 +789,17 @@
                         </div>
                         <div class="form-group">
                             <label for="app-store-url" data-i18n="options.appStore.urlLabel">Address of the selected store</label>
-                            <div style="display: flex; gap: 1rem;">
-                                <input type="url" id="app-store-url" style="flex: 1;">
+                            <div class="store-row">
+                                <input type="url" id="app-store-url">
                                 <button type="button" id="save-app-store-url-btn" class="primary"><i class="fas fa-save"></i> <span data-i18n="common.save">Save</span></button>
                                 <button type="button" id="remove-app-store-btn" class="danger"><i class="fas fa-trash"></i> <span data-i18n="common.delete">Delete</span></button>
                             </div>
                         </div>
                         <form id="add-app-store-form" class="form-group">
                             <div class="caption" id="app-store-add-caption" data-i18n="options.appStore.addLabel">Add New App Store</div>
-                            <div style="display: flex; gap: 1rem;" role="group" aria-labelledby="app-store-add-caption">
-                                <input type="text" id="new-app-store-name" data-i18n-placeholder="options.appStore.namePlaceholder" placeholder="Store Name" required style="flex: 1;" data-i18n-aria-label="options.appStore.namePlaceholder" aria-label="Store Name">
-                                <input type="url" id="new-app-store-url" data-i18n-placeholder="options.appStore.urlPlaceholder" placeholder="Store YAML URL" required style="flex: 2;" data-i18n-aria-label="options.appStore.urlPlaceholder" aria-label="Store YAML URL">
+                            <div class="store-row" role="group" aria-labelledby="app-store-add-caption">
+                                <input type="text" id="new-app-store-name" data-i18n-placeholder="options.appStore.namePlaceholder" placeholder="Store Name" required data-i18n-aria-label="options.appStore.namePlaceholder" aria-label="Store Name">
+                                <input type="url" id="new-app-store-url" data-i18n-placeholder="options.appStore.urlPlaceholder" placeholder="Store YAML URL" required data-i18n-aria-label="options.appStore.urlPlaceholder" aria-label="Store YAML URL">
                                 <button type="submit" class="primary"><i class="fas fa-plus"></i></button>
                             </div>
                         </form>

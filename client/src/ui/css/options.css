@@ -449,6 +449,10 @@ input.masked { -webkit-text-security: disc; }
 .lab-closing p.error { color: var(--color-danger-text); }
 @media (max-width: 900px) { .lab-grid { grid-template-columns: 1fr; } .copy-row { flex-wrap: wrap; } .copy-row span { flex-basis: 100%; } .copy-rows .description { margin-left: 0; } }
 
+/* An address keeps room for itself, and the buttons go under it where a phone has none beside it. */
+.store-row { display: flex; flex-wrap: wrap; gap: 1rem; }
+.store-row input { flex: 1 1 10rem; min-width: 0; width: auto; }
+.store-row input[type="url"] { flex: 2 1 14rem; }
 #Cluster td small { display: block; color: var(--text-muted); font-size: 0.8rem; }
 
 select {
@@ -1724,6 +1728,8 @@ body:has(.popup-container)::before { display: none; }
   .sidebar-nav { flex-direction: row; overflow-x: auto; padding-bottom: 0.5rem; gap: 0.35rem; }
   .nav-link { white-space: nowrap; padding: 0.5rem 0.75rem; font-size: 0.85rem; border-radius: var(--radius-pill); }
   .nav-link.active::before { display: none; }
+  /* The table scrolls here anyway: what a node says of itself is sentences, not a word to a line. */
+  #cluster-nodes-table td:nth-child(3) { min-width: 16rem; }
   .nav-link i { display: none; }
   .sidebar-footer { display: none; }
   .main-content { padding: 1rem; }

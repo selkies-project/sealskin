@@ -198,7 +198,9 @@ export class Element_ {
   type_(value: string): void { this.value = value; this.dispatchEvent(new Sent('input')); this.dispatchEvent(new Sent('change')); }
   focus(): void { if (this.isConnected && !this.disabled) giveFocus(this); }
   blur(): void { if (focused === this) giveFocus(null); }
-  scrollIntoView(): void {}
+  /** How often it was brought into view. */
+  brought = 0;
+  scrollIntoView(): void { this.brought += 1; }
   getClientRects(): object[] { return [{}]; }
   getBoundingClientRect(): object { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 }

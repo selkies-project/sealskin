@@ -5290,7 +5290,10 @@ async function openTab(tabName: string): Promise<void> {
   document.querySelectorAll('.tab-content').forEach((tab) => tab.classList.remove('active'));
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.remove('active'));
   $(tabName).classList.add('active');
-  query(document, `.nav-link[data-tabname="${tabName}"]`).classList.add('active');
+  const link = query(document, `.nav-link[data-tabname="${tabName}"]`);
+  link.classList.add('active');
+  // On a phone the sections are a strip, and one opened by the page itself may be past its end.
+  link.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   markClampedDescriptions($(tabName));
 
   if (tabName === 'Home' && isLoggedIn) {
