@@ -1148,6 +1148,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_a_resolv_conf_of_the_engines_own_is_written() {
+        // What the session's file holds -> what it holds after the helper ran.
+        for (file, after) in [
+            (
+                "nameserver 127.0.0.11\noptions ndots:0\n",
+                "nameserver 10.232.0.2\noptions ndots:0\n",
+            ),
+            ("nameserver 9.9.9.9\n", "nameserver 9.9.9.9\n"),
+        ] {
+            let directory = tempfile::tempdir().expect("a directory");
+            let path = directory.path().join("resolv.conf");
+            std::fs::write(&path, file).expect("written");
+            let script = ROUTE_AND_NAMES
+                .replace("ip route", "true")
+                .replace("/etc/resolv.conf", &path.to_string_lossy());
+            let ran = std::process::Command::new("sh")
+                .args(["-c", &script, "sh", "10.232.0.2", "10.232.0.2"])
+                .status()
+                .expect("a shell");
+            assert!(ran.success(), "{file:?}");
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), after);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_asks_its_resolver_itself_where_the_engines_asks_no_server() {
+        let itself =
+            |via: &str, resolver: &str| json!(["sh", "-c", ROUTE_AND_NAMES, "sh", via, resolver]);
+        // The engine's version, the template's options -> what is run in the session's namespace.
+        for (release, options, ran) in [
+            ("29.10.2", json!({}), json!(["route", "10.232.0.2"])),
+            ("25.0.5", json!({}), itself("10.232.0.2", "10.232.0.2")),
+            (
+                "25.0.5",
+                json!({ "dns": ["9.9.9.9"] }),
+                itself("10.232.0.2", "10.232.0.3"),
+            ),
+        ] {
+            let engine = Shared::default();
+            servers_network(&engine);
+            let port = free_port();
+            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let running = engine_stand(&engine).await;
+            running.held().release = release;
+            let spec = spec(port, options, None);
+            launched_from(SESSION, &spec, container_host(), "10.232.0.0/16")
+                .await
+                .map_err(|_| "refused")
+                .expect("launched");
+            let helpers: Vec<Value> = made_of(&engine.lock().expect("not poisoned"), "helper")
+                .into_iter()
+                .filter(|helper| helper["HostConfig"]["NetworkMode"] == "container:c1")
+                .map(|helper| helper["Cmd"].clone())
+                .collect();
+            assert_eq!(helpers, [ran], "{release}");
+        }
+    }
+
     #[tokio::test]
     async fn an_engine_that_ignores_the_endpoints_sysctls_has_the_server_held_by_rules() {
         let engine = Shared::default();
@@ -3393,7 +3452,7 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
             &client,
             &container_id,
             router.image,
-            &own.via,
+            own,
             &host.instance_name,
         )
         .await
@@ -3638,18 +3697,34 @@ async fn route_through(
     run_once(client, &options).await
 }
 
-/// Point a session container's default route at the node's router, from the gateway image run in
-/// the container's namespace as [`route_through`] does for a VPN gateway.
+/// Points the default route at `$1`, and the names at `$2` in the `/etc/resolv.conf` the engine made
+/// for the container whose network namespace this runs in, which it shares with it. A file of the
+/// host's that the container mounts there is shared as well, writable, and left as it is: it does
+/// not name the engine's resolver.
+const ROUTE_AND_NAMES: &str = r#"set -e
+ip route replace default via "$1"
+grep -q '^nameserver 127\.0\.0\.11' /etc/resolv.conf || exit 0
+names=$(sed "s/^nameserver .*/nameserver $2/" /etc/resolv.conf)
+echo "$names" > /etc/resolv.conf"#;
+
+/// Point a session container's default route at the node's router, and its names at its resolver
+/// where the engine's would not ask that one ([`Client::asks_named_servers`]), from the gateway
+/// image run in the container's namespace as [`route_through`] does for a VPN gateway.
 async fn route_to(
     client: &Client,
     container_id: &str,
     image: &str,
-    via: &str,
+    own: &networks::Own,
     instance: &str,
 ) -> Result<String, docker::Failure> {
+    let command = if client.asks_named_servers() {
+        json!(["route", own.via])
+    } else {
+        json!(["sh", "-c", ROUTE_AND_NAMES, "sh", own.via, own.resolver])
+    };
     let mut options = Map::new();
     options.insert("image".into(), json!(image));
-    options.insert("command".into(), json!(["route", via]));
+    options.insert("command".into(), command);
     options.insert(
         "network_mode".into(),
         json!(format!("container:{container_id}")),

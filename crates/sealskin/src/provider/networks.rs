@@ -26,9 +26,10 @@
 //! the node's router ([`router_name`]), the gateway image run as `router` on the server's network
 //! and at [`INFRA_HOST`] of every session's: the session's default route is the router, which
 //! forwards its traffic out to the server's network and beyond, masqueraded, and nothing from one
-//! session's network to another's. The session's names go to the router, which answers them as
-//! Docker does on the server's network, an address of another session refused, and the router's
-//! relay carries UDP broadcast and multicast between the session's network and the server's. A
+//! session's network to another's. The session's names go to the router, by Docker's resolver or,
+//! where that asks no server for it ([`Client::asks_named_servers`]), from the session itself. It
+//! answers them as Docker does on the server's network, an address of another session refused, and
+//! its relay carries UDP broadcast and multicast between the session's network and the server's. A
 //! session whose template names DNS servers of its own asks a resolver of its own instead
 //! ([`resolver_name`]), the gateway image run as `resolver` with those servers on the server's
 //! network and the session's, which answers as Docker's resolver answers a container with them

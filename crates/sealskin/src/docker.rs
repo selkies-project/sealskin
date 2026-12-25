@@ -453,6 +453,8 @@ impl Failure {
 pub struct Client {
     place: Place,
     version: String,
+    /// The engine's own version (`25.0.5`), empty where it names none.
+    release: String,
     idle: std::sync::Arc<std::sync::Mutex<Vec<Sender>>>,
     /// Whether the engine is Podman, once its version answered.
     podman: std::sync::Arc<tokio::sync::OnceCell<bool>>,
@@ -533,10 +535,12 @@ impl Client {
         let mut client = Self {
             place,
             version: String::new(),
+            release: String::new(),
             idle: std::sync::Arc::default(),
             podman: std::sync::Arc::default(),
         };
         let version = client.call(Method::GET, "/version", None).await?;
+        client.release = version["Version"].as_str().unwrap_or_default().to_owned();
         client.version = version
             .get("ApiVersion")
             .and_then(Value::as_str)
@@ -560,6 +564,26 @@ impl Client {
         match (parts.next(), parts.next()) {
             (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (1, 46),
             _ => false,
+        }
+    }
+
+    /// Whether the engine's resolver asks the servers a container names (`--dns`) for one that is
+    /// on internal networks alone. Docker 26.0 stopped it from asking any server there, so that no
+    /// name leaves such a network by the host, and 26.1.3 let the ones a container names through
+    /// again; its branches 23.0, from 23.0.11, and 25.0, from 25.0.5, have the first change alone.
+    #[must_use]
+    pub fn asks_named_servers(&self) -> bool {
+        let mut parts = self
+            .release
+            .split(|c: char| !c.is_ascii_digit())
+            .map(str::parse::<u32>);
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => {
+                let release = (major, minor, patch);
+                !((23, 0, 11)..(24, 0, 0)).contains(&release)
+                    && !((25, 0, 5)..(26, 1, 3)).contains(&release)
+            }
+            _ => true,
         }
     }
 
@@ -969,10 +993,40 @@ mod tests {
             let client = Client {
                 place: Place::Unix(String::new()),
                 version: version.to_owned(),
+                release: String::new(),
                 idle: std::sync::Arc::default(),
                 podman: std::sync::Arc::default(),
             };
             assert_eq!(client.sets_endpoint_sysctls(), sets, "{version}");
+        }
+    }
+
+    #[test]
+    fn some_releases_ask_no_server_for_a_container_on_internal_networks() {
+        for (release, asks) in [
+            ("20.10.24+dfsg1", true),
+            ("23.0.10", true),
+            ("23.0.11", false),
+            ("23.0.18", false),
+            ("24.0.9", true),
+            ("25.0.4", true),
+            ("25.0.5", false),
+            ("25.0.16", false),
+            ("26.0.0", false),
+            ("26.1.2", false),
+            ("26.1.3", true),
+            ("26.1.5+dfsg1", true),
+            ("29.10.2", true),
+            ("", true),
+        ] {
+            let client = Client {
+                place: Place::Unix(String::new()),
+                version: String::new(),
+                release: release.to_owned(),
+                idle: std::sync::Arc::default(),
+                podman: std::sync::Arc::default(),
+            };
+            assert_eq!(client.asks_named_servers(), asks, "{release}");
         }
     }
 

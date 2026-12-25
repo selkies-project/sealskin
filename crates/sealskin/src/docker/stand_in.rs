@@ -51,6 +51,8 @@ pub(crate) type OnCall = Box<dyn Fn(&Call) -> Option<Reply> + Send>;
 pub(crate) struct Engine {
     /// The version names Podman's components, not Docker's.
     pub podman: bool,
+    /// The engine's own version, beside its API's.
+    pub release: &'static str,
     /// Every call, in order.
     pub calls: Vec<Call>,
     /// Answers a call before the stand-in does, where it has an answer: the containers and execs
@@ -188,7 +190,7 @@ async fn answer(engine: &Mutex<Engine>, request: Request<Body>) -> Response {
             };
             json(
                 StatusCode::OK,
-                &json!({ "ApiVersion": "1.45", "Components": names }),
+                &json!({ "ApiVersion": "1.45", "Version": held().release, "Components": names }),
             )
         }
         ("GET", "/_ping") => "OK".into_response(),

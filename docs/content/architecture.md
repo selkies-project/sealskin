@@ -211,7 +211,10 @@ guessing and the scrypt work it costs the server.
    network and every session's, forwards a session's traffic out to the
    server's network and beyond, masqueraded, never from one session's network
    to another's, and answers the session's names as Docker does on the
-   server's network, refusing another session's address; its relay
+   server's network, refusing another session's address. Docker's resolver
+   passes them on to it; where it does not (Docker 23.0 from 23.0.11, 25.0
+   from 25.0.5, and 26 before 26.1.3 ask no server for a container on an
+   internal network), the session's `/etc/resolv.conf` names the router. Its relay
    (`sealskin-relay`) carries UDP broadcast and multicast between each
    session's network and the server's, following the groups IGMP reports
    join: a session's datagrams, its answers and announcements included, out to
