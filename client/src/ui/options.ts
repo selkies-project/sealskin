@@ -1777,7 +1777,9 @@ function bindClusterEvents(): void {
   nodes.addEventListener('change', (e) => {
     const select = closestTo(e, 'select[data-node]', 'select');
     if (!select) return;
-    void clusterWrite(`/api/admin/cluster/nodes/${String(select.dataset.node)}`, { method: 'PUT', body: JSON.stringify({ pool: select.value }) }, t('options.status.nodeUpdated'));
+    // A refused choice is put back to the pool the node is in.
+    void clusterWrite(`/api/admin/cluster/nodes/${String(select.dataset.node)}`, { method: 'PUT', body: JSON.stringify({ pool: select.value }) }, t('options.status.nodeUpdated'))
+      .then((moved) => { if (!moved) renderClusterNodes(); });
   });
   nodes.addEventListener('click', async (e) => {
     const button = closestTo(e, 'button[data-action]');
@@ -1865,7 +1867,7 @@ function bindClusterEvents(): void {
       displayStatus(t('options.status.nothingChanged'));
       return;
     }
-    void submitOnce(settingsForm, () => clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved')));
+    void submitOnce(settingsForm, () => saveSettings('cluster', body));
   });
 
   $('cluster-usage-period').addEventListener('change', refreshClusterUsage);
@@ -1925,8 +1927,10 @@ const OIDC_PRESETS: Record<string, string | undefined> = {
   other: '',
 };
 
-// The card whose save is being shown: its controls take the saved values, not what was typed.
-let savedSignInCard: string | null = null;
+// The card or form whose save is being shown: its controls take the saved values, not what was typed.
+let savedSettings: string | null = null;
+// What each control held as it was drawn; one that differs now was changed since.
+const drawnSettings = new Map<string, string | boolean>();
 
 const hoursOf = (secondsValue: unknown): string => String(Math.round((Number(secondsValue) / 3600) * 100) / 100);
 // A setting's value as its control shows it.
@@ -2022,13 +2026,34 @@ function changedSettings(names: string[]): Fields {
   return body;
 }
 
+/**
+ * Draw settings again: what was changed and not saved outlives it, and everything else takes the cluster's present value.
+ * @param container What holds the controls.
+ * @param saved Whether a control is among the settings just saved.
+ * @param draw Draws them.
+ */
+function redrawSettings(container: HTMLElement, saved: (control: Control) => boolean, draw: () => void): void {
+  const controls = (): Control[] => queryAll(container, 'input[id], select[id], textarea[id]').filter(isControl);
+  const holds = (control: Control): string | boolean => (isTag(control, 'input') && control.type === 'checkbox' ? control.checked : control.value);
+  const changed = controls().filter((control) => drawnSettings.has(control.id) && drawnSettings.get(control.id) !== holds(control) && !saved(control))
+    .map((control): [string, string | boolean] => [control.id, holds(control)]);
+  draw();
+  controls().forEach((control) => drawnSettings.set(control.id, holds(control)));
+  changed.forEach(([id, value]) => {
+    const control = controlById(id);
+    if (!control) return;
+    if (isTag(control, 'input') && control.type === 'checkbox') control.checked = value === true;
+    else control.value = String(value);
+  });
+}
+
 function renderClusterSettings(): void {
   const data = theCluster();
   // The web app has a section for signing in; elsewhere every setting stays here.
   const names = (info.shell === 'web' ? ['files_sync', ...KUBERNETES_SETTINGS] : Object.keys(CLUSTER_SETTINGS))
     .filter((name) => data.kubernetes || !KUBERNETES_SETTINGS.includes(name));
   $('cluster-settings-form').dataset.settings = names.join(',');
-  $('cluster-settings-fields').innerHTML = names.map(settingField).join('');
+  redrawSettings($('cluster-settings-fields'), () => savedSettings === 'cluster', () => { $('cluster-settings-fields').innerHTML = names.map(settingField).join(''); });
   markClampedDescriptions($('cluster-settings-fields'));
 }
 
@@ -2105,13 +2130,6 @@ function renderSignIn(): void {
   const signin: SignInState = data.signin ?? { enabled: {}, urls: {}, trusted_proxies: '' };
   const { settings } = data;
   const { enabled, urls } = signin;
-  // What is typed into a card and not saved survives another card's save.
-  const typed = new Map(queryAll(container, 'input[id], select[id]').filter(isControl)
-    .filter((control) => {
-      const card = control.closest('.signin-card');
-      return !control.classList.contains('masked') && card instanceof HTMLElement && card.dataset.card !== savedSignInCard;
-    })
-    .map((control): [string, string | boolean] => [control.id, isTag(control, 'input') && control.type === 'checkbox' ? control.checked : control.value]));
   const fieldList = (kind: string): string => `<div class="field-list single">${(SIGNIN_CARDS[kind] ?? []).map(settingField).join('')}</div>`;
   const stateOf = (kind: string, configured: unknown): string => (enabled[kind] ? 'active' : configured ? 'off' : 'none');
   const sentence = (key: string): string => `<p class="description">${escapeHtml(t(key))}</p>`;
@@ -2153,7 +2171,8 @@ function renderSignIn(): void {
   const root = sentence(rootOff ? 'options.signin.rootOff' : 'options.signin.rootHelp')
     + (rootOff && !settings.sso_admin_group ? `<p class="status-message error">${escapeHtml(t('options.signin.rootNoAdminGroup'))}</p>` : '');
 
-  container.innerHTML = [
+  const cardOf = (control: Control): string | undefined => { const card = control.closest('.signin-card'); return card instanceof HTMLElement ? card.dataset.card : undefined; };
+  const markup = [
     reachCard(signin),
     signInCard('oidc', 'options.signin.oidcTitle', stateOf('oidc', settings.oidc_issuer), oidc, true),
     signInCard('saml', 'options.signin.samlTitle', stateOf('saml', settings.saml_metadata_url), saml, true),
@@ -2168,12 +2187,7 @@ function renderSignIn(): void {
     signInCard('key', 'options.signin.keyTitle', enabled.key ? 'active' : 'off', sentence(enabled.key ? 'options.signin.keyOn' : 'options.signin.keyOff') + fieldList('key'), false),
   ].join('');
 
-  typed.forEach((value, id) => {
-    const control = controlById(id);
-    if (!control) return;
-    if (isTag(control, 'input') && control.type === 'checkbox') control.checked = value === true;
-    else control.value = String(value);
-  });
+  redrawSettings(container, (control) => cardOf(control) === savedSettings, () => { container.innerHTML = markup; });
   applyOidcPreset();
   void testSessionNames();
   markClampedDescriptions(container);
@@ -2271,6 +2285,19 @@ function applyOidcPreset(): void {
 }
 
 /**
+ * Write changed settings of a card or of the cluster's form.
+ * @param from The card, or `cluster` for the form.
+ * @param body Each changed setting's new value.
+ * @returns Whether they were written.
+ */
+async function saveSettings(from: string, body: Fields): Promise<boolean> {
+  savedSettings = from;
+  const saved = await clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved'));
+  savedSettings = null;
+  return Boolean(saved);
+}
+
+/**
  * Write a card's changed settings; the saved card then shows what the cluster holds.
  * @param kind The card.
  * @returns Whether nothing was left unsaved.
@@ -2278,10 +2305,7 @@ function applyOidcPreset(): void {
 async function saveSignInCard(kind: string): Promise<boolean> {
   const body = changedSettings(SIGNIN_CARDS[kind] ?? []);
   if (!Object.keys(body).length) return true;
-  savedSignInCard = kind;
-  const saved = await clusterWrite('/api/admin/cluster/settings', { method: 'PUT', body: JSON.stringify(body) }, t('options.status.settingsSaved'));
-  savedSignInCard = null;
-  return Boolean(saved);
+  return saveSettings(kind, body);
 }
 
 /**
