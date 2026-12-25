@@ -10,7 +10,7 @@ import { secureFetch } from '../lib/api.ts';
 import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { confirmDialog } from '../lib/modal.ts';
-import { fields, isElement, isTag, listOf, messageOf, numberOr, recordsOf, type Fields } from '../lib/narrow.ts';
+import { fields, isElement, isRecord, isTag, listOf, messageOf, numberOr, recordsOf, type Fields } from '../lib/narrow.ts';
 import {
   announce, byCodeUnits, escapeHtml, formatBytes, timeUntil, formatDate, showToast, downloadBlob,
   addMobileSafeArea, addMobileBackButton,
@@ -552,7 +552,32 @@ async function downloadFile(home: string, path: string): Promise<void> {
   }
 }
 
+const DELETION_POLL_MS = 500;
+
+/**
+ * Wait for a deletion, which the server makes in the background.
+ * @param taskId The deletion, as the answer that started it names it.
+ * @returns Whether its end is known; the folder's new listing shows what is gone either way.
+ * @throws Error With the server's reason for ending it early.
+ */
+async function deletionEnd(taskId: string): Promise<boolean> {
+  for (;;) {
+    let task: Fields;
+    try {
+      task = fields(await secureFetch(`/api/files/delete_status/${taskId}`, { method: 'GET' }));
+    } catch (error) {
+      // The server forgets a deletion once it has told its end, to an answer lost on the way too; a node that does not answer in time is told the same.
+      if (isRecord(error) && error.status === 404) return false;
+      throw error;
+    }
+    if (task.status === 'error') throw new Error(String(task.message));
+    if (task.status !== 'pending' && task.status !== 'processing') return true;
+    await new Promise((resolve) => { setTimeout(resolve, DELETION_POLL_MS); });
+  }
+}
+
 async function handleDeleteSelected(): Promise<void> {
+  const home = state.currentHome;
   let pathsToDelete = Array.from(state.selectedItems);
   if (state.currentHome !== SPECIAL_HOME) {
     const protectedPaths = ['/Desktop', '/Desktop/files'];
@@ -568,16 +593,19 @@ async function handleDeleteSelected(): Promise<void> {
 
   displayStatus(t('files.status.deletingItems', { count: pathsToDelete.length }));
   try {
-    await secureFetch(`/api/files/delete/${state.currentHome}`, {
+    const started = fields(await secureFetch(`/api/files/delete/${home}`, {
       method: 'POST',
       body: JSON.stringify({ paths: pathsToDelete }),
-    });
-    displayStatus(t('files.status.deleteSuccess'));
-    state.selectedItems.clear();
-    void fetchFiles();
+    }));
+    // On its way, a file is not there to be deleted again. What was selected since, in another home or folder, stays so.
+    if (state.currentHome === home) pathsToDelete.forEach((path) => state.selectedItems.delete(path));
+    renderFileList();
+    updateSelectionUI();
+    if (typeof started.task_id !== 'string' || await deletionEnd(started.task_id)) displayStatus(t('files.status.deleteSuccess'));
   } catch (error) {
     displayStatus(t('files.status.deleteFailed', { error: messageOf(error) }), true);
   }
+  void fetchFiles();
 }
 
 async function handleShareFormSubmit(e: Event): Promise<void> {

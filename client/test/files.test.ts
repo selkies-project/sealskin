@@ -114,3 +114,72 @@ void test('a folder goes to the home it was dropped on, whatever is opened while
   await settle(300);
   assert.deepEqual(finished().slice(before), [['work', '/reports/', 'a.txt']]);
 });
+
+void test('a folder still being read when another home is opened goes to the one it was dropped on', async () => {
+  const before = finished().length;
+  openHome('work');
+  await settle(100);
+  const entry = { isFile: true, isDirectory: false, name: 'a.txt', file: (give: (file: File) => void) => { setTimeout(give, 60, new File([], 'a.txt')); } };
+  const area: unknown = document.querySelector('.file-content-area');
+  assert.ok(area instanceof Stand);
+  area.send('drop', undefined, { dataTransfer: { items: [{ webkitGetAsEntry: () => entry }] } });
+  openHome('play');
+  await settle(300);
+  assert.deepEqual(finished().slice(before), [['work', '/', 'a.txt']]);
+});
+
+/** Tick a file of the list. */
+function select(path: string): void {
+  const box = new Stand('input');
+  Object.assign(box, { type: 'checkbox', checked: true });
+  box.dataset.path = path;
+  element('file-list-body').send('change', box);
+}
+/** Press the confirming button of the dialog the page opened. */
+function confirmed(): void {
+  const button = new Stand('button');
+  button.near.set('[data-role="confirm"]', button);
+  const dialog = Stand.appended.findLast((node) => node.className.includes('dialog-modal'));
+  dialog?.send('click', button);
+}
+const toast = (): string => String(Stand.appended.findLast((node) => node.className.startsWith('status-toast'))?.className);
+
+void test('a deletion is told as done once the server has made it, and as failed where it could not', async () => {
+  const at = listing('work', '/');
+  folder('work', '/', ['old.txt']);
+  openHome('work');
+  await settle(100);
+  let asked = 0;
+  answers['/api/files/delete/work'] = { message: 'Deletion task started.', task_id: 'd1' };
+  answers['/api/files/delete_status/d1'] = () => (++asked < 2 ? { status: 'processing', message: null } : { status: 'completed', message: '' });
+  select('/old.txt');
+  element('delete-selected-btn').send('click');
+  await settle(20);
+  confirmed();
+  await settle(100);
+  const listed = (): number => calls.filter(({ url }) => url === at).length;
+  const early = listed();
+  await settle(600);
+  assert.equal(asked, 2);
+  assert.equal(listed(), early + 1, 'the folder is listed again once the files are gone');
+  assert.match(toast(), /success/);
+
+  answers['/api/files/delete_status/d1'] = { status: 'error', message: 'Directory cannot be deleted because of perms' };
+  select('/old.txt');
+  element('delete-selected-btn').send('click');
+  await settle(20);
+  confirmed();
+  await settle(100);
+  assert.match(toast(), /error/);
+
+  // A node that did not answer in time leaves the end unknown.
+  answers['/api/files/delete_status/d1'] = async () => { await settle(10); throw new Error('HTTP error! status: 404 - {"detail":"Task not found."}'); };
+  const toasts = (): number => Stand.appended.filter((node) => node.className.startsWith('status-toast')).length;
+  const told = toasts();
+  select('/old.txt');
+  element('delete-selected-btn').send('click');
+  await settle(20);
+  confirmed();
+  await settle(100);
+  assert.equal(toasts(), told + 1, 'that it began, and not that it is done');
+});

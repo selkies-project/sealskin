@@ -15,7 +15,10 @@ const markIds = (markup: string): void => {
 
 /** As much of an element as the page asks of one. */
 export class Stand {
+  /** Everything put on the page or in an element of it since, in order. */
+  static appended: Stand[] = [];
   tagName: string;
+  className = '';
   dataset: Record<string, string> = {};
   style = { setProperty() {}, removeProperty() {} };
   hidden = false;
@@ -46,6 +49,8 @@ export class Stand {
   set innerHTML(markup: string) {
     this.#markup = markup;
     markIds(markup);
+    // A part looked up by its role alone is of the tag the markup gives it.
+    for (const [, tag, role] of markup.matchAll(/<(\w+)\b[^>]*?\b(data-role="[\w-]+")/g)) if (!this.#parts.has(`[${role}]`)) this.#parts.set(`[${role}]`, new Stand(tag));
   }
   addEventListener(type: string, listener: (event: object) => void) { this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]); }
   /** Send an event through the element, from the part of it a user would touch, with what else the event says. */
@@ -56,6 +61,8 @@ export class Stand {
   closest(selector: string) { return this.near.get(selector) ?? null; }
   querySelectorAll(selector: string) { return this.inside.get(selector) ?? []; }
   querySelector(selector: string) {
+    const named = ids.get(selector.slice(1));
+    if (selector.startsWith('#') && named) return named;
     // Of the tag the selector ends on, where it names one.
     const part = this.#parts.get(selector) ?? new Stand(/(?:^|[\s>])([a-z]\w*)[^\s>]*$/.exec(selector)?.[1]);
     this.#parts.set(selector, part);
@@ -65,7 +72,7 @@ export class Stand {
   matches() { return false; }
   append() {}
   prepend() {}
-  appendChild() {}
+  appendChild(child: Stand) { Stand.appended.push(child); }
   setAttribute() {}
   getAttribute() { return null; }
   insertBefore() {}
