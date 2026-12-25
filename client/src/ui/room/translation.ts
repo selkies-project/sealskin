@@ -1937,11 +1937,12 @@ function lookup(dict: unknown, keys: string[]): unknown {
  * @param langCode A BCP 47 tag; its primary subtag picks the dictionary, English where there is none.
  * @returns `t`, the string at a dotted key with its `{name}` placeholders and `{name, plural, ...}` choices
  *     filled from `variables`, in English where the language lacks it, or the key itself where neither
- *     has a string.
+ *     has a string; and `lang`, the dictionary's language.
  */
-export function getTranslator(langCode = 'en'): { t: Translator } {
+export function getTranslator(langCode = 'en'): { t: Translator; lang: string } {
     const baseLang = langCode.split('-')[0].toLowerCase();
-    const langDict = translations[baseLang] || translations.en;
+    const lang = Object.hasOwn(translations, baseLang) ? baseLang : 'en';
+    const langDict = translations[lang];
     const fallbackDict = translations.en;
 
     const t: Translator = (key, variables = {}) => {
@@ -1982,5 +1983,5 @@ export function getTranslator(langCode = 'en'): { t: Translator } {
         return processedText;
     };
 
-    return { t };
+    return { t, lang };
 }

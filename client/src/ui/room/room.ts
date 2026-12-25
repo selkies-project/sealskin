@@ -1355,6 +1355,7 @@ function context2d(canvas: HTMLCanvasElement, settings: CanvasRenderingContext2D
 document.addEventListener('DOMContentLoaded', () => {
     const translator = getTranslator(navigator.language);
     const t = translator.t;
+    document.documentElement.lang = translator.lang;
     document.title = t('pageTitle');
 
     if (!window.COLLAB_DATA) {

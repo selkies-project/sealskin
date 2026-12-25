@@ -37,7 +37,7 @@ fs.writeFileSync(whole, `export default ${fs.readFileSync(new URL('../src/i18n/e
 
 // What a shell page gives the loader: its address and the build's map of language files.
 Object.assign(globalThis, {
-  document: { baseURI: PAGE.href, querySelector: () => null },
+  document: { baseURI: PAGE.href, querySelector: () => null, documentElement: { lang: 'en' } },
   __I18N_FILES__: { en: 'i18n/en.js', de: 'i18n/de.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href, nl: pathToFileURL(whole).href },
 });
 const { loadTranslator } = await import('../src/lib/i18n.ts');
@@ -46,6 +46,7 @@ void test('a language loads from its module', async () => {
   const t = await loadTranslator('de-DE');
   assert.notEqual(DE, EN);
   assert.equal(t('common.cancel'), DE);
+  assert.equal(document.documentElement.lang, 'de', 'the page says which language it is in');
 });
 
 void test('a language that fails to load reads in English', async () => {

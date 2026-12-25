@@ -122,8 +122,13 @@ async function importLanguage(lang: string): Promise<Fields> {
   return promise;
 }
 
+/** Say which language the page is in, which decides the voice of a screen reader, the font and how words break. */
+function markLanguage(lang: string): void {
+  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = lang;
+}
+
 /**
- * Load the dictionary for a locale and return its `t` function.
+ * Load the dictionary for a locale and return its `t` function, the page marked as in its language.
  *
  * Unknown locales and files that fail to load fall back to English; if
  * English itself cannot be loaded the returned `t` echoes keys so the page
@@ -134,7 +139,9 @@ async function importLanguage(lang: string): Promise<Fields> {
 export async function loadTranslator(locale: string): Promise<Translator> {
   const lang = resolveLanguage(locale);
   try {
-    return makeT(await importLanguage(lang), lang);
+    const dict = await importLanguage(lang);
+    markLanguage(lang);
+    return makeT(dict, lang);
   } catch (e) {
     console.error(e);
     if (lang !== 'en') {
