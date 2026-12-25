@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "Tilbage",
     "actions": "Handlinger",
     "active": "Aktiv",
     "cancel": "Annuller",

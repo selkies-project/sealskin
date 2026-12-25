@@ -167,6 +167,8 @@ export interface HostApi {
   boot(): Promise<void>;
   /** The page the frame shows. */
   currentPage(): string;
+  /** Whether there was a connection when the last page but the connection page was asked for. */
+  connected(): boolean;
   /** The base the last served page was framed from, or null before one. */
   servedBase(): string | null;
 }
@@ -540,6 +542,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     openPage,
     boot,
     currentPage: () => page,
+    connected: () => Boolean(lastConfig?.serverIp && lastConfig.username),
     servedBase: () => lastBase,
   };
 }

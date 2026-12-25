@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "رجوع",
     "actions": "الإجراءات",
     "active": "نشط",
     "cancel": "إلغاء",

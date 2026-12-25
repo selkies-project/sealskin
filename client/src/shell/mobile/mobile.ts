@@ -82,7 +82,8 @@ hostApi = started;
 
 void App.addListener('backButton', () => {
   const page = started.currentPage();
-  if (page === 'popup' || page === 'connect') {
+  // The connection page is the first one only while there is no connection to go back to.
+  if (page === 'popup' || (page === 'connect' && !started.connected())) {
     void App.exitApp();
   } else {
     started.openPage('popup');

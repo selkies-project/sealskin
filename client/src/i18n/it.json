@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "Indietro",
     "actions": "Azioni",
     "active": "Attivo",
     "cancel": "Annulla",

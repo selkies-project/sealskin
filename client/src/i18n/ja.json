@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "戻る",
     "actions": "アクション",
     "active": "アクティブ",
     "cancel": "キャンセル",

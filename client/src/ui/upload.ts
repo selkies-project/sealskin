@@ -62,7 +62,7 @@ async function init(): Promise<void> {
     if (desc instanceof HTMLElement) desc.style.display = 'none';
   }
   if (info.shell === 'mobile' && header) {
-    addMobileBackButton(header, () => window.history.back()).style.fontSize = '1.5rem';
+    addMobileBackButton(header, t('common.back'), () => bridge.openPage('popup')).style.fontSize = '1.5rem';
   }
 
   applyTranslations(document.body, t, { html: true });

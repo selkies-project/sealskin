@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "Terug",
     "actions": "Acties",
     "active": "Actief",
     "cancel": "Annuleren",

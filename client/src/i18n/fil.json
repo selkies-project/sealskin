@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "Bumalik",
     "actions": "Mga Aksyon",
     "active": "Aktibo",
     "cancel": "Kanselahin",

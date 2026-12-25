@@ -278,3 +278,18 @@ void test('the focus stays in the panel a button of it brings, and goes to the p
   await onWindowMessage?.({ data: { sealskin: 1, id: 1, type: 'hello', payload: { bridge: 1 } }, source: iframe.contentWindow, origin: 'https://127.0.0.1:8443' });
   assert.equal(focused, iframe);
 });
+
+void test('the host knows whether there is a connection to go back to, reached or not', async () => {
+  let config: unknown = CONFIG;
+  const started = initHost({
+    shell: 'mobile',
+    transport: async ({ type }) => ({ success: true, data: type === 'getPublicConfig' ? config : 'https://127.0.0.1:8443', ...(type === 'getUiBase' ? { success: false, error: 'Could not reach it.' } : {}) }),
+  });
+  await settled(() => walk(panel).some((el) => el.tagName === 'H2'));
+  started.openPage('connect');
+  assert.deepEqual([started.currentPage(), started.connected()], ['connect', true]);
+  config = null;
+  started.openPage('popup');
+  await settled(() => started.currentPage() === 'connect');
+  assert.equal(started.connected(), false);
+});

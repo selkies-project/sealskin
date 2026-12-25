@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "Quay lại",
     "actions": "Hành động",
     "active": "Hoạt động",
     "cancel": "Hủy",

@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "뒤로",
     "actions": "작업",
     "active": "활성",
     "cancel": "취소",

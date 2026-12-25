@@ -210,14 +210,16 @@ export function addMobileSafeArea(): HTMLDivElement {
 /**
  * Prepend a back-arrow button to `header`.
  * @param header The page's header.
+ * @param label The button's name, which its arrow has not.
  * @param onClick What the button does.
  * @returns The button.
  */
-export function addMobileBackButton(header: HTMLElement, onClick: () => void): HTMLButtonElement {
+export function addMobileBackButton(header: HTMLElement, label: string, onClick: () => void): HTMLButtonElement {
   header.style.display = 'flex';
   header.style.alignItems = 'center';
   const backBtn = document.createElement('button');
   backBtn.className = 'mobile-back-btn';
+  backBtn.title = label;
   backBtn.innerHTML = '<i class="fas fa-arrow-left"></i>';
   backBtn.onclick = (e) => {
     e.preventDefault();

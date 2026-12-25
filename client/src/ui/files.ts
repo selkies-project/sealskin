@@ -888,7 +888,7 @@ async function init(): Promise<void> {
   if (info.shell === 'mobile') addMobileSafeArea();
   if (info.shell === 'mobile') {
     const header = document.querySelector('.sidebar-header');
-    if (header instanceof HTMLElement) addMobileBackButton(header, () => window.history.back());
+    if (header instanceof HTMLElement) addMobileBackButton(header, t('common.back'), () => bridge.openPage('popup'));
   }
 
   applyTranslations(document.body, t, { html: true });

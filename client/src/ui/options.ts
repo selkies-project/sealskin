@@ -6345,7 +6345,7 @@ async function init(): Promise<void> {
   if (info.shell !== 'extension') {
     const header = document.querySelector('.sidebar-header');
     // The web app's rail is always there to leave by.
-    if (header instanceof HTMLElement && info.shell === 'mobile') addMobileBackButton(header, () => bridge.openPage('popup'));
+    if (header instanceof HTMLElement && info.shell === 'mobile') addMobileBackButton(header, t('common.back'), () => bridge.openPage('popup'));
     $('how-to-card').style.display = 'none';
   }
   if (info.shell === 'mobile') applyMobileLayout();

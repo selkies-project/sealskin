@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "返回",
     "actions": "操作",
     "active": "启用",
     "cancel": "取消",

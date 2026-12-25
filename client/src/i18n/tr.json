@@ -9,6 +9,7 @@
     }
   },
   "common": {
+    "back": "Geri",
     "actions": "Eylemler",
     "active": "Aktif",
     "cancel": "İptal",
