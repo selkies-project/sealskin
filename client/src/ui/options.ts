@@ -31,7 +31,7 @@ import { openBakery, editBaked } from './bakery.ts';
 import { openBrowserPolicies } from './browser-policies.ts';
 import { openCollaborationProfiles } from './collaboration-profiles.ts';
 import {
-  announce, byCodeUnits, escapeHtml, formatBytes, formatDate, timeAgo, formatLogoSrc, hydrateLogos, showToast, tOr,
+  announce, byCodeUnits, escapeHtml, formatBytes, formatDate, timeAgo, forgetIcons, formatLogoSrc, hydrateLogos, showToast, tOr,
   addMobileSafeArea, addMobileBackButton, downloadBlob, currentLocale, apiUrl,
 } from '../lib/dom.ts';
 
@@ -4342,6 +4342,7 @@ async function refreshAppData(): Promise<void> {
     adminData.installedApps = recordsOf(installed);
     adminData.appTemplates = recordsOf(templates);
 
+    forgetIcons();
     renderAppStoreSelect();
     renderTable('installedApps');
 

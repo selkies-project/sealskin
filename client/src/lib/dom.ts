@@ -81,7 +81,15 @@ export const FALLBACK_LOGO: string = (() => {
   }
 })();
 
-const iconFlights = new Map<string, Promise<string>>();
+/** How long an uploaded icon is shown as it was fetched; one replaced meanwhile shows after. */
+const ICON_KEPT_MS = 60_000;
+/** The uploaded icons asked for, by address, and until when each stands. */
+const icons = new Map<string, { src: Promise<string>; until: number }>();
+
+/** Fetch every uploaded icon anew from here on, where the applications were just changed. */
+export function forgetIcons(): void {
+  icons.clear();
+}
 
 /**
  * Resolve an app logo reference to an `img` src. Every picture comes from the
@@ -95,13 +103,14 @@ export async function formatLogoSrc(logoData: string | null | undefined): Promis
   if (!logoData) return FALLBACK_LOGO;
   if (logoData.startsWith('/api/logos/') || logoData.startsWith('/api/branding/')) return apiUrl(logoData);
   if (logoData.startsWith('/api/app_icon/')) {
-    // One request per icon in flight; the browser queues copies of the same request one behind another.
-    let flight = iconFlights.get(logoData);
-    if (!flight) {
-      flight = fetchIcon(logoData).finally(() => iconFlights.delete(logoData));
-      iconFlights.set(logoData, flight);
-    }
-    return flight;
+    // The tiles are drawn anew at each letter of a search, and the browser queues copies of a request one behind another.
+    const kept = icons.get(logoData);
+    if (kept && Date.now() < kept.until) return kept.src;
+    const asked = { src: fetchIcon(logoData), until: Date.now() + ICON_KEPT_MS };
+    icons.set(logoData, asked);
+    const src = await asked.src;
+    if (src === FALLBACK_LOGO && icons.get(logoData) === asked) icons.delete(logoData);
+    return src;
   }
   return FALLBACK_LOGO;
 }

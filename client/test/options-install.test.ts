@@ -69,3 +69,20 @@ void test('a save that is answered late leaves the dialog opened since, and its 
   assert.equal(page.get('#install-app-name').value, 'Paint');
   assert.ok(page.get('.nav-link[data-tabname="AppStore"]').classList.contains('active'));
 });
+
+void test('an icon replaced in the dialog shows when it is opened again', async () => {
+  const own = { ...OFFICE, logo: '/api/app_icon/office' };
+  page.answers['/api/admin/apps/installed'] = [own];
+  page.answers['PUT /api/admin/apps/installed/office'] = own;
+  await openSection(page, 'InstalledApps');
+  page.get('#installed-apps-table button.warning').click();
+  // The first save makes the icon known, the last one replaces it.
+  for (const picture of ['b2xk', 'b2xk', 'bmV3']) {
+    page.answers['/api/app_icon/office'] = { icon_data_b64: picture };
+    page.get('#app-install-form button[type="submit"]').click();
+    await settle();
+    page.get('#installed-apps-table button.warning').click();
+    await settle();
+    assert.equal(page.get('#install-icon-preview').src, `data:image/png;base64,${picture}`);
+  }
+});
