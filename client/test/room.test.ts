@@ -134,3 +134,12 @@ void test('a network that is away uses up no attempt, and the room is back with 
   network.onLine = true;
   assert.equal(Socket.all.length, sockets + 20);
 });
+
+void test('an invitation copied twice keeps the name of its button', async () => {
+  invite.send('click');
+  await settle(20);
+  assert.notEqual(invite.textContent, 'Collaborator Invite Link');
+  invite.send('click');
+  await settle(1300);
+  assert.equal(invite.textContent, 'Collaborator Invite Link');
+});

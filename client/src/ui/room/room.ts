@@ -3057,8 +3057,8 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         inviteTile.querySelectorAll<HTMLElement>('.invite-copy').forEach((button) => {
             let resetTimer: ReturnType<typeof setTimeout> | undefined;
+            const label = button.textContent;
             const flash = (text: string): void => {
-                const label = button.textContent;
                 button.textContent = text;
                 clearTimeout(resetTimer);
                 resetTimer = setTimeout(() => {
