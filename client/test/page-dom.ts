@@ -3,6 +3,8 @@
  * tables and forms from markup of its own and finds its way in them: enough
  * of the DOM to parse it, select in it, and send events up through it. It
  * lays nothing out, and checks of a form only what it requires and its patterns.
+ * Compare its elements with `===` inside `assert.ok`: an `assert.equal` that
+ * fails writes out both with all they hang on, which takes gigabytes.
  * @module
  */
 import fs from 'node:fs';

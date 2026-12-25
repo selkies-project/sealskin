@@ -22,7 +22,7 @@ void test('a file that could not be handed over is said to be, and another can t
   };
   pick('wrong.txt');
   element('other-file-btn').send('click');
-  assert.equal(picks.at(-1), element('file-input'));
+  assert.ok(picks.at(-1) === element('file-input'), 'the button opens the picker');
   pick('right.txt');
   assert.equal(element('selected-filename').textContent, 'right.txt');
   element('confirm-upload-btn').send('click');

@@ -272,11 +272,11 @@ void test('the focus stays in the panel a button of it brings, and goes to the p
   focused = walk(panel).find((el) => el.textContent === en('retry'));
   await started.boot();
   assert.equal(title(), en('unreachableTitle'));
-  assert.equal(focused, panel.children[0]);
+  assert.ok(focused === panel.children[0], 'the focus is in the panel');
   base = { success: true, data: 'https://127.0.0.1:8443' };
   await started.boot();
   await onWindowMessage?.({ data: { sealskin: 1, id: 1, type: 'hello', payload: { bridge: 1 } }, source: iframe.contentWindow, origin: 'https://127.0.0.1:8443' });
-  assert.equal(focused, iframe);
+  assert.ok(focused === iframe, 'the focus is in the page');
 });
 
 void test('the host knows whether there is a connection to go back to, reached or not', async () => {

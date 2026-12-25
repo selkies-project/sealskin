@@ -144,7 +144,7 @@ void test('the room says with the buttons whether camera and microphone are on, 
   const page: unknown = document;
   if (page instanceof Stand) page.send('keydown', page, { key: 'Escape' });
   assert.equal(element('settings-modal-overlay').classes.has('hidden'), true);
-  assert.equal(Stand.focused, element('settings-btn'));
+  assert.ok(Stand.focused === element('settings-btn'), 'the focus is back on the button');
 });
 
 void test('an invitation copied twice keeps the name of its button', async () => {

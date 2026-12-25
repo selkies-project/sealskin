@@ -205,14 +205,14 @@ void test('the keyboard stays in an open window, and is back where it was once E
   opener.focus();
   opener.send('click');
   assert.equal(modal.style.display, 'block');
-  assert.equal(Stand.focused, controls[0]);
+  assert.ok(Stand.focused === controls[0], 'the first control has the focus');
   press({ key: 'Tab', shiftKey: true });
-  assert.equal(Stand.focused, controls[1], 'back from the first control to the last');
+  assert.ok(Stand.focused === controls[1], 'back from the first control to the last');
   press({ key: 'Tab', shiftKey: false });
-  assert.equal(Stand.focused, controls[0], 'on from the last control to the first');
+  assert.ok(Stand.focused === controls[0], 'on from the last control to the first');
   press({ key: 'Escape' });
   assert.equal(modal.style.display, 'none');
-  assert.equal(Stand.focused, opener);
+  assert.ok(Stand.focused === opener, 'the focus is back where it was');
 });
 
 void test('a folder opens with the keyboard, and its name and box are named for a screen reader', async () => {

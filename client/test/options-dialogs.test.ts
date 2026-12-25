@@ -24,7 +24,7 @@ void test('a dialog takes the focus, closes on Escape, and gives the focus back'
   page.press('Escape');
   await settle();
   assert.equal(modal.style.display, 'none');
-  assert.equal(page.focused(), edit);
+  assert.ok(page.focused() === edit, 'the focus is back on the button');
 });
 
 void test('every dialog says what it is, and has a button that closes it', () => {
