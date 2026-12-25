@@ -6,7 +6,8 @@
 //! Connect provider's configuration and keys, a SAML provider's metadata, the flows this server
 //! starts with each (bound to the browser by a cookie), and the logouts a provider announces.
 //!
-//! What the provider publishes is fetched at most once per [`CACHE_SECONDS`] unless asked again.
+//! What the provider publishes is fetched at most once per [`CACHE_SECONDS`] unless asked again;
+//! a SAML message its certificates do not verify asks again, once per [`SECOND_LOOK`] at most.
 //! A flow lasts [`FLOW_SECONDS`], each table keeping its newest [`MAX_PENDING`] entries. A logout
 //! token is checked against the provider's keys by aws-lc (RSA PKCS#1 and PSS, ECDSA, Ed25519),
 //! its claims as PyJWT checks them; a SAML logout by redirect is checked over the query as the
@@ -15,18 +16,22 @@
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
+use crate::server::App;
 use crate::settings::Settings;
 
 /// Seconds what a provider publishes is kept.
 pub const CACHE_SECONDS: f64 = 3600.0;
+/// The least time between two readings of a SAML provider's metadata for messages it does not
+/// verify, which anybody can send.
+pub const SECOND_LOOK: Duration = Duration::from_secs(60);
 /// Seconds a flow may take.
 pub const FLOW_SECONDS: f64 = 600.0;
 /// Seconds a grant of a finished flow may wait for its registration.
@@ -68,6 +73,8 @@ pub enum Failure {
     Value(String),
     /// A sign-in refused with its code (`failed`, `expired`, `browser`, `refused`).
     Refused(&'static str, String),
+    /// A message whose signature no certificate of the SAML provider's verifies.
+    Unverified(String),
     /// What no handler of the Python server takes: its plain 500.
     Unhandled(String),
 }
@@ -110,6 +117,7 @@ impl std::fmt::Display for Failure {
             | Self::Xml(why)
             | Self::Value(why)
             | Self::Refused(_, why)
+            | Self::Unverified(why)
             | Self::Unhandled(why) => formatter.write_str(why),
         }
     }
@@ -128,6 +136,8 @@ pub(super) fn now() -> f64 {
 pub struct Flows {
     tables: Mutex<Tables>,
     refreshing: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// When the SAML metadata was last read again for a message it did not verify; held while it is.
+    second_look: tokio::sync::Mutex<Option<Instant>>,
 }
 
 #[derive(Debug, Default)]
@@ -538,6 +548,60 @@ pub async fn idp(settings: &Settings, flows: &Flows, fresh: bool) -> Result<Idp,
     let found = parse_metadata(&fetch(&settings.saml_metadata_url).await?)?;
     flows.cache(&key, &idp_value(&found));
     Ok(found)
+}
+
+/// What `check` reads of a message with the SAML provider's metadata, and that metadata. Where
+/// it does not verify the message, the provider may have exchanged its signing key since it was
+/// read, and [`second_look`] has the message checked once more.
+///
+/// # Errors
+///
+/// No provider configured, metadata that could not be read, or what `check` refuses.
+pub async fn verified<T: Send + 'static>(
+    app: &Arc<App>,
+    check: impl Fn(&Idp) -> Result<T, Failure> + Send + Sync + 'static,
+) -> Result<(T, Idp), Failure> {
+    let check = Arc::new(check);
+    // Parsing and canonicalizing a posted document is CPU work of its size: off the runtime.
+    let checked = async |found: &Idp| {
+        let (check, found) = (check.clone(), found.clone());
+        tokio::task::spawn_blocking(move || check(&found))
+            .await
+            .map_err(|error| Failure::Unhandled(error.to_string()))?
+    };
+    let found = idp(&app.settings, &app.sso_flows, false).await?;
+    let unverified = match checked(&found).await {
+        Err(failure @ Failure::Unverified(_)) => failure,
+        answer => return Ok((answer?, found)),
+    };
+    // A task of its own: a sender who hangs up would otherwise spend the look and learn nothing.
+    let looking = app.clone();
+    let looked = tokio::spawn(async move { second_look(&looking, &found.certs).await });
+    let Some(found) = looked.await.ok().flatten() else {
+        return Err(unverified);
+    };
+    Ok((checked(&found).await?, found))
+}
+
+/// The SAML provider's metadata where it names other certificates than `tried`, read again once
+/// per [`SECOND_LOOK`]; messages that arrive meanwhile wait for what that reading finds.
+async fn second_look(app: &App, tried: &[Vec<u8>]) -> Option<Idp> {
+    let mut last = app.sso_flows.second_look.lock().await;
+    let kept = idp(&app.settings, &app.sso_flows, false).await.ok()?;
+    if kept.certs != tried {
+        return Some(kept);
+    }
+    if last.is_some_and(|at| at.elapsed() < SECOND_LOOK) {
+        return None;
+    }
+    *last = Some(Instant::now());
+    match idp(&app.settings, &app.sso_flows, true).await {
+        Ok(found) => (found.certs != tried).then_some(found),
+        Err(failure) => {
+            log::warn!("Could not read the SAML provider's metadata again: {failure}");
+            None
+        }
+    }
 }
 
 /// What `POST /api/admin/cluster/signin/test` answers for `oidc` or `saml`: what the provider
@@ -1181,40 +1245,32 @@ pub(super) fn parse_time(value: Option<&str>) -> Result<Option<f64>, Failure> {
 ///
 /// An unsigned, forged, misaddressed, or expired request.
 pub async fn saml_logout(
-    settings: &Settings,
-    flows: &Flows,
+    app: &Arc<App>,
     base_url: &str,
     raw_query: &str,
     form: &HashMap<String, String>,
 ) -> Result<(impl Fn(&Value) -> bool + use<>, String, Option<String>), Failure> {
-    let found = idp(settings, flows, false).await?;
     let malformed =
         |why: String| refused("failed", format!("the logout request is malformed: {why}"));
-    let (document, relay) = if let Some(request) = form
+    let (document, relay, found) = if let Some(request) = form
         .get("SAMLRequest")
         .filter(|request| !request.is_empty())
     {
-        let document = STANDARD
-            .decode(request)
-            .map_err(|error| malformed(error.to_string()))?;
-        let certs = found.certs.clone();
-        // Parsing and canonicalizing a posted document is CPU work of its size: off the runtime.
-        let signed = tokio::task::spawn_blocking(move || {
+        let request = request.clone();
+        let (signed, found) = verified(app, move |idp| {
+            let document = STANDARD
+                .decode(&request)
+                .map_err(|error| malformed(error.to_string()))?;
             let text =
                 super::xmldsig::text_of(&document).map_err(|refusal| malformed(refusal.0))?;
             let tree = super::xmldsig::parse(&text).map_err(|refusal| malformed(refusal.0))?;
-            super::xmldsig::verify(&tree, super::xmldsig::Location::Root, &certs, now()).map_err(
-                |refusal| {
-                    refused(
-                        "failed",
-                        format!("the signature does not verify: {refusal}"),
-                    )
-                },
-            )
+            super::xmldsig::verify(&tree, super::xmldsig::Location::Root, &idp.certs, now())
+                .map_err(|refusal| {
+                    Failure::Unverified(format!("the signature does not verify: {refusal}"))
+                })
         })
-        .await
-        .map_err(|error| Failure::Unhandled(error.to_string()))??;
-        (signed.into_bytes(), form.get("RelayState").cloned())
+        .await?;
+        (signed.into_bytes(), form.get("RelayState").cloned(), found)
     } else {
         let mut query: HashMap<&str, &str> = HashMap::new();
         for pair in raw_query.split('&') {
@@ -1222,18 +1278,24 @@ pub async fn saml_logout(
                 query.insert(name, value);
             }
         }
-        if !redirect_signature_valid(raw_query, &found.certs) {
-            return Err(refused(
-                "failed",
-                "the logout request is not signed by the provider",
-            ));
-        }
+        let signed = raw_query.to_owned();
+        let ((), found) = verified(app, move |idp| {
+            if redirect_signature_valid(&signed, &idp.certs) {
+                Ok(())
+            } else {
+                Err(Failure::Unverified(
+                    "the logout request is not signed by the provider".into(),
+                ))
+            }
+        })
+        .await?;
         let document = inflated(&unquote_plus(
             query.get("SAMLRequest").copied().unwrap_or_default(),
         ))?;
         (
             document,
             query.get("RelayState").map(|relay| unquote_plus(relay)),
+            found,
         )
     };
     let text = String::from_utf8(document).map_err(|error| malformed(error.to_string()))?;

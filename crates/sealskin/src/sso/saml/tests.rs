@@ -42,7 +42,9 @@ fn responses_yield_the_assertion_python_reads_or_are_refused_as_there() {
         read += 1;
         let same = match (&ours, expected.get("refused")) {
             (Ok(found), None) => expected.get("error").is_none() && found == expected,
-            (Err(Failure::Refused(code, _)), Some(python)) => python == code,
+            (Err(failure @ (Failure::Refused(..) | Failure::Unverified(_))), Some(python)) => {
+                python == failure.code()
+            }
             (Err(_), None) => expected.get("error").is_some(),
             _ => false,
         };

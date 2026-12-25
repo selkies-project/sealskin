@@ -44,8 +44,9 @@ pub(crate) struct Provider {
     token_calls: Vec<HashMap<String, String>>,
     /// What UserInfo answers; none is published while this is `None`.
     userinfo: Option<Value>,
-    /// The SAML metadata served at `/saml/metadata.xml`.
+    /// The SAML metadata served at `/saml/metadata.xml`, and how often it was.
     saml_metadata: String,
+    saml_metadata_reads: usize,
     /// The client's identifier and secret as `/token` takes them from HTTP Basic.
     client: &'static str,
 }
@@ -125,7 +126,10 @@ impl Provider {
                     }] }),
                 ))
             }
-            ("GET", "/saml/metadata.xml") => Some((200, Value::String(self.saml_metadata.clone()))),
+            ("GET", "/saml/metadata.xml") => {
+                self.saml_metadata_reads += 1;
+                Some((200, Value::String(self.saml_metadata.clone())))
+            }
             ("GET", "/userinfo") if authorization == Some("Bearer at-1") => {
                 Some((200, self.userinfo.clone().unwrap_or_default()))
             }
@@ -180,6 +184,7 @@ pub(crate) async fn provider() -> Shared {
         token_calls: Vec::new(),
         userinfo: None,
         saml_metadata: String::new(),
+        saml_metadata_reads: 0,
         client: "sealskin:s3cret",
     }));
     let served = shared.clone();
@@ -1833,6 +1838,109 @@ async fn a_signed_logout_request_ends_the_saml_sign_in() {
         "{location}"
     );
     assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// A LogoutRequest by redirect for alice's session `session`, signed by `saml`'s key.
+fn signed_logout_redirect(saml: &SamlIdp, session: &str) -> String {
+    let query = logout_redirect(
+        &saml.entity,
+        "alice",
+        session,
+        "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+    );
+    let signed = EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_ASN1_SIGNING, &saml.pkcs8)
+        .expect("a key")
+        .sign(&SystemRandom::new(), query.as_bytes())
+        .expect("signed");
+    with_signature(&query, signed.as_ref())
+}
+
+/// A LogoutRequest by form for alice's session `session`, signed by `saml`'s key.
+async fn slo_form(app: &crate::api::Shared, saml: &SamlIdp, session: &str) -> StatusCode {
+    let body = form_body(&[(
+        "SAMLRequest",
+        &STANDARD.encode(saml.logout("alice", session)),
+    )]);
+    call_full(app, "POST", "/api/auth/saml/slo", &form_headers(), &body)
+        .await
+        .0
+}
+
+#[tokio::test]
+async fn a_response_signed_with_the_saml_providers_new_key_signs_in() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = saml_server(state.path(), &idp, &[]);
+    saml_signed_in(&app, &SamlIdp::publish(&idp), 1).await;
+    let exchanged = SamlIdp::publish(&idp);
+    let (_, relay, request) = saml_begin(&app).await;
+    let location = post_acs(&app, &exchanged.response(&request, "alice", 2), &relay).await;
+    assert!(
+        location.starts_with("/api/auth/saml/done?ticket="),
+        "{location}"
+    );
+}
+
+#[tokio::test]
+async fn a_logout_signed_with_the_saml_providers_new_key_ends_the_sign_in() {
+    let idp = provider().await;
+    for by_form in [true, false] {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = saml_server(state.path(), &idp, &[]);
+        let client = saml_signed_in(&app, &SamlIdp::publish(&idp), 1).await;
+        let exchanged = SamlIdp::publish(&idp);
+        let status = if by_form {
+            slo_form(&app, &exchanged, "s-1").await
+        } else {
+            slo(&app, &signed_logout_redirect(&exchanged, "s-1"))
+                .await
+                .0
+        };
+        assert_eq!(status, StatusCode::SEE_OTHER, "by form: {by_form}");
+        assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn a_stranger_has_the_saml_metadata_read_again_once_a_minute_at_most() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let saml = SamlIdp::publish(&idp);
+    let app = saml_server(state.path(), &idp, &[]);
+    let stranger = SamlIdp {
+        key: key(),
+        entity: saml.entity.clone(),
+        pkcs8: rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .expect("a key")
+            .serialize_der(),
+    };
+    let reads = || idp.lock().expect("the provider").saml_metadata_reads;
+    let (_, relay, request) = saml_begin(&app).await;
+    assert_eq!(reads(), 1);
+    // Sent at once, they wait for the one reading.
+    let (document, query) = (
+        stranger.response(&request, "alice", 1),
+        signed_logout_redirect(&stranger, "s-1"),
+    );
+    let (location, (redirect, _), form) = tokio::join!(
+        post_acs(&app, &document, &relay),
+        slo(&app, &query),
+        slo_form(&app, &stranger, "s-1"),
+    );
+    assert_eq!(
+        (location.as_str(), redirect, form),
+        (
+            "/#sso-error=failed",
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST
+        )
+    );
+    assert_eq!(reads(), 2);
+    // Within the minute nothing has it read again, a new key of the provider's included.
+    let exchanged = SamlIdp::publish(&idp);
+    assert_eq!(
+        slo_form(&app, &exchanged, "s-1").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(reads(), 2);
 }
 
 #[tokio::test]

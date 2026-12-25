@@ -250,24 +250,24 @@ pub(super) async fn saml_acs(
             text("SAMLResponse"),
         )
         .map_err(|_| Failure::Refused("failed", "the response is not base64".into()))?;
-        let idp = provider::idp(&app.settings, &app.sso_flows, false).await?;
+        let binding = flow
+            .get("binding")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
         let reading = app.clone();
-        // Parsing and canonicalizing a posted document is CPU work of its size: off the runtime.
-        let asserted = tokio::task::spawn_blocking(move || {
+        let (asserted, _) = provider::verified(&app, move |idp| {
             let expected = saml::Expected::of(&flow);
             saml::read_assertion(
                 &document,
                 &expected,
-                &idp,
+                idp,
                 &reading.settings,
                 &reading.sso_flows,
                 crate::running::now(),
             )
-            .map(|asserted| (asserted, flow))
         })
-        .await
-        .map_err(|error| Failure::Unhandled(error.to_string()))?;
-        let (asserted, flow) = asserted?;
+        .await?;
         let identity = {
             let directory = app
                 .users
@@ -275,11 +275,7 @@ pub(super) async fn saml_acs(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             oidc::identity(&directory, &app.settings, asserted)?
         };
-        let binding = flow
-            .get("binding")
-            .and_then(|value| value.as_str())
-            .unwrap_or_default();
-        Ok::<String, Failure>(app.sso_flows.issue_ticket(identity, binding))
+        Ok::<String, Failure>(app.sso_flows.issue_ticket(identity, &binding))
     };
     match checked.await {
         Ok(ticket) => {
@@ -442,7 +438,7 @@ pub(super) async fn saml_logout(State(app): State<Shared>, request: Request) -> 
     } else {
         std::collections::HashMap::new()
     };
-    match provider::saml_logout(&app.settings, &app.sso_flows, &base, &query, &fields).await {
+    match provider::saml_logout(&app, &base, &query, &fields).await {
         Ok((ends, url, name_id)) => {
             end_sign_ins(&app, ends, Some(name_id.as_deref()));
             match HeaderValue::from_str(&url) {

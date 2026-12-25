@@ -113,8 +113,9 @@ pub fn signed_assertion<T>(
     } else {
         Location::Assertion
     };
-    let signed = xmldsig::verify(&tree, location, certs, now)
-        .map_err(|refusal| failed(format!("the signature does not verify: {refusal}")))?;
+    let signed = xmldsig::verify(&tree, location, certs, now).map_err(|refusal| {
+        Failure::Unverified(format!("the signature does not verify: {refusal}"))
+    })?;
     let signed_tree = xmldsig::parse(&signed)
         .map_err(|refusal| failed(format!("the signed part is not XML: {refusal}")))?;
     let signed_root = signed_tree.root_element();

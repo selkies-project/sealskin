@@ -184,7 +184,9 @@ the assertion; encrypted assertions are not supported. The signature may be
 RSA, ECDSA, or ML-DSA-44, -65, or -87 (the post-quantum signature, with or
 without a `SignatureContext`); SHA-1 is refused. The
 metadata may carry several signing certificates, an ML-DSA one beside a
-classical one while the provider moves over, and each is tried in turn. A
+classical one while the provider moves over, and each is tried in turn; where
+none made a signature, the metadata is read again, once a minute at most, so a
+signing key the provider exchanged is taken without a restart. A
 logout request by redirect may name an ML-DSA `SigAlg` as well. The sign-in
 lasts until the assertion's `SessionNotOnOrAfter`, or until the provider sends
 a signed logout request.

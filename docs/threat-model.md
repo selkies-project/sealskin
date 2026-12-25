@@ -70,7 +70,8 @@
   canonical bytes the one reference of its signature covers, that reference resolved by ID with an ambiguous ID
   refused, the signature held to the XML Signature schema and checked against a certificate of the provider's
   metadata valid at the time (a key value beside it naming the same key; an ML-DSA one under the
-  `SignatureContext` the signed `SignatureMethod` carries, so one made for another context is refused), SHA-1
+  `SignatureContext` the signed `SignatureMethod` carries, so one made for another context is refused; one no
+  certificate verifies has the server read that metadata again, once a minute at most whoever sends it), SHA-1
   and HMAC refused, and no
   document type or entity read; any XML the server parses (provider metadata and messages, a widget's feed, a
   store's listing) costs time near-linear in its size and memory bounded by `xml::NAMESPACES_LIMIT` namespace
