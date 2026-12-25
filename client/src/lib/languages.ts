@@ -3,6 +3,8 @@
  * @module
  */
 
+import { localeOf } from './locale.ts';
+
 /** Every locale a session's image carries, by the name the launchers show it under. */
 export const supportedLangs: Readonly<Record<string, string>> = {
   "Default (en_US)": "en_US.UTF-8",
@@ -269,23 +271,24 @@ export const supportedLangs: Readonly<Record<string, string>> = {
   "zu_ZA.UTF-8": "zu_ZA.UTF-8"
 };
 
+/** The languages whose session locales go by a narrower name than the browsers' own. */
+const SESSION_NAMES: Readonly<Record<string, string | undefined>> = { no: 'nb', chm: 'mhr' };
+
 /**
- * The session locale nearest a browser locale, as the launcher has always picked it.
- * @param locale A browser locale such as `pt-BR` or `en_US`.
+ * The session locale nearest a browser locale: the language's in its region, where the language is written there as the
+ * locale says, else in the region most of those who write it so live in.
+ * @param locale A browser locale such as `pt-BR`, `en_US`, or `zh-Hant-TW`.
  * @returns A value of `supportedLangs`.
  */
 export function defaultLanguage(locale: string): string {
-  const [lang = 'en', region = ''] = String(locale || 'en').replace('_', '-').split('-');
-  const langCode = lang.toLowerCase();
-  const regionCode = region.toUpperCase();
+  const wanted = localeOf(locale)?.maximize();
+  if (!wanted) return 'en_US.UTF-8';
+  const { language, script, region } = wanted;
   const values = Object.values(supportedLangs);
-  const exact = `${langCode}_${regionCode}.UTF-8`;
-  if (values.includes(exact)) return exact;
-  const primaries: Record<string, string | undefined> = {
-    es: 'ES', fr: 'FR', pt: 'BR', de: 'DE', it: 'IT', ru: 'RU', ja: 'JP', ko: 'KR', th: 'TH',
-    zh: regionCode === 'TW' || regionCode === 'HK' ? regionCode : 'CN',
-  };
-  const primary = primaries[langCode];
-  if (primary && values.includes(`${langCode}_${primary}.UTF-8`)) return `${langCode}_${primary}.UTF-8`;
-  return values.find((value) => value.startsWith(`${langCode}_`)) || 'en_US.UTF-8';
+  const prefix = `${SESSION_NAMES[language] ?? language}_`;
+  const local = `${prefix}${region}.UTF-8`;
+  if (region && values.includes(local) && new Intl.Locale(language, { region }).maximize().script === script) return local;
+  const likely = `${prefix}${new Intl.Locale(language, { script }).maximize().region}.UTF-8`;
+  if (values.includes(likely)) return likely;
+  return values.find((value) => value.startsWith(prefix)) ?? 'en_US.UTF-8';
 }

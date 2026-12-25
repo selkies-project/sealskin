@@ -13,7 +13,7 @@ import { byId as $, closestTo, findById, inputText, query, queryAll, textOf, typ
 import { postLaunch } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { browserTimezone } from '../lib/timezone.ts';
-import { supportedLangs } from '../lib/languages.ts';
+import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
 import { namedBy, reachableSessionOrigin, sessionHost, sessionsOutOfReach } from '../lib/session-origin.ts';
 import { confirmDialog, holdFocus } from '../lib/modal.ts';
@@ -1448,9 +1448,7 @@ async function openWebLab(): Promise<void> {
   if (!language.options.length) {
     language.innerHTML = Object.entries(supportedLangs)
       .map(([name, value]) => `<option value="${escapeHtml(value)}">${escapeHtml(name)}</option>`).join('');
-    const [lang, region = ''] = currentLocale().split('-');
-    const wanted = `${lang.toLowerCase()}_${region.toUpperCase()}.UTF-8`;
-    language.value = Object.values(supportedLangs).includes(wanted) ? wanted : 'en_US.UTF-8';
+    language.value = defaultLanguage(currentLocale());
   }
   if (adminData.installedApps.length === 0) await refreshAppData();
   populateWebLab();

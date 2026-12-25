@@ -9,7 +9,7 @@ import { secureFetch, getContextBlob, uploadInChunks } from '../lib/api.ts';
 import { byId, closestTo, findById, query, queryAll, valueIn } from '../lib/elements.ts';
 import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
-import { supportedLangs } from '../lib/languages.ts';
+import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { announce, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale } from '../lib/dom.ts';
 import { confirmDialog } from '../lib/modal.ts';
@@ -377,7 +377,6 @@ function updateDynamicForms(): void {
 }
 
 function populateLanguageDropdown(): void {
-  const browserLang = currentLocale();
   languageSelect.innerHTML = '';
 
   const defaultOption = document.createElement('option');
@@ -392,31 +391,7 @@ function populateLanguageDropdown(): void {
     languageSelect.appendChild(option);
   }
 
-  const langCode = browserLang.split('-')[0].toLowerCase();
-  const regionCode = (browserLang.split('-')[1] || '').toUpperCase();
-  const values = Object.values(supportedLangs);
-
-  const exactMatchKey = `${langCode}_${regionCode}.UTF-8`;
-  if (values.includes(exactMatchKey)) {
-    languageSelect.value = exactMatchKey;
-    return;
-  }
-
-  const primaryRegionMap: Record<string, string | undefined> = {
-    es: 'ES', fr: 'FR', pt: 'BR', de: 'DE', it: 'IT', ru: 'RU', ja: 'JP', ko: 'KR', th: 'TH',
-    zh: regionCode === 'TW' || regionCode === 'HK' ? regionCode : 'CN',
-  };
-  const primaryRegion = primaryRegionMap[langCode];
-  if (primaryRegion) {
-    const primaryMatchKey = `${langCode}_${primaryRegion}.UTF-8`;
-    if (values.includes(primaryMatchKey)) {
-      languageSelect.value = primaryMatchKey;
-      return;
-    }
-  }
-
-  const firstAvailable = values.find((val) => val.startsWith(`${langCode}_`));
-  languageSelect.value = firstAvailable || 'en_US.UTF-8';
+  languageSelect.value = defaultLanguage(currentLocale());
 }
 
 const nodeName = (id: unknown): unknown => {
