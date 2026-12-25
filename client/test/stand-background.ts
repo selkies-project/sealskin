@@ -174,8 +174,8 @@ export class StandBrowser {
 
   /** Request an address of the extension from its service worker. */
   request(path: string): Promise<Response> {
-    return new Promise((resolve, reject) => {
-      this.#requests.fire({ request: { url: `chrome-extension://sealskin${path}` }, respondWith: (answer: Promise<Response>) => { answer.then(resolve, reject); } });
+    return new Promise((resolve) => {
+      this.#requests.fire({ request: { url: `chrome-extension://sealskin${path}` }, respondWith: (answer: Response | Promise<Response>) => { resolve(answer); } });
     });
   }
 }

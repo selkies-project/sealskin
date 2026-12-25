@@ -22,6 +22,7 @@
  */
 
 import type { FetchOptions } from '../lib/bridge.ts';
+import { attachmentHeaders } from '../lib/attachment.ts';
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
 import { hasNamesUnder, namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
@@ -945,49 +946,37 @@ if (isServiceWorker) {
   });
 }
 
-async function handleStreamingDownload(request: Request): Promise<Response> {
-  const url = new URL(request.url);
-  const home = url.searchParams.get('home');
-  const path = String(url.searchParams.get('path'));
-  const filename = url.searchParams.get('filename') || path.split('/').pop();
-
-  try {
-    const stream = new ReadableStream({
-      async start(controller) {
-        let chunkIndex = 0;
-        let isLastChunk = false;
-        try {
-          while (!isLastChunk) {
-            const params = new URLSearchParams({ path, chunk_index: String(chunkIndex) });
-            const apiUrl = `/api/files/download/chunk/${home}?${params.toString()}`;
-            const response = await secureFetchInBackground(apiUrl, { method: 'GET' });
-            if (!isRecord(response)) throw new TypeError('The server answered no chunk.');
-
-            if (typeof response.chunk_data_b64 === 'string' && response.chunk_data_b64) {
-              const binaryString = atob(response.chunk_data_b64);
-              const len = binaryString.length;
-              const bytes = new Uint8Array(len);
-              for (let i = 0; i < len; i++) {
-                bytes[i] = binaryString.charCodeAt(i);
-              }
-              controller.enqueue(bytes);
-            }
-            isLastChunk = Boolean(response.is_last_chunk);
-            chunkIndex++;
+/**
+ * Answer the file manager's download with the file as the browser takes it:
+ * each chunk is asked for once the one before it is on its way to the disk.
+ */
+function handleStreamingDownload(request: Request): Response {
+  const { searchParams } = new URL(request.url);
+  const home = searchParams.get('home');
+  const path = String(searchParams.get('path'));
+  let index = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        // A pull that hands over nothing is not repeated, so an empty chunk is passed over here.
+        for (let sent = false; !sent;) {
+          const params = new URLSearchParams({ path, chunk_index: String(index++) });
+          const chunk = await whileAwake(() => secureFetchInBackground(`/api/files/download/chunk/${home}?${params}`));
+          if (!isRecord(chunk)) throw new TypeError('The server answered no chunk.');
+          if (typeof chunk.chunk_data_b64 === 'string' && chunk.chunk_data_b64) {
+            controller.enqueue(Uint8Array.from(atob(chunk.chunk_data_b64), (c) => c.charCodeAt(0)));
+            sent = true;
           }
-          controller.close();
-        } catch (error) {
-          console.error('[SealSkin BG] Streaming download failed:', error);
-          controller.error(error);
+          if (chunk.is_last_chunk) {
+            controller.close();
+            sent = true;
+          }
         }
+      } catch (error) {
+        console.error('[SealSkin BG] Streaming download failed:', error);
+        controller.error(error);
       }
-    });
-
-    return new Response(stream, {
-      headers: { 'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Type': 'application/octet-stream' }
-    });
-  } catch (error) {
-    console.error('[SealSkin BG] Failed to create download stream response:', error);
-    return new Response(`Streaming download failed: ${messageOf(error)}`, { status: 500 });
-  }
+    },
+  });
+  return new Response(stream, { headers: attachmentHeaders(searchParams.get('filename') || path.split('/').pop() || 'file') });
 }

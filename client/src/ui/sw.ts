@@ -8,6 +8,7 @@
  * cached, so every page still comes from the server.
  * @module
  */
+import { attachmentHeaders } from '../lib/attachment.ts';
 import { storePendingFile, storeShared } from '../lib/context-store.ts';
 import { fields } from '../lib/narrow.ts';
 
@@ -50,18 +51,6 @@ interface Download {
 
 const downloads = new Map<string, Download>();
 
-/** A download response; WebKit names the file right only with both filename forms. */
-function attachment({ filename, stream }: Download): Response {
-  const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
-  const encoded = encodeURIComponent(filename).replace(/'/g, '%27');
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`,
-    },
-  });
-}
-
 self.addEventListener('install', () => worker.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(worker.clients.claim()));
 // A message with no stream only keeps the worker running while a download streams.
@@ -79,7 +68,7 @@ self.addEventListener('fetch', (event) => {
   const id = url.slice(url.lastIndexOf('/') + 1);
   const download = downloads.get(id);
   if (download && url === new URL(`download/${id}`, worker.registration.scope).href) {
-    event.respondWith(attachment(download));
+    event.respondWith(new Response(download.stream, { headers: attachmentHeaders(download.filename) }));
     downloads.delete(id);
   }
 });
