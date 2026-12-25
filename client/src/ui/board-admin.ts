@@ -418,7 +418,7 @@ export function attachAdmin(core: AdminCore): void {
         if (!made.name) throw new Error(t('web.board.needName'));
         await change('widgets', (widgets) => withItem(widgets, made));
         await core.reload();
-        void libraryWindow();
+        await libraryWindow(form);
         return false;
       },
     });
@@ -468,14 +468,19 @@ export function attachAdmin(core: AdminCore): void {
       confirm: t('web.board.import'),
       onConfirm: async (win) => {
         const made = fields(await host.fetch('/api/admin/dashboards/widgets/homepage', { method: 'POST', body: JSON.stringify({ text: control(win, 'yaml').value }) }));
-        widgetWindow({ ...item, type: 'api', config: made.config, refresh: made.refresh });
+        if (win.isConnected) widgetWindow({ ...item, type: 'api', config: made.config, refresh: made.refresh });
         return false;
       },
     });
   }
 
-  async function libraryWindow(): Promise<void> {
+  /**
+   * Show the widget library.
+   * @param before The window it takes the place of; one closed by the time the library is read keeps it from opening.
+   */
+  async function libraryWindow(before?: HTMLElement): Promise<void> {
     await load();
+    if (before && !before.isConnected) return;
     const rows = data.widgets.length ? data.widgets.map((widget) => `
       <li data-id="${escapeHtml(widget.id)}"><i class="fas ${WIDGET_ICONS[String(widget.type)] || 'fa-puzzle-piece'}"></i>
         <span class="row-name"><b>${escapeHtml(widget.name)}</b><small>${escapeHtml(`${t(`web.board.types.${widget.type}`)} · ${audience(widget).join(', ') || t('web.board.nobody')}`)}</small></span>
@@ -504,7 +509,7 @@ export function attachAdmin(core: AdminCore): void {
       } catch (error) {
         host.notify(messageOf(error) ?? '', true);
       }
-      return libraryWindow();
+      return libraryWindow(win);
     });
   }
 

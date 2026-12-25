@@ -66,7 +66,7 @@ export class Element_ {
       get: (_, name) => this.attributes.get(`data-${dashed(String(name))}`),
       set: (_, name, value) => { this.attributes.set(`data-${dashed(String(name))}`, String(value)); return true; },
       has: (_, name) => this.attributes.has(`data-${dashed(String(name))}`),
-      deleteProperty: (_, name) => this.attributes.delete(`data-${dashed(String(name))}`),
+      deleteProperty: (_, name) => { this.attributes.delete(`data-${dashed(String(name))}`); return true; },
       ownKeys: () => [...this.attributes.keys()].filter((name) => name.startsWith('data-')).map((name) => name.slice(5).replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())),
       getOwnPropertyDescriptor: (_, name) => ({ configurable: true, enumerable: true, value: this.attributes.get(`data-${dashed(String(name))}`) }),
     });
@@ -106,6 +106,7 @@ export class Element_ {
   get id(): string { return this.getAttribute('id') ?? ''; }
   set id(id: string) { this.setAttribute('id', id); }
   get type(): string { return this.getAttribute('type') ?? (this.tagName === 'BUTTON' ? 'submit' : 'text'); }
+  set type(kind: string) { this.setAttribute('type', kind); }
   get title(): string { return this.getAttribute('title') ?? ''; }
   set title(text: string) { this.setAttribute('title', text); }
   get placeholder(): string { return this.getAttribute('placeholder') ?? ''; }
@@ -299,7 +300,7 @@ export interface Page {
 /**
  * Stand a page of the web app up on its own markup, in place of a browser's.
  * @param file The page's file under `src/ui`.
- * @param answers What the server answers, by `METHOD address`, or by the address for any method; the test may change it.
+ * @param answers What the server answers, by `METHOD address`, or by the address for any method, and the shell, by the request's type; the test may change it.
  * @returns The page.
  */
 export function openPage(file: string, answers: Answers): Page {
@@ -317,7 +318,12 @@ export function openPage(file: string, answers: Answers): Page {
       const { sealskin, id, type, payload } = fields(message);
       const tell = (ok: boolean, data: unknown): void => { spoke = performance.now(); setTimeout(() => { spoke = performance.now(); hear({ data: { sealskin, id, ok, data, error: ok ? '' : String(fields(data).message) }, source: parent, origin }); }, 1); };
       if (type === 'hello') { tell(true, { shell: 'web', locale: 'en', capabilities: {}, config: { serverIp: 'seal.example.org', sessionPort: 443, username: 'ada', userSettings: {} }, ...fields(answers.hello) }); return; }
-      if (type !== 'secureFetch') { tell(true, {}); return; }
+      if (type !== 'secureFetch') {
+        // The shell's own answers are listed by the request's type.
+        const given = answers[String(type)];
+        Promise.resolve(typeof given === 'function' ? Reflect.apply(given, undefined, [payload]) : given).then((data) => { tell(true, data ?? {}); }, (error: unknown) => { tell(false, error); });
+        return;
+      }
       const { url, options } = fields(payload);
       const { method, body: sent } = fields(options);
       const call = { method: String(method), url: String(url), body: typeof sent === 'string' ? JSON.parse(sent) as unknown : undefined };

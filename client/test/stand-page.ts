@@ -34,6 +34,7 @@ export class Stand {
   parentElement: Stand | null = null;
   firstElementChild: Stand | null = null;
   clientWidth = 1200;
+  isConnected = true;
   /** What this element's `closest` and `querySelectorAll` answer, by selector. */
   near = new Map<string, Stand>();
   inside = new Map<string, Stand[]>();

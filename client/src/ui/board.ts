@@ -671,7 +671,8 @@ export function createBoard(host: BoardHost): Dashboard {
     const submit = (): Promise<void> => holding(query(win, '[data-role="confirm"]', 'button'), async () => {
       fail('');
       try {
-        if (onConfirm && (await onConfirm(win, fail)) !== false) closeWindow();
+        // One closed before the answer leaves the window opened since alone.
+        if (onConfirm && (await onConfirm(win, fail)) !== false && win.isConnected) closeWindow();
       } catch (error) {
         fail(messageOf(error) ?? '');
       }
