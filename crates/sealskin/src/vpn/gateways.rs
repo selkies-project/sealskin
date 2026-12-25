@@ -769,6 +769,11 @@ async fn teardown(client: &Client, app: &App, key: &str) -> Result<(), Failure> 
     let name = name_of(key);
     if let Some(container) = inspect(client, "containers", &name).await? {
         let id = escaped(container["Id"].as_str().unwrap_or_default());
+        // Docker kills what it removes by force. Podman first asks it to stop and waits 10 s for
+        // that, which the gateway's shell does not heed.
+        let _ = client
+            .call(Method::POST, &format!("/containers/{id}/kill"), None)
+            .await;
         let path = format!(
             "/containers/{id}?{}",
             query(&[("v", "True"), ("link", "False"), ("force", "True")])

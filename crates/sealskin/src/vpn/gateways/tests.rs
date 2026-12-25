@@ -605,6 +605,25 @@ async fn a_launch_in_progress_holds_the_gateway_against_a_release() {
 }
 
 #[tokio::test]
+async fn a_gateway_nobody_uses_is_killed_and_not_asked_to_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    let record = wireguard("mullvad", 0);
+    let (_, key, _) = gateway_of(
+        &running,
+        &record,
+        "running",
+        "healthy",
+        "2026-10-14T00:00:00Z",
+    );
+    release(&app, &json!({ "key": key })).await;
+    assert_eq!(
+        fleet(&running, |fleet| fleet.removed[0].actions.clone()),
+        ["kill", "remove"]
+    );
+}
+
+#[tokio::test]
 async fn reconcile_leaves_a_gateway_a_launch_holds() {
     let dir = tempfile::tempdir().unwrap();
     let (app, running) = on_docker(dir.path(), &[]).await;
@@ -845,7 +864,7 @@ async fn a_gateway_nobody_uses_is_rebuilt() {
         .unwrap();
     fleet(&running, |fleet| {
         let removed: Vec<_> = fleet.removed.iter().filter(|gone| gone.id == old).collect();
-        assert_eq!(removed[0].actions, ["remove"]);
+        assert_eq!(removed[0].actions, ["kill", "remove"]);
         assert_ne!(fleet.containers[&name].id, old);
         assert_eq!(fleet.containers[&name].actions, ["start"]);
     });

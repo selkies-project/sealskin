@@ -3,9 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The containers and networks of a stand-in engine, for the cases of gateways: gateways made,
-//! inspected, started, restarted, and removed, their networks made, joined, and removed, and the
-//! one-shot helpers run in a namespace, each recorded. The engine's version, ping, and images are
-//! the stand-in's own.
+//! inspected, started, restarted, killed, and removed, their networks made, joined, and removed,
+//! and the one-shot helpers run in a namespace, each recorded. The engine's version, ping, and
+//! images are the stand-in's own.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,7 +40,7 @@ pub(crate) struct Container {
     pub command: Value,
     /// Its address on each network it is on.
     pub networks: BTreeMap<String, String>,
-    /// What was done to it: `start`, `restart`, `remove`, or `remove, keeping its volumes`.
+    /// What was done to it: `start`, `restart`, `kill`, `remove`, or `remove, keeping its volumes`.
     pub actions: Vec<String>,
     /// The body that made it.
     pub made: Value,
@@ -290,6 +290,13 @@ impl Fleet {
         let answer = match (method, rest) {
             ("GET", ["json"]) => Reply::Json(200, self.inspected(&name)),
             ("POST", [action @ ("start" | "restart")]) => self.start(&name, action),
+            ("POST", ["kill"]) => {
+                if let Some(container) = self.containers.get_mut(&name) {
+                    container.actions.push("kill".into());
+                    container.status = "exited".into();
+                }
+                Reply::Text(204, String::new())
+            }
             ("POST", ["update"]) => {
                 self.updates.push((name, body.clone()));
                 Reply::Json(200, json!({ "Warnings": [] }))
