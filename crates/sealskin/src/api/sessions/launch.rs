@@ -206,7 +206,7 @@ async fn launch_home(app: &Shared, body: &Map<String, Value>, user: &SignedIn) -
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        return Some(format!("auto-{}", sanitize_for_filename(name)));
+        return Some(auto_home(app, &user.username, name));
     }
     home.filter(|home| !home.is_empty())
 }
@@ -770,6 +770,33 @@ fn sanitize_for_filename(name: &str) -> String {
     }
 }
 
+/// The user's home directory of an application, by the application's name. Names that are not
+/// ASCII would share one, as a directory's name takes no other letters: theirs ends in a hash,
+/// unless the user has the directory without it, whose files the application goes on with.
+fn auto_home(app: &Shared, username: &str, name: &str) -> String {
+    let plain = format!("auto-{}", sanitize_for_filename(name));
+    let name = name.trim().to_lowercase();
+    if name.is_ascii() {
+        return plain;
+    }
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, name.as_bytes());
+    let hash: String = hash.as_ref()[..4]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let own = format!("{plain}-{hash}");
+    let homes = homes::homes_of(
+        Path::new(&app.settings.storage_path),
+        Path::new(&app.settings.cluster_path),
+        username,
+    );
+    if homes.contains(&plain) && !homes.contains(&own) {
+        plain
+    } else {
+        own
+    }
+}
+
 /// `shutil.copytree` with links kept as links: every entry's mode and times kept as `copy2` and
 /// `copystat` keep them; what cannot be copied is left out, the rest copied, and the errors logged.
 fn copytree(source: &Path, target: &Path) {
@@ -895,7 +922,7 @@ async fn resolve_storage(
             persistent_allowed && home_name.is_none_or(|home| home.to_lowercase() != "cleanroom");
         if persistent {
             let invalid = || HttpError::new(StatusCode::BAD_REQUEST, "Invalid user storage path.");
-            let own = format!("auto-{}", sanitize_for_filename(name));
+            let own = auto_home(app, username, name);
             let in_use = InUse::of(username, &own)?;
             let home = fsutil::safe_join(storage, &[username, &own]).ok_or_else(invalid)?;
             let shared = fsutil::safe_join(storage, &[username, users::SHARED_FILES_DIR])
@@ -1451,7 +1478,7 @@ pub(in crate::api) async fn ensure_container_for_session(
         let name = installed["name"].as_str().unwrap_or_default();
         let home = fsutil::safe_join(
             Path::new(&app.settings.storage_path),
-            &[&username, &format!("auto-{}", sanitize_for_filename(name))],
+            &[&username, &auto_home(app, &username, name)],
         )
         .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "Invalid user storage path."))?;
         let template = template.filter(|_| !home.exists());
@@ -2416,5 +2443,51 @@ mod tests {
             let refused = resolve(name).await.expect_err(name);
             assert_eq!(refused.status, StatusCode::NOT_FOUND, "{name}");
         }
+    }
+
+    /// Meta apps whose names share no letter a directory's name takes: each has its own template's
+    /// files, and one whose files are in the directory they shared before goes on there.
+    #[tokio::test]
+    async fn meta_apps_of_any_alphabet_have_a_home_each() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let storage = Path::new(&app.settings.storage_path);
+        let Value::Object(allowed) = json!({ "persistent_storage": true }) else {
+            unreachable!("an object literal")
+        };
+        let launch = |username: &'static str, name: &'static str| {
+            let (app, allowed) = (app.clone(), allowed.clone());
+            async move {
+                let template = Path::new(&app.settings.home_templates_path).join(name);
+                std::fs::create_dir_all(&template).expect("a template");
+                std::fs::write(template.join("made-for"), name).expect("written");
+                let meta = json!({ "id": name, "name": name, "is_meta_app": true, "home_template_name": name });
+                let meta = meta.as_object().expect("an object");
+                let (home, ..) = resolve_storage(&app, meta, "s1", username, &allowed, None, None)
+                    .await
+                    .expect("a home");
+                let kept = std::fs::read_to_string(home.join("made-for")).ok();
+                (home.file_name().expect("a name").to_owned(), kept)
+            }
+        };
+        let (paint, kept) = launch("alice", "그림판").await;
+        assert_eq!(kept.as_deref(), Some("그림판"));
+        let (memo, kept) = launch("alice", "메모장").await;
+        assert_eq!(kept.as_deref(), Some("메모장"));
+        assert_ne!(paint, memo);
+        assert_eq!(launch("alice", "그림판").await.0, paint);
+        assert!(users::is_plain_name(&paint.to_string_lossy()));
+        assert_eq!(launch("alice", "Kiosk 2").await.0, "auto-kiosk-2");
+        std::fs::create_dir_all(storage.join("bob/auto-unnamed")).expect("a home");
+        assert_eq!(launch("bob", "그림판").await.0, "auto-unnamed");
+        // On another node of the cluster, the directory is found by its record.
+        homes::record_home(
+            Path::new(&app.settings.cluster_path),
+            "carol",
+            "auto-unnamed",
+            Some("east"),
+        )
+        .expect("recorded");
+        assert_eq!(auto_home(&app, "carol", "그림판"), "auto-unnamed");
     }
 }

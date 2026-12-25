@@ -523,8 +523,10 @@ template is kept.
 
 For users, a meta-app behaves like any other app, except that the first
 launch copies the template into their `auto-<name>` home directory, and a
-cleanroom launch copies it into the ephemeral one. Deleting a meta-app
-removes its icon and template.
+cleanroom launch copies it into the ephemeral one. A directory's name takes
+only ASCII letters, so for a name with others a new one ends in a hash of the
+name.
+Deleting a meta-app removes its icon and template.
 
 ## Bakery
 
