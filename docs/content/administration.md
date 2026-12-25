@@ -690,7 +690,9 @@ At start-up the server detects GPUs on the host:
   Podman a session gets the GPU as a CDI device instead, which needs a CDI
   spec on the host ([Podman](podman.md)).
 * **DRI3** devices (Intel, AMD, and others) through `/dev/dri`. The render
-  node is passed into the container and exported as `DRI_NODE`.
+  node is passed into the container and exported as `DRI_NODE`, and as
+  `ATTACHED_DEVICES_PERMS`, by which the image gives its user the node's
+  group, unless the template or the app sets that variable.
 
 Each GPU is shown by its model where the node can name it: the NVIDIA driver
 names its own cards, and other GPUs are looked up in the PCI ID database

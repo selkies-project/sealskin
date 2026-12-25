@@ -649,6 +649,9 @@ pub fn build_launch_spec(request: SpecRequest<'_>) -> LaunchSpec {
         if device.starts_with("/dev/") && (gpu["type"] == "dri3" || wayland) {
             env.insert("DRI_NODE".into(), json!(device));
             env.insert("DRINODE".into(), json!(device));
+            // The images give their user the group of a node they find under `/dev/dri`. They miss
+            // one the engine binds there, as it does in a user namespace, unless it is named here.
+            env.entry("ATTACHED_DEVICES_PERMS").or_insert(json!(device));
         }
     }
     if let Some(home) = home {
@@ -896,6 +899,45 @@ mod tests {
             ]
         );
         assert!(home.join("Desktop/files").is_dir());
+    }
+
+    #[test]
+    fn a_render_node_is_named_to_the_image_unless_the_template_or_the_app_names_devices() {
+        let own = json!("/dev/ttyUSB0");
+        for (settings, variables, named) in [
+            (json!({}), json!([]), "/dev/dri/renderD128"),
+            (
+                json!({ "ATTACHED_DEVICES_PERMS": own }),
+                json!([]),
+                "/dev/ttyUSB0",
+            ),
+            (
+                json!({}),
+                json!([{ "name": "ATTACHED_DEVICES_PERMS", "value": own }]),
+                "/dev/ttyUSB0",
+            ),
+        ] {
+            let mut app = app();
+            app["provider_config"]["env"] = variables;
+            let spec = build_launch_spec(SpecRequest {
+                app: &app,
+                template: Some(&template(settings)),
+                session_id: "sess",
+                base_env: base(),
+                extra_env: Env::new(),
+                language: None,
+                wayland: false,
+                gpu_config: Some(json!({ "type": "dri3", "device": "/dev/dri/renderD128" })),
+                home: None,
+                shared: None,
+                forced_env: Env::new(),
+                container_config_path: "/config",
+                autostart_cache: None,
+                proot_catalog: None,
+                policy_volumes: Map::new(),
+            });
+            assert_eq!(spec.env["ATTACHED_DEVICES_PERMS"], named);
+        }
     }
 
     #[test]
