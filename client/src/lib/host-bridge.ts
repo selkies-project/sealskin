@@ -116,6 +116,8 @@ export function createHost(options: HostOptions): Host {
   const platform = detectPlatform(shell);
   let expectedOrigin: string | null = null;
   let helloSeen = false;
+  // Every page opens with its own `hello`, so the count of them names the page a request came from.
+  let greeted = 0;
   // The files the user handed the shell by address (a link, media, or a download it took);
   // fetchBlob reads these alone with the shell's host permissions, never one a page names.
   const handedFiles = new Set<unknown>();
@@ -324,8 +326,9 @@ export function createHost(options: HostOptions): Host {
     },
   };
 
-  function reply(msg: Fields, body: Fields): void {
-    if (!iframe.contentWindow) return;
+  function reply(page: number, msg: Fields, body: Fields): void {
+    // The frame's window outlives its page, and the next page may wait under the same id.
+    if (page !== greeted || !iframe.contentWindow) return;
     // Without a served page's origin the frame holds the bundled connect page, on this page's own origin.
     iframe.contentWindow.postMessage({ sealskin: BRIDGE_VERSION, id: msg.id, ...body }, expectedOrigin || location.origin);
   }
@@ -335,16 +338,18 @@ export function createHost(options: HostOptions): Host {
     if (!isRecord(msg) || msg.sealskin !== BRIDGE_VERSION || typeof msg.id !== 'number' || !msg.type) return;
     if (event.source !== iframe.contentWindow) return;
     if (event.origin !== (expectedOrigin || location.origin)) return;
+    if (msg.type === 'hello') greeted += 1;
+    const page = greeted;
     const handler = typeof msg.type === 'string' ? handlers[msg.type] : undefined;
     if (!handler) {
-      reply(msg, { ok: false, error: `Unknown bridge request '${String(msg.type)}'` });
+      reply(page, msg, { ok: false, error: `Unknown bridge request '${String(msg.type)}'` });
       return;
     }
     try {
       const data = await handler(fields(msg.payload || {}));
-      reply(msg, { ok: true, data });
+      reply(page, msg, { ok: true, data });
     } catch (error) {
-      reply(msg, { ok: false, error: isRecord(error) && error.message ? error.message : String(error) });
+      reply(page, msg, { ok: false, error: isRecord(error) && error.message ? error.message : String(error) });
     }
   }
 

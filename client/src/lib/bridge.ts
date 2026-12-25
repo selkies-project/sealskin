@@ -80,7 +80,8 @@ interface Pending {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-let nextId = 1;
+// Counted from the time, no id repeats one of the page before in this frame, whose late answers a shell of 0.5.3 still sends here.
+let nextId = Date.now();
 const pending = new Map<number, Pending>();
 let helloInfo: HelloInfo | null = null;
 let helloPromise: Promise<HelloInfo> | null = null;
