@@ -119,7 +119,27 @@ function isAllowedStorageKey(key: unknown): key is string {
  */
 const TABS_KEY = 'sessionTabMap';
 const tabStore = sessionStore || chrome.storage.local;
-let tabsKept: Promise<unknown> = Promise.resolve();
+let tabsKept: Promise<unknown> = adoptTabs();
+
+/**
+ * Take over the tabs an earlier release noted in the lasting storage, so an
+ * update amid open sessions opens none twice. Their numbers may be of an
+ * earlier run of the browser: a tab counts only where its address is seen to
+ * name the session.
+ */
+async function adoptTabs(): Promise<void> {
+  if (!sessionStore) return;
+  const { [TABS_KEY]: left } = await chrome.storage.local.get(TABS_KEY);
+  if (!left) return;
+  const map = { ...fields((await sessionStore.get(TABS_KEY))[TABS_KEY]) };
+  for (const [sessionId, tabId] of Object.entries(fields(left))) {
+    if (typeof tabId !== 'number' || sessionId in map) continue;
+    const tab = await chrome.tabs.get?.(tabId).catch(() => null);
+    if (tab?.url?.includes(sessionId)) map[sessionId] = tabId;
+  }
+  await sessionStore.set({ [TABS_KEY]: map });
+  await chrome.storage.local.remove(TABS_KEY);
+}
 
 /**
  * Keep the tab of a session, or forget it. One change follows another: made
@@ -145,6 +165,7 @@ function keepSessionTab(sessionId: string, tabId?: number): Promise<unknown> {
  * @returns The tab's id, or undefined where the user closed it or went elsewhere in it.
  */
 async function sessionTab(sessionId: string): Promise<number | undefined> {
+  await tabsKept.catch(() => {});
   const tabId = numberOr(fields((await tabStore.get(TABS_KEY))[TABS_KEY])[sessionId]);
   if (!tabId || !chrome.tabs.get) return tabId;
   try {

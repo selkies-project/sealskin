@@ -47,6 +47,22 @@ void test('a background started again after a rest still knows the tab of a sess
   assert.deepEqual([browser.active, browser.tabs.size], [1, 1]);
 });
 
+void test('an update amid an open session takes over the tab an earlier release noted, and no other', async () => {
+  const browser = new StandBrowser({ local: { sealskinConfig: config }, fetch: deleted });
+  const { id } = browser.open(`https://seal.example.org:8443/${FIRST}/`);
+  // Chrome keeps the address of its own pages, such as a new tab's, from an extension.
+  const fresh = browser.open('');
+  browser.local.sessionTabMap = { [FIRST]: id, [SECOND]: fresh.id, gone: 9 };
+  browser.wake();
+  await browser.call('focusOrCreateTab', listed(FIRST));
+  assert.deepEqual([browser.active, browser.tabs.size], [id, 2]);
+  await browser.call('closeSession', { sessionId: SECOND });
+  assert.ok(browser.tabs.has(fresh.id));
+  await browser.call('closeSession', { sessionId: FIRST });
+  assert.deepEqual([...browser.tabs.keys()], [fresh.id]);
+  assert.ok(!('sessionTabMap' in browser.local));
+});
+
 void test('sessions opened at once, or while another closes, keep their tabs', async () => {
   let end: () => void = () => {};
   const browser = new StandBrowser({
