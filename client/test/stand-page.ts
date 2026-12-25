@@ -21,6 +21,7 @@ export class Stand {
   static focused: Stand | null = null;
   tagName: string;
   className = '';
+  id = '';
   dataset: Record<string, string> = {};
   style: { setProperty(): void; removeProperty(): void; display?: string } = { setProperty() {}, removeProperty() {} };
   hidden = false;
@@ -73,7 +74,7 @@ export class Stand {
   contains(other: Stand | null) { return other !== null && [...this.inside.values()].some((parts) => parts.includes(other)); }
   matches() { return false; }
   getClientRects() { return [{}]; }
-  append() {}
+  append(...children: unknown[]) { for (const child of children) if (child instanceof Stand) this.appendChild(child); }
   prepend() {}
   appendChild(child: Stand) {
     Stand.appended.push(child);

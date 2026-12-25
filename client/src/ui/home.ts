@@ -904,6 +904,7 @@ function bindCustomize(): void {
     swatch.type = 'button';
     swatch.className = 'swatch';
     swatch.dataset.color = color;
+    swatch.title = color;
     swatch.style.setProperty('--swatch', color);
     return swatch;
   }));

@@ -76,3 +76,14 @@ void test('a link through a VPN does not make its application leave that way fro
   assert.deepEqual(calls.filter(({ url }) => url === '/api/launch/url').map(({ body: sent }) => fields(sent).vpn), ['office']);
   assert.equal(fields(fields(fields(profiles.at(-1)).apps).firefox).vpn, null);
 });
+
+void test('every field of a tile\'s form is named by its label', () => {
+  element('edit-add-tile').send('click');
+  const form = Stand.appended.findLast(({ id }) => id === 'board-window')?.querySelector('.kind-fields').innerHTML ?? '';
+  const controls = [...form.matchAll(/<(?:input|select|textarea)\b[^>]*>/g)].map(([tag]) => tag).filter((tag) => !tag.includes('type="hidden"'));
+  assert.ok(controls.length >= 3);
+  for (const tag of controls) {
+    const label = /aria-labelledby="([^"]+)"/.exec(tag)?.[1];
+    assert.ok(label && form.includes(`<label id="${label}"`), tag);
+  }
+});

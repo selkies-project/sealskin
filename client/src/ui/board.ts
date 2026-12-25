@@ -695,7 +695,18 @@ export function createBoard(host: BoardHost): Dashboard {
     releaseWindow();
   }
 
-  const field = (label: string, control: string, hint = ''): string => `<div class="form-group"><label>${escapeHtml(label)}</label>${control}${hint ? `<small class="field-hint">${escapeHtml(hint)}</small>` : ''}</div>`;
+  let fieldCount = 0;
+  /** A labelled part of a window's form; the label is that of every control in it, and a press on it reaches the first. */
+  const field = (label: string, control: string, hint = ''): string => {
+    const id = `field-${++fieldCount}`;
+    let first = ` id="${id}"`;
+    const labelled = control.replace(/<(?:input|select|textarea)\b(?! type="hidden")/g, (tag) => {
+      const named = `${tag}${first} aria-labelledby="${id}-label"`;
+      first = '';
+      return named;
+    });
+    return `<div class="form-group"><label id="${id}-label" for="${id}">${escapeHtml(label)}</label>${labelled}${hint ? `<small class="field-hint">${escapeHtml(hint)}</small>` : ''}</div>`;
+  };
   const input = (name: string, value: unknown = '', attrs = ''): string => `<input type="text" name="${name}" value="${escapeHtml(value)}" autocomplete="off" spellcheck="false" ${attrs}>`;
   const select = (name: string, choices: [unknown, unknown][], value: unknown): string => `<select name="${name}">${choices.map(([choice, label]) => `<option value="${escapeHtml(choice)}"${String(choice) === String(value) ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>`;
 
@@ -732,9 +743,9 @@ export function createBoard(host: BoardHost): Dashboard {
 
   /** The icon part of a tile's form: what it shows now, a name to type, a picture to upload, and the site's own icon. */
   function iconField(current: Fields, withSite: boolean): string {
-    return `<div class="form-group icon-field"><label>${escapeHtml(t('web.board.icon'))}</label>
+    return `<div class="form-group icon-field"><label for="tile-icon">${escapeHtml(t('web.board.icon'))}</label>
       <div class="icon-row"><span class="icon-preview">${iconHtml(current, 'fa-link')}</span>
-        ${input('icon', current.iconData ? '' : (current.icon || ''), 'placeholder="fa-book, di-plex, si-github"')}
+        ${input('icon', current.iconData ? '' : (current.icon || ''), 'id="tile-icon" placeholder="fa-book, di-plex, si-github"')}
         <button type="button" class="secondary" data-role="icon-upload" title="${escapeHtml(t('web.board.iconUpload'))}"><i class="fas fa-upload"></i></button>
         ${withSite ? `<button type="button" class="secondary" data-role="icon-site" title="${escapeHtml(t('web.board.iconSite'))}"><i class="fas fa-magic"></i></button>` : ''}
         <button type="button" class="secondary" data-role="icon-clear" title="${escapeHtml(t('web.board.iconClear'))}"><i class="fas fa-times"></i></button></div>
