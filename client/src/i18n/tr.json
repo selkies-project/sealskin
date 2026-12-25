@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Dosya Yükleme",
+    "failed": "Dosya SealSkin'e aktarılamadı: {error}",
     "description": "Güvenli, izole bir oturumda açmak için bilgisayarınızdan bir dosya seçin.",
     "dropzone": {
       "title": "Buraya bir dosya sürükleyip bırakın",

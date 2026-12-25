@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "文件上传",
+    "failed": "无法将文件交给 SealSkin：{error}",
     "description": "从您的计算机中选择一个文件，以在安全的隔离会话中打开它。",
     "dropzone": {
       "title": "将文件拖放到此处",

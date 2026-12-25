@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "파일 업로드",
+    "failed": "파일을 SealSkin에 전달하지 못했습니다: {error}",
     "description": "컴퓨터에서 파일을 선택하여 안전하고 격리된 세션에서 여세요.",
     "dropzone": {
       "title": "여기에 파일을 드래그 앤 드롭하세요",

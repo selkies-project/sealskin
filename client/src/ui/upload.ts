@@ -5,10 +5,12 @@
  */
 
 import { bridge } from '../lib/bridge.ts';
-import { loadTranslator, applyTranslations } from '../lib/i18n.ts';
-import { announce, addMobileBackButton } from '../lib/dom.ts';
+import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
+import { announce, addMobileBackButton, showToast } from '../lib/dom.ts';
 import { byId } from '../lib/elements.ts';
+import { messageOf } from '../lib/narrow.ts';
 
+let t: Translator = (key) => key;
 let selectedFile: File | null = null;
 
 const dropZone = byId('file-drop-zone');
@@ -33,6 +35,7 @@ function processFile(file: File | undefined): void {
   uploadPrompt.style.display = 'none';
   uploadConfirm.style.display = 'block';
   dropZone.style.cursor = 'default';
+  confirmUploadBtn.focus();
 }
 
 async function triggerUpload(): Promise<void> {
@@ -43,13 +46,14 @@ async function triggerUpload(): Promise<void> {
     resetForm();
   } catch (error) {
     console.error('Failed to hand the file to the shell:', error);
+    showToast(t('upload.failed', { error: messageOf(error) }), true);
     confirmUploadBtn.disabled = false;
   }
 }
 
 async function init(): Promise<void> {
   const info = await announce();
-  const t = await loadTranslator(info.locale);
+  t = await loadTranslator(info.locale);
 
   const header = document.querySelector('header');
   if (info.shell === 'mobile') {
@@ -64,6 +68,7 @@ async function init(): Promise<void> {
   applyTranslations(document.body, t, { html: true });
 
   uploadPrompt.addEventListener('click', () => fileInput.click());
+  byId('other-file-btn').addEventListener('click', () => fileInput.click());
 
   fileInput.addEventListener('change', () => {
     if (fileInput.files && fileInput.files.length > 0) processFile(fileInput.files[0]);
@@ -77,17 +82,13 @@ async function init(): Promise<void> {
     });
   });
   ['dragenter', 'dragover'].forEach((eventName) => {
-    dropZone.addEventListener(eventName, () => {
-      if (uploadPrompt.style.display !== 'none') dropZone.classList.add('dragover');
-    });
+    dropZone.addEventListener(eventName, () => dropZone.classList.add('dragover'));
   });
   ['dragleave', 'drop'].forEach((eventName) => {
     dropZone.addEventListener(eventName, () => dropZone.classList.remove('dragover'));
   });
   dropZone.addEventListener('drop', (e) => {
-    if (uploadPrompt.style.display !== 'none' && e.dataTransfer && e.dataTransfer.files.length > 0) {
-      processFile(e.dataTransfer.files[0]);
-    }
+    if (e.dataTransfer && e.dataTransfer.files.length > 0) processFile(e.dataTransfer.files[0]);
   });
 
   confirmUploadBtn.addEventListener('click', triggerUpload);

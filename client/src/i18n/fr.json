@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Téléversement de Fichier",
+    "failed": "Le fichier n'a pas pu être transmis à SealSkin : {error}",
     "description": "Sélectionnez un fichier de votre ordinateur pour l'ouvrir dans une session sécurisée et isolée.",
     "dropzone": {
       "title": "Glissez et déposez un fichier ici",

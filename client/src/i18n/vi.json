@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Tải lên tệp",
+    "failed": "Không thể chuyển tệp cho SealSkin: {error}",
     "description": "Chọn một tệp từ máy tính của bạn để mở nó trong một phiên an toàn, cách ly.",
     "dropzone": {
       "title": "Kéo và thả tệp vào đây",

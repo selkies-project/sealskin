@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Caricamento File",
+    "failed": "Impossibile passare il file a SealSkin: {error}",
     "description": "Seleziona un file dal tuo computer per aprirlo in una sessione sicura e isolata.",
     "dropzone": {
       "title": "Trascina e rilascia un file qui",

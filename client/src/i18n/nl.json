@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Bestand Uploaden",
+    "failed": "Het bestand kon niet aan SealSkin worden doorgegeven: {error}",
     "description": "Selecteer een bestand van uw computer om het te openen in een veilige, geïsoleerde sessie.",
     "dropzone": {
       "title": "Sleep hier een bestand naartoe",

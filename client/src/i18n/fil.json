@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Pag-upload ng File",
+    "failed": "Hindi maipasa ang file sa SealSkin: {error}",
     "description": "Pumili ng isang file mula sa iyong computer upang buksan ito sa isang ligtas at isolated na sesyon.",
     "dropzone": {
       "title": "I-drag at i-drop ang isang file dito",

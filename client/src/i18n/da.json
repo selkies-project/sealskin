@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Filupload",
+    "failed": "Filen kunne ikke gives videre til SealSkin: {error}",
     "description": "Vælg en fil fra din computer for at åbne den i en sikker, isoleret session.",
     "dropzone": {
       "title": "Træk & slip en fil her",

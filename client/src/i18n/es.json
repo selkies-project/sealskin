@@ -2397,6 +2397,7 @@
   },
   "upload": {
     "title": "Subida de Archivo",
+    "failed": "No se pudo entregar el archivo a SealSkin: {error}",
     "description": "Seleccione un archivo de su computadora para abrirlo en una sesión segura y aislada.",
     "dropzone": {
       "title": "Arrastre y suelte un archivo aquí",

@@ -2444,6 +2444,7 @@
   },
   "upload": {
     "title": "File Upload",
+    "failed": "The file could not be handed to SealSkin: {error}",
     "description": "Select a file from your computer to open it in a secure, isolated session.",
     "dropzone": {
       "title": "Drag & drop a file here",
