@@ -1239,8 +1239,11 @@ export function createBoard(host: BoardHost): Dashboard {
 
   // --- Drag and resize ---------------------------------------------------------
 
-  /** The cells of a stretch of grid in pixels: where it starts, and how far apart its columns and rows are. */
-  function metrics(grid: Element): { left: number; top: number; stepX: number; stepY: number; base: number; rowAt: (offset: number) => number } {
+  /**
+   * The cells of a stretch of grid in pixels: the side its first column is at, the way its columns go (1 to the right, -1 to
+   * the left), and how far apart its columns and rows are. A tile's `x` counts columns from the first, whichever side that is.
+   */
+  function metrics(grid: Element): { start: number; way: number; top: number; stepX: number; stepY: number; base: number; rowAt: (offset: number) => number } {
     const rect = grid.getBoundingClientRect();
     const style = getComputedStyle(grid);
     const gap = Number.parseFloat(style.columnGap) || 0;
@@ -1258,7 +1261,8 @@ export function createBoard(host: BoardHost): Dashboard {
       tops.forEach((start, row) => { if (Math.abs(start - offset) < Math.abs(tops[nearest] - offset)) nearest = row; });
       return nearest;
     };
-    return { left: rect.left, top: rect.top, stepX: (rect.width + gap) / COLUMNS, stepY: cell + gap, base: Number(grid instanceof HTMLElement ? grid.dataset.base : undefined), rowAt };
+    const rtl = style.direction === 'rtl';
+    return { start: rtl ? rect.right : rect.left, way: rtl ? -1 : 1, top: rect.top, stepX: (rect.width + gap) / COLUMNS, stepY: cell + gap, base: Number(grid instanceof HTMLElement ? grid.dataset.base : undefined), rowAt };
   }
 
   /**
@@ -1268,7 +1272,7 @@ export function createBoard(host: BoardHost): Dashboard {
    */
   function bindDrag(): void {
     /** A tile being moved: where the pointer took it, its picture under the pointer once it moved far enough, and where it would land. */
-    let drag: { element: HTMLElement; model: Tile; band: boolean; x: number; y: number; ghost: HTMLElement | null; id: number; offset?: { x: number; y: number }; target?: { x: number; y: number } } | null = null;
+    let drag: { element: HTMLElement; model: Tile; band: boolean; x: number; y: number; ghost: HTMLElement | null; id: number; width?: number; offset?: { x: number; y: number }; target?: { x: number; y: number } } | null = null;
     /** A tile being resized by its corner. */
     let sizing: { element: HTMLElement; model: Tile; x: number; y: number; width: number; height: number; cells: ReturnType<typeof metrics>; id: number } | null = null;
     const mark = Object.assign(document.createElement('div'), { className: 'drop-mark' });
@@ -1289,9 +1293,10 @@ export function createBoard(host: BoardHost): Dashboard {
       const cells = metrics(grid);
       const { w, h } = drag.model;
       const offset = drag.offset ?? { x: 0, y: 0 };
-      const left = drag.band ? cells.left : event.clientX - offset.x;
+      const left = event.clientX - offset.x;
+      const edge = cells.way < 0 ? left + (drag.width ?? 0) : left;
       const top = drag.band ? event.clientY : event.clientY - offset.y;
-      const x = Math.min(COLUMNS - w, Math.max(0, Math.round((left - cells.left) / cells.stepX)));
+      const x = Math.min(COLUMNS - w, Math.max(0, drag.band ? 0 : Math.round(((edge - cells.start) * cells.way) / cells.stepX)));
       const row = Math.max(0, cells.rowAt(top - cells.top));
       drag.target = { x, y: cells.base + row };
       mark.style.gridColumn = `${x + 1} / span ${w}`;
@@ -1325,7 +1330,7 @@ export function createBoard(host: BoardHost): Dashboard {
     root.addEventListener('pointermove', (event) => {
       if (sizing && event.pointerId === sizing.id) {
         const { model, cells } = sizing;
-        const w = Math.min(COLUMNS - model.x, Math.max(1, Math.round((sizing.width + event.clientX - sizing.x) / cells.stepX)));
+        const w = Math.min(COLUMNS - model.x, Math.max(1, Math.round((sizing.width + (event.clientX - sizing.x) * cells.way) / cells.stepX)));
         const h = Math.min(MAX_H, Math.max(1, Math.round((sizing.height + event.clientY - sizing.y) / cells.stepY)));
         if (w !== model.w || h !== model.h) {
           Object.assign(model, { w, h });
@@ -1345,6 +1350,7 @@ export function createBoard(host: BoardHost): Dashboard {
         drag.ghost = ghost;
         ghost.classList.add('drag-ghost');
         ghost.style.cssText = `left: ${rect.left}px; top: ${drag.band ? event.clientY - 20 : rect.top}px; width: ${rect.width}px; height: ${drag.band ? 40 : rect.height}px;`;
+        drag.width = rect.width;
         drag.offset = { x: event.clientX - rect.left, y: drag.band ? 20 : event.clientY - rect.top };
         document.body.append(ghost);
         drag.element.classList.add('drag-source');
