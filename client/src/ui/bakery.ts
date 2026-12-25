@@ -818,6 +818,7 @@ function stepCard(step: Step, index: number): string {
 
 function renderSteps(): void {
   const { steps } = editing();
+  takeTyped('#bk-steps');
   const list = steps.length
     ? steps.map((step, index) => stepCard(step, index)).join('')
     : `<p class="bk-empty">${escapeHtml(tk('noSteps'))}</p>`;
@@ -860,8 +861,10 @@ function stepOf(element: Element): Step | null {
 }
 
 function redraw(step: Step): void {
-  if (step === snippet) renderSnippet();
-  else renderSteps();
+  if (step === snippet) {
+    takeTyped('#bk-snippet');
+    renderSnippet();
+  } else renderSteps();
   schedulePreview();
 }
 
@@ -900,9 +903,42 @@ function onStepInput(event: Event): void {
   return schedulePreview();
 }
 
-function addChips(step: Step, list: string, value: string): void {
+/** Put the names typed for a list among it, each once. */
+function addNames(step: Step, list: string, value: string): void {
   const items = listIn(step, list);
-  value.split(/[\s,]+/).map((name) => name.trim()).filter(Boolean).forEach((name) => { if (!items.includes(name)) items.push(name); });
+  value.split(/[\s,]+/).filter(Boolean).forEach((name) => { if (!items.includes(name)) items.push(name); });
+}
+
+/**
+ * Take the names left standing in the fields of the steps' lists, as Enter would: what is drawn anew or sent leaves them out.
+ * @param pane The steps, or the snippet being filled in.
+ * @returns Whether there were any.
+ */
+function takeTyped(pane: '#bk-steps' | '#bk-snippet'): boolean {
+  let taken = false;
+  queryAll(document, `${pane} [data-chip-input]`, 'input').forEach((input) => {
+    const step = input.value.trim() ? stepOf(input) : null;
+    if (!step) return;
+    addNames(step, input.dataset.chipInput ?? '', input.value);
+    input.value = '';
+    taken = true;
+  });
+  if (taken) schedulePreview();
+  return taken;
+}
+
+/**
+ * Take the names left standing before the recipe goes anywhere.
+ * @returns Whether there were any.
+ */
+function settleSteps(): boolean {
+  if (!takeTyped('#bk-steps')) return false;
+  renderSteps();
+  return true;
+}
+
+function addChips(step: Step, list: string, value: string): void {
+  addNames(step, list, value);
   redraw(step);
   const scope = step === snippet ? $('bk-snippet') : document.querySelector(`.bk-step[data-id="${step.id}"]`);
   const input = scope && scope.querySelector(`[data-chip-input="${list}"]`);
@@ -1008,6 +1044,9 @@ function onStepClick(event: Event): void {
     const list = listIn(step, target.dataset.dropChip);
     list.splice(list.indexOf(target.dataset.value), 1);
   } else if (target.dataset.addChip) {
+    // A name picked from what a search found stands in for what was searched.
+    const searched = target.closest('.bk-step-body, #bk-snippet-form')?.querySelector('[data-search]');
+    if (isTag(searched, 'input')) searched.value = '';
     return addChips(step, 'packages', target.dataset.addChip);
   } else if (target.dataset.bundle) {
     return addChips(step, 'packages', listOf(offers && offers.bundles[target.dataset.bundle]).join(' '));
@@ -1058,6 +1097,7 @@ function renderSnippet(): void {
 
 async function insertSnippet(): Promise<void> {
   if (!snippet || !targetApp()) return;
+  if (takeTyped('#bk-snippet')) renderSnippet();
   const edited = editing();
   let rendered: Fields;
   try {
@@ -1091,6 +1131,7 @@ async function insertSnippet(): Promise<void> {
 async function setMode(mode: string): Promise<void> {
   const edited = editing();
   if (mode === edited.mode) return;
+  if (settleSteps()) await runPreview();
   if (mode === 'dockerfile') {
     if (!edited.dockerfile.trim()) edited.dockerfile = (preview && preview.portable) || 'ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n';
   } else if (edited.dockerfile.trim() && !(await confirmDialog(t, { title: tk('toGuidedTitle'), message: tk('toGuided'), confirm: tk('toGuidedConfirm') }))) {
@@ -1327,6 +1368,7 @@ async function showRecipeBuild(answer: unknown): Promise<void> {
 
 async function tryBuild(): Promise<void> {
   const edited = editing();
+  settleSteps();
   if (edited.mode === 'dockerfile') edited.dockerfile = $('bk-text', 'textarea').value;
   try {
     watchBuild(await secureFetch(`/api/admin/bakery/builds/${targetApp()}`, { method: 'POST', body: JSON.stringify(recipeBody()) }));
@@ -1375,6 +1417,7 @@ async function launchTrial(): Promise<void> {
  */
 async function sendDraft(): Promise<Fields | null> {
   const edited = editing();
+  settleSteps();
   if (edited.mode === 'dockerfile') edited.dockerfile = $('bk-text', 'textarea').value;
   else edited.files = edited.files.filter((file) => edited.steps.some((step) => step.files.includes(String(file.name))));
   const name = edited.name.trim();
@@ -1557,6 +1600,7 @@ async function openEditor(opened: Draft | null): Promise<void> {
  */
 async function leaveDraft(): Promise<boolean> {
   if (!draft) return true;
+  settleSteps();
   const kept = recipeOf(draft.id);
   const empty = !draft.id && !draft.name.trim() && !draft.steps.length && !draft.dockerfile.trim();
   const same = kept && JSON.stringify(draftOf(kept)) === JSON.stringify(draftOf(draft));
