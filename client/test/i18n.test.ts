@@ -31,11 +31,14 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sealskin-i18n-'));
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 const notCatalog = path.join(scratch, 'not-catalog.mjs');
 fs.writeFileSync(notCatalog, 'export const strings = {};\n');
+// The shells carry few of the strings, so one language here is all of English.
+const whole = path.join(scratch, 'whole.mjs');
+fs.writeFileSync(whole, `export default ${fs.readFileSync(new URL('../src/i18n/en.json', import.meta.url), 'utf8')};\n`);
 
 // What a shell page gives the loader: its address and the build's map of language files.
 Object.assign(globalThis, {
   document: { baseURI: PAGE.href, querySelector: () => null },
-  __I18N_FILES__: { en: 'i18n/en.js', de: 'i18n/de.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href },
+  __I18N_FILES__: { en: 'i18n/en.js', de: 'i18n/de.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href, nl: pathToFileURL(whole).href },
 });
 const { loadTranslator } = await import('../src/lib/i18n.ts');
 
@@ -58,4 +61,10 @@ void test('a language that fails to load reads in English', async () => {
 
 void test('a language the build has no file for reads in English', async () => {
   assert.equal((await loadTranslator('xx'))('common.cancel'), EN);
+});
+
+void test('what follows a plural in a sentence keeps its placeholders', async () => {
+  const t = await loadTranslator('nl');
+  assert.equal(t('options.vpn.tunnel', { label: 'Work', node: 'alpha', sessions: 1, state: 'up' }), 'Work on alpha: 1 session (up)');
+  assert.equal(t('options.vpn.tunnel', { label: 'Work', node: 'alpha', sessions: 3, state: 'up' }), 'Work on alpha: 3 sessions (up)');
 });
