@@ -108,6 +108,10 @@ static NO_MACVLAN: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>>
 /// removed.
 static HOST_ROUTE: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
     LazyLock::new(Default::default);
+/// The `session_subnets` the engine may not route on the host's network, as rootless Docker may not
+/// where its own network namespace is apart from it: their route is left out.
+static NO_HOST_ROUTE: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
 
 /// The start of a session's container [`route_again`] set the route for, by the container's id.
 static ROUTED_AGAIN: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Value>>> =
@@ -1244,11 +1248,20 @@ async fn router_address(client: &Client, host: &Host) -> Result<Option<String>, 
 /// network sends to a session by its gateway, the host, which hands it to the router there, as it
 /// reached the session on the network they shared. The first pass after a start sets it either
 /// way, so a route a crashed server left goes with its router; one the image cannot be had for to
-/// remove it with is left for the next pass. A failure is logged, and the next pass tries again;
-/// the sessions work without it, but for the server network's containers reaching them.
+/// remove it with is left for the next pass. A failure is logged, and the next pass tries again,
+/// but for an engine that may set none ([`NO_HOST_ROUTE`]); the sessions work without it, but for
+/// the server network's containers reaching them.
 async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
     // No session of Podman's ever had a network of its own to route to.
     if !server_is_container(host) || router.pool.is_empty() || client.is_podman().await {
+        return;
+    }
+    let left_out = || {
+        NO_HOST_ROUTE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if left_out().contains(router.pool) {
         return;
     }
     let want = match router_address(client, host).await {
@@ -1304,6 +1317,13 @@ async fn sync_host_route(client: &Client, host: &Host, router: &Router<'_>) {
                 None => log::info!("The host's route to {} is removed.", router.pool),
             }
             set.insert(router.pool.to_owned(), want);
+        }
+        Err(failure) if failure.message.contains("Operation not permitted") => {
+            log::warn!(
+                "This engine may not set the host's route to {}, which is left out ({failure}): the server network's containers do not reach the sessions. Rootless Docker may with DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false in its environment.",
+                router.pool
+            );
+            left_out().insert(router.pool.to_owned());
         }
         Err(failure) => log::warn!(
             "Could not set the host's route to {} ({failure}); the server network's containers do not reach the sessions until it is.",

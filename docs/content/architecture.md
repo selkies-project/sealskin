@@ -225,7 +225,9 @@ guessing and the scrypt work it costs the server.
    querier, and none coming in that names a session's address, so no session
    hears another's. The host holds a route to `session_subnets` through the
    router (set by the image run once as `hostroute` on the host's network,
-   and removed with the router, after a crash on the next start), and the
+   and removed with the router, after a crash on the next start; left out on
+   an engine that may not set it, as rootless Docker with a network namespace
+   apart from the host's), and the
    router lets the server network's containers open connections to the
    sessions, never one session's network another's. A session whose template names DNS servers
    (`DOCKER_DNS`) asks a resolver of its own instead, the same image run as

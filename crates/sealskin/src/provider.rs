@@ -589,6 +589,8 @@ mod tests {
         leaves: Vec<(String, Value)>,
         /// What the next start of the router is refused with.
         start_refused: Option<String>,
+        /// What a helper prints as it fails.
+        helpers_fail: Option<&'static str>,
         /// The node's router and the sessions' resolvers by name, as an inspection shows them.
         routers: Map<String, Value>,
         /// The restart policies given to one of them after it was made, in order.
@@ -915,12 +917,14 @@ mod tests {
                 if engine.wait_hangs {
                     Reply::Silence
                 } else {
-                    Reply::Json(200, json!({ "StatusCode": 0 }))
+                    let code = i32::from(engine.helpers_fail.is_some());
+                    Reply::Json(200, json!({ "StatusCode": code }))
                 }
             }
-            ("GET", route) if route.ends_with("/logs") => {
-                Reply::Text(200, "\u{1}\0\0\0\0\0\0\u{3}ok\n".to_owned())
-            }
+            ("GET", route) if route.ends_with("/logs") => match engine.helpers_fail {
+                Some(why) => Reply::Text(200, why.to_owned()),
+                None => Reply::Text(200, "\u{1}\0\0\0\0\0\0\u{3}ok\n".to_owned()),
+            },
             ("GET", route) if route.ends_with("/archive") => {
                 if engine.archive_missing {
                     Reply::Json(404, json!({ "message": "missing" }))
@@ -2163,6 +2167,42 @@ mod tests {
             ],
             "the route goes with the router"
         );
+    }
+
+    #[tokio::test]
+    async fn a_route_the_engine_may_not_set_is_left_out() {
+        // What the helper says -> how often three passes ask it.
+        for (range, why, asked) in [
+            (
+                "10.231.0.0/16",
+                "RTNETLINK answers: Operation not permitted",
+                1,
+            ),
+            ("10.230.0.0/16", "the host already routes it otherwise", 3),
+        ] {
+            let engine = Shared::default();
+            servers_network(&engine);
+            {
+                let mut engine = engine.lock().expect("not poisoned");
+                engine.helpers_fail = Some(why);
+                engine.session_of = "live".into();
+                engine.networks.insert(
+                    networks::name_of("live"),
+                    json!({ "Name": networks::name_of("live"), "Containers": { "c1": { "Name": "sealskin-live" }, "sealskin": { "Name": "sealskin" } },
+                            "Created": "2026-01-01T00:00:00Z", "IPAM": { "Config": [{ "Subnet": range.replace("/16", "/27") }] } }),
+                );
+            }
+            let _engine = engine_stand(&engine).await;
+            let client = client().await.expect("the stand-in");
+            let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+            for _ in 0..3 {
+                networks::reconcile(&client, &container_host(), &router(range), now)
+                    .await
+                    .expect("reconciled");
+            }
+            let routes = host_routes(&engine.lock().expect("not poisoned"));
+            assert_eq!(routes.len(), asked, "{why}: {routes:?}");
+        }
     }
 
     #[tokio::test]

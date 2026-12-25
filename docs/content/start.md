@@ -119,9 +119,11 @@ A few things about this file are not negotiable:
   socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).
 * **Rootless Docker** takes the same file with the socket of the user's own
   daemon, `/run/user/1000/docker.sock:/var/run/docker.sock` for user 1000.
-  Its sessions have networks of their own as well. What the server and its
-  sessions write belongs to the user's subordinate IDs, and a session has the
-  user's rights to a GPU.
+  Its sessions have networks of their own as well. From Docker 29.5 on the
+  other containers of the server's network reach them only with
+  `DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` in the daemon's
+  environment. What the server and its sessions write belongs to the user's
+  subordinate IDs, and a session has the user's rights to a GPU.
 * **`PUID` and `PGID` own everything.** The server, its files, and every
   session container run as that user, so the `/config` and `/storage`
   directories on the host must be writable by it.
