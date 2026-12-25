@@ -36,3 +36,23 @@ void test('every key named in the sources has its words', () => {
   assert.ok(asked > 1000, `only ${asked} keys found`);
   assert.deepEqual(missing, []);
 });
+
+/** Every string of a dictionary under its whole key. */
+const flat = (block: unknown, under = ''): [string, string][] => Object.entries(fields(block))
+  .flatMap(([key, value]) => (typeof value === 'string' ? [[`${under}${key}`, value] satisfies [string, string]] : flat(value, `${under}${key}.`)));
+/** The values a string takes, in a plural or a choice too. */
+const taken = (text: string): string => [...new Set([...text.matchAll(/\{(\w+)[,}]/g)].map(([, name]) => name))].sort().join();
+
+void test('every language has every string, with the values the English one takes', () => {
+  const english = new Map(flat(EN));
+  const faults: string[] = [];
+  for (const name of fs.readdirSync(new URL('i18n/', SRC)).filter((file) => file.endsWith('.json') && file !== 'en.json')) {
+    const words = new Map(flat(JSON.parse(read(`i18n/${name}`))));
+    for (const [key, text] of english) {
+      const said = words.get(key);
+      if (said === undefined) faults.push(`${name} lacks ${key}`);
+      else if (taken(said) !== taken(text)) faults.push(`${name} ${key} takes ${taken(said)}, not ${taken(text)}`);
+    }
+  }
+  assert.deepEqual(faults, []);
+});
