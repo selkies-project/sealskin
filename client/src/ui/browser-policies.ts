@@ -164,6 +164,11 @@ function setValue(kind: string, name: string, value: unknown): void {
   touched();
 }
 
+/** Forget what does not parse in a policy's JSON boxes, which are gone with the text. */
+function forget(name: string): void {
+  [...invalid].filter((key) => key === name || key.startsWith(`${name}.`)).forEach((key) => invalid.delete(key));
+}
+
 function unset(kind: string, name: string): void {
   delete partOf(kind, 'managed')[name];
   if (kind === 'chromium') delete editing().chromium_recommended[name];
@@ -441,6 +446,7 @@ function row(definition: Definition): HTMLElement {
     onchange: (event) => {
       if (checkedIn(event)) setValue(kind, definition.name, initial(definition));
       else unset(kind, definition.name);
+      forget(definition.name);
       const drawn = row(definition);
       node.replaceWith(drawn);
       drawn.querySelector('input')?.focus({ preventScroll: true });
@@ -482,6 +488,7 @@ function row(definition: Definition): HTMLElement {
         class: 'secondary',
         text: tk('useExample'),
         onclick: () => {
+          forget(definition.name);
           setValue(kind, definition.name, copy(definition.example));
           draw();
         },
