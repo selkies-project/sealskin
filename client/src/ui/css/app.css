@@ -29,7 +29,7 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
   gap: 1.25rem;
   padding: 1rem 0.4rem;
   background-color: var(--bg-1);
-  border-right: 1px solid var(--border-color);
+  border-inline-end: 1px solid var(--border-color);
   min-height: 0;
 }
 .rail-logo { width: 40px; height: 40px; object-fit: contain; filter: drop-shadow(0 6px 14px var(--accent-glow)); }
@@ -119,7 +119,7 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
 .profile-close {
   position: absolute;
   top: 0.75rem;
-  right: 0.75rem;
+  inset-inline-end: 0.75rem;
   width: 32px;
   height: 32px;
   border: none;
@@ -131,7 +131,7 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
 }
 .profile-close:hover { background-color: var(--glass-strong); color: var(--text-primary); }
 .profile-close:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent-primary); }
-.profile-head { display: flex; align-items: center; gap: 0.9rem; padding-right: 2rem; }
+.profile-head { display: flex; align-items: center; gap: 0.9rem; padding-inline-end: 2rem; }
 .avatar-large { width: 56px; height: 56px; font-size: 1.4rem; }
 .profile-who { min-width: 0; }
 .profile-who .account-name { margin: 0; font-size: 1.1rem; }
@@ -177,7 +177,7 @@ body { display: grid; grid-template: "rail stage" 100% / var(--rail) 1fr; height
   #topbar img { width: 28px; height: 28px; object-fit: contain; }
   #topbar .wordmark { flex: 1; font-weight: 700; letter-spacing: -0.01em; background: var(--brand-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
   #topbar .avatar { width: 32px; height: 32px; cursor: pointer; }
-  #rail { flex-direction: row; gap: 0; padding: 0 0.3rem env(safe-area-inset-bottom); border-right: none; border-top: 1px solid var(--border-color); }
+  #rail { flex-direction: row; gap: 0; padding: 0 0.3rem env(safe-area-inset-bottom); border-inline-end: none; border-top: 1px solid var(--border-color); }
   #rail .project-link, .rail-account { display: none; }
   .rail-links { flex-direction: row; align-items: stretch; height: 100%; }
   .rail-links button { flex: 1; justify-content: center; padding: 0.3rem 0.2rem; }
@@ -194,15 +194,17 @@ body.rail-hidden { grid-template-columns: 0 1fr; }
 body.rail-hidden #rail { display: none; }
 .rail-peek {
   position: fixed;
-  left: 0;
+  inset-inline-start: 0;
   top: 50%;
   z-index: 10;
   width: 18px;
   height: 56px;
   padding: 0;
   border: 1px solid var(--border-color);
-  border-left: none;
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-inline-start: none;
+  border-radius: 0;
+  border-start-end-radius: var(--radius);
+  border-end-end-radius: var(--radius);
   background-color: var(--bg-1);
   color: var(--text-muted);
   font-size: 0.7rem;
@@ -229,13 +231,13 @@ body.signed-out #stage { height: 100%; }
 .host-field-tight { margin-top: 0; }
 .host-field label { font-size: 0.9rem; font-weight: 600; }
 
-/* The sign-in button sits inside the token field, at its right edge. */
+/* The sign-in button sits inside the token field, at its end. */
 .host-token { position: relative; width: 100%; }
-.host-token input.masked { padding-right: 2.9rem; }
+.host-token input.masked { padding-inline-end: 2.9rem; }
 .host-token button {
   position: absolute;
   top: 0.3rem;
-  right: 0.3rem;
+  inset-inline-end: 0.3rem;
   bottom: 0.3rem;
   width: 2.3rem;
   padding: 0;

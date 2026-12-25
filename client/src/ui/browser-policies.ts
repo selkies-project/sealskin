@@ -18,6 +18,7 @@
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { holding } from '../lib/holding.ts';
+import { withoutIsolates } from '../lib/direction.ts';
 import { byCodeUnits, escapeHtml, showToast } from '../lib/dom.ts';
 import { byId as $, checkedIn, closestTo, inputText, query as part, queryAll, valueIn } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
@@ -216,7 +217,7 @@ function renderList(): void {
     const used = listOf(policy.used_by);
     return `
       <tr data-id="${escapeHtml(policy.id)}">
-        <td>${escapeHtml(policy.name)}</td>
+        <td><bdi>${escapeHtml(policy.name)}</bdi></td>
         <td>${escapeHtml(tk('policyCount', { count: count(policy.chromium) + count(policy.chromium_recommended) }))}</td>
         <td>${escapeHtml(tk('policyCount', { count: count(policy.firefox) }))}</td>
         <td>${used.length ? escapeHtml(used.join(', ')) : `<span class="bp-muted">${escapeHtml(tk('unused'))}</span>`}</td>
@@ -238,7 +239,7 @@ async function onListClick(event: Event): Promise<void> {
   if (button.dataset.act === 'edit') {
     await openEditor(policy);
   } else if (button.dataset.act === 'copy') {
-    await openEditor({ ...policy, id: '', name: tk('copyOf', { name: policy.name }) }, true);
+    await openEditor({ ...policy, id: '', name: withoutIsolates(tk('copyOf', { name: policy.name })) }, true);
   } else if (button.dataset.act === 'delete') {
     const sure = await confirmDialog(t, {
       title: tk('deleteTitle'), message: tk('confirmDelete', { name: policy.name }), confirm: t('common.delete'), danger: true,

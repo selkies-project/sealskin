@@ -1,0 +1,25 @@
+/* What a right-to-left page needs beyond logical properties, imported by every page's stylesheet. Each rule
+   asks for the direction lib/direction.ts sets, so none of them reaches a left-to-right page. */
+
+/* The factor of what moves along the line in a transform, which has no logical form. */
+[dir="rtl"] { --along: -1; }
+
+/* Pictures that point along the line: back, on, in, out. */
+[dir="rtl"] :is(.fa-chevron-left, .fa-chevron-right, .fa-arrow-left, .fa-arrow-right, .fa-arrow-right-to-bracket,
+  .fa-sign-in-alt, .fa-sign-out-alt, .fa-external-link-alt, .fa-paper-plane, .fa-reply) { transform: scaleX(-1); }
+
+/* Code, keys, addresses, and numbers read left to right in every language. */
+[dir="rtl"] :is(code, kbd, samp, pre) { direction: ltr; unicode-bidi: isolate; }
+[dir="rtl"] input[type="number"] { direction: ltr; text-align: right; }
+/* A line that follows its own letters would start on their side: the page's side is named instead. */
+[dir="rtl"] body { text-align: right; }
+[dir="rtl"] :is(pre, .code) { text-align: left; }
+/* What is typed or named takes its direction from its own first letter, and keeps its side of the box; a text area,
+   where code is typed as well, starts each line on that letter's side. */
+[dir="rtl"] :is(input:not([type="number"]), select, textarea) { unicode-bidi: plaintext; }
+[dir="rtl"] :is(input:not([type="number"]), select) { text-align: right; }
+/* Firefox shows no placeholder in a control whose text finds its own direction. */
+@supports (-moz-appearance: none) {
+  [dir="rtl"] :is(input, textarea):placeholder-shown { unicode-bidi: isolate; }
+}
+[dir="rtl"] :is(.name, .account-name, .app-card-name, .row-name b, .filename, .breadcrumb-item, .profile-chip, .drawer-head h2, .host-error, .error, #selected-filename) { unicode-bidi: plaintext; }

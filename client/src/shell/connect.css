@@ -1,5 +1,7 @@
 /* Connect page: bundled in the shells. Mirrors the served design tokens
    (dark only) without the icon font. */
+@import "../ui/css/rtl.css";
+
 :root {
   --font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Fira Code", Menlo, Consolas, monospace;

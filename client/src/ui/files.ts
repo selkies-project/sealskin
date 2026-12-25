@@ -279,7 +279,7 @@ function renderSidebar(): void {
     if (state.currentView === 'files' && state.currentHome === dir) button.setAttribute('aria-current', 'true');
     button.dataset.view = 'files';
     const node = holderName(dir);
-    button.innerHTML = `<i class="fas fa-hdd fa-fw"></i> <span>${escapeHtml(dir)}</span>${node ? chip(node, t('files.sidebar.homeHelp', { node })) : ''}`;
+    button.innerHTML = `<i class="fas fa-hdd fa-fw"></i> <span><bdi>${escapeHtml(dir)}</bdi></span>${node ? chip(node, t('files.sidebar.homeHelp', { node })) : ''}`;
     homeDirNav.appendChild(button);
   });
 
@@ -347,7 +347,7 @@ function renderFileList(): void {
             <td class="col-name">
                 <div class="file-item-name" role="button" tabindex="0">
                     <i class="fas ${item.is_dir ? 'fa-folder' : 'fa-file-alt'}"></i>
-                    <span>${name}</span>
+                    <span><bdi>${name}</bdi></span>
                 </div>
             </td>
             <td class="col-size">${item.is_dir ? '—' : formatBytes(item.size, t)}</td>
@@ -386,7 +386,7 @@ function renderPublicShares(): void {
                 <td class="col-name">
                     <div class="file-item-name">
                         <i class="fas fa-file-alt"></i>
-                        <span>${escapeHtml(share.original_filename)}</span>
+                        <span><bdi>${escapeHtml(share.original_filename)}</bdi></span>
                     </div>
                 </td>
                 <td class="col-size">${formatBytes(share.size_bytes, t)}</td>

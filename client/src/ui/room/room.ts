@@ -8,6 +8,7 @@
  */
 
 import { getTranslator } from './translation.ts';
+import { markLanguage } from '../../lib/direction.ts';
 import { browserTimezone } from '../../lib/timezone.ts';
 import type { Translator } from '../../lib/i18n.ts';
 import { byId as $, closestTo, findById, query } from '../../lib/elements.ts';
@@ -1356,7 +1357,7 @@ function context2d(canvas: HTMLCanvasElement, settings: CanvasRenderingContext2D
 document.addEventListener('DOMContentLoaded', () => {
     const translator = getTranslator(navigator.language);
     const t = translator.t;
-    document.documentElement.lang = translator.lang;
+    markLanguage(translator.lang);
     document.title = t('pageTitle');
 
     if (!window.COLLAB_DATA) {
@@ -3634,7 +3635,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (COLLAB_DATA.userRole === 'controller') {
                 mkIcon.classList.add('draggable');
             }
-            mkIcon.innerHTML = `<i class="fas fa-keyboard"></i><i class="fas fa-mouse" style="margin-left: 3px; font-size: 0.8em;"></i>`;
+            mkIcon.innerHTML = `<i class="fas fa-keyboard"></i><i class="fas fa-mouse" style="margin-inline-start: 3px; font-size: 0.8em;"></i>`;
             (COLLAB_DATA.userRole === 'controller' ? localContainer : sourceBox).appendChild(mkIcon);
         }
 

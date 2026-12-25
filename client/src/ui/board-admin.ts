@@ -19,6 +19,7 @@
  */
 
 import type { FetchOptions } from '../lib/bridge.ts';
+import { withoutIsolates } from '../lib/direction.ts';
 import { escapeHtml } from '../lib/dom.ts';
 import { byId as $, closestTo, control, named, query, queryAll } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
@@ -260,7 +261,7 @@ export function attachAdmin(core: AdminCore): void {
           const next = [...boards];
           const at = next.findIndex((board) => board.id === id);
           if (at < 0) return next;
-          if (action === 'copy') next.splice(at + 1, 0, { ...copy(next[at]), id: newId('d'), name: t('web.board.copyOf', { name: next[at].name }) });
+          if (action === 'copy') next.splice(at + 1, 0, { ...copy(next[at]), id: newId('d'), name: withoutIsolates(t('web.board.copyOf', { name: next[at].name })) });
           else if (action === 'delete') next.splice(at, 1);
           else next.splice(Math.max(0, at + (action === 'up' ? -1 : 1)), 0, next.splice(at, 1)[0]);
           return next;

@@ -68,7 +68,7 @@
 
 .col-check { width: 40px; text-align: center; }
 .col-name { width: 60%; }
-.col-size { width: 15%; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.col-size { width: 15%; text-align: end; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .col-modified { width: 25%; color: var(--text-secondary); }
 .col-date { width: 20%; }
 .col-password { width: 10%; text-align: center; }
@@ -78,7 +78,7 @@
 #shares-list-table .col-name { width: auto; }
 #shares-list-table .col-size, #shares-list-table .col-date, #shares-list-table .col-password, #shares-list-table .col-url { width: 1%; white-space: nowrap; }
 #shares-list-table .col-url { text-align: center; }
-.col-actions { width: 1%; white-space: nowrap; text-align: right; }
+.col-actions { width: 1%; white-space: nowrap; text-align: end; }
 
 .file-item-name { display: flex; align-items: center; gap: 0.85rem; }
 .file-item-name:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 4px; border-radius: 4px; }
@@ -149,7 +149,7 @@
 .drop-zone-content i { font-size: 4rem; margin-bottom: 1rem; color: var(--accent-text); }
 
 /* Upload progress modal */
-.upload-progress-list { max-height: 40vh; overflow-y: auto; padding-right: 0.5rem; }
+.upload-progress-list { max-height: 40vh; overflow-y: auto; padding-inline-end: 0.5rem; }
 #upload-progress-list .upload-item { margin-bottom: 1rem; }
 #upload-progress-list .upload-item:last-child { margin-bottom: 0; }
 #upload-progress-list .upload-info {
@@ -169,14 +169,14 @@
 .sidebar-nav .nav-link.special-homedir:hover:not(.active) { background-color: var(--glass); color: var(--color-warning-text); }
 
 /* Where a directory lives, in a cluster: a tag on each entry of the sidebar. */
-.sidebar-nav .node-chip { margin-left: auto; padding: 0.05rem 0.5rem; border: 1px solid var(--border-color); border-radius: var(--radius-pill); font-size: 0.68rem; font-weight: 600; color: var(--text-muted); background-color: var(--glass); white-space: nowrap; cursor: help; }
+.sidebar-nav .node-chip { margin-inline-start: auto; padding: 0.05rem 0.5rem; border: 1px solid var(--border-color); border-radius: var(--radius-pill); font-size: 0.68rem; font-weight: 600; color: var(--text-muted); background-color: var(--glass); white-space: nowrap; cursor: help; }
 
 /* A phone: the homes in a row across the top, as options.css draws the sidebar there, and the files under them.
    The mobile shell has a layout of its own (mobile-overrides.css). */
 @media (max-width: 600px) {
   .file-manager-container { flex-direction: column; }
   #homedir-sidebar { flex-direction: row; align-items: center; gap: 0.35rem; flex-shrink: 0; max-height: none; padding: 0.5rem 0.75rem; overflow-x: auto; }
-  #homedir-sidebar .sidebar-header { margin: 0 0.5rem 0 0; }
+  #homedir-sidebar .sidebar-header { margin-block: 0; margin-inline: 0 0.5rem; }
   #homedir-sidebar .sidebar-nav { flex: none; padding-bottom: 0; overflow: visible; }
   #homedir-sidebar .nav-separator { display: none; }
   .main-panel { flex: 1; width: 100%; height: auto; min-height: 0; }

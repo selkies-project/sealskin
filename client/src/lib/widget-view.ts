@@ -69,7 +69,7 @@ function weather(data: Fields, t: Translator, locale: string): string {
     const from = typeof day.min === 'number' ? ((day.min - floor) / span) * 100 : 0;
     const to = typeof day.max === 'number' ? ((day.max - floor) / span) * 100 : 100;
     return `<li><span>${escapeHtml(when.toLocaleDateString(locale, { weekday: 'short' }))}</span><i class="fas ${sky(day.code)[0]}"></i>${rain(day.rain)}
-      <span class="low">${round(day.min)}°</span><span class="range"><span style="left:${from.toFixed(0)}%;right:${(100 - to).toFixed(0)}%"></span></span><span class="high">${round(day.max)}°</span></li>`;
+      <span class="low">${round(day.min)}°</span><span class="range"><span style="inset-inline-start:${from.toFixed(0)}%;inset-inline-end:${(100 - to).toFixed(0)}%"></span></span><span class="high">${round(day.max)}°</span></li>`;
   }).join('');
   const sun = today.sunrise && today.sunset ? `<small class="sun"><i class="fas fa-sun"></i> ${escapeHtml(clock(today.sunrise))} – ${escapeHtml(clock(today.sunset))}</small>` : '';
   return `
@@ -162,7 +162,7 @@ function api(data: Fields, t: Translator, locale: string): string {
 
 function monitor(data: Fields, t: Translator): string {
   return `<ul class="w-rows w-sites">${listOf(data.sites).map(fields).map((site) => `
-    <li><span><i class="dot ${site.up ? 'up' : 'down'}"></i>${escapeHtml(site.name)}</span><b>${site.up ? `${String(site.ms)} ms` : escapeHtml(site.status ? String(site.status) : t('web.board.down'))}</b></li>`).join('')}</ul>`;
+    <li><span><i class="dot ${site.up ? 'up' : 'down'}"></i><bdi>${escapeHtml(site.name)}</bdi></span><b>${site.up ? `${String(site.ms)} ms` : escapeHtml(site.status ? String(site.status) : t('web.board.down'))}</b></li>`).join('')}</ul>`;
 }
 
 /** An administrator's notice: plain text, its web addresses as links. */

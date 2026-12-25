@@ -593,7 +593,7 @@ function updateTemplatePreview(): void {
   // The real sidebar is 280px wide whatever the window is.
   sidebarEl.style.width = showSidebar ? '280px' : '0';
   sidebarEl.style.padding = showSidebar ? '1rem' : '0';
-  sidebarEl.style.borderRight = showSidebar ? '1px solid var(--border-color)' : 'none';
+  sidebarEl.style.borderInlineEnd = showSidebar ? '1px solid var(--border-color)' : 'none';
 
   $('preview-title').textContent = text('SELKIES_UI_TITLE');
   const toggles = {
@@ -1255,7 +1255,7 @@ function populateWebLab(): void {
   baseSelect.value = labApp ? String(labApp.base_app_id || '') : base;
   query(document, '#wlab-apps-table tbody').innerHTML = metas.length ? metas.map((app) => `
             <tr>
-                <td>${escapeHtml(app.name)}</td>
+                <td><bdi>${escapeHtml(app.name)}</bdi></td>
                 <td>${escapeHtml(names.get(app.base_app_id) || t('common.na'))}</td>
                 <td class="actions-cell"><button type="button" class="warning" data-appid="${escapeHtml(app.id)}">${t('common.edit')}</button></td>
             </tr>`).join('')
@@ -3211,7 +3211,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
     filter: (item, term) => lower(item.name).includes(term),
     row: (item) => `
                 <tr>
-                    <td>${escapeHtml(item.name)}${item.builtin ? ` <span class="pill active">${escapeHtml(t('options.groups.builtin'))}</span>` : ''}</td>
+                    <td><bdi>${escapeHtml(item.name)}</bdi>${item.builtin ? ` <span class="pill active">${escapeHtml(t('options.groups.builtin'))}</span>` : ''}</td>
                     <td class="actions-cell">
                         ${item.builtin ? `<button class="secondary" data-groupname="${escapeHtml(item.name)}">${t('common.view')}</button>` : `<button class="warning" data-groupname="${escapeHtml(item.name)}">${t('common.edit')}</button>
                         <button class="danger" data-groupname="${escapeHtml(item.name)}">${t('common.delete')}</button>`}
@@ -3226,7 +3226,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
       const auto = item.auto_update ? ` <small>(${t('options.prootApps.autoUpdateOn')})</small>` : '';
       return `
                 <tr>
-                    <td>${escapeHtml(item.name)}</td>
+                    <td><bdi>${escapeHtml(item.name)}</bdi></td>
                     <td>${listOf(item.apps).length}${auto}</td>
                     <td>${prootStateHtml(item)}</td>
                     <td class="actions-cell">
@@ -3255,7 +3255,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
         : `<span class="description">${escapeHtml(t('options.vpn.noTunnels'))}</span>`;
       return `
                 <tr>
-                    <td>${escapeHtml(item.name)}${credentials}</td>
+                    <td><bdi>${escapeHtml(item.name)}</bdi>${credentials}</td>
                     <td>${escapeHtml(t(`options.vpn.kinds.${String(item.kind)}`))}</td>
                     <td>${endpoints.length}${published}</td>
                     <td>${tunnels}</td>
@@ -3314,7 +3314,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
 
       return `
             <tr class="${depth ? 'tree-child' : ''}${kids && open ? ' tree-open' : ''}">
-                <td><div class="tree-name" style="--depth: ${depth};">${depth ? '<span class="tree-branch"></span>' : ''}${toggle}<span>${escapeHtml(item.name)}</span>${kindIcon}${count}</div></td>
+                <td><div class="tree-name" style="--depth: ${depth};">${depth ? '<span class="tree-branch"></span>' : ''}${toggle}<span><bdi>${escapeHtml(item.name)}</bdi></span>${kindIcon}${count}</div></td>
                 <td>${escapeHtml(item.source)}</td>
                 <td class="image-version-cell" title="${escapeHtml(fields(item.provider_config).image)}">
                     ${versionInfoHtml}
@@ -3762,7 +3762,7 @@ async function renderKeysTab(): Promise<void> {
   const tbody = query(document, '#keys-table tbody');
   tbody.innerHTML = keys.length ? keys.map((key) => `
             <tr>
-                <td>${escapeHtml(key.name)}</td>
+                <td><bdi>${escapeHtml(key.name)}</bdi></td>
                 <td><span class="pill ${key.state === 'active' ? 'active' : 'off'}">${escapeHtml(t(`options.users.keyState.${String(key.state)}`))}</span></td>
                 <td>${escapeHtml(formatDate(Number(key.created)))}</td>
                 <td>${key.expires ? escapeHtml(formatDate(Number(key.expires))) : escapeHtml(t('options.users.keyNever'))}</td>
@@ -3876,7 +3876,7 @@ async function renderUserKeys(username: string): Promise<boolean> {
   }
   tbody.innerHTML = keys.map((key) => `
             <tr>
-                <td>${escapeHtml(key.name)}</td>
+                <td><bdi>${escapeHtml(key.name)}</bdi></td>
                 <td><span class="pill ${key.state === 'active' ? 'active' : 'off'}">${escapeHtml(t(`options.users.keyState.${String(key.state)}`))}</span></td>
                 <td>${key.last_used ? `${escapeHtml(formatDate(Number(key.last_used)))}${key.client ? ` · ${escapeHtml(clientName(key.client))}` : ''}` : escapeHtml(t('options.users.keyNeverUsed'))}</td>
                 <td>${key.expires ? escapeHtml(formatDate(Number(key.expires))) : escapeHtml(t('options.users.keyNever'))}</td>
@@ -4162,7 +4162,7 @@ function renderHomeDirsTable(dirs: unknown): void {
   if (filteredDirs.length > 0) {
     homeDirsTbody.innerHTML = filteredDirs.map((dir) => `
             <tr>
-                <td>${escapeHtml(dir)}</td>
+                <td><bdi>${escapeHtml(dir)}</bdi></td>
                 ${nodeCell(dir)}
                 <td class="actions-cell">
                     <div class="cell-wrapper">
@@ -4227,7 +4227,7 @@ function renderAdminUserHomeDirsTable(dirs: unknown): void {
   if (list.length > 0) {
     userHomeDirsTbody.innerHTML = list.map((dir) => `
             <tr>
-                <td>${escapeHtml(dir)}</td>
+                <td><bdi>${escapeHtml(dir)}</bdi></td>
                 ${nodeCell(dir)}
                 <td class="actions-cell">
                     <div class="cell-wrapper">
@@ -4268,7 +4268,7 @@ function sessionRowHtml(s: Fields): string {
                                 <div style="display: flex; align-items: center; gap: 1rem;">
                                     <img data-logo-src="${escapeHtml(s.app_logo)}" src="icons/icon128.png" alt="${escapeHtml(s.app_name)}" style="width: 32px; height: 32px; object-fit: contain;">
                                     <div>
-                                        <span>${escapeHtml(s.app_name)}</span>
+                                        <span><bdi>${escapeHtml(s.app_name)}</bdi></span>
                                         ${contextHtml}
                                     </div>
                                 </div>
@@ -4586,7 +4586,7 @@ function renderProotRemoteGrid(): void {
     return `
       <div class="${classes.join(' ')}" role="button" tabindex="0" aria-pressed="${selected}" style="--i: ${i}" data-name="${escapeHtml(app.name)}" title="${escapeHtml(app.description)}">
         <img src="${escapeHtml(app.icon ? apiUrl(app.icon) : 'icons/icon128.png')}" alt="">
-        <span>${escapeHtml(app.full_name || app.name)}</span>
+        <span><bdi>${escapeHtml(app.full_name || app.name)}</bdi></span>
       </div>`;
   }).join('');
 }
@@ -5300,7 +5300,7 @@ async function renderPinnedBehaviorTable(): Promise<void> {
       return `
                     <tr>
                         <td>${escapeHtml(triggerText)}</td>
-                        <td>${escapeHtml(appName)}</td>
+                        <td><bdi>${escapeHtml(appName)}</bdi></td>
                         <td class="actions-cell">
                             <button class="danger" data-storage-key="${escapeHtml(key)}">${t('common.delete')}</button>
                         </td>

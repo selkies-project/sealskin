@@ -185,7 +185,7 @@ html.shell-mobile .mobile-back-btn {
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    margin-right: 8px;
+    margin-inline-end: 8px;
     border-radius: 50%;
     flex-shrink: 0;
 }
@@ -201,7 +201,7 @@ html.shell-mobile #homedir-sidebar {
     width: 100% !important;
     height: auto !important;
     flex: 0 0 auto !important;
-    border-right: none !important;
+    border-inline-end: none !important;
     border-bottom: 1px solid var(--border-color);
     display: flex !important;
     flex-direction: row !important;
@@ -212,7 +212,7 @@ html.shell-mobile #homedir-sidebar {
 }
 html.shell-mobile #homedir-sidebar .sidebar-header {
     margin-bottom: 0 !important;
-    margin-right: 15px !important;
+    margin-inline-end: 15px !important;
     flex-shrink: 0 !important;
 }
 html.shell-mobile #homedir-sidebar .sidebar-nav {

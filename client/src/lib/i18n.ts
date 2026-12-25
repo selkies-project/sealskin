@@ -12,6 +12,7 @@
  * @module
  */
 
+import { isolated, isRightToLeft, markLanguage } from './direction.ts';
 import { localeOf } from './locale.ts';
 import { isRecord, isTag, type Fields } from './narrow.ts';
 
@@ -73,6 +74,7 @@ function makeT(dict: Fields, lang?: string): Translator {
   try {
     pluralRules = new Intl.PluralRules(lang || 'en');
   } catch (e) { /* an unknown language tag: one and other */ }
+  const apart = lang && isRightToLeft(lang) ? isolated : (value: string) => value;
   return (key, variables = {}) => {
     const value = lookup(dict, key);
     if (value === undefined) {
@@ -101,7 +103,7 @@ function makeT(dict: Fields, lang?: string): Translator {
     const filled: Record<string, unknown> = { brand: BRAND, ...variables };
     for (const placeholder in filled) {
       const regex = new RegExp(`\\{${placeholder}\\}`, 'g');
-      const substitution = String(filled[placeholder]);
+      const substitution = apart(String(filled[placeholder]));
       processedText = processedText.replace(regex, () => substitution);
     }
     return processedText;
@@ -121,11 +123,6 @@ async function importLanguage(lang: string): Promise<Fields> {
   });
   cache.set(lang, promise);
   return promise;
-}
-
-/** Say which language the page is in, which decides the voice of a screen reader, the font and how words break. */
-function markLanguage(lang: string): void {
-  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = lang;
 }
 
 /**

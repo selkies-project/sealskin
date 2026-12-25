@@ -1,3 +1,5 @@
+@import "../css/rtl.css";
+
 :root {
   color-scheme: dark;
   --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
@@ -136,6 +138,12 @@ body {
     min-height 0.3s ease;
 }
 
+/* The bar is the room's controls and pictures, which keep their places in every language, and so do the chat
+   and the panels that open above its ends: what is written in them runs the page's way. */
+[dir="rtl"] #video-grid {
+  direction: ltr;
+}
+
 #video-strip {
   flex: 1 1 auto;
   min-width: 0;
@@ -221,7 +229,7 @@ body {
 
 #chat-dock-slot {
   flex: 0 0 var(--chat-dock-width);
-  margin-left: auto;
+  margin-inline-start: auto;
   align-self: stretch;
   transition: flex-basis 0.2s ease;
 }
@@ -418,13 +426,13 @@ body {
 .video-container video.remote-video {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
 }
 
 .video-overlay {
   position: absolute;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   padding: 4px 8px;
   background-color: rgba(0, 0, 0, 0.6);
@@ -591,6 +599,11 @@ iframe {
   color: var(--sidebar-text);
 }
 
+/* A message and a name follow their own letters. */
+[dir="rtl"] :is(.bubble, .chat-peek-message, .chat-peek-sender, .reply-content, .reply-sender, .sender, .people-name, .username) {
+  unicode-bidi: plaintext;
+}
+
 .bubble a {
   color: var(--violet);
   text-decoration: none;
@@ -603,7 +616,7 @@ iframe {
 .message-actions {
   position: absolute;
   top: -12px;
-  right: 0;
+  inset-inline-end: 0;
   background-color: var(--sidebar-bg);
   border: 1px solid var(--sidebar-border);
   border-radius: var(--radius-sm);
@@ -637,7 +650,7 @@ iframe {
 .reply-quote {
   background-color: var(--reply-quote-bg);
   padding: 4px 8px;
-  border-left: 3px solid var(--reply-quote-border);
+  border-inline-start: 3px solid var(--reply-quote-border);
   margin-bottom: 4px;
   border-radius: 4px;
   font-size: 0.85rem;
@@ -665,8 +678,8 @@ iframe {
   content: "";
   position: absolute;
   top: 50%;
-  left: 1rem;
-  right: 1rem;
+  inset-inline-start: 1rem;
+  inset-inline-end: 1rem;
   height: 1px;
   background-color: var(--sidebar-border);
   z-index: -1;
@@ -757,7 +770,7 @@ iframe {
 .modal-overlay {
   position: fixed;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   height: 100%;
   background-color: rgba(0, 0, 0, 0.6);
@@ -961,7 +974,7 @@ iframe {
 #disconnection-overlay {
   position: fixed;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   height: 100%;
   background: rgba(0, 0, 0, 0.85);
@@ -1049,6 +1062,11 @@ iframe {
   animation: slideUp 0.2s ease-out;
 }
 
+/* Where the window is narrower than the panel, its lines would start outside. */
+[dir="rtl"] #start-menu-modal {
+  max-width: calc(100vw - 40px);
+}
+
 @keyframes slideUp {
   from {
     opacity: 0;
@@ -1105,13 +1123,14 @@ iframe {
 
 .sm-search-box i {
   position: absolute;
-  left: 10px;
+  inset-inline-start: 10px;
   top: 10px;
   color: var(--text-muted);
 }
 .sm-search-box input {
   width: 100%;
-  padding: 8px 8px 8px 30px;
+  padding-block: 8px;
+  padding-inline: 30px 8px;
   border-radius: var(--radius);
   border: 1px solid var(--input-border);
   background-color: var(--input-bg);
@@ -1164,7 +1183,7 @@ iframe {
 .running-overlay {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   height: 100%;
   display: flex;
@@ -1292,7 +1311,7 @@ iframe {
 #waiting-overlay {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   height: 100%;
   background: rgba(0, 0, 0, 0.7);
@@ -1331,7 +1350,7 @@ iframe {
 #gesture-overlay {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   height: 100%;
   z-index: 50;

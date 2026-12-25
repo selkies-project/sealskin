@@ -1,4 +1,6 @@
 /* Shell host styling. Dark only, self-contained (no icon font in the shells). */
+@import "../ui/css/rtl.css";
+
 :root {
   --font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --bg-0: #0d1117;

@@ -182,7 +182,7 @@ function renderActiveSessions(isFileContext: boolean): void {
     card.innerHTML = `
             <img data-logo-src="${escapeHtml(session.app_logo)}" src="icons/icon128.png" class="session-card-logo" alt="">
             <div class="session-card-info">
-                <div class="session-card-info-name">${escapeHtml(session.app_name)} ${roomIcon}</div>
+                <div class="session-card-info-name"><bdi>${escapeHtml(session.app_name)}</bdi> ${roomIcon}</div>
                 <div class="session-card-info-time">${escapeHtml(t('web.home.started', { when: timeAgo(Number(session.created_at), t) }))}</div>
                 ${contextHtml}
             </div>
@@ -242,7 +242,7 @@ function renderAppCards(apps: Fields[], defaultAppId: unknown = null): void {
     card.style.setProperty('--i', String(cardIndex++));
     card.innerHTML = `
             <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="">
-            <span>${escapeHtml(app.name)}</span>
+            <span><bdi>${escapeHtml(app.name)}</bdi></span>
         `;
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
@@ -810,7 +810,7 @@ function applyMobileLayout(): void {
     header.style.alignItems = 'center';
     header.innerHTML = `
         <div style="display: flex; align-items: center;">
-            <img src="icons/icon128.png" alt="SealSkin" style="margin-right: 10px;">
+            <img src="icons/icon128.png" alt="SealSkin" style="margin-inline-end: 10px;">
             <h1>SealSkin</h1>
         </div>
         <div class="mobile-header-actions" style="display: flex; align-items: center;">

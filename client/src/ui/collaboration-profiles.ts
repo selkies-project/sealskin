@@ -14,6 +14,7 @@
 import { secureFetch } from '../lib/api.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { holding } from '../lib/holding.ts';
+import { withoutIsolates } from '../lib/direction.ts';
 import { escapeHtml, showToast } from '../lib/dom.ts';
 import { byId as $, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
@@ -92,7 +93,7 @@ function renderList(): void {
     const used = usersOf(profile);
     return `
       <tr data-id="${escapeHtml(profile.id)}">
-        <td>${escapeHtml(profile.name)}</td>
+        <td><bdi>${escapeHtml(profile.name)}</bdi></td>
         <td>${escapeHtml(summary(profile))}</td>
         <td>${used.length ? escapeHtml(used.join(', ')) : `<span class="bp-muted">${escapeHtml(tk('unused'))}</span>`}</td>
         <td class="actions-cell">
@@ -113,7 +114,7 @@ async function onListClick(event: Event): Promise<void> {
   if (button.dataset.act === 'edit') {
     openEditor(profile);
   } else if (button.dataset.act === 'copy') {
-    openEditor({ ...profile, id: '', name: tk('copyOf', { name: profile.name }) }, true);
+    openEditor({ ...profile, id: '', name: withoutIsolates(tk('copyOf', { name: profile.name })) }, true);
   } else if (button.dataset.act === 'delete') {
     const sure = await confirmDialog(t, {
       title: tk('deleteTitle'), message: tk('confirmDelete', { name: profile.name }), confirm: t('common.delete'), danger: true,

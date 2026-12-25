@@ -6,6 +6,7 @@
  */
 
 import type { Translator } from '../../lib/i18n.ts';
+import { isolated, isRightToLeft } from '../../lib/direction.ts';
 import { localeOf } from '../../lib/locale.ts';
 import { isRecord } from '../../lib/narrow.ts';
 
@@ -1982,6 +1983,8 @@ export function getTranslator(langCode = 'en'): { t: Translator; lang: string } 
     const langDict = translations[lang];
     const fallbackDict = translations.en;
 
+    const apart = isRightToLeft(lang) ? isolated : (value: string) => value;
+
     const t: Translator = (key, variables = {}) => {
         const keys = key.split('.');
         let value = lookup(langDict, keys);
@@ -2013,7 +2016,7 @@ export function getTranslator(langCode = 'en'): { t: Translator; lang: string } 
 
         for (const placeholder in variables) {
             const regex = new RegExp(`\\{${placeholder}\\}`, 'g');
-            const substitution = String(variables[placeholder]);
+            const substitution = apart(String(variables[placeholder]));
             processedText = processedText.replace(regex, () => substitution);
         }
 

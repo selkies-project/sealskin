@@ -1192,7 +1192,7 @@ function paintProblems(): void {
       line.textContent = tk('line', { line: problem.line });
       item.append(line, ' ');
     }
-    item.append(problem.message);
+    item.append(Object.assign(document.createElement('bdi'), { textContent: problem.message }));
     return item;
   }));
   queryAll(document, '#bk-steps .bk-step').forEach((card) => {
