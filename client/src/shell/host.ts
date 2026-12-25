@@ -208,6 +208,10 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
       // So does a refused handshake under a served page; the connect page reports its own.
       else if (refused && !framedConnect) showPanel(refused, stringOr(reply.error));
     }
+    // The prefix is for `boot`; a page would show it.
+    if (message.type !== 'getUiBase' && isRecord(reply) && typeof reply.error === 'string' && reply.error.startsWith(HTTPS_HELD)) {
+      return { ...reply, error: reply.error.slice(HTTPS_HELD.length) };
+    }
     return reply;
   };
 

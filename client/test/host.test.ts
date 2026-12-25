@@ -44,7 +44,7 @@ class Element {
   textContent = '';
   classList = { add() {}, remove() {} };
   src = '';
-  contentWindow?: { postMessage(): void; location: { replace(url: string): void } };
+  contentWindow?: { postMessage(message: unknown): void; location: { replace(url: string): void } };
 
   constructor(tag: string) {
     this.tagName = tag.toUpperCase();
@@ -79,7 +79,9 @@ function walk(root: Element): Element[] {
 const panel = new Element('div');
 const iframe = new Element('iframe');
 const replaced: string[] = [];
-iframe.contentWindow = { postMessage() {}, location: { replace(url) { replaced.push(url); } } };
+/** What the host answered the framed page's calls. */
+const answered: unknown[] = [];
+iframe.contentWindow = { postMessage(message) { answered.push(message); }, location: { replace(url) { replaced.push(url); } } };
 let onWindowMessage: Listener | null = null;
 const byId: Record<string, Element> = { 'host-panel': panel, 'app-frame': iframe };
 Object.assign(globalThis, {
@@ -337,4 +339,23 @@ void test('the host knows whether there is a connection to go back to, reached o
   started.openPage('popup');
   await settled(() => started.currentPage() === 'connect');
   assert.equal(started.connected(), false);
+});
+
+void test('a server held to HTTPS has its panel, and a page is told the reason without the prefix that is for the host', async () => {
+  const why = 'Could not connect to https://127.0.0.1:8443.';
+  const held = failed(new Error(`https-held: ${why}`));
+  await host({ uiBase: held });
+  assert.equal(shown().title, en('heldTitle'));
+  assert.deepEqual(shown().texts, [en('heldBody'), why]);
+  for (const [page, origin] of [['connect', 'chrome-extension://sealskin'], ['options', 'https://127.0.0.1:8443']]) {
+    document.body.dataset.page = page;
+    try {
+      await host({ uiBase: { success: true, data: 'https://127.0.0.1:8443' }, fetched: held });
+      answered.length = 0;
+      await onWindowMessage?.({ data: { sealskin: 1, id: 1, type: 'secureFetch', payload: { url: '/api/admin/status', options: { method: 'POST' } } }, source: iframe.contentWindow, origin });
+      assert.deepEqual(answered.map((answer) => fields(answer).error), [why], page);
+    } finally {
+      document.body.dataset.page = 'options';
+    }
+  }
 });
