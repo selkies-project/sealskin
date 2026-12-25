@@ -53,6 +53,7 @@ import { fields, isRecord, listOf, numberOr, recordsOf, stringOr, type Fields } 
 import { overlays } from '../lib/overlay.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
 import { downloadFrame, downloadWorker } from '../lib/web-download.ts';
+import { randomUuid } from '../lib/uuid.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 // Firefox stops a service worker 30 s after its last event, cutting a download short without an error.
@@ -919,7 +920,7 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
   const active = await downloadWorker();
   if (!active) throw new Error('no-stream-worker');
   const keepalive = setInterval(() => active.postMessage(null), KEEPALIVE_MS);
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   let drop: (() => void) | null = null;
   const ended = (): void => {
     clearInterval(keepalive);

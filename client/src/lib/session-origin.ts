@@ -6,6 +6,7 @@
  * @module
  */
 import { stringOr, type Fields } from './narrow.ts';
+import { randomUuid } from './uuid.ts';
 
 // A name that does not resolve or whose certificate is refused fails fast; this bounds one that hangs.
 const PROBE_TIMEOUT_MS = 2500;
@@ -23,7 +24,7 @@ export function sessionHost(names: string, sessionId: string): string {
 
 async function reaches(names: string, port: string | number): Promise<boolean> {
   try {
-    const res = await fetch(`https://${sessionHost(names, crypto.randomUUID())}:${port}/sealskin-origin`, {
+    const res = await fetch(`https://${sessionHost(names, randomUuid())}:${port}/sealskin-origin`, {
       cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     return res.ok && (await res.text()) === 'sealskin';

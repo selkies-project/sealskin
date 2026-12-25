@@ -17,6 +17,7 @@ import { askHomeInUse, homeInUse, sessionUsing } from '../lib/home-in-use.ts';
 import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { sessionsOutOfReach } from '../lib/session-origin.ts';
+import { randomUuid } from '../lib/uuid.ts';
 import { fields, isRecord, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 
 let t: Translator;
@@ -727,7 +728,7 @@ async function handleLaunch(): Promise<void> {
 
     let endpoint: string;
     const payload: LaunchPayload = {
-      launch_id: crypto.randomUUID(),
+      launch_id: randomUuid(),
       application_id: selectedAppId,
       home_name: home,
       language: languageSelect.value,

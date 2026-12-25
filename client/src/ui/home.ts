@@ -49,6 +49,7 @@ import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
+import { randomUuid } from '../lib/uuid.ts';
 import { announce, byCodeUnits, escapeHtml, formatLogoSrc, hydrateLogos, timeAgo, currentLocale, showToast } from '../lib/dom.ts';
 import { holdFocus, noticeDialog } from '../lib/modal.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
@@ -1039,7 +1040,7 @@ async function handToSession(session: Fields, opening: Fields, flight: Flight): 
  * @param remembered The options kept as those last used, where they are not the ones launched with.
  */
 async function launch(app: Fields, options: LaunchOptions, remembered = options): Promise<void> {
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const opening = context;
   const typed = heroInput.value;
   // Under way from the click on, whatever is still asked before it: its tile is busy, so a second click starts nothing.

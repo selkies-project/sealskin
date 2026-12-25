@@ -35,10 +35,11 @@ import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type F
 import { keepFocus } from '../lib/keep-focus.ts';
 import { compareRecipes, type Change, type Part, type Row } from '../lib/recipe-diff.ts';
 import { browserTimezone } from '../lib/timezone.ts';
+import { randomUuid } from '../lib/uuid.ts';
 import { escapeHtml, formatBytes, formatLogoSrc, timeAgo, showToast } from '../lib/dom.ts';
 
 const copy = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-const newId = (): string => crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+const newId = (): string => randomUuid().replace(/-/g, '').slice(0, 8);
 // Every kind of step a recipe may hold. The menus offer the ones in a group; the rest are a developer's own lines.
 const KINDS: { kind: string; icon: string; group?: string }[] = [
   { kind: 'packages', icon: 'fa-cubes', group: 'software' },
@@ -1379,7 +1380,7 @@ async function tryBuild(): Promise<void> {
 
 /** Open a session of the application on the image the followed build made, in a tab that shows the launch. */
 async function launchTrial(): Promise<void> {
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const app = appOf(targetApp()) || {};
   try {
     await request('reserveTab', { reserve: true, launch: { id, app: app.name || '', logo: app.logo || '', room: false } });

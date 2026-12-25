@@ -17,6 +17,7 @@ import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
 import { namedBy, reachableSessionOrigin, sessionHost, sessionsOutOfReach } from '../lib/session-origin.ts';
 import { confirmDialog, holdFocus } from '../lib/modal.ts';
+import { randomUuid } from '../lib/uuid.ts';
 import { apiError } from '../lib/api-error.ts';
 import { arrayBufferToBase64 } from '../lib/crypto-utils.ts';
 import { qrSvg } from '../lib/qr.ts';
@@ -1341,7 +1342,7 @@ async function saveLabApp(): Promise<Fields> {
 async function launchLab(): Promise<void> {
   if (labBusy) return;
   labBusy = true;
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const name = wlab('app-name', 'input').value.trim();
   try {
     await request('reserveTab', { reserve: true, launch: { id, app: name, logo: labApp?.logo || '', room: false } });
@@ -1410,7 +1411,7 @@ async function closeLab(): Promise<void> {
   if (labClosing) return;
   labClosing = true;
   wlab('close-btn', 'button').disabled = true;
-  const progressId = crypto.randomUUID();
+  const progressId = randomUuid();
   const stages: Record<string, string | undefined> = { stopping: 'options.appLaboratory.closingStopping', saving: 'options.appLaboratory.closingSaving' };
   showLabClosing(t('options.appLaboratory.closingStopping'));
   let failure: string | null = null;
@@ -6188,7 +6189,7 @@ function bindEvents(): void {
   appInstallForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const isEditing = !!$('install-app-id', 'input').value;
-    const appId = isEditing ? $('install-app-id', 'input').value : crypto.randomUUID();
+    const appId = isEditing ? $('install-app-id', 'input').value : randomUuid();
 
     const gpu = $('install-gpu-support', 'input').checked;
     const sourceAppId = $('install-source-app-id', 'input').value;

@@ -31,6 +31,7 @@ import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
 import { namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
 import { sessionAddress } from '../lib/tab-address.ts';
 import { browserTimezone } from '../lib/timezone.ts';
+import { randomUuid } from '../lib/uuid.ts';
 import { gpuRequest } from '../lib/gpus.ts';
 import { GATEWAY_STATUSES } from '../lib/api-error.ts';
 import { fields, isRecord, isTag, listOf, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
@@ -193,7 +194,7 @@ async function homeDirs(): Promise<string[]> {
  * @returns The session, with its `session_id` and `session_url`.
  */
 async function launch(app: Fields, status: Fields, home: string): Promise<Fields> {
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const key = rememberKey(home);
   if (home !== 'cleanroom' && home.startsWith('auto-') && !app.is_meta_app) {
     const homes = await homeDirs();
