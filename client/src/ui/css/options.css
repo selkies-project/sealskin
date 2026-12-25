@@ -120,6 +120,8 @@ body::before {
 }
 
 body > * { position: relative; z-index: 1; }
+/* No layer of its own, or its toasts would lie behind an open window. */
+body > .toast-region { position: static; z-index: auto; }
 
 ::selection { background: var(--accent-soft); color: var(--text-primary); }
 

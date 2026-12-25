@@ -75,8 +75,12 @@ export class Stand {
   getClientRects() { return [{}]; }
   append() {}
   prepend() {}
-  appendChild(child: Stand) { Stand.appended.push(child); }
-  setAttribute() {}
+  appendChild(child: Stand) {
+    Stand.appended.push(child);
+    child.parentElement = this;
+  }
+  attributes = new Map<string, string>();
+  setAttribute(name: string, value: string) { this.attributes.set(name, value); }
   getAttribute() { return null; }
   insertBefore() {}
   replaceChildren() {}

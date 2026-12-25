@@ -135,8 +135,21 @@ export function hydrateLogos(scope: ParentNode): void {
   });
 }
 
+/** Where toasts are put: a live region that is there before the words are, as a screen reader needs it to be. */
+let toasts: HTMLElement | null = null;
+
+function toastRegion(): HTMLElement {
+  if (toasts) return toasts;
+  toasts = document.createElement('div');
+  toasts.className = 'toast-region';
+  toasts.setAttribute('role', 'status');
+  toasts.setAttribute('aria-live', 'polite');
+  document.body.appendChild(toasts);
+  return toasts;
+}
+
 /**
- * Show a transient toast in the corner of the page.
+ * Show a transient toast in the corner of the page, and have a screen reader say it.
  * @param message Message (already translated), shown as text.
  * @param isError Show it as a failure.
  * @param durationMs How long it stays; 6 s for a failure and 3 s otherwise.
@@ -148,7 +161,7 @@ export function showToast(message: string, isError = false, durationMs?: number)
   const icon = document.createElement('i');
   icon.className = `fas ${isError ? 'fa-exclamation-circle' : 'fa-check-circle'}`;
   toast.append(icon, ` ${message}`);
-  document.body.appendChild(toast);
+  toastRegion().appendChild(toast);
   setTimeout(() => toast.classList.add('visible'), 10);
   setTimeout(() => {
     toast.classList.remove('visible');
@@ -179,6 +192,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
 export async function announce(): Promise<HelloInfo> {
   const info = await bridge.hello();
   document.documentElement.classList.add(`shell-${info.shell}`, `platform-${info.platform}`);
+  toastRegion();
   return info;
 }
 

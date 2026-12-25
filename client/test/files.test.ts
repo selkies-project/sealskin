@@ -3,6 +3,7 @@
  * @module
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { before, test } from 'node:test';
 
 import { fields } from '../src/lib/narrow.ts';
@@ -230,4 +231,13 @@ void test('a folder opens with the keyboard, and its name and box are named for 
   const list = element('file-list-body').innerHTML;
   assert.match(list, /type="checkbox"[^>]* aria-label="a &quot;b&quot;\.txt"/);
   assert.match(list, /class="file-item-name" role="button" tabindex="0"/);
+});
+
+void test('what the page tells in passing is told to a screen reader too', () => {
+  const at = Stand.appended.findIndex((node) => node.attributes.get('aria-live') === 'polite');
+  const said = Stand.appended.findIndex((node) => node.className.startsWith('status-toast'));
+  assert.ok(at >= 0 && at < said, 'the live region is there before the first words');
+  assert.ok(Stand.appended[said].parentElement === Stand.appended[at], 'the toast is in the live region');
+  const css = fs.readFileSync(new URL('../src/ui/css/options.css', import.meta.url), 'utf8');
+  assert.match(css, new RegExp(`body > \\.${Stand.appended[at].className} \\{ position: static; z-index: auto; \\}`), 'and over an open window');
 });
