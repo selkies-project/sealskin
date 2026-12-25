@@ -65,6 +65,8 @@ export class Element_ {
       set: (_, name, value) => { this.attributes.set(`data-${dashed(String(name))}`, String(value)); return true; },
       has: (_, name) => this.attributes.has(`data-${dashed(String(name))}`),
       deleteProperty: (_, name) => this.attributes.delete(`data-${dashed(String(name))}`),
+      ownKeys: () => [...this.attributes.keys()].filter((name) => name.startsWith('data-')).map((name) => name.slice(5).replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())),
+      getOwnPropertyDescriptor: (_, name) => ({ configurable: true, enumerable: true, value: this.attributes.get(`data-${dashed(String(name))}`) }),
     });
   }
 

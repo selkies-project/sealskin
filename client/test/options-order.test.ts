@@ -31,10 +31,12 @@ void test('the audit log shows what was searched for last, and turns one page at
   page.answers[`${audit}?q=login&offset=50&limit=50`] = events('second page');
   page.answers[`${audit}?q=login&offset=100&limit=50`] = events('third page');
   const next = page.get('#audit-pagination [data-page="next"]');
+  next.focus();
   next.click();
   next.click();
   await settle();
   assert.match(page.get('#audit-table tbody').textContent, /second page/);
+  assert.ok(page.focused() === page.get('#audit-pagination [data-page="next"]'), 'the button keeps the focus');
 });
 
 void test('the apps shown are those of the remote loaded last', async () => {

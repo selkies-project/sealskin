@@ -441,7 +441,9 @@ function row(definition: Definition): HTMLElement {
     onchange: (event) => {
       if (checkedIn(event)) setValue(kind, definition.name, initial(definition));
       else unset(kind, definition.name);
-      node.replaceWith(row(definition));
+      const drawn = row(definition);
+      node.replaceWith(drawn);
+      drawn.querySelector('input')?.focus({ preventScroll: true });
     },
   });
   box.checked = set;

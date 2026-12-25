@@ -32,6 +32,7 @@ import type { Translator } from '../lib/i18n.ts';
 import { postLaunch } from '../lib/launch-answer.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { fields, isRecord, isTag, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
+import { keepFocus } from '../lib/keep-focus.ts';
 import { compareRecipes, type Change, type Part, type Row } from '../lib/recipe-diff.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { escapeHtml, formatBytes, formatLogoSrc, timeAgo, showToast } from '../lib/dom.ts';
@@ -372,7 +373,7 @@ function renderList(): void {
     body.innerHTML = `<tr class="empty-row"><td colspan="3" style="text-align:center; padding: 2rem;">${escapeHtml(tk('none'))}</td></tr>`;
     return;
   }
-  body.innerHTML = data.recipes.map((recipe) => {
+  const list = data.recipes.map((recipe) => {
     const what = recipe.mode === 'dockerfile' ? tk('listDockerfile') : tk('listSteps', { count: recordsOf(recipe.steps).filter((step) => step.enabled).length });
     const on = recipe.base_name ? tk('listBuiltOn', { name: recipe.base_name, image: recipe.image }) : recipe.base_app_id;
     const baked = bakedFrom(recipe.id);
@@ -387,6 +388,7 @@ function renderList(): void {
         </td>
       </tr>`;
   }).join('');
+  keepFocus(body, () => { body.innerHTML = list; });
 }
 
 /** Whether the list waits for an image to be baked while it is shown. */
@@ -816,9 +818,10 @@ function stepCard(step: Step, index: number): string {
 
 function renderSteps(): void {
   const { steps } = editing();
-  $('bk-steps').innerHTML = steps.length
+  const list = steps.length
     ? steps.map((step, index) => stepCard(step, index)).join('')
     : `<p class="bk-empty">${escapeHtml(tk('noSteps'))}</p>`;
+  keepFocus($('bk-steps'), () => { $('bk-steps').innerHTML = list; });
 }
 
 function renderMenus(): void {

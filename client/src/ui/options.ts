@@ -22,6 +22,7 @@ import { arrayBufferToBase64 } from '../lib/crypto-utils.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { groupsHeld } from '../lib/user-groups.ts';
 import { holding } from '../lib/holding.ts';
+import { keepFocus } from '../lib/keep-focus.ts';
 import { latest } from '../lib/latest.ts';
 import { gpuLabel } from '../lib/gpus.ts';
 import { clusterOf, gpuOf, type ClusterGpu, type LaunchCluster } from '../lib/homes.ts';
@@ -1617,7 +1618,7 @@ function renderClusterNodes(): void {
   const data = theCluster();
   const tbody = query(document, '#cluster-nodes-table tbody');
   const pools = Object.keys(data.pools).sort(byCodeUnits);
-  tbody.innerHTML = data.nodes.map((node) => {
+  const list = data.nodes.map((node) => {
     const id = escapeHtml(node.id);
     let state = node.alive ? t('options.cluster.online') : t('options.cluster.offline');
     if (!node.approved) state = node.pending ? t('options.cluster.waiting') : t('options.cluster.suspended');
@@ -1661,6 +1662,7 @@ function renderClusterNodes(): void {
                 </td>
             </tr>`;
   }).join('');
+  keepFocus(tbody, () => { tbody.innerHTML = list; });
 }
 
 function renderClusterPools(): void {
@@ -3076,7 +3078,11 @@ function bindAuditEvents(): void {
     queryAll($('audit-pagination'), 'button', 'button').forEach((other) => { other.disabled = true; });
     const size = Number($('audit-page-size', 'select').value);
     auditOffset = Math.max(0, auditOffset + (button.dataset.page === 'next' ? size : -size));
-    void refreshAudit();
+    void refreshAudit().then(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const usable = queryAll($('audit-pagination'), 'button', 'button').filter((other) => !other.disabled);
+      (usable.find((other) => other.dataset.page === button.dataset.page) ?? usable[0])?.focus({ preventScroll: true });
+    });
   });
   queryAll(document, '.audit-export', 'button').forEach((button) => button.addEventListener('click', () => exportAudit(String(button.dataset.format), button)));
 }
@@ -3312,18 +3318,19 @@ function renderTable(dataType: DrawnTable): void {
   const paginatedData = filteredData.slice(startIndex, startIndex + itemsPerPage);
 
   if (paginatedData.length > 0) {
-    cfg.tbody.innerHTML = paginatedData.map((item) => (tree ? rows(item, 0) : cfg.row(item))).join('');
+    keepFocus(cfg.tbody, () => { cfg.tbody.innerHTML = paginatedData.map((item) => (tree ? rows(item, 0) : cfg.row(item))).join(''); });
   } else {
     const colspan = cfg.tbody.closest('table')?.querySelectorAll('thead th').length;
     const placeholderKey = `options.placeholders.no${dataType.charAt(0).toUpperCase() + dataType.slice(1)}`;
     cfg.tbody.innerHTML = `<tr class="empty-row"><td colspan="${String(colspan)}" style="text-align:center; padding: 2rem;">${t(placeholderKey)}</td></tr>`;
   }
 
-  paginationEl.innerHTML = `
+  const pages = `
         <button class="secondary" data-page="prev" ${state.currentPage === 1 ? 'disabled' : ''}>&laquo; ${t('common.previous')}</button>
         <span class="page-info">${t('common.page')} ${state.currentPage} ${t('common.of')} ${totalPages}</span>
         <button class="secondary" data-page="next" ${state.currentPage === totalPages ? 'disabled' : ''}>${t('common.next')} &raquo;</button>
     `;
+  keepFocus(paginationEl, () => { paginationEl.innerHTML = pages; });
 }
 
 // --- USER AND GROUP SETTINGS ---
@@ -4886,7 +4893,7 @@ function renderVpnEndpoints(focusLast = false): void {
         <span>${escapeHtml(t('options.vpn.offer'))}</span><span>${escapeHtml(t('options.vpn.label'))}</span><span>${escapeHtml(t('options.vpn.host'))}</span><span>${escapeHtml(t('options.vpn.port'))}</span>
         ${wireguard ? `<span>${escapeHtml(t('options.vpn.publicKey'))}</span><span>${escapeHtml(t('options.vpn.presharedKey'))}</span>` : `<span>${escapeHtml(t('options.vpn.proto'))}</span>`}<span></span>
       </div>`;
-  box.innerHTML = head + shown.map(({ endpoint, index }) => {
+  const list = head + shown.map(({ endpoint, index }) => {
     const order = vpnEditor.published.indexOf(endpoint.id);
     const psk = endpoint.preshared_key !== null ? endpoint.preshared_key : '';
     const pskHint = endpoint.has_preshared_key && endpoint.preshared_key === null ? t('options.vpn.keyKept') : '';
@@ -4902,6 +4909,7 @@ function renderVpnEndpoints(focusLast = false): void {
         <button type="button" class="danger icon" data-remove="${index}" title="${escapeHtml(t('options.vpn.removeEndpoint'))}"><i class="fas fa-times"></i></button>
       </div>`;
   }).join('');
+  keepFocus(box, () => { box.innerHTML = list; });
   if (focusLast) {
     const inputs = queryAll(box, 'input[data-field="host"]');
     if (inputs.length) inputs[inputs.length - 1].focus();
