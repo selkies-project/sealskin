@@ -50,6 +50,7 @@ import { escapeHtml, formatBytes, formatDate } from '../lib/format.ts';
 import { storePendingFile, takeShared } from '../lib/context-store.ts';
 import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { fields, isRecord, listOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
+import { overlays } from '../lib/overlay.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
@@ -134,6 +135,8 @@ const LAUNCH_CHANNEL_MS = 30 * 60 * 1000;
 const $ = (selector: string): HTMLElement => query(document, selector);
 const $$ = (selector: string): HTMLElement[] => queryAll(document, selector);
 
+const dialogs = overlays(['#topbar', '#rail', '#rail-peek', '#stage'].map($), $('#app-frame'));
+
 /** Where signing out sends a user a reverse proxy signed in. */
 let signOutUrl = '';
 /** How this page's user was last signed in; a reload forgets it. */
@@ -211,15 +214,14 @@ async function wakeSplash(status: Status): Promise<void> {
   const [close, go] = queryAll(overlay, 'button');
   close.textContent = t('web.keys.wakeClose');
   go.textContent = t('web.keys.wakeContinue', { brand: brandName });
-  const dismiss = () => { overlay.hidden = true; };
+  const dismiss = () => { dialogs.close(overlay); };
   close.addEventListener('click', () => {
     // A tab the app opened may let the page close it; otherwise the page stays, with the home behind the splash.
     window.close();
     setTimeout(dismiss, 150);
   });
   go.addEventListener('click', dismiss);
-  overlay.hidden = false;
-  go.focus();
+  dialogs.open(overlay, go);
 }
 
 /**
@@ -350,8 +352,7 @@ async function openProfile(): Promise<void> {
   if (!lastStatus) return;
   const measuring = !lastStatus.is_admin && Boolean(lastStatus.settings.persistent_storage);
   renderProfile(lastStatus, { measuring });
-  $('#profile').hidden = false;
-  $('#profile-close').focus();
+  dialogs.open($('#profile'), $('#profile-close'));
   if (lastStatus.is_admin) return;
   // The storage a user holds is measured only here, since it walks every file they keep.
   const [measured, sessions] = await Promise.all([
@@ -374,7 +375,7 @@ async function openProfile(): Promise<void> {
 }
 
 function closeProfile(): void {
-  $('#profile').hidden = true;
+  dialogs.close($('#profile'));
 }
 
 let addressed = false;
@@ -456,8 +457,8 @@ function bindShell(): void {
   let railShown = true;
   try { railShown = localStorage.getItem(RAIL_KEY) !== 'hidden'; } catch (e) { /* no storage */ }
   showRail(railShown);
-  $('#rail-hide').addEventListener('click', () => showRail(false));
-  $('#rail-peek').addEventListener('click', () => showRail(true));
+  $('#rail-hide').addEventListener('click', () => { showRail(false); $('#rail-peek').focus(); });
+  $('#rail-peek').addEventListener('click', () => { showRail(true); $('#rail-hide').focus(); });
   $$('.avatar[aria-haspopup]').forEach((button) => {
     button.title = t('web.profile.open');
     button.setAttribute('aria-label', t('web.profile.open'));
@@ -467,7 +468,7 @@ function bindShell(): void {
   $('#profile-close').setAttribute('aria-label', t('common.close'));
   $('#profile-close').addEventListener('click', closeProfile);
   $('#profile').addEventListener('click', (event) => { if (event.target === $('#profile')) closeProfile(); });
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeProfile(); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') dialogs.dismiss(); });
   window.addEventListener('popstate', () => {
     const { page = 'home', ...params } = Object.fromEntries(new URLSearchParams(location.search));
     hostApi?.openPage(page, params);
@@ -696,7 +697,7 @@ async function signInPanel(failure?: string, known?: Fields): Promise<void> {
   form.innerHTML = `
     <img class="host-logo" src="${escapeHtml(brandLogo)}" alt="${escapeHtml(brandName)}">
     <h2></h2>
-    <p class="host-error" data-part="error" hidden></p>
+    <p class="host-error" data-part="error" role="alert" hidden></p>
     <div class="host-actions" data-part="providers" hidden>
       <button type="button" class="primary" data-via="oidc" hidden></button>
       <button type="button" class="primary" data-via="saml" hidden></button>
