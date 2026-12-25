@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The VPN gateway image's entrypoint (`vpn/entrypoint.sh`): the spokes' preshared keys, the
-//! OpenVPN it starts, the rules that keep each session's network to itself, and the router.
+//! OpenVPN and the mesh client it starts, the rules that keep each session's network to itself,
+//! and the router.
 //!
 //! `wg`, `ip`, `nft`, `ping`, `getent` and `openvpn` are stand-ins on PATH that log what they
 //! were asked, so the commands the hub, the spoke and the gateway run are checked here: a
@@ -368,6 +369,44 @@ fn openvpn_lets_a_static_key_through_and_keeps_dco_off() {
             "{up}"
         );
     }
+}
+
+#[test]
+fn a_mesh_client_that_cannot_join_gives_up_and_says_why() {
+    let gateway = Gateway::new();
+    gateway.write(
+        "env",
+        "KIND=tailscale\nENDPOINT_HOST=plane.example.com\nENDPOINT_PORT=443\nENDPOINT_PROTO=tcp\nCONTROL_URL=https://plane.example.com\nMESH_EGRESS=mesh\nMESH_RESOLVER=resolver\n",
+    );
+    gateway.write("join.key", "key\n");
+    // The client's daemon answers on its socket and logs why; the command knows of a timeout alone.
+    std::fs::create_dir(gateway.state()).expect("a directory");
+    let _socket = std::os::unix::net::UnixListener::bind(gateway.state().join("tailscaled.sock"))
+        .expect("a socket");
+    gateway.fake(
+        "tailscaled",
+        "#!/bin/sh\nprintf 'now Received error: certificate signed by unknown authority\\nhealth: ok\\n'\n",
+    );
+    gateway.fake(
+        "tailscale",
+        "#!/bin/sh\necho \"tailscale $*\" >> \"$LOG\"\nsocket=${1#*=}\nuntil [ -s \"${socket%.sock}.log\" ]; do sleep 0.1; done\necho timeout\nexit 1\n",
+    );
+    let done = gateway.run(&["gateway"], "", &SESSIONS);
+    assert!(
+        done.calls
+            .iter()
+            .any(|call| call.starts_with("tailscale ") && call.contains(" --timeout=")),
+        "{:?}\n{}",
+        done.calls,
+        done.output
+    );
+    // Its last words, which the server reports.
+    assert!(
+        done.output
+            .contains("\ntimeout\nnow Received error: certificate signed by unknown authority\n"),
+        "{}",
+        done.output
+    );
 }
 
 #[test]

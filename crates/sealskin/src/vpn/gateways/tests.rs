@@ -92,8 +92,8 @@ fn the_gateways_healthcheck_is_the_one_its_dockerfile_declares() {
 #[test]
 fn a_gateway_that_stops_is_reported_by_its_reason_and_not_by_its_exit() {
     let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
-    // What the entrypoint prints on a name it cannot resolve, and as a kernel without nf_tables
-    // refuses its rules.
+    // What the entrypoint prints on a name it cannot resolve, as a kernel without nf_tables refuses
+    // its rules, and once Docker has started it again after a sign-in the provider refused.
     for (printed, reason) in [
         (
             "[sealskin-vpn] cannot resolve vpn.example.com\n[sealskin-vpn] failed with status 1 at line 377",
@@ -102,6 +102,10 @@ fn a_gateway_that_stops_is_reported_by_its_reason_and_not_by_its_exit() {
         (
             "/dev/stdin:1:1-32: Error: Could not process rule: Operation not supported\ntable inet sealskin_router\n^^^^^^^^\n[sealskin-vpn] failed with status 1 at line 199",
             Some("/dev/stdin:1:1-32: Error: Could not process rule: Operation not supported"),
+        ),
+        (
+            "SIGTERM[soft,auth-failure] received, process exiting\n[sealskin-vpn] failed with status 1 at line 726\n[sealskin-vpn] endpoint vpn.example.com via eth0\nDEPRECATED OPTION: --persist-key option ignored.",
+            Some("SIGTERM[soft,auth-failure] received, process exiting"),
         ),
         (
             "[sealskin-vpn] failed with status 2 at line 9",

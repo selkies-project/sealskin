@@ -830,14 +830,20 @@ async fn teardown(client: &Client, app: &App, key: &str) -> Result<(), Failure> 
 }
 
 /// Why a container of the gateway image did not come up, of the last lines it printed: an error of
-/// `nft`'s, else the last line but the entrypoint's own about the status it ends with, which only
-/// names a line of the script.
+/// `nft`'s, else the last line before the entrypoint's own about the status it ends with, which
+/// only names a line of the script. What follows that one is the next attempt's, of a container the
+/// engine has started again.
 pub(crate) fn reason_of(lines: &[String]) -> Option<&str> {
+    let ended = |line: &str| line.contains("] failed with status ");
+    let end = lines
+        .iter()
+        .rposition(|line| ended(line))
+        .unwrap_or(lines.len());
     let told = || {
-        lines
+        lines[..end]
             .iter()
             .map(|line| line.trim())
-            .filter(|line| !line.is_empty() && !line.contains("] failed with status "))
+            .filter(|line| !line.is_empty() && !ended(line))
     };
     told()
         .rfind(|line| line.contains(": Error: "))

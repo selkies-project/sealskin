@@ -622,12 +622,14 @@ elif [ "$KIND" = tailscale ]; then
   done
   TAGS_ARG=""
   [ -n "${MESH_TAGS:-}" ] && TAGS_ARG="--advertise-tags=$MESH_TAGS"
+  # The client tries for ever unless told, and names what keeps it from the plane in its own log.
   # shellcheck disable=SC2086
   if ! tailscale --socket="$TS_SOCK" up --login-server="$CONTROL_URL" --authkey="file:$CONF/join.key" \
-      --hostname="${MESH_HOSTNAME:-sealskin-gateway}" --accept-dns --accept-routes $TAGS_ARG \
+      --hostname="${MESH_HOSTNAME:-sealskin-gateway}" --accept-dns --accept-routes --timeout=60s $TAGS_ARG \
       >"$STATE/up.log" 2>&1; then
     log "the client did not join $CONTROL_URL"
     tail -n 10 "$STATE/up.log" || true
+    grep ' Received error: ' "$STATE/tailscaled.log" | tail -n 1 || true
     exit 1
   fi
   # accept-dns: the mesh's own resolver is what answers its names, and dnsmasq forwards the
