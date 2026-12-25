@@ -5108,14 +5108,19 @@ function showInstallModal(appData: Fields | null, existingInstall: Fields | null
   markClampedDescriptions(appInstallModal);
 }
 
+const updateAsked = latest();
+
 function showImageUpdateModal(app: Fields): void {
+  const isLast = updateAsked();
   currentAppForUpdateCheck = app;
   imageUpdateModalTitle.textContent = t('options.modals.updateStatusTitle', { appName: app.name });
   imageUpdateModalBody.innerHTML = `<div class="spinner"></div><p>${t('options.modals.checkingUpdates')}</p>`;
+  imageUpdateModalFooter.innerHTML = '';
   imageUpdateModal.style.display = 'block';
 
   secureFetch(`/api/admin/apps/installed/${String(app.id)}/check_update`, { method: 'POST' })
     .then((answer) => {
+      if (!isLast()) return;
       const data = fields(answer);
       const currentSha = data.current_sha ? String(data.current_sha).substring(0, 12) : t('common.na');
       if (data.update_available) {
@@ -5135,6 +5140,7 @@ function showImageUpdateModal(app: Fields): void {
       }
     })
     .catch((error: unknown) => {
+      if (!isLast()) return;
       imageUpdateModalBody.innerHTML = `
                 <p><i class="fas fa-exclamation-circle" style="color: var(--color-danger-text);"></i> ${t('options.modals.errorChecking')}</p>
                 <p style="color: var(--text-muted); font-size: 0.9em;">${escapeHtml(messageOf(error))}</p>
@@ -5144,6 +5150,7 @@ function showImageUpdateModal(app: Fields): void {
 
 async function handlePullLatestImage(): Promise<void> {
   if (!currentAppForUpdateCheck) return;
+  const isLast = updateAsked();
 
   imageUpdateModalBody.innerHTML = `<div class="spinner"></div><p>${t('options.modals.pullingLatest')}</p>`;
   imageUpdateModalFooter.innerHTML = '';
@@ -5151,18 +5158,22 @@ async function handlePullLatestImage(): Promise<void> {
   try {
     const data = fields(await secureFetch(`/api/admin/apps/installed/${String(currentAppForUpdateCheck.id)}/pull_latest`, { method: 'POST' }));
     const newSha = data.new_sha ? String(data.new_sha).substring(0, 12) : t('common.na');
-    imageUpdateModalBody.innerHTML = `
+    if (isLast()) {
+      imageUpdateModalBody.innerHTML = `
             <p><i class="fas fa-check-circle" style="color: var(--color-success-text);"></i> ${t('options.modals.pullComplete')}</p>
             <p>${t('options.modals.newVersion', { sha: `<span class="sha-display">${newSha}</span>` })}</p>
         `;
+    }
     await refreshAppData();
   } catch (error) {
-    imageUpdateModalBody.innerHTML = `
+    if (isLast()) {
+      imageUpdateModalBody.innerHTML = `
             <p><i class="fas fa-exclamation-circle" style="color: var(--color-danger-text);"></i> ${t('options.modals.errorPulling')}</p>
             <p style="color: var(--text-muted); font-size: 0.9em;">${escapeHtml(messageOf(error))}</p>
         `;
+    }
   } finally {
-    imageUpdateModalFooter.innerHTML = `<button class="primary close-button" data-modal-id="image-update-modal">${t('common.close')}</button>`;
+    if (isLast()) imageUpdateModalFooter.innerHTML = `<button type="button" class="primary close-button" data-modal-id="image-update-modal">${t('common.close')}</button>`;
   }
 }
 
@@ -5416,9 +5427,11 @@ function bindEvents(): void {
     }
   });
 
-  queryAll(document, '.close-button').forEach((btn) => btn.addEventListener('click', () => {
-    $(String(btn.dataset.modalId)).style.display = 'none';
-  }));
+  // On the page, for a close button drawn later.
+  document.addEventListener('click', (event) => {
+    const modal = closestTo(event, '.close-button')?.dataset.modalId;
+    if (modal) $(modal).style.display = 'none';
+  });
   window.addEventListener('click', (event) => {
     if (event.target instanceof HTMLElement && event.target.classList.contains('modal')) event.target.style.display = 'none';
   });
