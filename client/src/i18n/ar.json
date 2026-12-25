@@ -290,6 +290,7 @@
         "firefox": "إضافة Firefox",
         "android": "تطبيق Android",
         "ios": "تطبيق iOS",
+        "web": "تطبيق الويب",
         "other": "عملاء آخرون"
       },
       "keyLastUsed": "آخر استخدام",
@@ -337,7 +338,8 @@
       "isBaked": "مخبوز",
       "builtOnCount": "{count} مبنية على هذا",
       "builtOnTitle": "عرض التطبيقات المبنية على هذا التطبيق",
-      "kindLab": "المختبر"
+      "kindLab": "المختبر",
+      "check": "تحقق"
     },
     "appStore": {
       "title": "متاجر التطبيقات",

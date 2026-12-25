@@ -290,6 +290,7 @@
         "firefox": "Firefox 附加组件",
         "android": "Android 应用",
         "ios": "iOS 应用",
+        "web": "网页应用",
         "other": "其他客户端"
       },
       "keyLastUsed": "上次使用",
@@ -337,7 +338,8 @@
       "isBaked": "已烘焙",
       "builtOnCount": "{count} 个应用基于此构建",
       "builtOnTitle": "显示基于此应用构建的应用",
-      "kindLab": "实验室"
+      "kindLab": "实验室",
+      "check": "检查"
     },
     "appStore": {
       "title": "应用商店",

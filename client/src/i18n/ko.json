@@ -290,6 +290,7 @@
         "firefox": "Firefox 부가 기능",
         "android": "Android 앱",
         "ios": "iOS 앱",
+        "web": "웹 앱",
         "other": "기타 클라이언트"
       },
       "keyLastUsed": "마지막 사용",
@@ -337,7 +338,8 @@
       "isBaked": "구운 앱",
       "builtOnCount": "이 앱 기반 {count}개",
       "builtOnTitle": "이 애플리케이션을 기반으로 만든 애플리케이션 표시",
-      "kindLab": "실험실"
+      "kindLab": "실험실",
+      "check": "확인"
     },
     "appStore": {
       "title": "앱 스토어",

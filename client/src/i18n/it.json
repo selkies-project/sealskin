@@ -290,6 +290,7 @@
         "firefox": "Componente aggiuntivo Firefox",
         "android": "App Android",
         "ios": "App iOS",
+        "web": "App web",
         "other": "Altri client"
       },
       "keyLastUsed": "Ultimo uso",
@@ -337,7 +338,8 @@
       "isBaked": "Sfornata",
       "builtOnCount": "{count} costruite su questa",
       "builtOnTitle": "Mostra le applicazioni costruite su questa",
-      "kindLab": "Laboratorio"
+      "kindLab": "Laboratorio",
+      "check": "Controlla"
     },
     "appStore": {
       "title": "App Store",

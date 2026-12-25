@@ -290,6 +290,7 @@
         "firefox": "Firefox-Add-on",
         "android": "Android-App",
         "ios": "iOS-App",
+        "web": "Web-App",
         "other": "Andere Clients"
       },
       "keyLastUsed": "Zuletzt verwendet",
@@ -337,7 +338,8 @@
       "isBaked": "Gebacken",
       "builtOnCount": "{count} bauen hierauf auf",
       "builtOnTitle": "Die Anwendungen anzeigen, die auf dieser aufbauen",
-      "kindLab": "Labor"
+      "kindLab": "Labor",
+      "check": "Prüfen"
     },
     "appStore": {
       "title": "App Stores",

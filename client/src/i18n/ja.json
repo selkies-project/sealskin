@@ -290,6 +290,7 @@
         "firefox": "Firefox アドオン",
         "android": "Android アプリ",
         "ios": "iOS アプリ",
+        "web": "ウェブアプリ",
         "other": "その他のクライアント"
       },
       "keyLastUsed": "最終使用",
@@ -337,7 +338,8 @@
       "isBaked": "ベイク済み",
       "builtOnCount": "{count} 件がこれを基に構築",
       "builtOnTitle": "これを基に構築されたアプリケーションを表示",
-      "kindLab": "ラボ"
+      "kindLab": "ラボ",
+      "check": "確認"
     },
     "appStore": {
       "title": "アプリストア",

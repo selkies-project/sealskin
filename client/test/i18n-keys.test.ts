@@ -56,3 +56,14 @@ void test('every language has every string, with the values the English one take
   }
   assert.deepEqual(faults, []);
 });
+
+void test('the options page says nothing in English alone', () => {
+  // What a person reads, written into the markup or handed to a message as it is.
+  const said = [...read('ui/options.ts').matchAll(/(?:displayStatus\((?:[^)]*\) \+ )?'[^']*|>\s*[A-Z][a-z]+[a-z .!]*<\/(?:button|td|p|option)>)/g)].map(([text]) => text);
+  assert.deepEqual(said, []);
+});
+
+void test('every client the server names a key’s use by has words', () => {
+  // The companion apps, the web app, which touches the key it signs in with, and the rest.
+  for (const client of ['chrome', 'firefox', 'android', 'ios', 'web', 'other']) assert.ok(known(`options.users.clients.${client}`), client);
+});

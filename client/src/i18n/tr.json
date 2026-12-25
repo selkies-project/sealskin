@@ -290,6 +290,7 @@
         "firefox": "Firefox eklentisi",
         "android": "Android uygulaması",
         "ios": "iOS uygulaması",
+        "web": "Web uygulaması",
         "other": "Diğer istemciler"
       },
       "keyLastUsed": "Son kullanım",
@@ -337,7 +338,8 @@
       "isBaked": "Pişirilmiş",
       "builtOnCount": "{count} uygulama bunun üzerine kurulu",
       "builtOnTitle": "Bunun üzerine kurulu uygulamaları göster",
-      "kindLab": "Laboratuvar"
+      "kindLab": "Laboratuvar",
+      "check": "Denetle"
     },
     "appStore": {
       "title": "Uygulama Mağazaları",

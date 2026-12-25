@@ -290,6 +290,7 @@
         "firefox": "Complemento de Firefox",
         "android": "App de Android",
         "ios": "App de iOS",
+        "web": "Aplicación web",
         "other": "Otros clientes"
       },
       "keyLastUsed": "Último uso",
@@ -337,7 +338,8 @@
       "isBaked": "Horneada",
       "builtOnCount": "{count} basadas en esta",
       "builtOnTitle": "Mostrar las aplicaciones basadas en esta",
-      "kindLab": "Laboratorio"
+      "kindLab": "Laboratorio",
+      "check": "Comprobar"
     },
     "appStore": {
       "title": "Tiendas de Apps",

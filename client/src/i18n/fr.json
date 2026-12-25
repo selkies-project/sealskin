@@ -290,6 +290,7 @@
         "firefox": "Module Firefox",
         "android": "Application Android",
         "ios": "Application iOS",
+        "web": "Application web",
         "other": "Autres clients"
       },
       "keyLastUsed": "Dernière utilisation",
@@ -337,7 +338,8 @@
       "isBaked": "Cuite",
       "builtOnCount": "{count} basées sur celle-ci",
       "builtOnTitle": "Afficher les applications basées sur celle-ci",
-      "kindLab": "Laboratoire"
+      "kindLab": "Laboratoire",
+      "check": "Vérifier"
     },
     "appStore": {
       "title": "Magasins d'Applications",

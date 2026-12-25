@@ -290,6 +290,7 @@
         "firefox": "Firefox ऐड-ऑन",
         "android": "Android ऐप",
         "ios": "iOS ऐप",
+        "web": "वेब ऐप",
         "other": "अन्य क्लाइंट"
       },
       "keyLastUsed": "अंतिम उपयोग",
@@ -337,7 +338,8 @@
       "isBaked": "बेक किया गया",
       "builtOnCount": "{count} इस पर बने हैं",
       "builtOnTitle": "इस पर बने एप्लिकेशन दिखाएं",
-      "kindLab": "प्रयोगशाला"
+      "kindLab": "प्रयोगशाला",
+      "check": "जाँचें"
     },
     "appStore": {
       "title": "ऐप स्टोर",

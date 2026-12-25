@@ -290,6 +290,7 @@
         "firefox": "Tiện ích Firefox",
         "android": "Ứng dụng Android",
         "ios": "Ứng dụng iOS",
+        "web": "Ứng dụng web",
         "other": "Máy khách khác"
       },
       "keyLastUsed": "Dùng lần cuối",
@@ -337,7 +338,8 @@
       "isBaked": "Đã nướng",
       "builtOnCount": "{count} ứng dụng dựng trên ứng dụng này",
       "builtOnTitle": "Hiển thị các ứng dụng dựng trên ứng dụng này",
-      "kindLab": "Phòng thí nghiệm"
+      "kindLab": "Phòng thí nghiệm",
+      "check": "Kiểm tra"
     },
     "appStore": {
       "title": "Cửa hàng ứng dụng",

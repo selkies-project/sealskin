@@ -290,6 +290,7 @@
         "firefox": "Firefox-tilføjelse",
         "android": "Android-app",
         "ios": "iOS-app",
+        "web": "Webapp",
         "other": "Andre klienter"
       },
       "keyLastUsed": "Senest brugt",
@@ -337,7 +338,8 @@
       "isBaked": "Bagt",
       "builtOnCount": "{count} bygget på denne",
       "builtOnTitle": "Vis de applikationer, der er bygget på denne",
-      "kindLab": "Laboratorium"
+      "kindLab": "Laboratorium",
+      "check": "Kontrollér"
     },
     "appStore": {
       "title": "App Stores",

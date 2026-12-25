@@ -290,6 +290,7 @@
         "firefox": "Firefox add-on",
         "android": "Android app",
         "ios": "iOS app",
+        "web": "Web app",
         "other": "Iba pang client"
       },
       "keyLastUsed": "Huling ginamit",
@@ -337,7 +338,8 @@
       "isBaked": "Na-bake",
       "builtOnCount": "{count} ang nakabatay rito",
       "builtOnTitle": "Ipakita ang mga aplikasyong nakabatay rito",
-      "kindLab": "Laboratoryo"
+      "kindLab": "Laboratoryo",
+      "check": "Suriin"
     },
     "appStore": {
       "title": "Mga Tindahan ng App",

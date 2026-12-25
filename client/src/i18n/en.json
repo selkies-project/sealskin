@@ -290,6 +290,7 @@
         "firefox": "Firefox add-on",
         "android": "Android app",
         "ios": "iOS app",
+        "web": "Web app",
         "other": "Other clients"
       },
       "keyLastUsed": "Last used",
@@ -337,7 +338,8 @@
       "isBaked": "Baked",
       "builtOnCount": "{count} built on this",
       "builtOnTitle": "Show the applications built on this one",
-      "kindLab": "Laboratory"
+      "kindLab": "Laboratory",
+      "check": "Check"
     },
     "appStore": {
       "title": "App Stores",

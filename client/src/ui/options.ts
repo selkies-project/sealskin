@@ -919,7 +919,6 @@ function initializeAppLaboratoryTab(): void {
     const app = labState.currentApp;
     if (!labState.isEditing || !app || !labState.isDirty) return false;
 
-    displayStatus('Updating application settings...');
     updateBtn.disabled = true;
     // Another application would take the form, and what was changed in it, away.
     labAppSelect.disabled = true;
@@ -1040,9 +1039,11 @@ function initializeAppLaboratoryTab(): void {
       } else {
         appToLaunch = fields(labState.currentApp);
         if (labState.isDirty) {
-          displayStatus('Saving application settings before launch...');
-          const success = await handleLabUpdate();
-          if (!success) throw new Error('Failed to save app settings before launching.');
+          // A save that failed has said why.
+          if (!await handleLabUpdate()) {
+            launchBtnText.textContent = t('options.appLaboratory.launchButton');
+            return;
+          }
         }
       }
 
@@ -3232,7 +3233,7 @@ const tableRenderConfig: Record<DrawnTable, TableConfig> = {
                     <div class="sha-and-button">
                         <span>${sha}</span>
                         ${!item.is_meta_app
-                          ? `<button class="secondary check-update-btn" data-appid="${String(item.id)}" ${!item.image_sha ? `disabled title="${t('options.installedApps.notLocal')}"` : ''}>Check</button>`
+                          ? `<button class="secondary check-update-btn" data-appid="${String(item.id)}" ${!item.image_sha ? `disabled title="${t('options.installedApps.notLocal')}"` : ''}>${escapeHtml(t('options.installedApps.check'))}</button>`
                           : ''}
                     </div>
                     <small>&nbsp;</small>
@@ -4399,7 +4400,7 @@ function renderAvailableAppsGrid(): void {
   if (filteredData.length > 0) {
     availableAppsContainer.innerHTML = filteredData.map((app) => `
             <div class="app-card" data-appid="${escapeHtml(app.id)}" title="${t('options.modals.installAppTitle', { appName: escapeHtml(app.name) })}">
-                <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="${escapeHtml(app.name)} logo" class="app-card-logo">
+                <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="" class="app-card-logo">
                 <div class="app-card-name">${escapeHtml(app.name)}</div>
             </div>
         `).join('');
@@ -5101,7 +5102,7 @@ function showInstallModal(appData: Fields | null, existingInstall: Fields | null
       templateSelect.appendChild(option);
     });
   } else {
-    templateSelect.innerHTML = '<option value="">No templates available</option>';
+    templateSelect.innerHTML = `<option value="">${escapeHtml(t('common.none'))}</option>`;
   }
   templateSelect.disabled = adminData.appTemplates.length === 0;
 
@@ -5213,7 +5214,7 @@ async function renderPinnedBehaviorTable(): Promise<void> {
     }
 
     if (!isLoggedIn) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="3" style="text-align:center;">Login to view app names.</td></tr>';
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="3" style="text-align:center;">${escapeHtml(t('options.placeholders.errorLoading'))}</td></tr>`;
       return;
     }
 
@@ -5240,7 +5241,7 @@ async function renderPinnedBehaviorTable(): Promise<void> {
                 `;
     }).join('');
   } catch (error) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="3" style="text-align:center;">Error loading pinned behaviors.</td></tr>';
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="3" style="text-align:center;">${escapeHtml(t('options.placeholders.errorLoading'))}</td></tr>`;
     console.error('Error rendering pinned behaviors:', error);
   }
 }
@@ -5523,7 +5524,7 @@ function bindEvents(): void {
       username: $('newAdminUsername', 'input').value.trim(),
       public_key: $('newAdminPublicKey', 'textarea').value.trim() || null,
     };
-    if (!payload.username) return displayStatus(t('common.username') + ' is required.', true);
+    if (!payload.username) return displayStatus(t('options.home.nameTitle'), true);
     await submitOnce(addAdminForm, async () => {
       try {
         displayStatus(t('options.status.creatingAdmin'));
@@ -5580,7 +5581,7 @@ function bindEvents(): void {
       public_key: info.shell === 'web' ? '' : $('newUserPublicKey', 'textarea').value.trim() || null,
       settings: readUserSettings('newUser'),
     };
-    if (!payload.username) return displayStatus(t('common.username') + ' is required.', true);
+    if (!payload.username) return displayStatus(t('options.home.nameTitle'), true);
     await submitOnce(addUserForm, async () => {
       try {
         displayStatus(t('options.status.creatingUser'));
@@ -5692,7 +5693,7 @@ function bindEvents(): void {
   addGroupForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const groupName = $('newGroupName', 'input').value.trim();
-    if (!groupName) return displayStatus(t('common.group') + ' name is required.', true);
+    if (!groupName) return displayStatus(t('options.home.nameTitle'), true);
     const payload = { name: groupName, settings: readGroupSettings('newGroup') };
     await submitOnce(addGroupForm, async () => {
       try {
@@ -5909,7 +5910,6 @@ function bindEvents(): void {
   refreshAppStoreBtn.addEventListener('click', () => {
     const selectedStoreUrl = appStoreSelect.value;
     if (selectedStoreUrl) void fetchAndRenderAvailableApps(selectedStoreUrl, true);
-    else displayStatus('Please select an app store to refresh.', true);
   });
 
   addAppStoreForm.addEventListener('submit', async (e) => {

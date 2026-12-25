@@ -290,6 +290,7 @@
         "firefox": "ส่วนเสริม Firefox",
         "android": "แอป Android",
         "ios": "แอป iOS",
+        "web": "เว็บแอป",
         "other": "ไคลเอ็นต์อื่น"
       },
       "keyLastUsed": "ใช้ล่าสุด",
@@ -337,7 +338,8 @@
       "isBaked": "อบแล้ว",
       "builtOnCount": "{count} รายการสร้างบนแอปนี้",
       "builtOnTitle": "แสดงแอปพลิเคชันที่สร้างบนแอปนี้",
-      "kindLab": "ห้องปฏิบัติการ"
+      "kindLab": "ห้องปฏิบัติการ",
+      "check": "ตรวจสอบ"
     },
     "appStore": {
       "title": "ร้านค้าแอป",
