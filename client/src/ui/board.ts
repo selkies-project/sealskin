@@ -480,6 +480,8 @@ export function createBoard(host: BoardHost): Dashboard {
       if (!node) return;
       delete node.dataset.tile;
       query(node, '.section-tools').innerHTML = '';
+      // Another dashboard may have named it otherwise.
+      query(node, 'h2').textContent = t('web.home.applications');
     });
     let base = 0;
     let members: Tile[] = [];

@@ -13,7 +13,8 @@ const kept: unknown[] = [];
 const answers: Record<string, unknown> = {
   storageGet: { home_layout: { active: 'one', own: [
     { id: 'one', name: 'One', tiles: [{ id: 'n1', kind: 'widget', type: 'notes', w: 3, h: 2, config: { text: '' } }] },
-    { id: 'two', name: 'Two', tiles: [{ id: 'apps', kind: 'apps', y: 0 }] },
+    { id: 'two', name: 'Two', tiles: [{ id: 'apps', kind: 'apps', y: 0, name: 'Tools' }] },
+    { id: 'three', name: 'Three', tiles: [{ id: 'apps', kind: 'apps', y: 0 }] },
   ] } },
   storageSet: (sent: unknown) => { kept.push(structuredClone(fields(fields(sent).items).home_layout)); },
   '/api/admin/status': { settings: {} }, '/api/applications': [], '/api/sessions': [],
@@ -48,4 +49,12 @@ void test('a note typed just before another page is opened is kept', async () =>
   openTab('two');
   await settle(700);
   assert.equal(notes(), 'call back at nine');
+});
+
+void test('the title a page gives the applications does not follow to the next page', () => {
+  const title = element('apps-section').querySelector('h2');
+  openTab('two');
+  assert.equal(title?.textContent, 'Tools');
+  openTab('three');
+  assert.equal(title?.textContent, 'web.home.applications');
 });
