@@ -26,6 +26,7 @@ import { attachmentHeaders } from '../lib/attachment.ts';
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
 import { hasNamesUnder, namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
+import { localeOf } from '../lib/locale.ts';
 import { sessionAddress, webAddress } from '../lib/tab-address.ts';
 import { detectPlatform } from '../lib/platform.ts';
 import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
@@ -829,7 +830,7 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 // --- Context Menu and Download Logic -----------------------------------------
 
 function contextMenuLabel(key: string): string {
-  const lang = (chrome.i18n && chrome.i18n.getUILanguage ? chrome.i18n.getUILanguage() : 'en').split('-')[0];
+  const lang = localeOf(chrome.i18n?.getUILanguage?.() ?? 'en')?.language ?? 'en';
   const table = contextMenuTitles[lang] || contextMenuTitles.en;
   return table[key] || contextMenuTitles.en[key];
 }

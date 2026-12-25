@@ -6,6 +6,7 @@
  */
 
 import type { Translator } from '../../lib/i18n.ts';
+import { localeOf } from '../../lib/locale.ts';
 import { isRecord } from '../../lib/narrow.ts';
 
 /** A dictionary shaped as `T` is, with a string wherever `T` has one. */
@@ -1970,13 +1971,13 @@ function lookup(dict: unknown, keys: string[]): unknown {
 
 /**
  * The room's strings in a language.
- * @param langCode A BCP 47 tag; its primary subtag picks the dictionary, English where there is none.
+ * @param langCode A BCP 47 tag; its language picks the dictionary, English where there is none.
  * @returns `t`, the string at a dotted key with its `{name}` placeholders and `{name, plural, ...}` choices
  *     filled from `variables`, in English where the language lacks it, or the key itself where neither
  *     has a string; and `lang`, the dictionary's language.
  */
 export function getTranslator(langCode = 'en'): { t: Translator; lang: string } {
-    const baseLang = langCode.split('-')[0].toLowerCase();
+    const baseLang = localeOf(langCode)?.language ?? 'en';
     const lang = Object.hasOwn(translations, baseLang) ? baseLang : 'en';
     const langDict = translations[lang];
     const fallbackDict = translations.en;

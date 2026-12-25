@@ -38,15 +38,23 @@ fs.writeFileSync(whole, `export default ${fs.readFileSync(new URL('../src/i18n/e
 // What a shell page gives the loader: its address and the build's map of language files.
 Object.assign(globalThis, {
   document: { baseURI: PAGE.href, querySelector: () => null, documentElement: { lang: 'en' } },
-  __I18N_FILES__: { en: 'i18n/en.js', de: 'i18n/de.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href, nl: pathToFileURL(whole).href },
+  __I18N_FILES__: { en: 'i18n/en.js', de: 'i18n/de.js', fil: 'i18n/fil.js', fr: 'i18n/missing.js', ja: pathToFileURL(notCatalog).href, nl: pathToFileURL(whole).href },
 });
 const { loadTranslator } = await import('../src/lib/i18n.ts');
+const { getTranslator } = await import('../src/ui/room/translation.ts');
 
 void test('a language loads from its module', async () => {
   const t = await loadTranslator('de-DE');
   assert.notEqual(DE, EN);
   assert.equal(t('common.cancel'), DE);
   assert.equal(document.documentElement.lang, 'de', 'the page says which language it is in');
+});
+
+void test('a language loads under the other names browsers give it', async () => {
+  for (const tag of ['fil', 'tl', 'tl-PH', 'fil_PH']) {
+    assert.equal((await loadTranslator(tag))('common.cancel'), cancelIn('fil'), tag);
+    assert.equal(getTranslator(tag).lang, 'fil', `${tag} in a room`);
+  }
 });
 
 void test('a language that fails to load reads in English', async () => {

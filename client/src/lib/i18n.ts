@@ -12,6 +12,7 @@
  * @module
  */
 
+import { localeOf } from './locale.ts';
 import { isRecord, isTag, type Fields } from './narrow.ts';
 
 /**
@@ -36,7 +37,7 @@ export const BRAND: string = (typeof document !== 'undefined' && document.queryS
  * @returns A key of the emitted language files, `en` if unknown.
  */
 function resolveLanguage(locale: string): string {
-  const base = String(locale || 'en').split(/[-_]/)[0].toLowerCase();
+  const base = localeOf(locale)?.language ?? 'en';
   return Object.prototype.hasOwnProperty.call(FILES, base) ? base : 'en';
 }
 

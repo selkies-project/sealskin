@@ -60,6 +60,8 @@ interface BrowserOptions {
   kind?: 'chrome' | 'firefox';
   local?: Items;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** The language the browser says its own pages are in. */
+  language?: string;
 }
 
 /** A browser with the extension in it. */
@@ -71,6 +73,9 @@ export class StandBrowser {
   /** The tab brought forward last. */
   active = 0;
   badge = '';
+  /** The titles of the context menu's items. */
+  titles: string[] = [];
+  language: string;
   popups = 0;
   canceled: number[] = [];
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -79,11 +84,13 @@ export class StandBrowser {
   #menu = new Listeners();
   #downloads = new Listeners();
   #requests = new Listeners();
+  #installed = new Listeners();
 
-  constructor({ kind = 'chrome', local = {}, fetch = async () => { throw new TypeError('Failed to fetch'); } }: BrowserOptions = {}) {
+  constructor({ kind = 'chrome', local = {}, fetch = async () => { throw new TypeError('Failed to fetch'); }, language = 'en' }: BrowserOptions = {}) {
     this.kind = kind;
     this.local = local;
     this.fetch = fetch;
+    this.language = language;
     this.wake();
   }
 
@@ -93,6 +100,7 @@ export class StandBrowser {
     this.#menu = new Listeners();
     this.#downloads = new Listeners();
     this.#requests = new Listeners();
+    this.#installed = new Listeners();
     const changes = new Listeners();
     const known = (id: number): Tab => {
       const tab = this.tabs.get(id);
@@ -108,7 +116,7 @@ export class StandBrowser {
       ...(worker ? { ServiceWorkerGlobalScope } : {}),
       self,
       chrome: {
-        runtime: { id: 'sealskin', onMessage: this.#messages, onInstalled: new Listeners(), getPlatformInfo: async () => ({}) },
+        runtime: { id: 'sealskin', onMessage: this.#messages, onInstalled: this.#installed, getPlatformInfo: async () => ({}) },
         storage: {
           local: area(this.local, (given) => { changes.fire(given, 'local'); }),
           session: area(this.session),
@@ -122,9 +130,9 @@ export class StandBrowser {
         },
         windows: { update: async () => ({}) },
         action: { openPopup: async () => { this.popups += 1; }, setBadgeText: ({ text }: { text: string }) => { this.badge = text; } },
-        contextMenus: { create() {}, onClicked: this.#menu },
+        contextMenus: { create: ({ title }: { title: string }) => { this.titles.push(title); }, onClicked: this.#menu },
         downloads: { cancel: async (id: number) => { this.canceled.push(id); }, ...(worker ? { onDeterminingFilename: this.#downloads } : {}) },
-        i18n: { getUILanguage: () => 'en' },
+        i18n: { getUILanguage: () => this.language },
       },
       console: { log() {}, warn() {}, error() {} },
       navigator: { userAgent: worker ? 'Chrome' : 'Firefox' },
@@ -157,6 +165,11 @@ export class StandBrowser {
     return new Promise((resolve) => {
       this.#messages.fire({ type, payload }, {}, (answer: unknown) => { resolve(isRecord(answer) ? structuredClone(answer) : {}); });
     });
+  }
+
+  /** Have the browser say that it installed the extension. */
+  install(): void {
+    this.#installed.fire();
   }
 
   /** Click an item of the extension's context menu. */
