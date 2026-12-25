@@ -52,6 +52,7 @@ import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { fields, isRecord, listOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 import { overlays } from '../lib/overlay.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
+import { downloadWorker } from '../lib/web-download.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 // Firefox stops a service worker 30 s after its last event, cutting a download short without an error.
@@ -911,8 +912,7 @@ function streamsTransfer(): boolean {
  * @throws Error `no-stream-worker` where no worker is active in time.
  */
 async function streamDownload(home: unknown, path: unknown, filename: unknown): Promise<void> {
-  const noWorker = new Promise<{ active: null }>((resolve) => setTimeout(resolve, WORKER_WAIT_MS, { active: null }));
-  const { active } = await Promise.race([navigator.serviceWorker.ready, noWorker]);
+  const active = await downloadWorker();
   if (!active) throw new Error('no-stream-worker');
   const keepalive = setInterval(() => active.postMessage(null), KEEPALIVE_MS);
   let index = 0;
