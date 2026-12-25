@@ -100,6 +100,9 @@ interface Call {
   body: unknown;
 }
 
+/** What has the browser ask before the page is left. */
+export const asking = new Set<object>();
+
 /** Whether an answer is worked out from the call. */
 const isAnswering = (answer: unknown): answer is (call: object) => unknown => typeof answer === 'function';
 
@@ -153,7 +156,8 @@ export function standPage(page: string, answers: Record<string, unknown>, refuse
   const kept = new Map<string, string>();
   const every = setInterval;
   Object.assign(globalThis, {
-    window: { parent, location: address, matchMedia: () => ({ matches: true }), addEventListener(type: string, listener: (event: object) => void) { if (type === 'message') answered = listener; } },
+    window: { parent, location: address, matchMedia: () => ({ matches: true }), addEventListener(type: string, listener: (event: object) => void) { if (type === 'message') answered = listener; if (type === 'beforeunload') asking.add(listener); },
+      removeEventListener(_type: string, listener: (event: object) => void) { asking.delete(listener); } },
     document, location: address, HTMLElement: Stand,
     CSS: { escape: (text: string) => text },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),

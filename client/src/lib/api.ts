@@ -89,6 +89,52 @@ function readBlobAsBase64(blob: Blob): Promise<string> {
   });
 }
 
+let sending = 0;
+/** Lets the page go, while it is held. */
+let letGo: (() => void) | null = null;
+
+/** Have the page left only once the user agreed: asked by the browser, or by the shell where that turns the frame. */
+function holdPage(): void {
+  const stay = (event: Event): void => { event.preventDefault(); };
+  const release = (): void => {
+    if (letGo !== release) return;
+    letGo = null;
+    window.removeEventListener('beforeunload', stay);
+    window.removeEventListener('pagehide', release);
+    void bridge.hold(false);
+  };
+  letGo = release;
+  window.addEventListener('beforeunload', stay);
+  window.addEventListener('pagehide', release);
+  // A shell of 0.5.3 answers at once. It would show its loading panel for good over a page the browser let stay.
+  void bridge.hold(true).then(release);
+}
+
+/**
+ * Send files with the user asked before the page is left, which would lose them.
+ * @param work What sends them.
+ * @returns What it returns.
+ */
+export async function whileSending<T>(work: () => Promise<T>): Promise<T> {
+  if (sending++ === 0) holdPage();
+  try {
+    return await work();
+  } finally {
+    if (--sending === 0) letGo?.();
+  }
+}
+
+/**
+ * Whether the page may give its place to a session: where it is sending a file, as the user answers.
+ * @param question What to ask, translated.
+ * @returns True where it may go.
+ */
+export function mayLeave(question: string): boolean {
+  if (letGo && !window.confirm(question)) return false;
+  letGo?.();
+  return true;
+}
+
 /** How `uploadInChunks` sends a file. */
 export interface UploadOptions {
   /** Bytes per chunk (default 1 MiB). */
@@ -104,7 +150,11 @@ export interface UploadOptions {
  * @param opts How to send it.
  * @returns The upload's id and the number of chunks sent.
  */
-export async function uploadInChunks(blob: Blob, filename: string, opts: UploadOptions = {}): Promise<{ uploadId: unknown; totalChunks: number }> {
+export function uploadInChunks(blob: Blob, filename: string, opts: UploadOptions = {}): Promise<{ uploadId: unknown; totalChunks: number }> {
+  return whileSending(() => sendInChunks(blob, filename, opts));
+}
+
+async function sendInChunks(blob: Blob, filename: string, opts: UploadOptions): Promise<{ uploadId: unknown; totalChunks: number }> {
   const chunkSize = opts.chunkSize || 1024 * 1024;
   const { upload_id: uploadId } = fields(await secureFetch('/api/upload/initiate', {
     method: 'POST',

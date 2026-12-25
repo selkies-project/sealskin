@@ -43,7 +43,7 @@
  */
 
 import { bridge, request, type HelloInfo } from '../lib/bridge.ts';
-import { secureFetch, getContextBlob, uploadInChunks, openPage } from '../lib/api.ts';
+import { secureFetch, getContextBlob, uploadInChunks, openPage, mayLeave } from '../lib/api.ts';
 import { byId as $, closestTo, composing, query, queryAll } from '../lib/elements.ts';
 import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
@@ -1162,9 +1162,11 @@ async function launch(app: Fields, options: LaunchOptions, remembered = options)
     await saveMemory();
     // Opened in this tab, the session takes the web app's place now, growing out of its card.
     const here = !options.newTab && opensHere(status.session_isolation);
-    if (here) await zoomInto(sessionsRow.querySelector(`[data-flight="${id}"]`));
+    // Kept here by another upload, the user finds the session in the list.
+    const goes = !here || mayLeave(t('shell.host.leaveUpload'));
+    if (here && goes) await zoomInto(sessionsRow.querySelector(`[data-flight="${id}"]`));
     try {
-      await request('openSession', { sessionId: data.session_id, sessionUrl: data.session_url, launchId: id });
+      if (goes) await request('openSession', { sessionId: data.session_id, sessionUrl: data.session_url, launchId: id });
     } catch (error) {
       if (here) unzoom();
       throw error;
@@ -1237,6 +1239,7 @@ function unzoom(): void {
 
 async function openSession(session: unknown, tile: Element | null): Promise<void> {
   const here = opensHere(fields(session).own_origin);
+  if (here && !mayLeave(t('shell.host.leaveUpload'))) return;
   if (here) await zoomInto(tile);
   try {
     await bridge.focusSession(session);

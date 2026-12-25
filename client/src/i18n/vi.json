@@ -2588,6 +2588,7 @@
       "continuePlain": "Tiếp tục không dùng TLS",
       "plainNotice": "Đã tải không dùng TLS: những gì bạn gửi vẫn được mã hóa đầu cuối, nhưng trên mạng không tin cậy, trang này có thể bị thay đổi. Hãy chấp nhận chứng chỉ của máy chủ để bảo vệ trang.",
       "dismiss": "Bỏ qua",
+      "leaveUpload": "Vẫn đang tải một tệp lên. Rời trang này và mất phần đang tải?",
       "refusedOlderTitle": "Đã từ chối kết nối yếu hơn",
       "refusedOlderBody": "Máy chủ đã phản hồi bằng một bước bắt tay cũ và yếu hơn so với bước mà thiết bị này từng dùng với máy chủ, hoặc so với yêu cầu trong tệp khóa của nó. SealSkin sẽ không kết nối theo cách đó.",
       "refusedOlderCauses": "Nguyên nhân có thể: máy chủ đã bị đưa về một bản phát hành SealSkin cũ hơn, hoặc có thứ gì đó giữa thiết bị này và máy chủ đang can thiệp vào kết nối.",

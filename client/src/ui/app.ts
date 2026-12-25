@@ -379,6 +379,8 @@ function closeProfile(): void {
 }
 
 let addressed = false;
+/** The address of that page. */
+let shown = '';
 
 /**
  * Mark the destination the frame shows and keep it in the address.
@@ -398,6 +400,7 @@ function showDestination(page: string, params: Record<string, string> = {}): voi
   // Going back or forward arrives with the address already there; the first page takes the address it loaded at.
   if (search !== location.search) history[addressed ? 'pushState' : 'replaceState'](null, '', location.pathname + search);
   addressed = true;
+  shown = search;
   // Back in the frame, the rail is back too.
   document.body.classList.remove('leaving');
 }
@@ -471,7 +474,8 @@ function bindShell(): void {
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') dialogs.dismiss(); });
   window.addEventListener('popstate', () => {
     const { page = 'home', ...params } = Object.fromEntries(new URLSearchParams(location.search));
-    hostApi?.openPage(page, params);
+    // Staying with an upload, the user has the address of its page again.
+    if (hostApi?.openPage(page, params) === false) history.pushState(null, '', location.pathname + shown);
   });
   // Back from a session shown in this tab, the page comes out of the back-forward cache as the shell left it,
   // and its calls to the server stall; it is loaded afresh instead.

@@ -6,7 +6,7 @@
  */
 
 import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
-import { secureFetch } from '../lib/api.ts';
+import { secureFetch, whileSending } from '../lib/api.ts';
 import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { confirmDialog, holdFocus, noticeDialog } from '../lib/modal.ts';
@@ -751,7 +751,7 @@ async function uploadAll(home: string, tasks: UploadTask[]): Promise<void> {
   const sendNext = async (): Promise<void> => {
     for (let next = waiting.shift(); next; next = waiting.shift()) await uploadFile(next[0], home, next[1]);
   };
-  await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, sendNext));
+  await whileSending(() => Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, sendNext)));
   if (--batches > 0) return;
   uploadModalFooter.style.display = 'flex';
   closeUploadModalBtn.focus();
@@ -873,7 +873,7 @@ async function handleFolderUpload(files: File[], { currentHome: home, currentPat
     return { file, path, displayName: file.webkitRelativePath };
   };
 
-  const prepared = await Promise.allSettled(files.map(taskOf));
+  const prepared = await whileSending(() => Promise.allSettled(files.map(taskOf)));
   const failed = prepared.find((outcome) => outcome.status === 'rejected');
   if (failed) displayStatus(t('files.status.uploadPrepFailed', { error: messageOf(failed.reason) }), true);
   await uploadAll(home, prepared.filter((outcome) => outcome.status === 'fulfilled').map(({ value }) => value));

@@ -2588,6 +2588,7 @@
       "continuePlain": "Fortsæt uden TLS",
       "plainNotice": "Indlæst uden TLS: det, du sender, forbliver end-to-end-krypteret, men på et netværk, du ikke stoler på, kan denne side blive ændret. Accepter serverens certifikat for at sikre den.",
       "dismiss": "Luk",
+      "leaveUpload": "En fil er stadig ved at blive uploadet. Vil du forlade siden og miste uploaden?",
       "refusedOlderTitle": "Svagere forbindelse afvist",
       "refusedOlderBody": "Serveren svarede med et ældre, svagere handshake end det, denne enhed har brugt med den før, eller end dens nøglefil kræver. SealSkin opretter ikke forbindelse til den på den måde.",
       "refusedOlderCauses": "Sandsynlige årsager: serveren er rullet tilbage til en ældre SealSkin-udgivelse, eller noget mellem denne enhed og serveren manipulerer forbindelsen.",

@@ -222,6 +222,51 @@ void test('the web app turns the frame with no history beside its own address', 
   assert.deepEqual([replaced, iframe.src], [['https://127.0.0.1:8443/ui/options.html'], '']);
 });
 
+void test('a page that is sending a file is left when the user says so, and by nothing else', async () => {
+  const pages: string[] = [];
+  let connects = 0;
+  const started = initHost({
+    shell: 'web',
+    launcher: 'home',
+    connect() { connects += 1; },
+    onPageChange: (page) => { pages.push(page); },
+    transport: async ({ type }) => ({ success: true, data: type === 'getPublicConfig' ? CONFIG : 'https://127.0.0.1:8443' }),
+  });
+  await settled(() => pages.length > 0);
+  const hold = (held: boolean): unknown => onWindowMessage?.({ data: { sealskin: 1, id: 1, type: 'hold', payload: { held } }, source: iframe.contentWindow, origin: 'https://127.0.0.1:8443' });
+  const answers: boolean[] = [];
+  const asked: unknown[] = [];
+  Object.assign(window, { confirm: (question: string) => { asked.push(question); return answers.shift(); } });
+  assert.equal(started.openPage('home'), true);
+  await settled(() => pages.length === 2);
+  assert.equal(asked.length, 0);
+  let told = false;
+  void Promise.resolve(hold(true)).then(() => { told = true; });
+  answers.push(false, true);
+  assert.equal(started.openPage('files'), false);
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.deepEqual([started.currentPage(), told, asked], ['home', false, [en('leaveUpload')]]);
+  assert.equal(started.openPage('files'), true);
+  await settled(() => told);
+  assert.equal(pages.length, 2, 'the frame turns once the page has let go');
+  await hold(false);
+  await settled(() => pages.length === 3);
+  // One that does not let go is left all the same.
+  void hold(true);
+  answers.push(true);
+  assert.equal(started.openPage('home'), true);
+  await settled(() => pages.length === 4);
+  void hold(true);
+  await hold(false);
+  assert.deepEqual([started.openPage('files'), asked.length], [true, 3]);
+  await settled(() => pages.length === 5);
+  // The connection page takes the frame before the page's answer is through.
+  void Promise.resolve(hold(true)).then(() => hold(false));
+  assert.equal(started.openPage('connect'), true);
+  await settled(() => connects > 0);
+  assert.deepEqual([connects, asked.length], [1, 3]);
+});
+
 void test('a panel taller than the window scrolls from its top', () => {
   const rule = (selector: string): string => new RegExp(`(?:^|\\})\\s*(?:/\\*[^*]*\\*/\\s*)?${selector}\\s*\\{([^}]*)\\}`, 'm').exec(fs.readFileSync(new URL('host.css', PAGE), 'utf8'))?.[1] ?? '';
   assert.match(rule('#host-panel'), /overflow: auto/);

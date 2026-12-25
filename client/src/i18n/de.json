@@ -2588,6 +2588,7 @@
       "continuePlain": "Ohne TLS fortfahren",
       "plainNotice": "Ohne TLS geladen: Was Sie senden, bleibt Ende-zu-Ende-verschlüsselt, aber in einem nicht vertrauenswürdigen Netzwerk könnte diese Seite verändert werden. Akzeptieren Sie das Zertifikat des Servers, um sie abzusichern.",
       "dismiss": "Schließen",
+      "leaveUpload": "Eine Datei wird noch hochgeladen. Diese Seite verlassen und den Upload verlieren?",
       "refusedOlderTitle": "Schwächere Verbindung abgelehnt",
       "refusedOlderBody": "Der Server hat mit einem älteren, schwächeren Handshake geantwortet, als dieses Gerät zuvor mit ihm verwendet hat oder als seine Schlüsseldatei verlangt. SealSkin verbindet sich so nicht mit ihm.",
       "refusedOlderCauses": "Wahrscheinliche Ursachen: Der Server wurde auf eine ältere SealSkin-Version zurückgesetzt, oder etwas zwischen diesem Gerät und dem Server manipuliert die Verbindung.",

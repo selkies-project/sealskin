@@ -2588,6 +2588,7 @@
       "continuePlain": "Continue without TLS",
       "plainNotice": "Loaded without TLS: what you send stays end-to-end encrypted, but on an untrusted network this page could be altered. Accept the server's certificate to secure it.",
       "dismiss": "Dismiss",
+      "leaveUpload": "A file is still being uploaded. Leave this page and lose the upload?",
       "refusedOlderTitle": "Weaker connection refused",
       "refusedOlderBody": "The server answered with an older, weaker handshake than this device has used with it before, or than its key file asks for. SealSkin will not connect to it that way.",
       "refusedOlderCauses": "Likely causes: the server was rolled back to an older SealSkin release, or something between this device and the server is tampering with the connection.",

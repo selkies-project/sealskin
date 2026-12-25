@@ -2588,6 +2588,7 @@
       "continuePlain": "Magpatuloy nang walang TLS",
       "plainNotice": "Na-load nang walang TLS: nananatiling end-to-end encrypted ang ipinapadala mo, pero sa network na hindi mapagkakatiwalaan ay maaaring mabago ang pahinang ito. Tanggapin ang certificate ng server para ma-secure ito.",
       "dismiss": "Isara",
+      "leaveUpload": "May file na ina-upload pa. Aalis ka ba sa page na ito at mawawala ang upload?",
       "refusedOlderTitle": "Tinanggihan ang mas mahinang koneksyon",
       "refusedOlderBody": "Sumagot ang server gamit ang mas luma at mas mahinang handshake kaysa sa nagamit na ng device na ito rito dati, o kaysa sa hinihingi ng key file nito. Hindi kokonekta ang SealSkin dito sa ganoong paraan.",
       "refusedOlderCauses": "Mga posibleng dahilan: ibinalik ang server sa mas lumang release ng SealSkin, o may nasa pagitan ng device na ito at ng server na nakikialam sa koneksyon.",

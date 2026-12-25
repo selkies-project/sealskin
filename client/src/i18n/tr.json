@@ -2588,6 +2588,7 @@
       "continuePlain": "TLS olmadan devam et",
       "plainNotice": "TLS olmadan yüklendi: gönderdikleriniz uçtan uca şifreli kalır, ancak güvenilmeyen bir ağda bu sayfa değiştirilebilir. Güvenceye almak için sunucunun sertifikasını kabul edin.",
       "dismiss": "Kapat",
+      "leaveUpload": "Bir dosya hâlâ yükleniyor. Bu sayfadan ayrılıp yüklemeyi kaybetmek istiyor musunuz?",
       "refusedOlderTitle": "Daha zayıf bağlantı reddedildi",
       "refusedOlderBody": "Sunucu, bu cihazın daha önce onunla kullandığından veya anahtar dosyasının istediğinden daha eski ve daha zayıf bir el sıkışmayla yanıt verdi. SealSkin ona bu şekilde bağlanmayacak.",
       "refusedOlderCauses": "Olası nedenler: sunucu daha eski bir SealSkin sürümüne geri döndürüldü ya da bu cihazla sunucu arasındaki bir şey bağlantıya müdahale ediyor.",

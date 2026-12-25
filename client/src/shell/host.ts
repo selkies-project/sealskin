@@ -40,6 +40,7 @@ import { fields, isRecord, isTag, messageOf, stringOr, type Fields } from '../li
 const SHELL: string = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
 const SHELL_VERSION: string = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
 const READY_TIMEOUT_MS = 8000;
+const LET_GO_MS = 1000;
 // An address that answers nothing keeps a connection waiting for minutes; from here on the user may turn to another.
 const WAY_OUT_MS = 5000;
 const SERVED_PAGES = ['popup', 'home', 'options', 'files', 'upload'];
@@ -74,6 +75,7 @@ const STRINGS: Record<string, string> = {
   continuePlain: 'Continue without TLS',
   plainNotice: 'Loaded without TLS: what you send stays end-to-end encrypted, but on an untrusted network this page could be altered. Accept the server\'s certificate to secure it.',
   dismiss: 'Dismiss',
+  leaveUpload: 'A file is still being uploaded. Leave this page and lose the upload?',
   refusedOlderTitle: 'Weaker connection refused',
   refusedOlderBody: 'The server answered with an older, weaker handshake than this device has used with it before, or than its key file asks for. SealSkin will not connect to it that way.',
   refusedOlderCauses: 'Likely causes: the server was rolled back to an older SealSkin release, or something between this device and the server is tampering with the connection.',
@@ -163,8 +165,9 @@ export interface HostOverrides extends Pick<HostOptions, 'saveBlob' | 'scanCode'
 
 /** What a shell holds of the host it started. */
 export interface HostApi {
-  openPage(target: unknown, extraParams?: object): void;
   boot(): Promise<void>;
+  /** Whether the page asked for was opened: false where the user stays with an upload. */
+  openPage(target: unknown, extraParams?: object): boolean;
   /** The page the frame shows. */
   currentPage(): string;
   /** Whether there was a connection when the last page but the connection page was asked for. */
@@ -224,6 +227,19 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
   let boots = 0;
   let lastBase: string | null = null;
   let lastConfig: Fields | null = null;
+
+  // While the framed page is sending a file: tells it that the user agreed to leave.
+  let agree: (() => void) | null = null;
+  // What waits for that page to let go.
+  let turn: (() => void) | null = null;
+  function hold(on: boolean): Promise<void> | void {
+    // Forgotten first: turning the frame comes back here.
+    const [agreed, turned] = [agree, turn];
+    agree = turn = null;
+    agreed?.();
+    turned?.();
+    if (on) return new Promise((resolve) => { agree = resolve; });
+  }
 
   const bg = (type: string, payload?: unknown): Promise<unknown> => callBackground(transport, type, payload);
 
@@ -408,6 +424,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
    * between the two, on another page than the address names.
    */
   function turnFrame(url: string): void {
+    void hold(false);
     if (overrides.connect && iframe.contentWindow) iframe.contentWindow.location.replace(url);
     else iframe.src = url;
   }
@@ -490,24 +507,37 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
    * Navigate to another page. From the extension popup, served pages other
    * than the popup open in a tab and the popup closes; everywhere else the
    * iframe is navigated in place.
+   * @param target The page.
+   * @param extraParams Its parameters.
+   * @returns False where the page shown is sending a file and the user stays with it.
    */
-  function openPage(target: unknown, extraParams?: object): void {
+  function openPage(target: unknown, extraParams?: object): boolean {
     const nextParams: Record<string, string> = extraParams && typeof extraParams === 'object' ? { ...extraParams } : {};
     if (isPopupWindow) {
       if (target === 'popup') {
         pageParams = nextParams;
         void boot();
-        return;
+        return true;
       }
       const query = new URLSearchParams({ page: String(target), ...nextParams }).toString();
       void chrome.tabs.create({ url: chrome.runtime.getURL(`host.html?${query}`) });
       window.close();
-      return;
+      return true;
     }
+    // Signed out, the page can send nothing more.
+    if (agree && target !== 'connect' && !window.confirm(STRINGS.leaveUpload)) return false;
     pageParams = nextParams;
     page = target === 'connect' ? 'connect' : servedPage(target) ?? launcher;
     if (page === 'popup') page = launcher;
-    void boot();
+    if (!agree) {
+      void boot();
+      return true;
+    }
+    // The page has to let go first, or the browser asks once more with the frame half turned.
+    const timer = setTimeout(() => hold(false), LET_GO_MS);
+    turn = () => { clearTimeout(timer); void boot(); };
+    agree();
+    return true;
   }
 
   const host = createHost({
@@ -521,6 +551,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     adoptLaunch: overrides.adoptLaunch,
     streamDownload: overrides.streamDownload,
     onLeave: overrides.onLeave,
+    onHold: hold,
     isConnectPage: () => framedConnect,
     close: () => {
       if (isPopupWindow) window.close();

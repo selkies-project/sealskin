@@ -2588,6 +2588,7 @@
       "continuePlain": "Continuar sem TLS",
       "plainNotice": "Carregada sem TLS: o que você envia continua criptografado de ponta a ponta, mas numa rede não confiável esta página pode ser alterada. Aceite o certificado do servidor para protegê-la.",
       "dismiss": "Dispensar",
+      "leaveUpload": "Um arquivo ainda está sendo carregado. Sair desta página e perder o envio?",
       "refusedOlderTitle": "Conexão mais fraca recusada",
       "refusedOlderBody": "O servidor respondeu com um handshake mais antigo e mais fraco do que o que este dispositivo já usou com ele, ou do que o seu arquivo de chave pede. O SealSkin não vai se conectar a ele dessa forma.",
       "refusedOlderCauses": "Causas prováveis: o servidor voltou para uma versão mais antiga do SealSkin, ou algo entre este dispositivo e o servidor está adulterando a conexão.",

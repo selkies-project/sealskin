@@ -2588,6 +2588,7 @@
       "continuePlain": "Continuar sin TLS",
       "plainNotice": "Cargada sin TLS: lo que envía sigue cifrado de extremo a extremo, pero en una red no confiable esta página podría alterarse. Acepte el certificado del servidor para protegerla.",
       "dismiss": "Descartar",
+      "leaveUpload": "Todavía se está subiendo un archivo. ¿Salir de esta página y perder la subida?",
       "refusedOlderTitle": "Conexión más débil rechazada",
       "refusedOlderBody": "El servidor respondió con un protocolo de enlace más antiguo y débil que el que este dispositivo ha usado con él antes, o que el que pide su archivo de clave. SealSkin no se conectará a él de esa forma.",
       "refusedOlderCauses": "Causas probables: el servidor volvió a una versión anterior de SealSkin, o algo entre este dispositivo y el servidor está manipulando la conexión.",

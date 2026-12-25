@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { before, test } from 'node:test';
 
 import { fields } from '../src/lib/narrow.ts';
-import { confirmed, settle, Stand, standPage } from './stand-page.ts';
+import { asking, confirmed, settle, Stand, standPage } from './stand-page.ts';
 
 /** The names a folder of the stand-in server holds, by the start of its listing's address, and how long that takes to say. */
 const folders = new Map<string, { names: string[]; ms: number }>();
@@ -127,6 +127,37 @@ void test('a folder still being read when another home is opened goes to the one
   openHome('play');
   await settle(300);
   assert.deepEqual(finished().slice(before), [['work', '/', 'a.txt']]);
+});
+
+void test('the browser and the shell ask before a running upload is left, and not once it has ended, however it did', async () => {
+  const told: unknown[] = [];
+  const agrees: ((data: object) => void)[] = [];
+  answers.hold = ({ held }: { held: unknown }) => {
+    told.push(held);
+    return held ? new Promise((resolve) => { agrees.push(resolve); }) : {};
+  };
+  answers['/api/upload/initiate'] = async () => { await settle(60); return { upload_id: 'u' }; };
+  openHome('work');
+  await settle(100);
+  pick('file-upload-input', [new File([], 'a.txt'), new File([], 'b.txt')]);
+  await settle(30);
+  assert.deepEqual([told, asking.size], [[true], 1]);
+  await settle(200);
+  assert.deepEqual([told, asking.size], [[true, false], 0]);
+  answers['/api/upload/initiate'] = () => Promise.reject(new Error('Too large.'));
+  pick('file-upload-input', [new File([], 'c.txt')]);
+  await settle(100);
+  assert.deepEqual([told, asking.size], [[true, false, true, false], 0]);
+  // Once the user agreed to leave, the browser does not ask again.
+  answers['/api/upload/initiate'] = async () => { await settle(200); return { upload_id: 'u' }; };
+  pick('file-upload-input', [new File([], 'd.txt')]);
+  await settle(20);
+  assert.equal(asking.size, 1);
+  agrees.at(-1)?.({});
+  await settle(30);
+  assert.deepEqual([told.slice(4), asking.size], [[true, false], 0]);
+  await settle(300);
+  assert.equal(told.length, 6);
 });
 
 /** Tick a file of the list. */

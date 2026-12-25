@@ -85,6 +85,8 @@ export interface HostOptions {
   adoptLaunch?: (launchId: unknown, sessionId: unknown) => boolean;
   /** Web app: the framed page is growing a session over itself, or gave up. */
   onLeave?: (leaving: boolean) => void;
+  /** The framed page began sending a file, which leaving it would lose, or is done with it. The first is answered when the page may be left. */
+  onHold?: (held: boolean) => Promise<void> | void;
   /** Closes the popup (extension) or does nothing. */
   close?: () => void;
   /** True while the bundled connect page is framed. */
@@ -224,6 +226,11 @@ export function createHost(options: HostOptions): Host {
 
     async leaving({ leaving }) {
       if (options.onLeave) options.onLeave(leaving !== false);
+      return {};
+    },
+
+    async hold({ held }) {
+      if (options.onHold) await options.onHold(held === true);
       return {};
     },
 

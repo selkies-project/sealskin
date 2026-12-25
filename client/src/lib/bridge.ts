@@ -354,6 +354,15 @@ export const bridge = {
     return request('leaving', { leaving }).catch(() => {});
   },
 
+  /**
+   * Have the host ask before it turns the frame from this page, which is sending a file.
+   * @param held False once it is sent, or given up.
+   * @returns Of a hold taken, once the user agreed to leave or it was given back; at once from a shell of 0.5.3, which asks nothing.
+   */
+  hold(held: boolean): Promise<unknown> {
+    return request('hold', { held }, { timeout: 0 }).catch(() => {});
+  },
+
   closeSession(sessionId: string): Promise<unknown> {
     return request('closeSession', { sessionId });
   },

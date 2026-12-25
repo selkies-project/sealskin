@@ -2588,6 +2588,7 @@
       "continuePlain": "Continuer sans TLS",
       "plainNotice": "Chargée sans TLS : ce que vous envoyez reste chiffré de bout en bout, mais sur un réseau non fiable cette page pourrait être modifiée. Acceptez le certificat du serveur pour la sécuriser.",
       "dismiss": "Ignorer",
+      "leaveUpload": "Un fichier est encore en cours de téléversement. Quitter cette page et perdre le téléversement ?",
       "refusedOlderTitle": "Connexion plus faible refusée",
       "refusedOlderBody": "Le serveur a répondu avec une négociation plus ancienne et plus faible que celle que cet appareil a déjà utilisée avec lui, ou que celle que demande son fichier de clé. SealSkin ne s'y connectera pas de cette façon.",
       "refusedOlderCauses": "Causes probables : le serveur a été ramené à une version plus ancienne de SealSkin, ou quelque chose entre cet appareil et le serveur altère la connexion.",
