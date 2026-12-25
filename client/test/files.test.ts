@@ -38,6 +38,15 @@ function openHome(home: string): void {
   link.near.set('.nav-link', link);
   element('homedir-sidebar').send('click', link);
 }
+/** Click a folder's name in the list. */
+function openFolder(path: string): void {
+  const row = new Stand('tr');
+  Object.assign(row.dataset, { path, isDir: 'true' });
+  const name = new Stand();
+  name.near = new Map([['tr', row], ['.file-item-name', name]]);
+  element('file-list-body').send('click', name);
+}
+
 before(async () => {
   // The stand-in host serves no language file, so the page says its keys.
   Object.assign(console, { error() {}, warn() {} });
@@ -55,4 +64,17 @@ void test('a home opened while another is still being listed shows its own files
   assert.match(element('file-list-body').innerHTML, /play\.txt/);
   assert.doesNotMatch(element('file-list-body').innerHTML, /work\.txt/);
   assert.ok(calls.length);
+});
+
+void test('a folder whose name begins like the shared files is not taken for them', async () => {
+  folder('work', '/Desktop/files-old', ['old.txt']);
+  openHome('work');
+  await settle(100);
+  openFolder('/Desktop/files-old');
+  await settle();
+  assert.match(element('file-list-body').innerHTML, /old\.txt/);
+  answers['/api/files/list/_sealskin_shared_files?path=%2Freports&page=1&per_page=100'] = { items: [{ name: 'shared.txt', path: '/reports/shared.txt' }], page: 1, per_page: 100, total: 1 };
+  openFolder('/Desktop/files/reports');
+  await settle();
+  assert.match(element('file-list-body').innerHTML, /shared\.txt/);
 });

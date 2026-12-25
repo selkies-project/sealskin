@@ -152,6 +152,7 @@ const uploadModalFooter = byId('upload-modal-footer');
 const closeUploadModalBtn = byId('close-upload-modal-btn');
 
 const SPECIAL_HOME = '_sealskin_shared_files';
+const SHARED_MOUNT = '/Desktop/files';
 
 /** The latest listing asked for in each view, and whether its answer is still out; the answer of an earlier one is dropped. */
 const listings = { files: { asked: 0, loading: false }, shares: { asked: 0, loading: false } };
@@ -439,11 +440,11 @@ function switchView(view: string, homeDir: string | null = null): void {
 }
 
 function changeDirectory(path: string): void {
-  if (path.startsWith('/Desktop/files')) {
+  // A home's Desktop/files is where its sessions find the shared files.
+  if (state.currentHome !== SPECIAL_HOME && (path === SHARED_MOUNT || path.startsWith(`${SHARED_MOUNT}/`))) {
     state.currentHome = SPECIAL_HOME;
     renderSidebar();
-    const subPath = path.replace('/Desktop/files', '');
-    state.currentPath = subPath || '/';
+    state.currentPath = path.slice(SHARED_MOUNT.length) || '/';
   } else {
     state.currentPath = path;
   }
