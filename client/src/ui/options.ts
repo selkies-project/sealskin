@@ -1659,16 +1659,21 @@ function renderClusterStore(): void {
     : textOf(data.session_host || data.session_domain || t('options.cluster.sessionDomainUnset'));
 }
 
+const usageAsked = latest();
+
 async function refreshClusterUsage(): Promise<void> {
+  const isLast = usageAsked();
   const tbody = query(document, '#cluster-usage-table tbody');
   const period = $('cluster-usage-period', 'select').value;
   try {
     const { hours } = fields(await secureFetch(`/api/admin/cluster/usage?period=${period}`, { method: 'GET' }));
+    if (!isLast()) return;
     const rows = Object.entries(fields(hours)).sort((a, b) => Number(b[1]) - Number(a[1]));
     tbody.innerHTML = rows.length
       ? rows.map(([username, used]) => `<tr><td>${escapeHtml(username)}</td><td>${escapeHtml(used)}</td></tr>`).join('')
       : `<tr class="empty-row"><td colspan="2" style="text-align:center; padding: 2rem;">${t('options.cluster.usageNone')}</td></tr>`;
   } catch (error) {
+    if (!isLast()) return;
     tbody.innerHTML = `<tr class="empty-row"><td colspan="2" style="text-align:center; padding: 2rem;">${escapeHtml(messageOf(error))}</td></tr>`;
   }
 }
@@ -2868,7 +2873,10 @@ function renderAuditRanges(days: unknown): void {
   select.value = current;
 }
 
+const auditAsked = latest();
+
 async function refreshAudit(): Promise<void> {
+  const isLast = auditAsked();
   const tbody = query(document, '#audit-table tbody');
   const pager = $('audit-pagination');
   const limit = Number($('audit-page-size', 'select').value);
@@ -2886,10 +2894,11 @@ async function refreshAudit(): Promise<void> {
   search.set('limit', String(limit));
   try {
     const answer = fields(await secureFetch(`/api/admin/cluster/audit?${search.toString()}`, { method: 'GET' }));
+    if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).then(adminClusterOf, () => null);
+    if (!isLast()) return;
     const events = recordsOf(answer.events);
     const total = Number(answer.total);
     renderAuditRanges(answer.days);
-    if (clustered && !clusterData) clusterData = await secureFetch('/api/admin/cluster', { method: 'GET' }).then(adminClusterOf, () => null);
     const nodeNames = new Map((clusterData?.nodes ?? []).map((node) => [node.id, nodeLabel(node)]));
     if (!events.length) tbody.replaceChildren(message(t('options.audit.none')));
     else tbody.innerHTML = events.map((entry) => {
@@ -2908,6 +2917,7 @@ async function refreshAudit(): Promise<void> {
         <span class="page-info">${escapeHtml(t('options.audit.shown', { from: total ? auditOffset + 1 : 0, to: auditOffset + events.length, total }))}</span>
         <button class="secondary" data-page="next" ${auditOffset + events.length >= total ? 'disabled' : ''}>${t('common.next')} &raquo;</button>`;
   } catch (error) {
+    if (!isLast()) return;
     tbody.replaceChildren(message(String(messageOf(error))));
     pager.innerHTML = '';
   }
@@ -2970,6 +2980,8 @@ function bindAuditEvents(): void {
   $('audit-pagination').addEventListener('click', (e) => {
     const button = closestTo(e, 'button[data-page]');
     if (!button) return;
+    // A page is turned once: the next click counts from the page this one brings.
+    queryAll($('audit-pagination'), 'button', 'button').forEach((other) => { other.disabled = true; });
     const size = Number($('audit-page-size', 'select').value);
     auditOffset = Math.max(0, auditOffset + (button.dataset.page === 'next' ? size : -size));
     void refreshAudit();
@@ -4395,22 +4407,27 @@ function closeProotEditor(): void {
   prootEditor.apps = [];
 }
 
+const remoteAsked = latest();
+
 /**
  * Fetch the apps a remote publishes and show them in the grid.
  * @param remote The remote.
  * @param refresh Have the server read the remote again.
  */
 async function loadProotRemote(remote: string, refresh: boolean): Promise<void> {
+  const isLast = remoteAsked();
   const grid = $('proot-remote-grid');
   grid.innerHTML = '<div class="spinner-small"></div>';
   try {
     const apps = recordsOf(await secureFetch(`/api/admin/proot/remote?remote=${encodeURIComponent(remote)}&refresh=${refresh ? 'true' : 'false'}`, { method: 'GET' }));
+    if (!isLast()) return;
     prootEditor.remote = remote;
     prootEditor.remoteApps = apps;
     apps.forEach((app) => { if (app.icon) prootEditor.icons[prootKey(remote, String(app.name))] = String(app.icon); });
     renderProotRemoteGrid();
     renderProotSelected();
   } catch (error) {
+    if (!isLast()) return;
     prootEditor.remoteApps = [];
     grid.innerHTML = `<p style="text-align: center; color: var(--text-muted); grid-column: 1 / -1;">${escapeHtml(t('options.prootApps.couldNotLoad', { remote, error: messageOf(error) }))}</p>`;
   }
