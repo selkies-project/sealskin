@@ -6195,10 +6195,11 @@ function bindEvents(): void {
     const sourceAppId = $('install-source-app-id', 'input').value;
     // The form shows a part of an application: an installed one keeps the rest as it is, a new one takes it from its store.
     const installed = isEditing ? adminData.installedApps.find((a) => a.id === appId) : undefined;
-    const from = installed ?? adminData.availableApps.find((a) => a.id === sourceAppId);
+    const sourceApp = adminData.availableApps.find((a) => a.id === sourceAppId);
+    const from = installed ?? sourceApp;
     const config = fields(from?.provider_config);
-    // The switch stands for both kinds of GPU, so one kind alone stays that way while the switch is left on.
-    const gpuKept = installed && gpu && Boolean(config.nvidia_support || config.dri3_support);
+    // The one box stands for the kinds of GPU the application has, else for those of its store's entry, else for both.
+    const kinds = [config, fields(sourceApp?.provider_config)].find((held) => held.nvidia_support || held.dri3_support) ?? { nvidia_support: true, dri3_support: true };
     const autostartValue = $('install-autostart-script', 'textarea').value;
     const autostartWaylandValue = $('install-autostart-wayland-script', 'textarea').value;
 
@@ -6208,8 +6209,8 @@ function bindEvents(): void {
       port: config.port || 3000,
       type: config.type || 'app',
       extensions: config.extensions || [],
-      nvidia_support: gpuKept ? Boolean(config.nvidia_support) : gpu,
-      dri3_support: gpuKept ? Boolean(config.dri3_support) : gpu,
+      nvidia_support: gpu && Boolean(kinds.nvidia_support),
+      dri3_support: gpu && Boolean(kinds.dri3_support),
       url_support: $('install-url-support', 'input').checked,
       open_support: $('install-open-support', 'input').checked,
       autostart: config.autostart || false,
