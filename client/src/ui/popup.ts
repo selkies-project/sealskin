@@ -682,7 +682,7 @@ async function handleLaunch(): Promise<void> {
   const waylandMode = waylandModeCheckbox.checked;
   const selectedApp = availableApps.find((app) => app.id === selectedAppId);
   const home = selectedHomeDirValue === 'auto' ? autoHomeName(String(selectedApp?.name)) : selectedHomeDirValue;
-  const using = await homeInUse(home, () => sessionUsing(activeSessions, home, selectedAppId), refreshActiveSessions, info?.shell === 'web');
+  const using = await homeInUse(home, () => sessionUsing(activeSessions, home, selectedApp ?? {}), refreshActiveSessions, info?.shell === 'web');
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {
     if (using && choice === 'open') await openWith(using);

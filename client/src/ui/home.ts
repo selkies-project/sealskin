@@ -1051,7 +1051,7 @@ async function launch(app: Fields, options: LaunchOptions, remembered = options)
     renderSessions();
   };
 
-  const using = await homeInUse(home, () => sessionUsing(sessions.filter((s) => !stopping.has(s.session_id)), home, app.id), refreshSessions, options.newTab);
+  const using = await homeInUse(home, () => sessionUsing(sessions.filter((s) => !stopping.has(s.session_id)), home, app), refreshSessions, options.newTab);
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {
     let handed = false;

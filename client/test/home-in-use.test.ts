@@ -16,14 +16,26 @@ const chrome = { session_id: '2', app_id: 'chrome', home: 'work', node: 'beta' }
 const clean = { session_id: '3', app_id: 'gimp', home: '' };
 
 void test('the session on the same home is named, on whichever node, the same application first', () => {
-  assert.equal(sessionUsing([gimp, chrome], 'work', 'chrome'), chrome);
-  assert.equal(sessionUsing([gimp, chrome], 'work', 'firefox'), gimp);
+  assert.equal(sessionUsing([gimp, chrome], 'work', { id: 'chrome' }), chrome);
+  assert.equal(sessionUsing([gimp, chrome], 'work', { id: 'firefox' }), gimp);
 });
 
 void test('another home and a cleanroom are never asked about', () => {
-  assert.equal(sessionUsing([gimp, clean], 'auto-gimp', 'gimp'), undefined);
-  assert.equal(sessionUsing([gimp, clean, { ...clean, home: 'cleanroom' }], 'cleanroom', 'gimp'), undefined);
-  assert.equal(sessionUsing([gimp, clean], '', 'gimp'), undefined);
+  assert.equal(sessionUsing([gimp, clean], 'auto-gimp', { id: 'gimp' }), undefined);
+  assert.equal(sessionUsing([gimp, clean, { ...clean, home: 'cleanroom' }], 'cleanroom', { id: 'gimp' }), undefined);
+  assert.equal(sessionUsing([gimp, clean], '', { id: 'gimp' }), undefined);
+});
+
+void test('a meta-app has the home the server named, whatever its name is made of', () => {
+  const paint = { id: 'paint', name: '그림판', is_meta_app: true };
+  const running = { session_id: '4', app_id: 'paint', home: 'auto-unnamed-1f2e3d4c' };
+  const other = { session_id: '5', app_id: 'memo', home: 'auto-memo' };
+  assert.equal(sessionUsing([other, running], 'auto-', paint), running);
+  assert.equal(sessionUsing([other, { ...running, home: '' }], 'auto-', paint), undefined);
+  assert.equal(sessionUsing([running], 'cleanroom', paint), undefined);
+  // An application of the same name has the same home.
+  const plain = { session_id: '6', app_id: 'paint-app', home: 'auto-paint' };
+  assert.equal(sessionUsing([plain], 'auto-paint', { id: 'paint-meta', name: 'Paint', is_meta_app: true }), plain);
 });
 
 void test('the list is read anew, but for a tab the click must take', async () => {
@@ -31,7 +43,7 @@ void test('the list is read anew, but for a tab the click must take', async () =
   let reads = 0;
   const look = (fresh: Fields[], takesTab: boolean): Promise<Fields | undefined> => homeInUse(
     'work',
-    () => sessionUsing(held, 'work', 'gimp'),
+    () => sessionUsing(held, 'work', { id: 'gimp' }),
     () => { reads += 1; held = fresh; return Promise.resolve(); },
     takesTab,
   );

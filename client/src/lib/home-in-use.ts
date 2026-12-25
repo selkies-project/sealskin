@@ -17,13 +17,14 @@ const REFRESH_MS = 3000;
  * The session to name as using a home: one of the application being launched, else the first listed.
  * @param sessions The user's sessions, newest first.
  * @param home The home directory's name; `cleanroom` is nobody's.
- * @param appId The application being launched.
+ * @param app The application being launched. The server alone names the home of a meta-app, so its own sessions tell besides.
  * @returns The session, or undefined where the home is free.
  */
-export function sessionUsing(sessions: Fields[], home: string, appId: unknown): Fields | undefined {
+export function sessionUsing(sessions: Fields[], home: string, app: Fields): Fields | undefined {
   if (!home || home === 'cleanroom') return undefined;
-  const using = sessions.filter((session) => session.home === home);
-  return using.find((session) => session.app_id === appId) || using[0];
+  const same = (session: Fields): boolean => session.app_id === app.id;
+  const using = sessions.filter((session) => session.home === home || (app.is_meta_app && same(session) && session.home));
+  return using.find(same) || using[0];
 }
 
 /**
