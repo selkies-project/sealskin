@@ -30,3 +30,24 @@ void test('an edit of one field leaves what the dialog does not show as it was',
   assert.deepEqual([x11, wayland], ['', '']);
   assert.deepEqual(config, OFFICE.provider_config);
 });
+
+void test('an autostart script keeps its letters, whatever their alphabet', async () => {
+  await openSection(page, 'InstalledApps');
+  page.get('#installed-apps-table button.warning').click();
+  const script = '# 한글 입력기 “fcitx”\nfcitx5 &\n';
+  page.get('#install-autostart-script').type_(script);
+  page.calls.length = 0;
+  page.get('#app-install-form button[type="submit"]').click();
+  await settle();
+  const sent = page.calls.find(({ method }) => method === 'PUT');
+  const kept = fields(fields(sent?.body).provider_config).custom_autostart_script_b64;
+  assert.equal(Buffer.from(String(kept), 'base64').toString(), script);
+  // Shown again as it was written, and one an earlier version kept a byte to a letter as it was read then.
+  for (const [held, shown] of [[String(kept), script], [btoa('echo déjà'), 'echo déjà']]) {
+    page.answers['/api/admin/apps/installed'] = [{ ...OFFICE, provider_config: { ...OFFICE.provider_config, custom_autostart_script_b64: held } }];
+    page.get('#app-install-form button[type="submit"]').click();
+    await settle();
+    page.get('#installed-apps-table button.warning').click();
+    assert.equal(page.get('#install-autostart-script').value, shown);
+  }
+});

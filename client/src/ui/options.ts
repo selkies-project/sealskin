@@ -18,6 +18,7 @@ import { sendForgedSignIn } from '../lib/proxy-check.ts';
 import { namedBy, reachableSessionOrigin, sessionHost, sessionsOutOfReach } from '../lib/session-origin.ts';
 import { confirmDialog } from '../lib/modal.ts';
 import { apiError } from '../lib/api-error.ts';
+import { arrayBufferToBase64 } from '../lib/crypto-utils.ts';
 import { qrSvg } from '../lib/qr.ts';
 import { groupsHeld } from '../lib/user-groups.ts';
 import { holding } from '../lib/holding.ts';
@@ -744,6 +745,13 @@ async function initializeAppTemplatesTab(): Promise<void> {
 // --- APP LABORATORY ---
 
 /**
+ * Text as the server keeps it: its UTF-8, base64-encoded.
+ * @param text The text.
+ * @returns The base64.
+ */
+const encodeText = (text: string): string => arrayBufferToBase64(new TextEncoder().encode(text).buffer);
+
+/**
  * Text kept base64-encoded, decoded.
  * @param value The encoded text, or nothing.
  * @param what What it is, for the console where it does not decode.
@@ -752,7 +760,13 @@ async function initializeAppTemplatesTab(): Promise<void> {
 function decodeB64(value: unknown, what: string): string {
   if (!value) return '';
   try {
-    return atob(String(value));
+    const binary = atob(String(value));
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+    } catch (e) {
+      // Kept by an earlier version, a byte to a letter.
+      return binary;
+    }
   } catch (e) {
     console.error(`Failed to decode ${what}:`, e);
     return '';
@@ -899,8 +913,8 @@ function initializeAppLaboratoryTab(): void {
       }
       payload.users = usersInput.value.split(',').map((s) => s.trim()).filter(Boolean);
       payload.groups = groupsInput.value.split(',').map((s) => s.trim()).filter(Boolean);
-      providerConfig.custom_autostart_script_b64 = btoa(autostartScriptTextarea.value);
-      providerConfig.custom_autostart_wayland_script_b64 = btoa(autostartWaylandScriptTextarea.value);
+      providerConfig.custom_autostart_script_b64 = encodeText(autostartScriptTextarea.value);
+      providerConfig.custom_autostart_wayland_script_b64 = encodeText(autostartWaylandScriptTextarea.value);
 
       const updatedApp = fields(await secureFetch(`/api/admin/apps/installed/${String(app.id)}`, {
         method: 'PUT',
@@ -984,8 +998,8 @@ function initializeAppLaboratoryTab(): void {
           name: appNameInput.value,
           base_app_id: baseAppSelect.value,
           logo: labState.base64Icon.startsWith('data:image') ? labState.base64Icon.split(',')[1] : labState.base64Icon,
-          custom_autostart_script_b64: btoa(autostartScriptTextarea.value),
-          custom_autostart_wayland_script_b64: btoa(autostartWaylandScriptTextarea.value),
+          custom_autostart_script_b64: encodeText(autostartScriptTextarea.value),
+          custom_autostart_wayland_script_b64: encodeText(autostartWaylandScriptTextarea.value),
           users: usersInput.value.split(',').map((s) => s.trim()).filter(Boolean),
           groups: groupsInput.value.split(',').map((s) => s.trim()).filter(Boolean),
         };
@@ -1203,8 +1217,8 @@ async function saveLabApp(): Promise<Fields> {
   const users = splitList(wlab('app-users', 'input').value);
   const groups = splitList(wlab('app-groups', 'input').value);
   const scripts = {
-    custom_autostart_script_b64: btoa(wlab('autostart-script', 'textarea').value),
-    custom_autostart_wayland_script_b64: btoa(wlab('autostart-wayland-script', 'textarea').value),
+    custom_autostart_script_b64: encodeText(wlab('autostart-script', 'textarea').value),
+    custom_autostart_wayland_script_b64: encodeText(wlab('autostart-wayland-script', 'textarea').value),
   };
   let saved;
   if (labApp) {
@@ -5970,12 +5984,12 @@ function bindEvents(): void {
     };
 
     if (autostartValue) {
-      providerConfig.custom_autostart_script_b64 = btoa(autostartValue);
+      providerConfig.custom_autostart_script_b64 = encodeText(autostartValue);
     } else if (isEditing) {
       providerConfig.custom_autostart_script_b64 = '';
     }
     if (autostartWaylandValue) {
-      providerConfig.custom_autostart_wayland_script_b64 = btoa(autostartWaylandValue);
+      providerConfig.custom_autostart_wayland_script_b64 = encodeText(autostartWaylandValue);
     } else if (isEditing) {
       providerConfig.custom_autostart_wayland_script_b64 = '';
     }
