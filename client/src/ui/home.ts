@@ -44,7 +44,7 @@
 
 import { bridge, request, type HelloInfo } from '../lib/bridge.ts';
 import { secureFetch, getContextBlob, uploadInChunks, openPage } from '../lib/api.ts';
-import { byId as $, closestTo, query, queryAll } from '../lib/elements.ts';
+import { byId as $, closestTo, composing, query, queryAll } from '../lib/elements.ts';
 import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
@@ -1373,7 +1373,7 @@ function bindEvents(): void {
   });
   heroInput.addEventListener('keydown', (event) => {
     // An Enter that takes a word from an input method is not yet the user's.
-    if (event.key !== 'Enter' || event.isComposing) return;
+    if (event.key !== 'Enter' || composing(event)) return;
     const list = visibleApps();
     // Text that names no application is a search to open in one.
     if (!context && list.length === 0) setContext(typedContext(true));

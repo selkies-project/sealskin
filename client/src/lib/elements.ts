@@ -146,3 +146,15 @@ export function control(root: ParentNode, name: string): Control {
   if (!found) throw new Error(`The form has no ${name}.`);
   return found;
 }
+
+/** The code of a key an input method has taken for itself. */
+const TAKEN_KEY = 229;
+
+/**
+ * Whether a key press is an input method's own, one that takes a word it has composed, say.
+ * @param event The press.
+ * @returns True also in Safari, which ends the composition before it tells of the key that ended it.
+ */
+export function composing(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === TAKEN_KEY;
+}

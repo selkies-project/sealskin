@@ -14,6 +14,7 @@
  */
 
 import type { Translator } from './i18n.ts';
+import { composing } from './elements.ts';
 import { isElement, isTag } from './narrow.ts';
 
 /** A window over the page that holds the focus. */
@@ -38,7 +39,7 @@ function stops(window: HTMLElement): HTMLElement[] {
 function onKey(event: KeyboardEvent): void {
   const top = held.at(-1);
   if (!top) return;
-  if (event.key === 'Escape' && top.dismiss && !event.isComposing) {
+  if (event.key === 'Escape' && top.dismiss && !composing(event)) {
     // One key closes one window, not the page's own under it as well.
     event.preventDefault();
     event.stopPropagation();

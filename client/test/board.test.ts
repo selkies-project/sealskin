@@ -94,6 +94,8 @@ void test('Enter that ends a word of an input method opens nothing', () => {
   search.send('input');
   element('drawer').hidden = true;
   search.send('keydown', search, { key: 'Enter', isComposing: true });
+  // Safari's, told after the composition has ended.
+  search.send('keydown', search, { key: 'Enter', isComposing: false, keyCode: 229 });
   assert.equal(element('drawer').hidden, true);
   search.send('keydown', search, { key: 'Enter', isComposing: false });
   assert.equal(element('drawer').hidden, false);

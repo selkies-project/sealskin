@@ -37,7 +37,7 @@
 
 import type { FetchOptions, HelloInfo } from '../lib/bridge.ts';
 import { downloadBlob, escapeHtml, hydrateLogos, apiUrl } from '../lib/dom.ts';
-import { byId as $, closestTo, control, findById, named, query, queryAll } from '../lib/elements.ts';
+import { byId as $, closestTo, composing, control, findById, named, query, queryAll } from '../lib/elements.ts';
 import type { Translator } from '../lib/i18n.ts';
 import { confirmDialog, holdFocus } from '../lib/modal.ts';
 import {
@@ -1048,7 +1048,7 @@ export function createBoard(host: BoardHost): Dashboard {
     });
     // Enter in the place box looks the place up; anywhere else it saves the tile.
     win.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.isComposing || !isElement(event.target) || !event.target.matches('[name="place"]')) return;
+      if (event.key !== 'Enter' || composing(event) || !isElement(event.target) || !event.target.matches('[name="place"]')) return;
       event.preventDefault();
       event.stopPropagation();
       void findPlace(win);
