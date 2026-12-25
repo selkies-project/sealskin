@@ -114,3 +114,12 @@ void test('looking at the settings leaves no camera or microphone running', asyn
   await settle(20);
   assert.equal(live(), running);
 });
+
+void test('a room reconnected to is told that camera and microphone are on', async () => {
+  latest().lose();
+  await settle(1100);
+  assert.equal(Socket.all.length, 2);
+  latest().open();
+  await settle(20);
+  assert.deepEqual([told('audio_state'), told('video_state')], [[true], [true]]);
+});

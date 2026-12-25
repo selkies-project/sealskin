@@ -2670,6 +2670,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.log('[WS] Collaboration WebSocket connected.');
                 reconnectAttempts = 0;
                 void adoptSocketWorker();
+                // To the room this is a new connection, with camera and microphone off until it is told.
+                if (isMicOn) sendControlMessage('audio_state', true);
+                if (isWebcamOn) sendControlMessage('video_state', true);
                 if (COLLAB_DATA.userRole === 'controller') {
                     ws?.send(JSON.stringify({ action: 'get_apps' }));
                     ws?.send(JSON.stringify({ action: 'request_resolutions' }));
