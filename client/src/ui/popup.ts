@@ -180,7 +180,7 @@ function renderActiveSessions(isFileContext: boolean): void {
     }
 
     card.innerHTML = `
-            <img data-logo-src="${escapeHtml(session.app_logo)}" src="icons/icon128.png" class="session-card-logo">
+            <img data-logo-src="${escapeHtml(session.app_logo)}" src="icons/icon128.png" class="session-card-logo" alt="">
             <div class="session-card-info">
                 <div class="session-card-info-name">${escapeHtml(session.app_name)} ${roomIcon}</div>
                 <div class="session-card-info-time">${escapeHtml(t('web.home.started', { when: timeAgo(Number(session.created_at), t) }))}</div>
@@ -241,10 +241,17 @@ function renderAppCards(apps: Fields[], defaultAppId: unknown = null): void {
     card.dataset.appid = String(app.id);
     card.style.setProperty('--i', String(cardIndex++));
     card.innerHTML = `
-            <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="${escapeHtml(app.name)} logo">
+            <img data-logo-src="${escapeHtml(app.logo)}" src="icons/icon128.png" alt="">
             <span>${escapeHtml(app.name)}</span>
         `;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
     card.addEventListener('click', () => handleAppSelection(app.id));
+    card.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      handleAppSelection(app.id);
+    });
     void formatLogoSrc(stringOr(app.logo)).then((src) => {
       const img = card.querySelector('img');
       if (img) img.src = src;
@@ -294,7 +301,10 @@ function renderAppCards(apps: Fields[], defaultAppId: unknown = null): void {
 function handleAppSelection(appId: unknown): void {
   selectedAppId = appId;
   const cards = queryAll(document, '.app-card-popup');
-  cards.forEach((card) => card.classList.toggle('selected', card.dataset.appid === appId));
+  cards.forEach((card) => {
+    card.classList.toggle('selected', card.dataset.appid === appId);
+    card.setAttribute('aria-pressed', String(card.dataset.appid === appId));
+  });
   const selectedCard = cards.find((card) => card.dataset.appid === appId);
   if (selectedCard) {
     const img = selectedCard.querySelector('img');
@@ -835,6 +845,7 @@ function applyMobileLayout(): void {
         </div>
     `;
     container.insertBefore(header, tabs);
+    byId('mobile-refresh-btn').title = t('common.refresh');
     byId('mobile-refresh-btn').addEventListener('click', () => {
       window.location.reload();
     });

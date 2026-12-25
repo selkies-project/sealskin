@@ -36,3 +36,13 @@ void test('the launcher has every word from the language files', () => {
   assert.match(card?.innerHTML ?? '', /web\.home\.started/);
   assert.doesNotMatch(card?.innerHTML ?? '', /Started| session"/);
 });
+
+void test('an application is picked with the keyboard', () => {
+  const cards = Stand.appended.filter(({ className }) => className === 'app-card-popup');
+  assert.deepEqual(cards.map((card) => card.attributes.get('role')), ['button', 'button']);
+  const gimp = cards.find((card) => card.dataset.appid === 'gimp');
+  const page: unknown = document;
+  if (page instanceof Stand) page.inside.set('.app-card-popup', cards);
+  gimp?.send('keydown', gimp, { key: 'Enter' });
+  assert.deepEqual(cards.map((card) => card.attributes.get('aria-pressed')), ['false', 'true']);
+});
