@@ -27,6 +27,10 @@ interface ChromeStorageArea {
 interface ChromeTab {
   id?: number;
   windowId?: number;
+  /** Where the browser lets the extension see it. */
+  url?: string;
+  /** Chrome alone: where the tab is going, before it is there. */
+  pendingUrl?: string;
 }
 
 /**
@@ -73,6 +77,8 @@ interface Chrome {
   };
   tabs: {
     create(properties: { url: string }): Promise<ChromeTab>;
+    /** The polyfill, whose tabs show no address, has none. */
+    get?(id: number): Promise<ChromeTab>;
     update(id: number, properties: { active?: boolean; url?: string }): Promise<ChromeTab | undefined>;
     remove(id: number): Promise<void>;
   };

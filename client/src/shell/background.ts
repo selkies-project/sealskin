@@ -110,14 +110,46 @@ function isAllowedStorageKey(key: unknown): key is string {
   return typeof key === 'string' && (STORAGE_ALLOWED_EXACT.has(key) || key.startsWith(STORAGE_ALLOWED_PREFIX));
 }
 
-/** The tab each session was opened in, by session id. */
-async function getSessionTabMap(): Promise<Fields> {
-  const result = await chrome.storage.local.get('sessionTabMap');
-  return fields(result.sessionTabMap);
+/**
+ * Where the tab of each session is kept, by session id: a tab's number means
+ * another tab in the browser's next run, so with this run where it can be.
+ */
+const TABS_KEY = 'sessionTabMap';
+const tabStore = sessionStore || chrome.storage.local;
+let tabsKept: Promise<unknown> = Promise.resolve();
+
+/**
+ * Keep the tab of a session, or forget it. One change follows another: made
+ * at once, the later would write the map without the earlier.
+ * @param sessionId The session.
+ * @param tabId Its tab; none to forget it.
+ */
+function keepSessionTab(sessionId: string, tabId?: number): Promise<unknown> {
+  tabsKept = tabsKept.catch(() => {}).then(async () => {
+    const map = { ...fields((await tabStore.get(TABS_KEY))[TABS_KEY]) };
+    if (tabId) map[sessionId] = tabId;
+    else delete map[sessionId];
+    await tabStore.set({ [TABS_KEY]: map });
+  });
+  return tabsKept;
 }
 
-async function saveSessionTabMap(map: Fields): Promise<void> {
-  await chrome.storage.local.set({ sessionTabMap: map });
+/**
+ * The tab a session was opened in, where it still shows the session, whose
+ * address carries its id. A browser that has no word yet on a tab's address,
+ * or keeps it to itself, is taken at the number.
+ * @param sessionId The session.
+ * @returns The tab's id, or undefined where the user closed it or went elsewhere in it.
+ */
+async function sessionTab(sessionId: string): Promise<number | undefined> {
+  const tabId = numberOr(fields((await tabStore.get(TABS_KEY))[TABS_KEY])[sessionId]);
+  if (!tabId || !chrome.tabs.get) return tabId;
+  try {
+    const { url, pendingUrl } = await chrome.tabs.get(tabId);
+    return !url || url === 'about:blank' || url.includes(sessionId) || pendingUrl?.includes(sessionId) ? tabId : undefined;
+  } catch (e) {
+    return undefined;
+  }
 }
 
 async function encryptAesGcm(key: CryptoKey, data: string): Promise<{ iv: string; ciphertext: string }> {
@@ -534,11 +566,7 @@ async function openSessionTab(sess: Fields): Promise<void> {
     names = `*.${String(config.serverIp)}`;
   }
   const newTab = await chrome.tabs.create({ url: sessionHref(config, sess.session_id, sess.session_url, names) });
-  if (newTab && newTab.id) {
-    const map = await getSessionTabMap();
-    map[String(sess.session_id)] = newTab.id;
-    await saveSessionTabMap(map);
-  }
+  if (newTab && newTab.id) await keepSessionTab(String(sess.session_id), newTab.id);
 }
 
 const handlers: Record<string, Handler | undefined> = {
@@ -672,9 +700,7 @@ const handlers: Record<string, Handler | undefined> = {
 
   async focusOrCreateTab(payload) {
     const sess = fields(payload.session);
-    const sessionId = String(sess.session_id);
-    const map = await getSessionTabMap();
-    const tabId = numberOr(map[sessionId]);
+    const tabId = await sessionTab(String(sess.session_id));
 
     if (tabId) {
       try {
@@ -685,8 +711,6 @@ const handlers: Record<string, Handler | undefined> = {
         return {};
       } catch (e) {
         console.log(`Tab ${tabId} could not be focused, will create a new one. Error: ${messageOf(e)}`);
-        delete map[sessionId];
-        await saveSessionTabMap(map);
       }
     }
 
@@ -696,16 +720,14 @@ const handlers: Record<string, Handler | undefined> = {
 
   async closeSession(payload) {
     const sessionId = String(payload.sessionId);
-    const map = await getSessionTabMap();
-    const tabId = numberOr(map[sessionId]);
+    const tabId = await sessionTab(sessionId);
     if (tabId) {
       try {
         await chrome.tabs.remove(tabId);
       } catch (e) { /* tab already gone */ }
     }
     await secureFetchInBackground(`/api/sessions/${sessionId}`, { method: 'DELETE' });
-    delete map[sessionId];
-    await saveSessionTabMap(map);
+    await keepSessionTab(sessionId);
     return {};
   },
 
