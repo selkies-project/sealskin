@@ -389,20 +389,29 @@ function renderList(): void {
   }).join('');
 }
 
-async function refresh(): Promise<void> {
+/** Whether the list waits for an image to be baked while it is shown. */
+const waiting = (): boolean => $('Bakery').classList.contains('active') && data.apps.some((app) => fields(app.status).state === 'building');
+
+/**
+ * Read the list again, and keep doing so while an image is being baked.
+ * @param again Whether the list asked by itself, which one lost answer does not end or report.
+ */
+async function refresh(again = false): Promise<void> {
+  clearTimeout(listTimer);
+  let answer: Fields | null = null;
   try {
-    const answer = fields(await secureFetch('/api/admin/bakery', { method: 'GET' }));
+    answer = fields(await secureFetch('/api/admin/bakery', { method: 'GET' }));
+  } catch (error) {
+    if (!again) showToast(messageOf(error) ?? '', true);
+  }
+  if (answer) {
     data = {
       available: Boolean(answer.available), recipes: recordsOf(answer.recipes), apps: recordsOf(answer.apps), families: fields(answer.families), others: recordsOf(answer.others),
     };
-  } catch (error) {
-    showToast(messageOf(error) ?? '', true);
-    return;
+    renderList();
   }
-  renderList();
   clearTimeout(listTimer);
-  const visible = $('Bakery').classList.contains('active');
-  if (visible && data.apps.some((app) => fields(app.status).state === 'building')) listTimer = setTimeout(refresh, 4000);
+  if (waiting()) listTimer = setTimeout(() => { void refresh(true); }, 4000);
 }
 
 async function onBakedClick(button: HTMLElement, baked: Fields): Promise<void> {
@@ -597,7 +606,7 @@ function renderBar(): void {
   queryAll($('bk-mode'), 'button').forEach((button) => button.classList.toggle('active', button.dataset.mode === edited.mode));
   const target = targetApp();
   let text = tk('baseNone');
-  if (target && base && base.image) {
+  if (target && base) {
     const distro = base.distribution || tk('baseUnknown');
     text = [distro, base.manager, base.image].filter(Boolean).join(' · ');
   } else if (target) {
@@ -625,6 +634,8 @@ async function loadBase(): Promise<void> {
     const found = await secureFetch(`/api/admin/bakery/base/${target}`, { method: 'GET' });
     if (target === targetApp()) base = fields(found);
   } catch (error) {
+    // The image goes by its name alone, not as one still being read.
+    if (target === targetApp()) base = { image: fields(appOf(target)?.provider_config).image };
     showToast(messageOf(error) ?? '', true);
   }
   renderBar();
@@ -1252,7 +1263,10 @@ function appendLog(lines: unknown[]): void {
   if (pinned) log.scrollTop = log.scrollHeight;
 }
 
-async function followBuild(): Promise<void> {
+/** The answers that may be lost in a row before a build is given up: the build goes on without its page. */
+const MOST_LOST = 30;
+
+async function followBuild(lost = 0): Promise<void> {
   clearTimeout(buildTimer);
   if (!build || !build.id) return;
   const { id } = build;
@@ -1262,11 +1276,17 @@ async function followBuild(): Promise<void> {
     appendLog(listOf(news.lines));
     Object.assign(build, { state: String(news.state), next: news.next, elapsed: news.elapsed, error: news.error });
   } catch (error) {
-    if (build && build.id === id) Object.assign(build, { state: 'failed', error: messageOf(error) });
+    if (!build || build.id !== id) return;
+    // A server that knows no such build says so; any other failure is of the way to it, not of the build.
+    if (!(isRecord(error) && error.status === 404) && lost < MOST_LOST) {
+      buildTimer = setTimeout(() => { void followBuild(lost + 1); }, 1000);
+      return;
+    }
+    Object.assign(build, { state: 'failed', error: messageOf(error) });
   }
   paintBuild();
-  if (build.state === 'queued' || build.state === 'building') buildTimer = setTimeout(followBuild, 1000);
-  else if (build.list) void refresh();
+  if (build.state === 'queued' || build.state === 'building') buildTimer = setTimeout(() => { void followBuild(); }, 1000);
+  else if (build.list) void refresh(true);
 }
 
 function watchBuild(answer: unknown, extra: Partial<Build> = {}): void {
@@ -1677,8 +1697,12 @@ function wire(): void {
     if (item && draft && draft.mode === 'dockerfile') selectLine(Number(item.dataset.line));
   });
   $('bk-copy').addEventListener('click', async () => {
-    await navigator.clipboard.writeText(editing().mode === 'guided' ? (preview ? preview.dockerfile : '') : area.value);
-    showToast(tk('copied'));
+    try {
+      await navigator.clipboard.writeText(editing().mode === 'guided' ? (preview ? preview.dockerfile : '') : area.value);
+      showToast(tk('copied'));
+    } catch (error) {
+      showToast(t('options.status.copyFailed'), true);
+    }
   });
   const devUpload = $('bk-dev-upload', 'input');
   devUpload.addEventListener('change', async () => {
