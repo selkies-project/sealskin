@@ -617,12 +617,13 @@ fn is_restarting(container: &Value) -> bool {
 async fn up(client: &Client, id: &str, name: &str, image: &str) -> Result<(), Failure> {
     let mut falls = 0;
     let mut before = None;
-    for _ in 0..ROUTER_SECONDS {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(ROUTER_SECONDS);
+    while std::time::Instant::now() < deadline {
         let found = inspect(client, "containers", id).await?.unwrap_or_default();
         let restarts = found["RestartCount"].as_u64().unwrap_or_default();
         let restarts = restarts.saturating_sub(*before.get_or_insert(restarts));
         falls = if is_restarting(&found) { falls + 1 } else { 0 };
-        if falls == 0 && found["State"]["Health"]["Status"] == "healthy" {
+        if falls == 0 && crate::vpn::gateways::is_healthy(client, &found).await {
             return Ok(());
         }
         if falls == ROUTER_FALLS

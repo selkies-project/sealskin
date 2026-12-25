@@ -577,6 +577,23 @@ fn health_of(container: &Value) -> Option<&str> {
         .filter(|health| !health.is_empty())
 }
 
+/// Whether a running container of the gateway image passes its health check: as the engine found,
+/// or, until one that looks late at a container that starts ([`Client::checks_starts`]) has, by the
+/// same check run from here.
+pub(crate) async fn is_healthy(client: &Client, container: &Value) -> bool {
+    let health = health_of(container);
+    if health == Some("starting") && !client.checks_starts() {
+        // After the image's own start interval: at first a container started again still has what
+        // its last run marked healthy, and a gateway's rules are not in.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let id = container["Id"].as_str().unwrap_or_default();
+        return crate::provider::run_in(client, id, &["sealskin-vpn", "health"])
+            .await
+            .unwrap_or(false);
+    }
+    health == Some("healthy")
+}
+
 /// A container or a network by name or id, none where the engine has none.
 async fn inspect(client: &Client, kind: &str, name: &str) -> Result<Option<Value>, Failure> {
     let path = if kind == "containers" {
@@ -846,7 +863,7 @@ async fn wait_healthy(
         let container = client
             .call(Method::GET, &format!("/containers/{id}/json"), None)
             .await?;
-        if health_of(&container) == Some("healthy") {
+        if is_healthy(client, &container).await {
             return Ok(());
         }
         if matches!(status_of(&container), "exited" | "dead") {
@@ -1704,7 +1721,7 @@ pub async fn mend(app: &Arc<App>) -> bool {
             );
             coming = true;
             start_apart(&client, &container).await
-        } else if status == "running" && health == Some("healthy") {
+        } else if status == "running" && is_healthy(&client, &container).await {
             if container["HostConfig"]["RestartPolicy"]["Name"] == "on-failure" {
                 leave_down(&client, &name).await;
             }

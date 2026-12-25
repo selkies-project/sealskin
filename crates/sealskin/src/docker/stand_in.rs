@@ -53,6 +53,11 @@ pub(crate) struct Engine {
     pub podman: bool,
     /// The engine's own version, beside its API's.
     pub release: &'static str,
+    /// The API version it names, 1.45 where empty.
+    pub api: &'static str,
+    /// The commands run in its containers, in order, and how many of the first ones fail.
+    pub commands: Vec<Value>,
+    pub failing_commands: usize,
     /// Every call, in order.
     pub calls: Vec<Call>,
     /// Answers a call before the stand-in does, where it has an answer: the containers and execs
@@ -188,10 +193,22 @@ async fn answer(engine: &Mutex<Engine>, request: Request<Body>) -> Response {
             } else {
                 json!([{ "Name": "Engine" }, { "Name": "containerd" }, { "Name": "runc" }])
             };
+            let api = Some(held().api).filter(|api| !api.is_empty());
             json(
                 StatusCode::OK,
-                &json!({ "ApiVersion": "1.45", "Version": held().release, "Components": names }),
+                &json!({ "ApiVersion": api.unwrap_or("1.45"), "Version": held().release, "Components": names }),
             )
+        }
+        ("POST", path) if path.starts_with("/containers/") && path.ends_with("/exec") => {
+            let command = call.body.unwrap_or_default()["Cmd"].clone();
+            held().commands.push(command);
+            json(StatusCode::CREATED, &json!({ "Id": "command" }))
+        }
+        ("POST", "/exec/command/start") => StatusCode::OK.into_response(),
+        ("GET", "/exec/command/json") => {
+            let engine = held();
+            let failed = engine.commands.len() <= engine.failing_commands;
+            json(StatusCode::OK, &json!({ "ExitCode": i32::from(failed) }))
         }
         ("GET", "/_ping") => "OK".into_response(),
         ("POST", "/images/create") => {

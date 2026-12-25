@@ -787,6 +787,43 @@ async fn a_gateway_is_started_again_off_its_sessions_networks_and_put_back_once_
 }
 
 #[tokio::test]
+async fn a_gateway_is_checked_from_here_where_the_engine_looks_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, running) = on_docker(dir.path(), &[]).await;
+    running.running.held().api = "1.43";
+    let record = wireguard("mullvad", 0);
+    let (endpoint, key, name) = gateway_of(
+        &running,
+        &record,
+        "running",
+        "starting",
+        "2026-10-14T00:00:00Z",
+    );
+    let (vpn, _hold) = acquire(&app, &record, &endpoint, "s", &no_step)
+        .await
+        .unwrap();
+    let network = vpn["network"].as_str().unwrap().to_owned();
+    app.sessions
+        .write()
+        .unwrap()
+        .insert("s".into(), json!({ "vpn": { "key": key } }));
+    let on = || {
+        fleet(&running, |fleet| {
+            fleet.containers[&name].networks.contains_key(&network)
+        })
+    };
+    // One that ended is put back on its sessions' networks as soon as its rules are in.
+    fleet(&running, |fleet| {
+        fleet.slow.push(name.clone());
+        fleet.containers.get_mut(&name).unwrap().status = "exited".into();
+    });
+    mend(&app).await;
+    assert!(!on());
+    mend(&app).await;
+    assert!(on());
+}
+
+#[tokio::test]
 async fn a_gateway_nobody_uses_is_rebuilt() {
     let dir = tempfile::tempdir().unwrap();
     let (app, running) = on_docker(dir.path(), &[]).await;

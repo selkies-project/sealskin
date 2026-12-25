@@ -560,9 +560,22 @@ impl Client {
     /// does from the API 1.46 (27.0) on; an earlier one ignores them without a word.
     #[must_use]
     pub fn sets_endpoint_sysctls(&self) -> bool {
+        self.serves((1, 46))
+    }
+
+    /// Whether the engine checks a container that starts at the shorter interval its image names for
+    /// that (`--start-interval`), which Docker does from the API 1.44 (25.0) on; an earlier one
+    /// ignores it and looks for the first time after a whole interval.
+    #[must_use]
+    pub fn checks_starts(&self) -> bool {
+        self.serves((1, 44))
+    }
+
+    /// Whether the engine's API is `api` or a later one.
+    fn serves(&self, api: (u32, u32)) -> bool {
         let mut parts = self.version.split('.').map(str::parse::<u32>);
         match (parts.next(), parts.next()) {
-            (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (1, 46),
+            (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= api,
             _ => false,
         }
     }
@@ -981,14 +994,16 @@ mod tests {
     }
 
     #[test]
-    fn an_engine_before_api_1_46_sets_no_sysctls_on_an_endpoint() {
-        for (version, sets) in [
-            ("1.41", false),
-            ("1.45", false),
-            ("1.46", true),
-            ("1.52", true),
-            ("2.0", true),
-            ("", false),
+    fn an_older_engine_sets_no_sysctls_on_an_endpoint_and_looks_late_at_a_start() {
+        for (version, sets, checks) in [
+            ("1.41", false, false),
+            ("1.43", false, false),
+            ("1.44", false, true),
+            ("1.45", false, true),
+            ("1.46", true, true),
+            ("1.52", true, true),
+            ("2.0", true, true),
+            ("", false, false),
         ] {
             let client = Client {
                 place: Place::Unix(String::new()),
@@ -998,6 +1013,7 @@ mod tests {
                 podman: std::sync::Arc::default(),
             };
             assert_eq!(client.sets_endpoint_sysctls(), sets, "{version}");
+            assert_eq!(client.checks_starts(), checks, "{version}");
         }
     }
 

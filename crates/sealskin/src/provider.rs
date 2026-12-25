@@ -332,6 +332,51 @@ export SEALSKIN_URL="$url"
 setsid bash "$script" >/dev/null 2>&1 &
 "#;
 
+/// Run a command in a container: whether it ends well.
+///
+/// # Errors
+///
+/// The engine's refusals, as of a container that does not run.
+pub(crate) async fn run_in(
+    client: &docker::Client,
+    container: &str,
+    command: &[&str],
+) -> Result<bool, docker::Failure> {
+    let created = client
+        .call(
+            Method::POST,
+            &format!("/containers/{}/exec", escaped(container)),
+            Some(&json!({
+                "Container": container,
+                "AttachStdin": false,
+                "AttachStdout": true,
+                "AttachStderr": true,
+                "Tty": false,
+                "Privileged": false,
+                "User": "",
+                "Cmd": command,
+            })),
+        )
+        .await?;
+    let exec_id = created["Id"].as_str().unwrap_or_default().to_owned();
+    client
+        .raw(
+            Method::POST,
+            &format!("/exec/{}/start", escaped(&exec_id)),
+            Some(&json!({ "Tty": false, "Detach": false })),
+            std::time::Duration::from_secs(60),
+        )
+        .await?;
+    let done = client
+        .call(
+            Method::GET,
+            &format!("/exec/{}/json", escaped(&exec_id)),
+            None,
+        )
+        .await?;
+    Ok(done["ExitCode"].as_i64() == Some(0))
+}
+
 /// Hand a session's container an address, which its application opens; whether it took it.
 ///
 /// # Errors
@@ -347,39 +392,8 @@ pub async fn open_url(instance_id: &str, url: &str) -> Result<bool, Error> {
                 None,
             )
             .await?;
-        let created = client
-            .call(
-                Method::POST,
-                &format!("/containers/{}/exec", escaped(instance_id)),
-                Some(&json!({
-                    "Container": instance_id,
-                    "AttachStdin": false,
-                    "AttachStdout": true,
-                    "AttachStderr": true,
-                    "Tty": false,
-                    "Privileged": false,
-                    "User": "",
-                    "Cmd": ["bash", "-c", OPEN_URL_SCRIPT, "sealskin-open", url],
-                })),
-            )
-            .await?;
-        let exec_id = created["Id"].as_str().unwrap_or_default().to_owned();
-        client
-            .raw(
-                Method::POST,
-                &format!("/exec/{}/start", escaped(&exec_id)),
-                Some(&json!({ "Tty": false, "Detach": false })),
-                std::time::Duration::from_secs(60),
-            )
-            .await?;
-        let done = client
-            .call(
-                Method::GET,
-                &format!("/exec/{}/json", escaped(&exec_id)),
-                None,
-            )
-            .await?;
-        Ok::<_, docker::Failure>(done["ExitCode"].as_i64() == Some(0))
+        let command = ["bash", "-c", OPEN_URL_SCRIPT, "sealskin-open", url];
+        run_in(&client, instance_id, &command).await
     }
     .await;
     match ran {
@@ -730,6 +744,7 @@ mod tests {
         };
         Some(match (call.method.as_str(), route) {
             ("GET", "/version" | "/_ping") => return None,
+            (_, route) if route.ends_with("/exec") || route.starts_with("/exec/") => return None,
             ("GET", "/images/img:latest/json") if engine.absent.is_some() && engine.pulls == 0 => {
                 Reply::Json(404, json!({ "message": "No such image" }))
             }
@@ -1908,6 +1923,35 @@ mod tests {
         let engine = engine.lock().expect("not poisoned");
         assert_eq!(engine.routers.len(), 1);
         assert!(!engine.removed.iter().any(|path| path.contains("router")));
+    }
+
+    #[tokio::test]
+    async fn a_router_is_checked_from_here_where_the_engine_looks_late() {
+        // The engine's API, its answers that call the router starting -> the checks run from here.
+        for (api, starting, checks) in [("1.43", 1000, 2), ("1.44", 2, 0)] {
+            let engine = Shared::default();
+            servers_network(&engine);
+            let port = free_port();
+            {
+                let mut engine = engine.lock().expect("not poisoned");
+                engine.slow_router = starting;
+                engine.serve_port = Some(port);
+            }
+            let running = engine_stand(&engine).await;
+            running.held().api = api;
+            running.held().failing_commands = 1;
+            let spec = spec(port, json!({}), None);
+            let launched = launched_from(SESSION, &spec, container_host(), "10.232.0.0/16").await;
+            if let Err(LaunchError::Refused(_, why) | LaunchError::Failed(why)) = &launched {
+                panic!("{api}: {why}");
+            }
+            let checked = running.held().commands.clone();
+            assert_eq!(
+                checked,
+                vec![json!(["sealskin-vpn", "health"]); checks],
+                "{api}"
+            );
+        }
     }
 
     #[tokio::test]
