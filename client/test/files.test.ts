@@ -40,12 +40,12 @@ function openHome(home: string): void {
   element('homedir-sidebar').send('click', link);
 }
 /** Click a folder's name in the list. */
-function openFolder(path: string): void {
+function openFolder(path: string, type = 'click', more: object = {}): void {
   const row = new Stand('tr');
   Object.assign(row.dataset, { path, isDir: 'true' });
   const name = new Stand();
   name.near = new Map([['tr', row], ['.file-item-name', name]]);
-  element('file-list-body').send('click', name);
+  element('file-list-body').send(type, name, more);
 }
 
 before(async () => {
@@ -219,4 +219,15 @@ void test('the keyboard stays in an open window, and is back where it was once E
   press({ key: 'Escape' });
   assert.equal(modal.style.display, 'none');
   assert.equal(Stand.focused, opener);
+});
+
+void test('a folder opens with the keyboard, and its name and box are named for a screen reader', async () => {
+  answers[listing('work', '/keys/')] = { items: [{ name: 'a "b".txt', path: '/keys/a "b".txt' }], page: 1, per_page: 100, total: 1 };
+  openHome('work');
+  await settle();
+  openFolder('/keys/', 'keydown', { key: 'Enter' });
+  await settle();
+  const list = element('file-list-body').innerHTML;
+  assert.match(list, /type="checkbox"[^>]* aria-label="a &quot;b&quot;\.txt"/);
+  assert.match(list, /class="file-item-name" role="button" tabindex="0"/);
 });

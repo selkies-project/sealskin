@@ -223,6 +223,7 @@ async function fetchFiles(): Promise<void> {
     if (!latest()) return;
     displayStatus(t('files.status.filesLoadFailed', { error: messageOf(error) }), true);
     fileListBody.innerHTML = `<tr class="empty-row"><td colspan="5">${t('files.placeholders.errorLoading')}</td></tr>`;
+    followKeyboard();
   }
 }
 
@@ -264,6 +265,7 @@ function renderSidebar(): void {
   const specialBtn = document.createElement('button');
   specialBtn.className = `nav-link special-homedir ${state.currentView === 'files' && state.currentHome === SPECIAL_HOME ? 'active' : ''}`;
   specialBtn.dataset.homedir = SPECIAL_HOME;
+  if (state.currentView === 'files' && state.currentHome === SPECIAL_HOME) specialBtn.setAttribute('aria-current', 'true');
   specialBtn.dataset.view = 'files';
   // In a cluster each directory is tagged with where it lives; the tag's tooltip says what that means.
   const chip = (label: string, help: string): string => `<span class="node-chip" title="${escapeHtml(help)}">${escapeHtml(label)}</span>`;
@@ -274,6 +276,7 @@ function renderSidebar(): void {
     const button = document.createElement('button');
     button.className = `nav-link ${state.currentView === 'files' && state.currentHome === dir ? 'active' : ''}`;
     button.dataset.homedir = dir;
+    if (state.currentView === 'files' && state.currentHome === dir) button.setAttribute('aria-current', 'true');
     button.dataset.view = 'files';
     const node = holderName(dir);
     button.innerHTML = `<i class="fas fa-hdd fa-fw"></i> <span>${escapeHtml(dir)}</span>${node ? chip(node, t('files.sidebar.homeHelp', { node })) : ''}`;
@@ -302,6 +305,17 @@ function renderBreadcrumbs(): void {
     `;
 }
 
+/** Whether the folder being listed was opened with the keyboard. */
+let openedByKey = false;
+
+/** Give the focus of a folder opened with the keyboard to its first entry, or to the path over an empty one. */
+function followKeyboard(): void {
+  if (!openedByKey) return;
+  openedByKey = false;
+  const next = fileListBody.querySelector('.file-item-name') ?? breadcrumbNav.querySelector('.breadcrumb-item');
+  if (next instanceof HTMLElement) next.focus();
+}
+
 function renderFileList(): void {
   if (listings.files.loading) return;
   const searchTerm = filesSearchInput.value.toLowerCase();
@@ -311,6 +325,7 @@ function renderFileList(): void {
   const colSpan = 5;
   if (items.length === 0) {
     fileListBody.innerHTML = `<tr class="empty-row"><td colspan="${colSpan}">${t('files.placeholders.folderEmpty')}</td></tr>`;
+    followKeyboard();
     return;
   }
   fileListBody.innerHTML = items.map((item) => {
@@ -328,9 +343,9 @@ function renderFileList(): void {
 
     return `
         <tr data-path="${path}" data-is-dir="${item.is_dir}" class="${state.selectedItems.has(item.path) ? 'selected' : ''}">
-            <td class="col-check"><input type="checkbox" data-path="${path}" ${state.selectedItems.has(item.path) ? 'checked' : ''} ${isProtectedPath ? 'disabled' : ''}></td>
+            <td class="col-check"><input type="checkbox" data-path="${path}" aria-label="${name}" ${state.selectedItems.has(item.path) ? 'checked' : ''} ${isProtectedPath ? 'disabled' : ''}></td>
             <td class="col-name">
-                <div class="file-item-name">
+                <div class="file-item-name" role="button" tabindex="0">
                     <i class="fas ${item.is_dir ? 'fa-folder' : 'fa-file-alt'}"></i>
                     <span>${name}</span>
                 </div>
@@ -345,6 +360,7 @@ function renderFileList(): void {
         </tr>
     `;
   }).join('');
+  followKeyboard();
 }
 
 function renderPublicShares(): void {
@@ -366,7 +382,7 @@ function renderPublicShares(): void {
     const shareId = escapeHtml(share.share_id);
     return `
             <tr data-share-id="${shareId}" class="${state.selectedShares.has(share.share_id) ? 'selected' : ''}">
-                <td class="col-check"><input type="checkbox" data-share-id="${shareId}" ${state.selectedShares.has(share.share_id) ? 'checked' : ''}></td>
+                <td class="col-check"><input type="checkbox" data-share-id="${shareId}" aria-label="${escapeHtml(share.original_filename)}" ${state.selectedShares.has(share.share_id) ? 'checked' : ''}></td>
                 <td class="col-name">
                     <div class="file-item-name">
                         <i class="fas fa-file-alt"></i>
@@ -931,6 +947,12 @@ async function init(): Promise<void> {
   });
 
   fileListBody.addEventListener('click', handleItemClick);
+  fileListBody.addEventListener('keydown', (e) => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || !closestTo(e, '.file-item-name')) return;
+    e.preventDefault();
+    openedByKey = closestTo(e, 'tr')?.dataset.isDir === 'true';
+    handleItemClick(e);
+  });
   fileListBody.addEventListener('change', (e) => {
     const box = e.target;
     if (isTag(box, 'input') && box.type === 'checkbox') {

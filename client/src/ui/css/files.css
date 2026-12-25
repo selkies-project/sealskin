@@ -81,6 +81,7 @@
 .col-actions { width: 1%; white-space: nowrap; text-align: right; }
 
 .file-item-name { display: flex; align-items: center; gap: 0.85rem; }
+.file-item-name:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 4px; border-radius: 4px; }
 .file-item-name i {
   color: var(--text-muted);
   font-size: 1.1rem;
