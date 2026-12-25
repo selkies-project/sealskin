@@ -40,6 +40,8 @@ import { fields, isRecord, isTag, messageOf, stringOr, type Fields } from '../li
 const SHELL: string = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
 const SHELL_VERSION: string = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
 const READY_TIMEOUT_MS = 8000;
+// An address that answers nothing keeps a connection waiting for minutes; from here on the user may turn to another.
+const WAY_OUT_MS = 5000;
 const SERVED_PAGES = ['popup', 'home', 'options', 'files', 'upload'];
 /** The served page of that name: the list's own string, so a frame's address never holds the name asked for. */
 const servedPage = (name: unknown): string | undefined => SERVED_PAGES.find((known) => known === name);
@@ -215,6 +217,9 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
   const isPopupWindow = shell === 'extension' && document.body.dataset.page === 'popup' && !params.has('tab');
   let framedConnect = false;
   let readyTimer: ReturnType<typeof setTimeout> | null = null;
+  let wayOutTimer: ReturnType<typeof setTimeout> | undefined;
+  // Counts the boots, of which the last one alone turns the frame or shows its failure.
+  let boots = 0;
   let lastBase: string | null = null;
   let lastConfig: Fields | null = null;
 
@@ -222,6 +227,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
 
   function showPanel(kind: string | null, detail = ''): void {
     if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
+    clearTimeout(wayOutTimer);
     panel.innerHTML = '';
     if (!kind) {
       panel.hidden = true;
@@ -261,6 +267,12 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
       spin.className = 'host-spinner';
       box.appendChild(spin);
       addText('p', STRINGS.loading, 'host-muted');
+      if (!overrides.connect) {
+        const change = addButton(STRINGS.changeConnection, 'secondary', () => openPage('connect'));
+        change.hidden = true;
+        actions.appendChild(change);
+        wayOutTimer = setTimeout(() => { change.hidden = false; }, WAY_OUT_MS);
+      }
     } else if (kind === 'unconfigured') {
       addText('h2', STRINGS.unconfiguredTitle);
       addText('p', STRINGS.unconfiguredBody, 'host-muted');
@@ -427,6 +439,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
   }
 
   async function boot(): Promise<void> {
+    const turn = ++boots;
     if (page === 'connect') {
       loadConnect();
       return;
@@ -439,6 +452,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     } catch (e) {
       config = null;
     }
+    if (turn !== boots) return;
     lastConfig = config;
     if (!config || !config.serverIp || !config.username) {
       if (isPopupWindow) showPanel('unconfigured');
@@ -449,6 +463,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     try {
       base = await bg('getUiBase');
     } catch (e) {
+      if (turn !== boots) return;
       const code = keyRefusal(e);
       const message = messageOf(e) || String(e);
       const refused = refusedPanel(isRecord(e) ? e.code : undefined);
@@ -458,6 +473,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
       else showPanel('unreachable', message);
       return;
     }
+    if (turn !== boots) return;
     loadServed(String(base), servedPage(page) ?? launcher);
   }
 

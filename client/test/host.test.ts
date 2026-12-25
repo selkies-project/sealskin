@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 
 import { fields, stringOr } from '../src/lib/narrow.ts';
 
@@ -228,4 +228,28 @@ void test('every text of the panels is a string the languages have', () => {
   // A panel's detail is a failure's own message or a string of the table, never a sentence written in place.
   assert.deepEqual([...source.matchAll(/showPanel\('\w+', '([^']+)'\)/g)].map(([, text]) => text), []);
   assert.ok(en('slowBody'));
+});
+
+void test('a server that does not answer can be left for another connection, and does not come back over it', async () => {
+  iframe.src = '';
+  let fail: (answer: unknown) => void = () => {};
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    initHost({
+      shell: 'extension',
+      transport: ({ type }) => (type === 'getUiBase' ? new Promise((resolve) => { fail = resolve; }) : Promise.resolve({ success: true, data: CONFIG })),
+    });
+    for (let i = 0; i < 50; i++) await new Promise((resolve) => { setImmediate(resolve); });
+    const change = walk(panel).find((el) => el.textContent === en('changeConnection'));
+    assert.ok(change?.hidden, 'not offered while the server may still answer');
+    mock.timers.tick(5000);
+    assert.equal(change.hidden, false);
+    change.listeners.click[0]({ data: null, source: null, origin: '' });
+    assert.equal(iframe.src, 'connect.html');
+    fail(failed(new Error('Could not reach https://127.0.0.1:8443.')));
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual([panel.hidden, iframe.hidden], [true, false]);
+  } finally {
+    mock.timers.reset();
+  }
 });
