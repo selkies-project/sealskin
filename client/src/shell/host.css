@@ -78,10 +78,9 @@ html.host-noticed #app-frame { flex: 1 1 auto; height: auto; min-height: 0; }
   position: fixed;
   inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 1.5rem;
   box-sizing: border-box;
+  overflow: auto;
   background:
     radial-gradient(600px 360px at 50% -10%, rgba(139, 124, 246, 0.16), transparent 65%),
     var(--bg-0);
@@ -92,7 +91,9 @@ html.host-noticed #app-frame { flex: 1 1 auto; height: auto; min-height: 0; }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* Centered by its margins, which give way where the panel is lower than it, so that all of it scrolls. */
 .host-box {
+  margin: auto;
   max-width: 420px;
   width: 100%;
   text-align: center;

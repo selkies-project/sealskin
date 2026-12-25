@@ -214,3 +214,11 @@ void test('the web app turns the frame with no history beside its own address', 
   assert.deepEqual(pages, ['options']);
   assert.deepEqual([replaced, iframe.src], [['https://127.0.0.1:8443/ui/options.html'], '']);
 });
+
+void test('a panel taller than the window scrolls from its top', () => {
+  const rule = (selector: string): string => new RegExp(`(?:^|\\})\\s*(?:/\\*[^*]*\\*/\\s*)?${selector}\\s*\\{([^}]*)\\}`, 'm').exec(fs.readFileSync(new URL('host.css', PAGE), 'utf8'))?.[1] ?? '';
+  assert.match(rule('#host-panel'), /overflow: auto/);
+  // Centering by the flex container would leave the top out of reach.
+  assert.doesNotMatch(rule('#host-panel'), /align-items|justify-content/);
+  assert.match(rule('\\.host-box'), /margin: auto/);
+});
