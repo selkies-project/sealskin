@@ -87,3 +87,14 @@ void test('every field of a tile\'s form is named by its label', () => {
     assert.ok(label && form.includes(`<label id="${label}"`), tag);
   }
 });
+
+void test('Enter that ends a word of an input method opens nothing', () => {
+  const search = element('hero-input');
+  search.value = 'fire';
+  search.send('input');
+  element('drawer').hidden = true;
+  search.send('keydown', search, { key: 'Enter', isComposing: true });
+  assert.equal(element('drawer').hidden, true);
+  search.send('keydown', search, { key: 'Enter', isComposing: false });
+  assert.equal(element('drawer').hidden, false);
+});

@@ -1372,7 +1372,8 @@ function bindEvents(): void {
     else renderApps();
   });
   heroInput.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
+    // An Enter that takes a word from an input method is not yet the user's.
+    if (event.key !== 'Enter' || event.isComposing) return;
     const list = visibleApps();
     // Text that names no application is a search to open in one.
     if (!context && list.length === 0) setContext(typedContext(true));
