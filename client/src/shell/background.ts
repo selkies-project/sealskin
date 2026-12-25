@@ -275,6 +275,8 @@ function isNetworkError(error: unknown): boolean {
   if (!error) return false;
   if (error instanceof TypeError) return true;
   const msg = String(messageOf(error) || error);
+  // An answer of the server's may tell of a fetch of its own that failed.
+  if (msg.startsWith('HTTP error!')) return false;
   return /Failed to fetch|NetworkError|network changed|ERR_NETWORK|ERR_CONNECTION|Load failed|ECONN|^Could not connect to/i.test(msg);
 }
 
