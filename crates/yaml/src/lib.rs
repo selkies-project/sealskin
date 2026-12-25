@@ -69,7 +69,15 @@ const REPEATED: &str = "its aliases repeat too much";
 pub fn parse(text: &str) -> Result<Value, Error> {
     let mut loader = Loader {
         text,
-        events: Parser::new_from_str(text),
+        // Comments mean nothing here, and the parser would refuse a long run of them before a value.
+        // A block scalar the text ends in gets no line feed, as PyYAML gives it none.
+        events: Parser::new_from_str_with_options(
+            text,
+            granit_parser::options! {
+                emit_comments: false,
+                block_scalar_eof_without_line_feed: true,
+            },
+        ),
         anchors: HashMap::new(),
         copied: 0,
         depth: 0,
@@ -129,16 +137,11 @@ fn extent(value: &Value) -> (usize, usize) {
 }
 
 impl<'input> Loader<'input> {
-    /// The next event that is not a comment, which loading passes over.
     fn next(&mut self) -> Result<Option<(Event<'input>, Span)>, Error> {
-        loop {
-            match self.events.next() {
-                None => return Ok(None),
-                Some(Ok((Event::Comment { .. }, _))) => {}
-                Some(Ok(event)) => return Ok(Some(event)),
-                Some(Err(error)) => return Err(Error(error.to_string())),
-            }
-        }
+        self.events
+            .next()
+            .transpose()
+            .map_err(|error| Error(error.to_string()))
     }
 
     fn node(&mut self, event: Event<'input>, span: &Span) -> Result<Value, Error> {

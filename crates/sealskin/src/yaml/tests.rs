@@ -205,3 +205,43 @@ fn an_integer_past_64_bits_is_a_float() {
     let decimal = format!("1{}", "0".repeat(60));
     assert_eq!(parse(&decimal).expect("YAML"), serde_json::json!(1e60));
 }
+
+#[test]
+fn any_number_of_comments_stands_before_a_value() {
+    let comments = "  # c\n".repeat(2_000);
+    for (value, read) in [
+        ("  a: 1\n", serde_json::json!({"key": {"a": 1}})),
+        ("  - 1\n", serde_json::json!({"key": [1]})),
+        ("b: 2\n", serde_json::json!({"key": null, "b": 2})),
+    ] {
+        let text = format!("key:\n{comments}{value}");
+        assert_eq!(parse(&text).expect("YAML"), read, "{value:?}");
+        let text = format!("- key:\n{comments}  {value}");
+        assert!(parse(&text).is_ok(), "{value:?}");
+    }
+    let text = format!("-\n{comments}  a\n");
+    assert_eq!(parse(&text).expect("YAML"), serde_json::json!(["a"]));
+}
+
+#[test]
+fn a_block_scalar_the_text_ends_in_gets_no_line_feed() {
+    for (text, read) in [
+        ("key: |\n  text", "text"),
+        ("key: >\n  text", "text"),
+        ("key: |+\n  text", "text"),
+        ("key: |\n  text\n", "text\n"),
+    ] {
+        assert_eq!(parse(text).expect("YAML")["key"], read, "{text:?}");
+    }
+}
+
+#[test]
+fn an_empty_key_in_a_flow_sequence_is_a_pair() {
+    for (text, read) in [
+        ("[? a : v]", serde_json::json!([{"a": "v"}])),
+        ("[? : v]", parse("[{? : v}]").expect("YAML")),
+        ("[? :]", parse("[{? :}]").expect("YAML")),
+    ] {
+        assert_eq!(parse(text).expect("YAML"), read, "{text:?}");
+    }
+}
