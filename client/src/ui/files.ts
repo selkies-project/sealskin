@@ -568,6 +568,8 @@ async function downloadFile(home: string, path: string): Promise<void> {
     // The Chrome extension and the web app: a service worker streams the chunks straight into a download.
     try {
       await bridge.downloadFile(home, path, filename);
+      // The browser shows the download with its first bytes, which a slow connection takes a while for.
+      displayStatus(t('files.status.downloading', { filename }));
       return;
     } catch (error) {
       if (messageOf(error) !== 'no-stream-worker') {
