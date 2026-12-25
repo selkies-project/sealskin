@@ -1350,7 +1350,7 @@ body.upload-page {
    -------------------------------------------------------------------------- */
 html:has(.popup-container),
 body:has(.popup-container) {
-  height: 580px;
+  height: min(580px, 100vh);
   width: 450px;
   margin: 0;
   font-family: var(--font-family);
