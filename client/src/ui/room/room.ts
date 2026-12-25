@@ -2914,6 +2914,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     handleControllerDisconnect();
                     return;
                 }
+                // Without a network there is no telling whether the session is over: the attempts start with its return.
+                if (!navigator.onLine) {
+                    window.addEventListener('online', connectWebSocket, { once: true });
+                    return;
+                }
                 reconnectAttempts += 1;
                 const delay = Math.min(1000 * 2 ** (reconnectAttempts - 1), 10000);
                 reconnectTimer = setTimeout(connectWebSocket, delay);

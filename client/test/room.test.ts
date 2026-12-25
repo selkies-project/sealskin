@@ -123,3 +123,14 @@ void test('a room reconnected to is told that camera and microphone are on', asy
   await settle(20);
   assert.deepEqual([told('audio_state'), told('video_state')], [[true], [true]]);
 });
+
+void test('a network that is away uses up no attempt, and the room is back with it', () => {
+  network.onLine = false;
+  const sockets = Socket.all.length;
+  for (let round = 0; round < 20; round++) {
+    latest().lose();
+    windowListeners.get('online')?.();
+  }
+  network.onLine = true;
+  assert.equal(Socket.all.length, sockets + 20);
+});
