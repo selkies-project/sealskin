@@ -2563,6 +2563,7 @@
       "setUp": "Set up connection",
       "unreachableTitle": "Server unreachable",
       "unreachableBody": "The SealSkin server could not be reached or its web interface did not load.",
+      "slowBody": "The web interface did not respond in time.",
       "selfSigned": "If the server uses a self-signed certificate, open it once and accept the certificate, then retry.",
       "retry": "Retry",
       "openServer": "Open server",

@@ -2516,6 +2516,7 @@
       "setUp": "设置连接",
       "unreachableTitle": "无法访问服务器",
       "unreachableBody": "无法访问 SealSkin 服务器，或其 Web 界面未能加载。",
+      "slowBody": "Web 界面未能及时响应。",
       "selfSigned": "如果服务器使用自签名证书，请先打开一次服务器并接受该证书，然后重试。",
       "retry": "重试",
       "openServer": "打开服务器",

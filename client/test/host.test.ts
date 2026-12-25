@@ -222,3 +222,10 @@ void test('a panel taller than the window scrolls from its top', () => {
   assert.doesNotMatch(rule('#host-panel'), /align-items|justify-content/);
   assert.match(rule('\\.host-box'), /margin: auto/);
 });
+
+void test('every text of the panels is a string the languages have', () => {
+  const source = fs.readFileSync(new URL('../src/shell/host.ts', import.meta.url), 'utf8');
+  // A panel's detail is a failure's own message or a string of the table, never a sentence written in place.
+  assert.deepEqual([...source.matchAll(/showPanel\('\w+', '([^']+)'\)/g)].map(([, text]) => text), []);
+  assert.ok(en('slowBody'));
+});

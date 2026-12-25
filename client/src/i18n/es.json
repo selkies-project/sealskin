@@ -2516,6 +2516,7 @@
       "setUp": "Configurar conexión",
       "unreachableTitle": "Servidor inaccesible",
       "unreachableBody": "No se pudo acceder al servidor SealSkin o su interfaz web no se cargó.",
+      "slowBody": "La interfaz web no respondió a tiempo.",
       "selfSigned": "Si el servidor usa un certificado autofirmado, ábralo una vez, acepte el certificado y vuelva a intentarlo.",
       "retry": "Reintentar",
       "openServer": "Abrir servidor",

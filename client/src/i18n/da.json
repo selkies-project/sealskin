@@ -2516,6 +2516,7 @@
       "setUp": "Opsæt forbindelse",
       "unreachableTitle": "Serveren kan ikke nås",
       "unreachableBody": "SealSkin-serveren kunne ikke nås, eller dens webgrænseflade blev ikke indlæst.",
+      "slowBody": "Webgrænsefladen svarede ikke i tide.",
       "selfSigned": "Hvis serveren bruger et selvsigneret certifikat, så åbn den én gang, accepter certifikatet, og prøv igen.",
       "retry": "Prøv igen",
       "openServer": "Åbn server",

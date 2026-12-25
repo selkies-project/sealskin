@@ -2516,6 +2516,7 @@
       "setUp": "I-set up ang koneksyon",
       "unreachableTitle": "Hindi maabot ang server",
       "unreachableBody": "Hindi maabot ang SealSkin server o hindi nag-load ang web interface nito.",
+      "slowBody": "Hindi tumugon sa oras ang web interface.",
       "selfSigned": "Kung gumagamit ang server ng self-signed certificate, buksan ito nang isang beses at tanggapin ang certificate, pagkatapos ay subukan ulit.",
       "retry": "Subukan ulit",
       "openServer": "Buksan ang server",

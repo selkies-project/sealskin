@@ -2516,6 +2516,7 @@
       "setUp": "Verbindung einrichten",
       "unreachableTitle": "Server nicht erreichbar",
       "unreachableBody": "Der SealSkin-Server war nicht erreichbar, oder seine Weboberfläche wurde nicht geladen.",
+      "slowBody": "Die Weboberfläche hat nicht rechtzeitig geantwortet.",
       "selfSigned": "Wenn der Server ein selbstsigniertes Zertifikat verwendet, öffnen Sie ihn einmal, akzeptieren Sie das Zertifikat und versuchen Sie es dann erneut.",
       "retry": "Erneut versuchen",
       "openServer": "Server öffnen",

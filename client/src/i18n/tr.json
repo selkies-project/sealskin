@@ -2516,6 +2516,7 @@
       "setUp": "Bağlantıyı kur",
       "unreachableTitle": "Sunucuya ulaşılamıyor",
       "unreachableBody": "SealSkin sunucusuna ulaşılamadı veya web arayüzü yüklenmedi.",
+      "slowBody": "Web arayüzü zamanında yanıt vermedi.",
       "selfSigned": "Sunucu kendinden imzalı bir sertifika kullanıyorsa, onu bir kez açıp sertifikayı kabul edin, ardından yeniden deneyin.",
       "retry": "Yeniden dene",
       "openServer": "Sunucuyu aç",

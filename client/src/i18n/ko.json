@@ -2516,6 +2516,7 @@
       "setUp": "연결 설정",
       "unreachableTitle": "서버에 연결할 수 없음",
       "unreachableBody": "SealSkin 서버에 연결할 수 없거나 웹 인터페이스를 불러오지 못했습니다.",
+      "slowBody": "웹 인터페이스가 제시간에 응답하지 않았습니다.",
       "selfSigned": "서버가 자체 서명 인증서를 사용하는 경우, 서버를 한 번 열어 인증서를 수락한 다음 다시 시도하세요.",
       "retry": "다시 시도",
       "openServer": "서버 열기",

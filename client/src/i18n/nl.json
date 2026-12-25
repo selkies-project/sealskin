@@ -2516,6 +2516,7 @@
       "setUp": "Verbinding instellen",
       "unreachableTitle": "Server onbereikbaar",
       "unreachableBody": "De SealSkin-server was niet bereikbaar of de webinterface ervan is niet geladen.",
+      "slowBody": "De webinterface reageerde niet op tijd.",
       "selfSigned": "Als de server een zelfondertekend certificaat gebruikt, open de server dan één keer, accepteer het certificaat en probeer het opnieuw.",
       "retry": "Opnieuw proberen",
       "openServer": "Server openen",

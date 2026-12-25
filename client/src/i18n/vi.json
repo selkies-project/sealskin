@@ -2516,6 +2516,7 @@
       "setUp": "Thiết lập kết nối",
       "unreachableTitle": "Không truy cập được máy chủ",
       "unreachableBody": "Không thể truy cập máy chủ SealSkin hoặc giao diện web của nó không tải được.",
+      "slowBody": "Giao diện web không phản hồi kịp thời.",
       "selfSigned": "Nếu máy chủ dùng chứng chỉ tự ký, hãy mở máy chủ một lần và chấp nhận chứng chỉ, rồi thử lại.",
       "retry": "Thử lại",
       "openServer": "Mở máy chủ",

@@ -52,6 +52,7 @@ const STRINGS: Record<string, string> = {
   setUp: 'Set up connection',
   unreachableTitle: 'Server unreachable',
   unreachableBody: 'The SealSkin server could not be reached or its web interface did not load.',
+  slowBody: 'The web interface did not respond in time.',
   selfSigned: 'If the server uses a self-signed certificate, open it once and accept the certificate, then retry.',
   retry: 'Retry',
   openServer: 'Open server',
@@ -419,7 +420,7 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
     const query = new URLSearchParams(pageParams).toString();
     turnFrame(`${base.replace(/\/$/, '')}/ui/${target}.html${query ? `?${query}` : ''}`);
     readyTimer = setTimeout(() => {
-      showPanel('unreachable', 'The web interface did not respond in time.');
+      showPanel('unreachable', STRINGS.slowBody);
     }, READY_TIMEOUT_MS);
     page = target;
     if (overrides.onPageChange) overrides.onPageChange(page, pageParams);
