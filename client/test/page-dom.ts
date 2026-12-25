@@ -75,6 +75,8 @@ export class Element_ {
   // --- What it holds
   get children(): Element_[] { return this.nodes.filter((node) => node instanceof Element_); }
   get firstElementChild(): Element_ | null { return this.children[0] ?? null; }
+  /** A template holds its own nodes here. */
+  get content(): Element_ { return this; }
   get previousElementSibling(): Element_ | null { const all = this.parentElement?.children ?? []; return all[all.indexOf(this) - 1] ?? null; }
   get all(): Element_[] { return this.children.flatMap((child) => [child, ...child.all]); }
   get textContent(): string { return this.nodes.map((node) => (node instanceof Element_ ? node.textContent : node)).join(''); }
