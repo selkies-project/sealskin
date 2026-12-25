@@ -71,6 +71,8 @@ interface Status {
   settings: Fields;
   sign_out_url: string;
   session_isolation: boolean;
+  /** The one name sessions share apart from the web app's, or empty. */
+  session_host: string;
   clustered: boolean;
   node_id: string;
   /** When the sign-in ends, in seconds since the epoch. */
@@ -97,6 +99,7 @@ function statusOf(value: unknown): Status | null {
     settings: fields(value.settings),
     sign_out_url: stringOr(value.sign_out_url) || '',
     session_isolation: Boolean(value.session_isolation),
+    session_host: stringOr(value.session_host) || '',
     clustered: Boolean(value.clustered),
     node_id: stringOr(value.node_id) || '',
     expires: numberOr(value.expires) ?? null,
@@ -580,6 +583,7 @@ async function remember(status: Status | null): Promise<void> {
   await callBackground(pageTransport, 'saveConfig', { config });
   showAccount(status);
   isolated = Boolean(status && status.session_isolation);
+  hooks.sessionHost = status ? status.session_host : '';
   // A user the proxy signed in is whom the proxy passes on: the server sees what it does to the headers.
   if (status && status.via === 'proxy') void sendForgedSignIn();
   // Probed now, the session origin is known by the first launch.

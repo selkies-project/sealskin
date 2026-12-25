@@ -258,9 +258,9 @@ an app of its own, one per application; a session's own page offers the
 same install, for the session's options.
 
 Unless the administrator turned session isolation off, a session has an
-address apart from the web app's and opens in a tab of its own. If the
-launcher then says the browser cannot reach it, the administrator has to
-give the server [names for sessions](reverse-proxy/index.md#session-isolation).
+address apart from the web app's. If the launcher then says the browser
+cannot reach it, the administrator has to give the server
+[names for sessions](reverse-proxy/index.md#session-isolation).
 
 On a [cluster](cluster.md) the launcher has a **Where** choice: leave it on
 **Automatic**, or pick a pool or a node. Each home directory shows the node

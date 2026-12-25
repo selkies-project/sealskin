@@ -14,8 +14,13 @@ import { isRecord } from '../lib/narrow.ts';
 
 const SESSION_ID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 
-export const hooks: { openPopup: () => void } = {
+export const hooks: {
+  openPopup: () => void;
+  /** The one name the server's sessions share, or empty where it gives none. */
+  sessionHost: string;
+} = {
   openPopup: () => {},
+  sessionHost: '',
 };
 
 const sessionTabs = new Map<string, Window>();
@@ -95,16 +100,17 @@ export function closeSessionTab(sessionId: unknown): void {
  *
  * This page opens every session tab itself and keeps its handle: looking a
  * tab up by name would make this page its opener, and session content may
- * come from this origin. A session is on this origin or on its own, whose
- * name starts with the session's id, over HTTPS. Session tabs keep no
- * `opener`. Any other web address opens detached, and an address of another
- * scheme not at all.
+ * come from this origin. A session is on this origin or, over HTTPS, on its
+ * own, whose name starts with the session's id, or on the one sessions share.
+ * Session tabs keep no `opener`. Any other web address opens detached, and an
+ * address of another scheme not at all.
  * @param url The address to open.
  */
 function openTab(url: string): void {
   const target = new URL(url, location.href);
   const id = (target.pathname.match(SESSION_ID) || [])[0];
-  const session = id && (target.origin === location.origin || (target.protocol === 'https:' && target.hostname.startsWith(`${id}.`))) && id;
+  const apart = target.protocol === 'https:' && (target.hostname.startsWith(`${id}.`) || target.hostname === hooks.sessionHost);
+  const session = id && (target.origin === location.origin || apart) && id;
   if (!session) {
     if (target.protocol === 'https:' || target.protocol === 'http:') window.open(target.href, '_blank', 'noopener');
     return;
