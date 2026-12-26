@@ -27,6 +27,7 @@ import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
 import { hasNamesUnder, namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
 import { localeOf } from '../lib/locale.ts';
+import { fetchOverPage, type PlainRequest } from '../lib/page-fetch.ts';
 import { sessionAddress, webAddress } from '../lib/tab-address.ts';
 import { detectPlatform } from '../lib/platform.ts';
 import { fields, isRecord, messageOf, numberOr, stringOr, type Fields } from '../lib/narrow.ts';
@@ -42,7 +43,14 @@ const CLIENT = detectPlatform(typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_
 // Thrown where a session's own origin cannot be reached; the pages translate it.
 const NO_SESSION_ORIGIN = 'noSessionOrigin';
 
-const isServiceWorker = typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope;
+/** This background's scope where it is a service worker, or null. */
+const worker = typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope ? self : null;
+
+/** The extension's pages that run the host (`host.ts`), which makes a request for the service worker. */
+const HOST_PAGES = ['/host.html', '/popup.html', '/options.html'];
+
+/** A request to the server: a page's where Chrome refuses the worker a certificate the user accepted. */
+const serverFetch = (url: string, init: PlainRequest): Promise<Response> => (worker ? fetchOverPage(worker.clients, url, init, HOST_PAGES) : fetch(url, init));
 
 /** The launch context waiting for the popup; see `contextStore`. */
 let pendingContext: unknown = null;
@@ -210,10 +218,10 @@ async function decryptAesGcm(key: CryptoKey, iv: unknown, ciphertext: unknown): 
  * http for servers with a self-signed certificate that has not been accepted
  * yet), except for a server that has answered over https before
  * (`HTTPS_SEEN_KEY`): its failure is reported with the HTTPS_HELD prefix
- * instead. A server this client has completed the second handshake version
- * with is pinned by its key in `chrome.storage.local`, out of the bridge's
- * reach, and from then on, like a server whose key file says `"e2ee": 2`,
- * must answer in that version.
+ * instead. A server this client has
+ * completed the second handshake version with is pinned by its key in
+ * `chrome.storage.local`, out of the bridge's reach, and from then on, like a
+ * server whose key file says `"e2ee": 2`, must answer in that version.
  * @param config The stored connection.
  * @returns The session, which is the one in use from here on.
  * @throws HandshakeRefused For an answer the handshake refuses.
@@ -233,7 +241,7 @@ async function performHandshake(config: Config): Promise<Session> {
       serverPublicKey,
       keyFileVersion: config.e2ee,
       storage: chrome.storage.local,
-      fetch: (url, init) => fetch(url, init),
+      fetch: serverFetch,
       crypto,
     });
     console.log(`[SealSkin E2EE] Handshake version ${agreed.version}${agreed.kem ? ' with ML-KEM-768 and RSA' : ' with RSA'}.`);
@@ -268,6 +276,18 @@ async function performHandshake(config: Config): Promise<Session> {
   if (refused) throw refused;
   if (failures.length) throw new Error(`${held ? HTTPS_HELD : ''}${failures.join(' ')}`);
   throw lastError || new Error('Handshake failed on all attempted ports.');
+}
+
+/** How long a page waits to hear whether https answers by now. */
+const HTTPS_CHECK_MS = 1500;
+
+/** Leave a session over plain http once https answers: the user has accepted the certificate since. */
+async function leavePlainHttp(config: Config | null): Promise<void> {
+  const server = serverOf(config);
+  if (!server || !session?.baseUrl.startsWith('http:')) return;
+  const left = session;
+  const answered = serverFetch(`https://${server}/api/ui/version`, { credentials: 'omit' }).then(() => true, () => false);
+  if (await Promise.race([answered, sleep(HTTPS_CHECK_MS)]) && session === left) session = null;
 }
 
 async function getConfig(): Promise<Config | null> {
@@ -377,7 +397,7 @@ async function keyFetch(url: string, options: FetchOptions, config: Config): Pro
   const base = keyBase(config);
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch(`${base}${url}`, { ...options, headers, credentials: 'omit' });
+      const response = await serverFetch(`${base}${url}`, { ...options, headers, credentials: 'omit' });
       const text = response.status === 204 ? '' : await response.text();
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status} - ${text}`);
       return text ? JSON.parse(text) : null;
@@ -433,7 +453,7 @@ async function secureFetchInBackground(url: string, options: FetchOptions = {}):
         headers['Content-Type'] = 'application/json';
       }
 
-      const response = await fetch(fullUrl, { ...options, headers, body });
+      const response = await serverFetch(fullUrl, { ...options, headers, body });
 
       if (response.status === 204 || response.status === 200 && response.headers.get('Content-Length') === '0') {
         return null;
@@ -634,6 +654,7 @@ const handlers: Record<string, Handler | undefined> = {
       await keyFetch('/api/admin/status', { method: 'POST', body: '{}' }, config);
       return keyBase(config);
     }
+    await leavePlainHttp(config);
     const currentSession = await ensureSession();
     return currentSession.baseUrl;
   },
@@ -903,7 +924,7 @@ if (chrome.runtime && chrome.runtime.onInstalled && contextMenus && contextMenus
       title: contextMenuLabel('searchText'),
       contexts: ['selection']
     });
-    if (isServiceWorker) {
+    if (worker) {
       contextMenus.create({
         id: 'sealskin-intercept-next-download',
         title: contextMenuLabel('sendDownload'),
@@ -991,7 +1012,7 @@ if (downloads && downloads.onDeterminingFilename) {
   });
 }
 
-if (isServiceWorker) {
+if (worker) {
   self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
     if (url.protocol === 'chrome-extension:' && url.pathname === '/download-stream') {

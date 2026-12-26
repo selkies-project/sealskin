@@ -6,9 +6,23 @@
  * @module
  */
 
+/** A page under a service worker's origin. */
+interface WorkerClient {
+  readonly id: string;
+  readonly url: string;
+  postMessage(message: unknown, transfer: Transferable[]): void;
+}
+
+/** The pages under a service worker's origin. */
+interface WorkerClients {
+  claim(): Promise<void>;
+  get(id: string): Promise<WorkerClient | undefined>;
+  matchAll(options: { includeUncontrolled: boolean; type: 'window' }): Promise<readonly WorkerClient[]>;
+}
+
 /** A service worker's global scope: what it has that a page's does not. */
 interface ServiceWorkerScope {
-  readonly clients: { claim(): Promise<void> };
+  readonly clients: WorkerClients;
   readonly registration: { readonly scope: string };
   skipWaiting(): Promise<void>;
 }

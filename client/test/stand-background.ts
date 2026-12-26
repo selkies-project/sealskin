@@ -62,6 +62,8 @@ interface BrowserOptions {
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   /** The language the browser says its own pages are in. */
   language?: string;
+  /** The pages of the extension that are open. */
+  pages?: WorkerClient[];
 }
 
 /** A browser with the extension in it. */
@@ -76,6 +78,7 @@ export class StandBrowser {
   /** The titles of the context menu's items. */
   titles: string[] = [];
   language: string;
+  pages: WorkerClient[];
   popups = 0;
   canceled: number[] = [];
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -86,11 +89,12 @@ export class StandBrowser {
   #requests = new Listeners();
   #installed = new Listeners();
 
-  constructor({ kind = 'chrome', local = {}, fetch = async () => { throw new TypeError('Failed to fetch'); }, language = 'en' }: BrowserOptions = {}) {
+  constructor({ kind = 'chrome', local = {}, fetch = async () => { throw new TypeError('Failed to fetch'); }, language = 'en', pages = [] }: BrowserOptions = {}) {
     this.kind = kind;
     this.local = local;
     this.fetch = fetch;
     this.language = language;
+    this.pages = pages;
     this.wake();
   }
 
@@ -111,7 +115,7 @@ export class StandBrowser {
     class ServiceWorkerGlobalScope {}
     const self: Items = {};
     if (worker) Object.setPrototypeOf(self, ServiceWorkerGlobalScope.prototype);
-    Object.assign(self, { addEventListener: (_type: string, listener: Listener) => { this.#requests.addListener(listener); }, location: { origin: 'chrome-extension://sealskin' } });
+    Object.assign(self, { addEventListener: (_type: string, listener: Listener) => { this.#requests.addListener(listener); }, location: { origin: 'chrome-extension://sealskin' }, clients: { matchAll: async () => [...this.pages], get: async (id: string) => this.pages.find((page) => page.id === id) } });
     const context: Items = {
       ...(worker ? { ServiceWorkerGlobalScope } : {}),
       self,
@@ -137,7 +141,7 @@ export class StandBrowser {
       console: { log() {}, warn() {}, error() {} },
       navigator: { userAgent: worker ? 'Chrome' : 'Firefox' },
       fetch: (url: string, init?: RequestInit) => this.fetch(url, init),
-      crypto, URL, URLSearchParams, Response, ReadableStream, Blob, AbortSignal, TextEncoder, TextDecoder, ArrayBuffer, Uint8Array, DataView, TypeError, atob, btoa,
+      crypto, URL, URLSearchParams, MessageChannel, Response, ReadableStream, Blob, AbortSignal, TextEncoder, TextDecoder, ArrayBuffer, Uint8Array, DataView, TypeError, atob, btoa,
       setTimeout: (run: () => void, wait: number) => setTimeout(run, wait), clearTimeout: (timer: NodeJS.Timeout) => { clearTimeout(timer); },
       setInterval: (run: () => void, wait: number) => setInterval(run, wait), clearInterval: (timer: NodeJS.Timeout) => { clearInterval(timer); },
     };

@@ -220,10 +220,10 @@ export interface FetchedAnswer {
 }
 
 /** What makes the handshake's two requests: `fetch`, or a test server's own. */
-export type Fetcher = (url: string, init: RequestInit) => Promise<FetchedAnswer>;
+export type Fetcher = (url: string, init: { method: string; headers?: Record<string, string>; body?: string }) => Promise<FetchedAnswer>;
 
 async function postJson(fetchImpl: Fetcher, url: string, body: unknown): Promise<Record<string, unknown>> {
-  const init: RequestInit = { method: 'POST' };
+  const init: Parameters<Fetcher>[1] = { method: 'POST' };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);

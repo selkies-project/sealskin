@@ -36,6 +36,7 @@ import { loadTranslator } from '../lib/i18n.ts';
 import { apiError } from '../lib/api-error.ts';
 import { REFUSED_OLDER, REFUSED_ANSWER } from '../lib/e2ee.ts';
 import { fields, isRecord, isTag, messageOf, stringOr, type Fields } from '../lib/narrow.ts';
+import { answerWorker } from '../lib/page-fetch.ts';
 
 const SHELL: string = typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension';
 const SHELL_VERSION: string = typeof __UI_VERSION__ !== 'undefined' ? __UI_VERSION__ : 'dev';
@@ -584,5 +585,6 @@ export function initHost(overrides: HostOverrides = {}): HostApi {
 }
 
 if (SHELL === 'extension') {
+  answerWorker();
   initHost();
 }
