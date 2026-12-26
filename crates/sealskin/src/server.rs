@@ -1096,8 +1096,8 @@ impl App {
     /// may request on Kubernetes, the stores' catalogs and autostart scripts fetched, the
     /// installed applications read and resolved, and their images asked after, which a Docker
     /// provider with no engine cannot answer; a node that runs no sessions asks for neither GPUs
-    /// nor images. Where an earlier start has cached the catalogs, this one goes by them and the
-    /// stores are asked once it listens: with no way out, each would be waited for in vain.
+    /// nor images. Where an earlier start has cached a catalog, this one goes by what is cached and
+    /// the stores are asked once it listens: with no way out, each would be waited for in vain.
     ///
     /// # Returns
     ///
@@ -1916,13 +1916,17 @@ pub(crate) mod tests {
         std::fs::create_dir_all(state.path().join("storage")).expect("a directory");
         std::fs::write(
             &stores,
-            serde_json::json!([{ "name": "Far", "url": format!("http://127.0.0.1:{port}/apps.yml") }])
-                .to_string(),
+            serde_json::json!([
+                { "name": "Far", "url": format!("http://127.0.0.1:{port}/apps.yml") },
+                { "name": "Never", "url": format!("http://127.0.0.1:{port}/never.yml") },
+            ])
+            .to_string(),
         )
         .expect("written");
         // A frontend, which no engine keeps from starting.
         let app = crate::api::tests::start_with(state.path(), &[("node_roles", "frontend")]);
-        // Connections are taken and never answered, as on a line that drops everything.
+        // Connections are taken and never answered, as on a line that drops everything. No catalog of
+        // `Never` is ever cached.
         let first = tokio::time::timeout(std::time::Duration::from_millis(500), app.prepare());
         assert!(
             first.await.is_err(),

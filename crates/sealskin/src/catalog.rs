@@ -746,15 +746,15 @@ impl Catalog {
         Ok(processed)
     }
 
-    /// Read the entries from the catalogs an earlier start cached, where every store has one.
+    /// Read the entries from the catalogs an earlier start cached, where any store has one.
     ///
     /// # Returns
     ///
-    /// Whether they were read: false where a store has yet to be fetched for the first time.
+    /// Whether they were read: false where no store has been fetched yet.
     pub fn load_cached(&mut self) -> bool {
-        let cached = self.stores.iter().all(|store| {
+        let cached = self.stores.iter().any(|store| {
             self.cache_file(text(store, "name"))
-                .is_none_or(|path| path.exists())
+                .is_some_and(|path| path.exists())
         });
         if cached {
             self.load_entries();
