@@ -25,6 +25,8 @@ use crate::provider::host_port;
 
 /// How long a container is given to answer.
 const TIMEOUT: Duration = Duration::from_secs(4);
+/// The most of its answer read: the container is its user's, who may have anything answer there.
+const MAX_BYTES: usize = 1024 * 1024;
 
 /// Session id to the last time a page was connected to it.
 static SEEN: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(Mutex::default);
@@ -45,7 +47,8 @@ async fn pages(
         "http://{}/{session_id}/api/sessions{query}",
         host_port(ip, &port)
     );
-    let answer = match crate::fetch::get(&url, false, TIMEOUT, "", &headers, None).await {
+    let answer = match crate::fetch::get(&url, false, TIMEOUT, "", &headers, Some(MAX_BYTES)).await
+    {
         Ok(answer) if answer.status == 200 => answer,
         Ok(_) => return None,
         Err(error) => {
@@ -200,4 +203,38 @@ pub(in crate::api) fn seen_at(session_id: &str, at: f64) {
     SEEN.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(session_id.to_owned(), at);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    #[tokio::test]
+    async fn an_answer_without_an_end_is_not_read_into_memory() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let counted = sent.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("a connection");
+            let _ = socket.read(&mut [0; 4096]).await;
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+            // Far past any limit, and an end all the same, for a server that reads on.
+            while counted.load(Ordering::Relaxed) < 256 << 20
+                && socket.write_all(&[b' '; 1 << 16]).await.is_ok()
+            {
+                counted.fetch_add(1 << 16, Ordering::Relaxed);
+            }
+        });
+        let container = json!({ "ip": "127.0.0.1", "port": port });
+        assert!(pages("sess", &Map::new(), &container).await.is_none());
+        let sent = sent.load(Ordering::Relaxed);
+        assert!(sent < 32 << 20, "{sent} bytes were taken");
+    }
 }

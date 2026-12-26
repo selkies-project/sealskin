@@ -3475,6 +3475,8 @@ pub struct Gateway<'a> {
 
 /// Seconds an instance's web endpoint gets to answer once it runs.
 const READY_SECONDS: u64 = 60;
+/// The most of its page read meanwhile: whatever runs in the container answers.
+const READY_BYTES: usize = 16 * 1024 * 1024;
 /// Seconds the stream route may still answer 404 once the page answers.
 const STREAM_GRACE_SECONDS: u64 = 15;
 
@@ -4511,7 +4513,7 @@ where
                 std::time::Duration::from_secs(2),
                 "",
                 &auth_header,
-                None,
+                Some(READY_BYTES),
             )
             .await
             {
@@ -4622,7 +4624,7 @@ async fn wait_for_stream(session_id: &str, base_url: &str, auth_header: &[(&str,
             std::time::Duration::from_secs(2),
             "",
             auth_header,
-            None,
+            Some(READY_BYTES),
         )
         .await
             && answer.status != 404
