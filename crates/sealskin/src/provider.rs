@@ -1212,19 +1212,26 @@ mod tests {
 
     #[test]
     fn only_a_resolv_conf_of_the_engines_own_is_written() {
-        // What the session's file holds -> what it holds after the helper ran.
-        for (file, after) in [
-            (
-                "nameserver 127.0.0.11\noptions ndots:0\n",
-                "nameserver 10.232.0.2\noptions ndots:0\n",
-            ),
-            ("nameserver 9.9.9.9\n", "nameserver 9.9.9.9\n"),
+        let engines = "nameserver 127.0.0.11\noptions ndots:0\n";
+        let own = "/var/lib/docker/containers/99524f/resolv.conf";
+        // Where the session's file is mounted from, what it holds -> and after the helper ran.
+        for (mounted, file, after) in [
+            (own, engines, "nameserver 10.232.0.2\noptions ndots:0\n"),
+            (own, "nameserver 9.9.9.9\n", "nameserver 9.9.9.9\n"),
+            ("/etc/resolv.conf", engines, engines),
         ] {
             let directory = tempfile::tempdir().expect("a directory");
             let path = directory.path().join("resolv.conf");
             std::fs::write(&path, file).expect("written");
+            let mounts = directory.path().join("mountinfo");
+            let mount = format!(
+                "2790 2782 8:3 {mounted} {} rw - ext4 /dev/sda3 rw\n",
+                path.display()
+            );
+            std::fs::write(&mounts, mount).expect("written");
             let script = ROUTE_AND_NAMES
                 .replace("ip route", "true")
+                .replace("/proc/self/mountinfo", &mounts.to_string_lossy())
                 .replace("/etc/resolv.conf", &path.to_string_lossy());
             let ran = std::process::Command::new("sh")
                 .args(["-c", &script, "sh", "10.232.0.2", "10.232.0.2"])
@@ -4101,10 +4108,12 @@ async fn route_through(
 
 /// Points the default route at `$1`, and the names at `$2` in the `/etc/resolv.conf` the engine made
 /// for the container whose network namespace this runs in, which it shares with it. A file of the
-/// host's that the container mounts there is shared as well, writable, and left as it is: it does
-/// not name the engine's resolver.
+/// host's that the container mounts there is shared as well, writable, and left as it is, though it
+/// may name the engine's resolver where the host is a container itself: only the engine's own is
+/// mounted from its `containers/<id>/`.
 const ROUTE_AND_NAMES: &str = r#"set -e
 ip route replace default via "$1"
+grep -q '/containers/[0-9a-f]*/resolv.conf /etc/resolv.conf ' /proc/self/mountinfo || exit 0
 grep -q '^nameserver 127\.0\.0\.11' /etc/resolv.conf || exit 0
 names=$(sed "s/^nameserver .*/nameserver $2/" /etc/resolv.conf)
 echo "$names" > /etc/resolv.conf"#;
