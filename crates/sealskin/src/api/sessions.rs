@@ -61,6 +61,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("/api/upload/initiate", "POST"),
     ("/api/upload/chunk", "POST"),
     ("/api/upload/to_storage", "POST"),
+    ("/api/upload/{}", "DELETE"),
     ("/api/files/download/chunk/{}", "GET"),
     ("/api/files/create_folder/{}", "POST"),
     ("/api/files/delete/{}", "POST"),

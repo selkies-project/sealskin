@@ -180,6 +180,7 @@ Upload ids are lowercase UUIDs scoped to the uploading user.
 | `POST /api/upload/initiate` | encrypted, user | `{"filename", "total_size"}` → `{"upload_id"}`. |
 | `POST /api/upload/chunk` | encrypted, user | `{"upload_id", "chunk_index", "chunk_data_b64"}`. |
 | `POST /api/upload/to_storage` | encrypted, user, persistent storage | Finalise into the shared files of `home_name` (`filename`, `upload_id`, `total_chunks`). |
+| `DELETE /api/upload/{upload_id}` | encrypted, user | Give up an unfinished upload. |
 
 ## Files
 

@@ -330,6 +330,11 @@
     "router": "uploads"
   },
   {
+    "method": "DELETE",
+    "path": "/api/upload/{upload_id}",
+    "router": "uploads"
+  },
+  {
     "method": "GET",
     "path": "/api/files/download/chunk/{home_dir}",
     "router": "files"

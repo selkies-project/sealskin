@@ -1060,6 +1060,59 @@
           "total": 2
         }
       }
+    },
+    {
+      "name": "another user's upload is not given up",
+      "as": "key:alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/upload/${bobup}"
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
+    },
+    {
+      "name": "a user gives up an upload",
+      "as": "key:bob",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/upload/${bobup}"
+      },
+      "expect": {
+        "status": 204,
+        "sealed": false
+      }
+    },
+    {
+      "name": "an upload given up takes no chunk",
+      "as": "key:bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/upload/chunk",
+        "body": {
+          "upload_id": "${bobup}",
+          "chunk_index": 0,
+          "chunk_data_b64": "eA=="
+        }
+      },
+      "expect": {
+        "status": 404,
+        "sealed": false,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "detail": "Upload session not found."
+        }
+      }
     }
   ]
 }

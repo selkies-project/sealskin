@@ -277,6 +277,76 @@ async fn an_upload_that_broke_off_gives_way_at_the_limit() {
     assert_eq!(start().await, StatusCode::TOO_MANY_REQUESTS);
 }
 
+/// An upload its user gives up frees its place at once, also while it is put together, of which
+/// nothing is kept, or a chunk of it is written.
+#[tokio::test]
+async fn an_upload_given_up_frees_its_place() {
+    let state = tempfile::tempdir().expect("a directory");
+    let (app, headers) = signed_in(state.path()).await;
+    let root = Path::new(&app.settings.upload_dir).join("admin");
+    let mut opened = Vec::new();
+    for _ in 0..super::uploads::MAX_OPEN_UPLOADS {
+        opened.push(start_upload(&app, &headers, 3).await);
+    }
+    let give_up = async |upload: &str| {
+        let path = format!("/api/upload/{upload}");
+        call_full(&app, "DELETE", &path, &headers, "").await.0
+    };
+    let held = || -> Vec<String> {
+        std::fs::read_dir(&root)
+            .expect("the uploads")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into()
+            })
+            .collect()
+    };
+    for index in 0..3 {
+        let sent = send(&app, &headers, &opened[0], index, b"x").await;
+        assert_eq!(sent, StatusCode::OK);
+    }
+    // Reading the second chunk lasts as long as the pipe is open.
+    let second = root.join(&opened[0]).join("chunk_1");
+    std::fs::remove_file(&second).expect("removed");
+    nix::unistd::mkfifo(&second, nix::sys::stat::Mode::S_IRWXU).expect("a pipe");
+    let pipe = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&second);
+    let pipe = pipe.expect("opened");
+    let body = json!({ "filename": "new", "upload_id": opened[0], "total_chunks": 3, "home_name": "_sealskin_shared_files" });
+    let ((status, answer), ()) = tokio::join!(
+        post(&app, &headers, "/api/upload/to_storage", body),
+        async {
+            while !held().iter().any(|name| name.starts_with("reassembled-")) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(give_up(&opened[0]).await, StatusCode::NO_CONTENT);
+            drop(pipe);
+        }
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let writing = || app.running.writing.lock().expect("the writes");
+    let slow = (1, "chunk_0".to_owned(), 1);
+    writing().insert(root.join(&opened[1]), vec![slow]);
+    assert_eq!(give_up(&opened[1]).await, StatusCode::NO_CONTENT);
+    let mut left = held();
+    left.sort();
+    let mut others = opened[2..].to_vec();
+    others.sort();
+    assert_eq!(left, others);
+    start_upload(&app, &headers, 1).await;
+    start_upload(&app, &headers, 1).await;
+    // What comes after for one that is gone.
+    let late = send(&app, &headers, &opened[1], 1, b"x").await;
+    assert_eq!(late, StatusCode::NOT_FOUND);
+    assert_eq!(give_up(&opened[1]).await, StatusCode::NOT_FOUND);
+    assert_eq!(give_up("initiated").await, StatusCode::BAD_REQUEST);
+}
+
 /// The shared files of a user no session of whom ever ran: listed as empty, and written to.
 #[tokio::test]
 async fn shared_files_are_there_before_the_first_session() {

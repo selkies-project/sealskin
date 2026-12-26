@@ -9,10 +9,10 @@
 use std::path::{Path, PathBuf};
 
 use axum::Router;
-use axum::extract::{FromRequest, Request, State};
+use axum::extract::{FromRequest, Path as Param, Request, State};
 use axum::http::StatusCode;
-use axum::response::Response;
-use axum::routing::post;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, post};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
@@ -33,7 +33,8 @@ const UPLOAD_TTL_SECONDS: f64 = 24.0 * 3600.0;
 /// Seconds without a new chunk after which an upload gives way to a new one of its user's that
 /// would be one too many. A chunk takes far less on any connection an upload ends on.
 const GIVES_WAY_SECONDS: f64 = 30.0 * 60.0;
-/// What the name of an upload that gave way starts with until its files are deleted.
+/// What the name of an upload that gave way, or that its user gave up, starts with until its files
+/// are deleted.
 const GONE: &str = "gone-";
 
 pub(super) fn routes() -> Router<Shared> {
@@ -41,6 +42,11 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/api/upload/initiate", post(initiate))
         .route("/api/upload/chunk", post(chunk))
         .route("/api/upload/to_storage", post(to_storage))
+        .route("/api/upload/{upload_id}", delete(give_up))
+}
+
+fn no_upload() -> HttpError {
+    HttpError::new(StatusCode::NOT_FOUND, "Upload session not found.")
 }
 
 /// An upload's id: a lower-case UUID.
@@ -114,10 +120,7 @@ pub(in crate::api) async fn reassemble(
 ) -> Result<PathBuf, HttpError> {
     let directory = upload_path(app, username, upload_id)?;
     if !directory.is_dir() {
-        return Err(HttpError::new(
-            StatusCode::NOT_FOUND,
-            "Upload session not found.",
-        ));
+        return Err(no_upload());
     }
     for index in 0..total_chunks.max(0) {
         if !directory.join(format!("chunk_{index}")).exists() {
@@ -134,18 +137,21 @@ pub(in crate::api) async fn reassemble(
         let _ = std::fs::File::open(&directory)
             .and_then(|directory| directory.set_modified(std::time::SystemTime::now()));
         let joined = (|| -> std::io::Result<PathBuf> {
-            let file = tempfile::Builder::new()
+            let mut file = tempfile::Builder::new()
                 .prefix("reassembled-")
                 .tempfile_in(&root)?;
-            let (mut out, path) = file.keep().map_err(|error| error.error)?;
             for index in 0..total_chunks.max(0) {
                 let mut chunk = std::fs::File::open(directory.join(format!("chunk_{index}")))?;
-                std::io::copy(&mut chunk, &mut out)?;
+                std::io::copy(&mut chunk, file.as_file_mut())?;
             }
-            Ok(path)
+            Ok(file.keep()?.1)
         })();
         let _ = std::fs::remove_dir_all(&directory);
         joined.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                // Given up meanwhile.
+                return no_upload();
+            }
             log::error!("Failed to reassemble file for upload {upload_id}: {error}");
             HttpError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -380,10 +386,7 @@ async fn chunk(
     }
     let directory = upload_path(&app, &user.username, text(&taken, "upload_id"))?;
     if !directory.is_dir() {
-        return Err(HttpError::new(
-            StatusCode::NOT_FOUND,
-            "Upload session not found.",
-        ));
+        return Err(no_upload());
     }
     let too_large = || HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "Chunk too large.");
     let encoded = text(&taken, "chunk_data_b64");
@@ -432,9 +435,33 @@ async fn chunk(
             StatusCode::OK,
             &json!({ "status": "ok", "chunk_index": index }),
         )),
+        // Given up meanwhile.
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Err(no_upload()),
         Ok(Err(error)) => Err(super::super::accounts::internal(&error.to_string())),
         Err(error) => Err(super::super::accounts::internal(&error.to_string())),
     }
+}
+
+/// `DELETE /api/upload/{upload_id}`: an upload its user gives up, whose place another may take at
+/// once, also while a chunk of it is written or it is put together.
+async fn give_up(
+    State(app): State<Shared>,
+    user: SignedIn,
+    Param(upload_id): Param<String>,
+) -> Result<Response, HttpError> {
+    let directory = upload_path(&app, &user.username, &upload_id)?;
+    let taken_out = directory.with_file_name(format!("{GONE}{}", crate::catalog::random_uuid()));
+    fsutil::joined(tokio::task::spawn_blocking(move || {
+        std::fs::rename(&directory, &taken_out)?;
+        let _ = std::fs::remove_dir_all(&taken_out);
+        Ok(())
+    }))
+    .await
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => no_upload(),
+        _ => super::super::accounts::internal(&error.to_string()),
+    })?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Move a reassembled upload into a directory under `filename`, or the next free variant; the
