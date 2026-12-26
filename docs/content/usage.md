@@ -110,7 +110,9 @@ Persistent data lives under `/storage/<username>/` on the server:
   home directory named after the app. Launching on a home directory a running
   session of yours has, on any node, asks first: applications of the same
   kind may refuse to start or damage their profile when they share one. Open
-  the running session, or launch anyway.
+  the running session, which then gets the link or file you were launching
+  with, or launch anyway. Where its application opens no links, the launcher
+  says so and keeps yours.
 * **Shared files** (`_sealskin_shared_files`) is one folder per user that is
   mounted at `/config/Desktop/files` in every persistent session, whichever
   home directory is in use. Files you upload, intercept, or send to a session

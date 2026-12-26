@@ -603,7 +603,7 @@ async function handleSendFileToSession(sessionId: string): Promise<void> {
 }
 
 /**
- * Bring a running session forward with what the launcher was opened with, a file or, where its application opens addresses, a link.
+ * Bring a running session forward with what the launcher was opened with, a file or a link. A session that takes no link stays where it is, and the launcher says why: brought forward, it would hide that the link is lost.
  * @param session The session.
  */
 async function openWith(session: Fields): Promise<void> {
@@ -611,7 +611,7 @@ async function openWith(session: Fields): Promise<void> {
     await handleSendFileToSession(String(session.session_id));
     return;
   }
-  if (sealskinContext.action === 'url' && availableApps.find((app) => app.id === session.app_id)?.url_support) {
+  if (sealskinContext.action === 'url') {
     try {
       await secureFetch(`/api/sessions/${String(session.session_id)}/open_url`, { method: 'POST', body: JSON.stringify({ url: sealskinContext.targetUrl }) });
     } catch (error) {

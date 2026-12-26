@@ -1011,12 +1011,12 @@ async function uploadOpened(opening: Fields, progress: (done: number, total: num
  * @param session The session.
  * @param opening The link or file.
  * @param flight The launch it takes the place of, whose card shows an upload.
- * @returns Whether it was handed over: false for a session whose application opens no addresses, and for a file every session has.
- * @throws Error Where the session did not take it.
+ * @returns Whether it was handed over: false for a file of the shared files, which every session has.
+ * @throws Error Where the session did not take it, its application opening no addresses among the reasons.
  */
 async function handToSession(session: Fields, opening: Fields, flight: Flight): Promise<boolean> {
   const at = `/api/sessions/${String(session.session_id)}`;
-  if (opening.action === 'url' && apps.find((app) => app.id === session.app_id)?.url_support) {
+  if (opening.action === 'url') {
     await secureFetch(`${at}/open_url`, { method: 'POST', body: JSON.stringify({ url: opening.targetUrl }) });
     return true;
   }

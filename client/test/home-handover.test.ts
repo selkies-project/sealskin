@@ -13,7 +13,7 @@ void test('a link goes to the running session chosen over a new one', async () =
   Object.assign(console, { error() {}, warn() {} });
   const answers: Record<string, unknown> = {
     '/api/admin/status': { settings: { persistent_storage: true }, session_isolation: false },
-    '/api/applications': [{ id: 'firefox', name: 'Firefox', home_directories: true, url_support: true }],
+    '/api/applications': [{ id: 'firefox', name: 'Firefox', home_directories: true, url_support: true }, { id: 'gimp', name: 'GIMP', home_directories: true }],
     '/api/homedirs': { home_dirs: ['auto-firefox'] },
     '/api/sessions': [{ session_id: 's1', app_id: 'firefox', app_name: 'Firefox', home: 'auto-firefox', created_at: 1 }],
     '/api/sessions/s1/open_url': () => Promise.reject(new Error('Nothing in the session took the address.')),
@@ -40,9 +40,15 @@ void test('a link goes to the running session chosen over a new one', async () =
   assert.deepEqual(handed(), [{ url: 'https://example.org/a?b=1' }]);
   assert.equal(element('context-bar').hidden, false, 'a link the session did not take is still there');
 
-  answers['/api/sessions/s1/open_url'] = {};
+  // Another application on the same home, one that opens no addresses: the server says so.
+  answers['/api/sessions'] = [{ session_id: 's1', app_id: 'gimp', app_name: 'GIMP', home: 'auto-firefox', created_at: 1 }];
   await openIt();
   assert.equal(handed().length, 2);
+  assert.equal(element('context-bar').hidden, false);
+
+  answers['/api/sessions/s1/open_url'] = {};
+  await openIt();
+  assert.equal(handed().length, 3);
   assert.equal(element('context-bar').hidden, true);
   assert.deepEqual(calls.filter(({ url }) => url.startsWith('/api/launch/')), []);
 });
