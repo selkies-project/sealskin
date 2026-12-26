@@ -688,7 +688,8 @@ At start-up the server detects GPUs on the host:
 
 * **NVIDIA** cards through the NVIDIA driver. Sessions get the NVIDIA
   container runtime with all capabilities and, when it exists,
-  `/dev/nvidia-modeset`. This needs the proprietary driver 580 or newer, the
+  `/dev/nvidia-modeset`. This needs the proprietary driver 580 or newer (the
+  node says so in its log and on the dashboard where it is older), the
   `nvidia-container-toolkit` v1.20.1 or higher, whose refresh service creates
   that node at boot, and the kernel parameter `nvidia-drm.modeset=1`. Under
   Podman a session gets the GPU as a CDI device instead, which needs a CDI

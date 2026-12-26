@@ -524,6 +524,34 @@ fn numbered(mut found: Vec<Gpu>) -> Vec<Gpu> {
 /// Why a node with NVIDIA GPUs offers none of them.
 const NO_NVIDIA: &str = "NVIDIA GPUs are not offered to sessions: Docker has neither the `nvidia` runtime nor a CDI device for them (Docker lists those from 28.2 on). Install the NVIDIA Container Toolkit, register it with Docker, and start Docker and this server again.";
 
+/// What the NVIDIA driver's kernel module says of its version; none in the tests, which may run on a
+/// host that has one.
+const NVIDIA_VERSION: &str = if cfg!(test) {
+    ""
+} else {
+    "/proc/driver/nvidia/version"
+};
+
+/// The oldest NVIDIA driver sessions are made for.
+const NVIDIA_OLDEST: u32 = 580;
+
+/// What to say of a node's NVIDIA driver, by what its kernel module says of itself, where it is
+/// older than [`NVIDIA_OLDEST`].
+fn old_nvidia(module: &str) -> Option<String> {
+    let line = module
+        .lines()
+        .find(|line| line.starts_with("NVRM version:"))?;
+    let version = line.split_whitespace().find(|word| {
+        word.contains('.') && word.starts_with(|first: char| first.is_ascii_digit())
+    })?;
+    let major: u32 = version.split('.').next()?.parse().ok()?;
+    (major < NVIDIA_OLDEST).then(|| {
+        format!(
+            "This node's NVIDIA driver is {version}, and sessions need {NVIDIA_OLDEST} or newer: they are offered its GPUs, but may render or encode in software."
+        )
+    })
+}
+
 /// Where distributions keep the PCI ID database that names a GPU by its vendor and device numbers.
 const PCI_IDS_PATHS: [&str; 3] = [
     "/usr/share/hwdata/pci.ids",
@@ -1145,7 +1173,8 @@ impl App {
     }
 
     /// Keep NVIDIA GPUs the engine cannot give a container from sessions, and say why; an engine
-    /// that does not answer now is taken to have them.
+    /// that does not answer now is taken to have them. Of a driver too old for sessions it is said
+    /// alone, since some of what they do still works on it.
     async fn withhold_gpus(&self) {
         let nvidia = |gpu: &Gpu| gpu.driver == "nvidia";
         let gpus = || {
@@ -1159,12 +1188,20 @@ impl App {
         let Ok(client) = crate::docker::client().await else {
             return;
         };
-        if !matches!(client.nvidia_by().await, Ok(None)) {
-            return;
+        if matches!(client.nvidia_by().await, Ok(None)) {
+            gpus().retain(|gpu| !nvidia(gpu));
+            self.note_gpus(NO_NVIDIA);
+        } else if let Some(old) =
+            old_nvidia(&std::fs::read_to_string(NVIDIA_VERSION).unwrap_or_default())
+        {
+            self.note_gpus(&old);
         }
-        gpus().retain(|gpu| !nvidia(gpu));
-        crate::log_as!("app.launch", warn, "{NO_NVIDIA}");
-        NO_NVIDIA.clone_into(
+    }
+
+    /// Say `note` of this node's GPUs, in the log and beside them in the dashboard.
+    fn note_gpus(&self, note: &str) {
+        crate::log_as!("app.launch", warn, "{note}");
+        note.clone_into(
             &mut self
                 .gpu_note
                 .write()
@@ -1731,6 +1768,30 @@ pub(crate) mod tests {
             let offered = status["gpus"].as_array().map_or(0, Vec::len);
             assert_eq!(offered, if offers { 2 } else { 1 }, "{case}");
             assert_eq!(status.get("gpu_note").is_none(), offers, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_driver_too_old_for_sessions_is_named() {
+        // The kernel module's lines, the proprietary one's and the open one's.
+        for (module, named) in [
+            (
+                "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.163.01  Tue Apr  8 12:41:17 UTC 2025\nGCC version:  gcc version 14.2.0\n",
+                Some("550.163.01"),
+            ),
+            (
+                "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  575.51.02  Release Build\n",
+                Some("575.51.02"),
+            ),
+            (
+                "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.65.06  Release Build\n",
+                None,
+            ),
+            ("", None),
+        ] {
+            let note = old_nvidia(module);
+            assert_eq!(note.is_some(), named.is_some(), "{module}");
+            assert!(note.is_none_or(|note| note.contains(named.unwrap_or_default())));
         }
     }
 
