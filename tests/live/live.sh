@@ -16,7 +16,9 @@
 # 3. Of two sessions, neither reaches the other: by its address, by its name, by a route through
 #    the server's container or the router, or by frames sent to the server's hardware address; nor
 #    does one reach a session of another server whose router is on the same network. Both
-#    answer again after the router crashed and the server was killed.
+#    answer again after the router crashed and the server was killed. One whose container the engine
+#    started again gets its way out back, and one whose link something on the host took down answers
+#    again.
 #
 # Usage: live.sh <server image> <gateway image> <previous server image> <previous gateway image>
 #
@@ -296,7 +298,7 @@ another_server() {
 }
 
 two_sessions() {
-  local a b first second crashed
+  local a b first second crashed link
   say "Two sessions"
   server "$SERVER_IMAGE" "$GATEWAY_IMAGE"
   first=$(launch pinned)
@@ -323,6 +325,15 @@ two_sessions() {
   within 60 answers "$b" || fail "the second session does not answer after the crash"
   apart "$a" "$b"
   say "ok: both go on, still apart, after the router and the server crashed"
+
+  docker restart -t 1 "$b" > /dev/null
+  within 90 inside "$b" "nc -z -w 3 $NAME 8443" || fail "a session started again has no way out"
+  link=dm-$(docker network inspect -f '{{.Id}}' "$(network_of "$a")" | cut -c1-12)
+  docker run --rm --network host --cap-add NET_ADMIN "$GATEWAY_IMAGE" ip link set "$link" down
+  if answers "$a"; then fail "the session answers over $link, which is down"; fi
+  within 90 answers "$a" || fail "the server does not raise $link again"
+  apart "$a" "$b"
+  say "ok: nor does a container started again or a link taken down cut a session off for good"
 }
 
 prepare
