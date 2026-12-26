@@ -1360,7 +1360,7 @@ pub async fn refresh_store_caches(catalog: &tokio::sync::RwLock<Catalog>) {
         fetches.spawn(async move {
             let Some(path) = path else {
                 log::error!("Failed to update cache for app store '{name}': unsafe name");
-                return;
+                return None;
             };
             let meta = PathBuf::from(format!("{}.meta", path.display()));
             let headers: Vec<(&str, String)> = kept_etag(&meta)
@@ -1381,29 +1381,43 @@ pub async fn refresh_store_caches(catalog: &tokio::sync::RwLock<Catalog>) {
                 Ok(answer) => answer,
                 Err(error) => {
                     log::error!("Failed to update cache for app store '{name}': {error}");
-                    return;
+                    return None;
                 }
             };
             if answer.status == 304 {
                 log::debug!("App store '{name}' is up to date.");
-                return;
+                return None;
             }
             if let Err(error) = answer.error_for_status() {
                 log::error!("Failed to update cache for app store '{name}': {error}");
-                return;
+                return None;
             }
             let content = answer.text();
             if yaml::parse(&content).is_err() {
                 log::error!("Invalid YAML content for store '{name}'. Skipping cache.");
-                return;
+                return None;
             }
-            match write_with_etag(&path, &content, &answer) {
-                Ok(()) => log::info!("Successfully cached app store '{name}'."),
-                Err(error) => log::error!("Failed to update cache for app store '{name}': {error}"),
-            }
+            Some((name, url, path, content, answer))
         });
     }
-    fetches.join_all().await;
+    while let Some(fetched) = fetches.join_next().await {
+        let Ok(Some((name, url, path, content, answer))) = fetched else {
+            continue;
+        };
+        // Held over the write, so that no administrator removes or moves the store under it.
+        let held = catalog.read().await;
+        if held
+            .store(&name)
+            .is_none_or(|store| text(&store, "url") != url)
+        {
+            log::info!("App store '{name}' was removed or moved meanwhile. Skipping cache.");
+            continue;
+        }
+        match write_with_etag(&path, &content, &answer) {
+            Ok(()) => log::info!("Successfully cached app store '{name}'."),
+            Err(error) => log::error!("Failed to update cache for app store '{name}': {error}"),
+        }
+    }
     catalog.write().await.load_entries();
     logos::prefetch(&cache.join("logos"), &netrc).await;
     log::info!("App store cache refresh complete.");

@@ -255,6 +255,52 @@ async fn the_autostart_refresh_fetches_a_few_at_a_time_over_one_client() {
 }
 
 #[tokio::test]
+async fn a_refresh_leaves_a_store_that_was_removed_or_moved_meanwhile() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut catalog = with_firefox(directory.path());
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = socket.local_addr().expect("an address").port();
+    let url = format!("http://127.0.0.1:{port}/apps.yml");
+    let names = ["Kept", "Moved", "Gone"];
+    catalog.stores = names.iter().map(|name| store(name, &url)).collect();
+    let files = names.map(|name| catalog.cache_file(name).expect("a cache file"));
+    for file in &files {
+        std::fs::write(file, "apps: []").expect("written");
+    }
+    let catalog = std::sync::Arc::new(tokio::sync::RwLock::new(catalog));
+    let asking = catalog.clone();
+    let refresh = tokio::spawn(async move { refresh_store_caches(&asking).await });
+    let mut asked = Vec::new();
+    for _ in names {
+        asked.push(socket.accept().await.expect("a request").0);
+    }
+    {
+        let mut held = catalog.write().await;
+        held.set_store_url("Moved", "https://example.invalid/new.yml");
+        held.remove_store("Gone").expect("removed");
+    }
+    for mut stream in asked {
+        let mut request = [0u8; 4096];
+        let _ = stream.read(&mut request).await.expect("a request");
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 14\r\nconnection: close\r\n\r\napps: [] # new",
+            )
+            .await
+            .expect("answered");
+    }
+    refresh.await.expect("refreshed");
+    let kept = files.map(|file| std::fs::read_to_string(file).ok());
+    assert_eq!(
+        kept.each_ref().map(Option::as_deref),
+        [Some("apps: [] # new"), Some("apps: []"), None]
+    );
+}
+
+#[tokio::test]
 async fn a_refresh_prefetches_the_stores_pictures_and_prunes_the_rest() {
     let _turn = logos::tests::TURNS.lock().await;
     let (port, seen) = crate::fetch::tests::listener(vec![(
