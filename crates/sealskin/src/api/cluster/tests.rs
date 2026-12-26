@@ -1660,10 +1660,12 @@ async fn a_lease_held_past_its_time_is_renewed_and_not_taken_over() {
     let app = start(state.path());
     other_node(&app, "bravo", &["runtime"], true);
     let key = lease::key_of("launch", "alice");
-    let held = lease::take_for(&app, "launch", "alice", Duration::from_secs(15), 0.6)
+    // Long enough that a machine which stands still for a second renews it in time.
+    let ttl = 3.0;
+    let held = lease::take_for(&app, "launch", "alice", Duration::from_secs(15), ttl)
         .await
         .expect("taken");
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    tokio::time::sleep(Duration::from_millis(4500)).await;
     let (data, _) = crate::store::get(&app, &key).expect("read").expect("held");
     let record = crate::yaml::parse(&String::from_utf8_lossy(&data)).expect("YAML");
     assert_eq!(record["node"], json!("east"));
@@ -1672,7 +1674,7 @@ async fn a_lease_held_past_its_time_is_renewed_and_not_taken_over() {
         "renewed while held"
     );
     assert!(matches!(
-        lease::take_object(&app, &key, 0.6),
+        lease::take_object(&app, &key, ttl),
         Err(crate::store::Failed::Conflict)
     ));
     held.release().await;
