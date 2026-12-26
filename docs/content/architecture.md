@@ -343,7 +343,7 @@ never crosses the bridge: signing and encryption stay in the background.
 | `setContext` | `{context, openPopup}` | | Used by the files and upload pages. |
 | `fetchBlob` | `{url}` | `Blob` | Fetched with extension privileges; link targets and media. |
 | `hold` | `{held}` | once the page may be left, or let go | The page is sending a file: the host asks the user before it turns the frame, and waits for `{held: false}`. |
-| `openSession` / `focusSession` / `closeSession` | session | | Open, focus, or close the tracked tab; close also deletes the session. |
+| `openSession` / `focusSession` / `closeSession` | session | | Open, focus, or close the tracked tab; close also deletes the session. If the extension's popup closed during a launch, the background opens the session. |
 | `reserveTab` | `{reserve}` | | Web app: opens a blank tab during the **Launch** click for `openSession` to fill, or closes it when the launch fails. |
 | `checkSessionOrigin` | | | Web app: asked before a launch with session isolation. Fails with `noSessionOrigin` when this browser reaches no name sessions open on. |
 | `openPage` | `{page, params?}` | | `popup`, `options`, `files`, `upload`, `connect`. |

@@ -603,8 +603,8 @@ function openWith(context: Fields): void {
 
 // --- Message handling ---------------------------------------------------------
 
-/** What answers one type of message, from its payload. */
-type Handler = (payload: Fields) => Promise<unknown>;
+/** What answers one type of message, from its payload and the page that sent it. */
+type Handler = (payload: Fields, sender: unknown) => Promise<unknown>;
 
 /**
  * Open a session in a tab of its own, at the origin that serves it, and remember the tab.
@@ -642,10 +642,19 @@ async function endTrial(): Promise<void> {
   await chrome.storage.local.remove(BEFORE_KEY);
 }
 
+/** Whether a message came from the popup, which has closed since; false where the browser does not say. */
+async function fromClosedPopup(sender: unknown): Promise<boolean> {
+  if (fields(sender).tab || !chrome.runtime.getContexts) return false;
+  return !(await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })).length;
+}
+
 const handlers: Record<string, Handler | undefined> = {
-  async secureFetch(payload) {
+  async secureFetch(payload, sender) {
     const url = String(payload.url);
-    const data = await secureFetchInBackground(url, fetchOptions(payload.options));
+    const options = fetchOptions(payload.options);
+    const data = await secureFetchInBackground(url, options);
+    // The popup closes with the first click beside it, and nobody is left to open the session it launched.
+    if (options.method === 'POST' && url.startsWith('/api/launch/') && await fromClosedPopup(sender)) await openSessionTab(fields(data));
     if (url.split('?')[0] === '/api/admin/status') {
       await noteSessionNames(data);
       // Probed while the user picks an application, the session origin is known by the launch.
@@ -845,7 +854,7 @@ async function whileAwake(run: () => Promise<unknown>): Promise<unknown> {
  * Dispatch one message. Works both as a `chrome.runtime.onMessage` listener and
  * as `window.handleMessage` on mobile. Always answers.
  */
-const handleMessage: ChromeMessageListener = (request, _sender, sendResponse) => {
+const handleMessage: ChromeMessageListener = (request, sender, sendResponse) => {
   const handler = isRecord(request) && typeof request.type === 'string' ? handlers[request.type] : undefined;
   if (!isRecord(request) || !handler) {
     sendResponse({ success: false, error: `Unknown message type: ${isRecord(request) ? request.type : request}` });
@@ -853,7 +862,7 @@ const handleMessage: ChromeMessageListener = (request, _sender, sendResponse) =>
   }
   void (async () => {
     try {
-      const data = await whileAwake(() => handler(fields(request.payload)));
+      const data = await whileAwake(() => handler(fields(request.payload), sender));
       sendResponse({ success: true, data });
     } catch (error) {
       // A refused handshake keeps its code, which the host shows a panel of its own by.

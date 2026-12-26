@@ -79,6 +79,8 @@ export class StandBrowser {
   titles: string[] = [];
   language: string;
   pages: WorkerClient[];
+  /** Whether the extension's popup is open. */
+  popup = false;
   popups = 0;
   canceled: number[] = [];
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -120,7 +122,8 @@ export class StandBrowser {
       ...(worker ? { ServiceWorkerGlobalScope } : {}),
       self,
       chrome: {
-        runtime: { id: 'sealskin', onMessage: this.#messages, onInstalled: this.#installed, getPlatformInfo: async () => ({}) },
+        runtime: { id: 'sealskin', onMessage: this.#messages, onInstalled: this.#installed, getPlatformInfo: async () => ({}),
+          getContexts: async ({ contextTypes }: { contextTypes: string[] }) => (this.popup && contextTypes.includes('POPUP') ? [{ contextType: 'POPUP' }] : []) },
         storage: {
           local: area(this.local, (given) => { changes.fire(given, 'local'); }),
           session: area(this.session),
@@ -164,10 +167,10 @@ export class StandBrowser {
     this.wake();
   }
 
-  /** Ask the background as a page of the extension does. */
-  call(type: string, payload: object = {}): Promise<Items> {
+  /** Ask the background as the extension's popup does, or as a page of it in a tab. */
+  call(type: string, payload: object = {}, tab?: object): Promise<Items> {
     return new Promise((resolve) => {
-      this.#messages.fire({ type, payload }, {}, (answer: unknown) => { resolve(isRecord(answer) ? structuredClone(answer) : {}); });
+      this.#messages.fire({ type, payload }, { tab }, (answer: unknown) => { resolve(isRecord(answer) ? structuredClone(answer) : {}); });
     });
   }
 

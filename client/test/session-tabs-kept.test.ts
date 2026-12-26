@@ -83,3 +83,23 @@ void test('sessions opened at once, or while another closes, keep their tabs', a
   await browser.call('focusOrCreateTab', listed(third));
   assert.equal(browser.tabs.size, 2);
 });
+
+void test('the background opens the session of a launch whose popup closed meanwhile, and only then', async () => {
+  let ready: (answer: Response) => void = () => {};
+  const browser = new StandBrowser({ local: { sealskinConfig: config }, fetch: () => new Promise((resolve) => { ready = resolve; }) });
+  const launched = async (closes: boolean, url = '/api/launch/simple', tab?: object): Promise<string[]> => {
+    browser.popup = true;
+    const answer = browser.call('secureFetch', { url, options: { method: 'POST', body: '{}' } }, tab);
+    await settle();
+    if (closes) browser.popup = false;
+    ready(Response.json({ session_id: FIRST, session_url: `/${FIRST}/` }));
+    assert.equal((await answer).success, true);
+    return [...browser.tabs.values()].map((tab) => tab.url);
+  };
+  assert.deepEqual(await launched(false), [], 'the popup opens it itself');
+  assert.deepEqual(await launched(true, '/api/homedirs'), [], 'no launch');
+  assert.deepEqual(await launched(true, '/api/launch/simple', { id: 7 }), [], 'a page in a tab opens it itself');
+  assert.deepEqual(await launched(true), [`https://seal.example.org:8443/${FIRST}/`]);
+  await browser.call('focusOrCreateTab', listed(FIRST));
+  assert.deepEqual([browser.active, browser.tabs.size], [1, 1], 'and knows its tab');
+});
