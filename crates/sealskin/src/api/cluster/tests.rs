@@ -332,6 +332,34 @@ async fn a_join_code_admits_one_node_that_proves_it() {
 }
 
 #[tokio::test]
+async fn a_node_that_joined_itself_sends_a_new_one_to_the_keeper() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (keeper, _) = other_node(&app, "keeper", &["frontend"], true);
+    let mut joined = app.cluster.node(&keeper).expect("its record");
+    joined.insert("address".into(), json!("before:8444"));
+    persistence::write_yaml(
+        &std::path::Path::new(&app.settings.node_state_path).join("join.yml"),
+        &json!({ "store_node": joined, "joined_at": 1.0 }),
+    )
+    .expect("written");
+    let issued = cluster::create_join_code(&app, "gpu").expect("a code");
+    let (code_id, secret) = issued["code"]
+        .as_str()
+        .and_then(|code| code.split_once('.'))
+        .expect("two halves");
+    let mut record = cluster::self_record(&app);
+    record.insert("id".into(), json!("bravo"));
+    let proof = cluster::proof(&cluster::join_key(secret), &Value::Object(record.clone()));
+    let admitted = cluster::accept_join(&app, code_id, &record, &proof).expect("admitted");
+    assert_eq!(admitted["store_node"]["id"], json!(keeper));
+    assert_eq!(
+        admitted["store_node"]["address"], "keeper:8444",
+        "where it is now"
+    );
+}
+
+#[tokio::test]
 async fn the_keeper_serves_shared_objects_to_peers_within_what_each_may_write() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());

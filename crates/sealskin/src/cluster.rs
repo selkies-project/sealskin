@@ -1430,8 +1430,28 @@ pub fn accept_join(
             ("pool", pool),
         ],
     );
-    let keeper = Value::Object(self_record(app));
+    let keeper = Value::Object(keeper_record(app));
     Ok(json!({ "store_node": keeper, "proof": proof(&key, &keeper) }))
+}
+
+/// The record of the node that keeps the shared records: the one this node joined, as the
+/// registry has it now, or this node.
+fn keeper_record(app: &App) -> Map<String, Value> {
+    let joined = Path::new(&app.settings.node_state_path).join("join.yml");
+    let joined = persistence::read_yaml(&joined).unwrap_or_default();
+    let Some(kept) = joined.get("store_node").and_then(Value::as_object) else {
+        return self_record(app);
+    };
+    let mut keeper = kept.clone();
+    let id = kept.get("id").and_then(Value::as_str).unwrap_or_default();
+    if let Some(now) = app.cluster.node(id) {
+        for (name, value) in &mut keeper {
+            if let Some(current) = now.get(name) {
+                value.clone_from(current);
+            }
+        }
+    }
+    keeper
 }
 
 /// Whether a node may write a shared object on this node, which keeps the store: a frontend
