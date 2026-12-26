@@ -55,7 +55,10 @@ the extension talks plain HTTP to `8000` until the certificate has been
 accepted. Even over plain HTTP the API payloads are encrypted end to end;
 the served pages themselves are not, so the extension shows a notice above a
 page framed over plain HTTP, and once a server has answered over HTTPS it
-does not fall back to `8000` without asking.
+does not fall back to `8000` without asking. Chrome takes a certificate the
+user accepted for the requests of pages alone, so where it refuses the
+extension's service worker, an open page of the extension makes the request
+for it. The Firefox extension keeps to HTTPS and never falls back.
 
 ## Two lanes
 

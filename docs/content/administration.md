@@ -227,10 +227,14 @@ settings:
   either list says `all`.
 * **Features**: GPU support, home directory mounting, URL opening, and file
   opening as declared by the store, which you can turn off for this install.
+  GPU support covers the kinds the store declares, NVIDIA or Intel and AMD,
+  and both where it declares none.
 * **Auto Update Image**: include this image in the hourly pull.
 * **Application Template**: the [template](#app-templates) whose environment
   is applied to every launch.
-* **Environment variables**: extra `NAME=value` pairs passed to the container.
+
+Extra environment variables of one application are set through the
+[API](api.md); the dialog has no field for them and keeps those there are.
 
 **Add Manual App** installs an image that is in no store, with the same
 settings and an icon you upload. It must be built on
