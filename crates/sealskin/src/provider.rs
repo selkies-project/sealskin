@@ -578,8 +578,8 @@ mod tests {
         archive_missing: bool,
         wait_hangs: bool,
         status: String,
-        /// The port a created container answers HTTP on, where the stand-in serves it.
-        serve_port: Option<u16>,
+        /// Where a created container answers HTTP, where the stand-in serves it.
+        serve: Option<tokio::net::TcpSocket>,
         served: Vec<tokio::task::JoinHandle<()>>,
         /// The engine's networks by name, as an inspection shows them.
         networks: Map<String, Value>,
@@ -703,10 +703,8 @@ mod tests {
     type Shared = Arc<Mutex<Engine>>;
 
     /// Answer every HTTP request on `listener` with 200, as a session's container does once up.
-    fn answering(listener: std::net::TcpListener) -> tokio::task::JoinHandle<()> {
+    fn answering(listener: tokio::net::TcpListener) -> tokio::task::JoinHandle<()> {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-        listener.set_nonblocking(true).expect("nonblocking");
-        let listener = tokio::net::TcpListener::from_std(listener).expect("a listener");
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 tokio::spawn(async move {
@@ -822,10 +820,8 @@ mod tests {
                 if let Some(network) = mode.and_then(|mode| engine.networks.get_mut(&mode)) {
                     network["Containers"]["c1"] = json!({ "Name": name });
                 }
-                if let Some(port) = engine.serve_port.take() {
-                    let listener =
-                        std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port");
-                    let served = answering(listener);
+                if let Some(socket) = engine.serve.take() {
+                    let served = answering(socket.listen(64).expect("listening"));
                     engine.served.push(served);
                 }
                 Reply::Json(201, json!({ "Id": "c1" }))
@@ -967,7 +963,18 @@ mod tests {
         .await
     }
 
-    /// A free loopback port.
+    /// A loopback port for a session to answer at, and the socket that keeps it from every other
+    /// test until the session's container is made, which can be seconds later. It does not listen
+    /// before that, so the port refuses connections as a free one does.
+    fn kept_port() -> (u16, tokio::net::TcpSocket) {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        let any = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        socket.bind(any).expect("a port");
+        let port = socket.local_addr().expect("an address").port();
+        (port, socket)
+    }
+
+    /// A loopback port nothing listens on, as it seems at the moment.
     fn free_port() -> u16 {
         std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
@@ -1103,8 +1110,8 @@ mod tests {
         let own = networks::name_of(SESSION);
         async {
             for _ in 0..2 {
-                let port = free_port();
-                engine.lock().expect("not poisoned").serve_port = Some(port);
+                let (port, socket) = kept_port();
+                engine.lock().expect("not poisoned").serve = Some(socket);
                 launched_from(
                     SESSION,
                     &spec(port, json!({}), None),
@@ -1258,8 +1265,8 @@ mod tests {
         ] {
             let engine = Shared::default();
             servers_network(&engine);
-            let port = free_port();
-            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            engine.lock().expect("not poisoned").serve = Some(socket);
             let running = engine_stand(&engine).await;
             running.held().release = release;
             let spec = spec(port, options, None);
@@ -1305,8 +1312,8 @@ mod tests {
         let resolver = networks::resolver_name(SESSION, &["9.9.9.9".to_owned()]);
         async {
             for _ in 0..2 {
-                let port = free_port();
-                engine.lock().expect("not poisoned").serve_port = Some(port);
+                let (port, socket) = kept_port();
+                engine.lock().expect("not poisoned").serve = Some(socket);
                 launched_from(
                     SESSION,
                     &spec(port, json!({ "dns": ["9.9.9.9"] }), None),
@@ -1380,15 +1387,15 @@ mod tests {
                 ),
                 (json!({}), "", container_host()),
             ] {
-                let port = free_port();
-                engine.lock().expect("not poisoned").serve_port = Some(port);
+                let (port, socket) = kept_port();
+                engine.lock().expect("not poisoned").serve = Some(socket);
                 launched_from(SESSION, &spec(port, overrides, None), host, subnets)
                     .await
                     .map_err(|_| "refused")
                     .expect("launched");
             }
-            let port = free_port();
-            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            engine.lock().expect("not poisoned").serve = Some(socket);
             engine.lock().expect("not poisoned").host_network = true;
             let on_host = crate::running::Host {
                 network: Some("host".into()),
@@ -1420,8 +1427,8 @@ mod tests {
         let engine = Shared::default();
         let _engine = engine_stand(&engine).await;
         async {
-            let port = free_port();
-            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            engine.lock().expect("not poisoned").serve = Some(socket);
             // host(): the server runs on the host, not in a container.
             launched_from(
                 SESSION,
@@ -1448,8 +1455,8 @@ mod tests {
     /// Launch the session `SESSION` twice on `engine`, with `pool`.
     async fn launched_twice(engine: &Shared, pool: &str) {
         for _ in 0..2 {
-            let port = free_port();
-            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            engine.lock().expect("not poisoned").serve = Some(socket);
             launched_from(
                 SESSION,
                 &spec(port, json!({}), None),
@@ -1555,8 +1562,9 @@ mod tests {
         servers_network(&engine);
         engine.lock().expect("not poisoned").join_refused = Some(BUSY);
         let _engine = engine_stand(&engine).await;
-        let (port, pool) = (free_port(), "10.246.0.0/16");
-        engine.lock().expect("not poisoned").serve_port = Some(port);
+        let (port, socket) = kept_port();
+        let pool = "10.246.0.0/16";
+        engine.lock().expect("not poisoned").serve = Some(socket);
         let spec = spec(port, json!({}), None);
         match launched_from(SESSION, &spec, container_host(), pool).await {
             Err(LaunchError::Refused(_, why)) => assert_eq!(why, BUSY),
@@ -1819,8 +1827,8 @@ mod tests {
     async fn a_router_and_a_resolver_that_ended_are_started_again() {
         let engine = Shared::default();
         servers_network(&engine);
-        let port = free_port();
-        engine.lock().expect("not poisoned").serve_port = Some(port);
+        let (port, socket) = kept_port();
+        engine.lock().expect("not poisoned").serve = Some(socket);
         let _engine = engine_stand(&engine).await;
         let client = client().await.expect("the stand-in");
         let (host, pool) = (container_host(), router("10.232.0.0/16"));
@@ -1870,8 +1878,8 @@ mod tests {
     async fn the_router_and_the_resolvers_are_no_instances_of_a_session() {
         let engine = Shared::default();
         servers_network(&engine);
-        let port = free_port();
-        engine.lock().expect("not poisoned").serve_port = Some(port);
+        let (port, socket) = kept_port();
+        engine.lock().expect("not poisoned").serve = Some(socket);
         let mut spec = spec(port, json!({}), None);
         spec.app_config["provider_config"]["docker_overrides"] = json!({ "dns": ["9.9.9.9"] });
         let running = engine_stand(&engine).await;
@@ -1919,11 +1927,11 @@ mod tests {
     async fn a_router_the_engine_still_makes_for_an_earlier_launch_is_waited_for() {
         let engine = Shared::default();
         servers_network(&engine);
-        let port = free_port();
+        let (port, socket) = kept_port();
         {
             let mut engine = engine.lock().expect("not poisoned");
             engine.router_held = 2;
-            engine.serve_port = Some(port);
+            engine.serve = Some(socket);
         }
         let _engine = engine_stand(&engine).await;
         let spec = spec(port, json!({}), None);
@@ -1942,11 +1950,11 @@ mod tests {
         for (api, starting, checks) in [("1.43", 1000, 2), ("1.44", 2, 0)] {
             let engine = Shared::default();
             servers_network(&engine);
-            let port = free_port();
+            let (port, socket) = kept_port();
             {
                 let mut engine = engine.lock().expect("not poisoned");
                 engine.slow_router = starting;
-                engine.serve_port = Some(port);
+                engine.serve = Some(socket);
             }
             let running = engine_stand(&engine).await;
             running.held().api = api;
@@ -1969,11 +1977,11 @@ mod tests {
     async fn a_reconcile_leaves_the_router_a_launch_waits_for() {
         let engine = Shared::default();
         servers_network(&engine);
-        let port = free_port();
+        let (port, socket) = kept_port();
         {
             let mut engine = engine.lock().expect("not poisoned");
             engine.slow_router = 2;
-            engine.serve_port = Some(port);
+            engine.serve = Some(socket);
         }
         let _engine = engine_stand(&engine).await;
         let made = || !engine.lock().expect("not poisoned").routers.is_empty();
@@ -2000,12 +2008,12 @@ mod tests {
     async fn a_reconcile_leaves_the_network_of_a_launch_whose_image_is_still_pulled() {
         let engine = Shared::default();
         servers_network(&engine);
-        let port = free_port();
+        let (port, socket) = kept_port();
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         {
             let mut engine = engine.lock().expect("not poisoned");
             engine.absent = Some(Arc::clone(&gate));
-            engine.serve_port = Some(port);
+            engine.serve = Some(socket);
         }
         let _engine = engine_stand(&engine).await;
         let pass = async {
@@ -2307,8 +2315,8 @@ mod tests {
         let _engine = engine_stand(&engine).await;
         async {
             for _ in 0..2 {
-                let port = free_port();
-                engine.lock().expect("not poisoned").serve_port = Some(port);
+                let (port, socket) = kept_port();
+                engine.lock().expect("not poisoned").serve = Some(socket);
                 launched(SESSION, &spec(port, json!({}), None), None)
                     .await
                     .map_err(|_| "refused")
@@ -2409,8 +2417,8 @@ mod tests {
         let _engine = engine_stand(&engine).await;
         async {
             engine.lock().expect("not poisoned").host_network = true;
-            let port = free_port();
-            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            engine.lock().expect("not poisoned").serve = Some(socket);
             let host_mode = spec(port, json!({ "network_mode": "host" }), None);
             let instance = launched(SESSION, &host_mode, Some("sealskin"))
                 .await
@@ -2439,8 +2447,8 @@ mod tests {
             assert_eq!(engine.lock().expect("not poisoned").created.len(), 1);
             drop(taken);
             engine.lock().expect("not poisoned").host_network = false;
-            let port = free_port();
-            engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            engine.lock().expect("not poisoned").serve = Some(socket);
             launched(SESSION, &spec(port, json!({}), None), Some("sealskin"))
                 .await
                 .map_err(|_| "refused")
@@ -2461,8 +2469,8 @@ mod tests {
                 (json!({ "network_mode": "host" }), "sealskin"),
                 (json!({}), "host"),
             ] {
-                let port = free_port();
-                engine.lock().expect("not poisoned").serve_port = Some(port);
+                let (port, socket) = kept_port();
+                engine.lock().expect("not poisoned").serve = Some(socket);
                 let both = spec(port, overrides, None);
                 let (first, second) = tokio::join!(
                     launched(SESSION, &both, Some(network)),
@@ -2501,8 +2509,8 @@ mod tests {
         let docker_engine = Shared::default();
         let _engine = engine_stand(&docker_engine).await;
         async {
-            let port = free_port();
-            docker_engine.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            docker_engine.lock().expect("not poisoned").serve = Some(socket);
             launched(SESSION, &spec(port, json!({}), Some(gpu.clone())), None)
                 .await
                 .map_err(|_| "refused")
@@ -2528,8 +2536,8 @@ mod tests {
         }));
         let _engine = engine_stand(&podman).await;
         async {
-            let port = free_port();
-            podman.lock().expect("not poisoned").serve_port = Some(port);
+            let (port, socket) = kept_port();
+            podman.lock().expect("not poisoned").serve = Some(socket);
             launched(SESSION, &spec(port, json!({}), Some(gpu.clone())), None)
                 .await
                 .map_err(|_| "refused")
