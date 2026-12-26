@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{FromRequestParts, Path as Param, State};
+use axum::extract::{FromRequest as _, FromRequestParts, Path as Param, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -625,9 +625,16 @@ async fn audit_log(
 async fn test_sign_in(
     State(app): State<Shared>,
     Admin(_): Admin,
-    headers: HeaderMap,
-    Document(body): Document,
+    request: Request,
 ) -> Result<Response, HttpError> {
+    let headers = request.headers().clone();
+    // A key-file client asks at the API's own port, where no browser signs in.
+    let base = if super::is_plain(&app, &headers) {
+        super::providers::base_url(&app, &request)
+    } else {
+        crate::server::public_url(&app.settings)
+    };
+    let Document(body) = Document::from_request(request, &app).await?;
     let settings = &app.settings;
     match body.get("kind").and_then(Value::as_str) {
         Some("oidc") if settings.oidc_issuer.is_empty() || settings.oidc_client_id.is_empty() => {
@@ -646,7 +653,7 @@ async fn test_sign_in(
         )),
         Some(kind @ ("oidc" | "saml")) => Ok(answer(
             StatusCode::OK,
-            &crate::sso::provider::test(&app.settings, &app.sso_flows, kind).await,
+            &crate::sso::provider::test(&app.settings, &app.sso_flows, kind, &base).await,
         )),
         Some("proxy") => {
             let cookies = header_text(&headers, "cookie").unwrap_or_default();

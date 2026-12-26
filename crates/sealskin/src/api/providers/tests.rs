@@ -28,6 +28,9 @@ fn an_attribute_is_quoted_as_python_quotes_it() {
     assert_eq!(quoteattr("both \" and '"), "\"both &quot; and '\"");
 }
 
+/// The address of the web app the sign-in tests are asked for.
+const BASE: &str = "https://sealskin.example";
+
 /// What the stand-in's token endpoint answers a refresh with.
 #[derive(Clone)]
 enum Refresh {
@@ -49,6 +52,8 @@ pub(crate) struct Provider {
     saml_metadata_reads: usize,
     /// The client's identifier and secret as `/token` takes them from HTTP Basic.
     client: &'static str,
+    /// The grants that client may ask with, looked at before its secret, as Authentik does.
+    grants: &'static [&'static str],
 }
 
 fn key() -> EcdsaKeyPair {
@@ -138,6 +143,9 @@ impl Provider {
                     .into_owned()
                     .collect();
                 self.token_calls.push(form.clone());
+                if !self.grants.contains(&form["grant_type"].as_str()) {
+                    return Some((400, json!({ "error": "invalid_grant" })));
+                }
                 let basic = format!("Basic {}", STANDARD.encode(self.client));
                 if authorization != Some(basic.as_str()) {
                     return Some((401, json!({ "error": "invalid_client" })));
@@ -186,6 +194,7 @@ pub(crate) async fn provider() -> Shared {
         saml_metadata: String::new(),
         saml_metadata_reads: 0,
         client: "sealskin:s3cret",
+        grants: &["authorization_code", "refresh_token"],
     }));
     let served = shared.clone();
     tokio::spawn(async move {
@@ -2030,7 +2039,7 @@ async fn a_sign_in_short_for_want_of_a_refresh_token_is_logged_with_the_remedy()
         lines.len() == 1 && lines[0].contains("offline_access"),
         "{lines:?}"
     );
-    let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc").await;
+    let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc", BASE).await;
     assert_eq!(answer["short_sign_in"], true);
     // Said once an hour, and never for a sign-in that refreshes.
     sign_in(
@@ -2053,25 +2062,33 @@ async fn a_sign_in_short_for_want_of_a_refresh_token_is_logged_with_the_remedy()
 
 #[tokio::test]
 async fn the_oidc_test_finds_a_client_the_provider_refuses() {
-    // What the client is registered with, what the token endpoint says of a grant -> whether the
-    // test passes. The settings name `sealskin` with `s3cret`.
-    for (client, grant, passes) in [
-        ("sealskin:s3cret", "invalid_grant", true),
-        // A client that may not refresh, which is no fault of its secret.
-        ("sealskin:s3cret", "unauthorized_client", true),
-        ("sealskin:another", "invalid_grant", false),
+    // What the client is registered with -> whether the test passes. The settings name `sealskin`
+    // with `s3cret`.
+    let grants: &[&str] = &["authorization_code", "refresh_token"];
+    for (client, grants, passes) in [
+        ("sealskin:s3cret", grants, true),
+        ("sealskin:another", grants, false),
+        // A client that may not refresh, whose secret is told all the same.
+        ("sealskin:s3cret", &grants[..1], true),
+        ("sealskin:another", &grants[..1], false),
     ] {
         let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
         {
             let mut idp = idp.lock().expect("the provider");
             idp.client = client;
-            idp.refresh = Refresh::Answer(400, json!({ "error": grant }));
+            idp.grants = grants;
         }
         let app = server(state.path(), &idp, &[]);
-        let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc").await;
-        assert_eq!(answer["ok"], passes, "{client}, {grant}: {answer}");
+        let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc", BASE).await;
+        assert_eq!(answer["ok"], passes, "{client}, {grants:?}: {answer}");
         let told = answer["error"].as_str().unwrap_or_default();
         assert_eq!(told.contains("client secret"), !passes, "{told}");
+        // Authentik refuses the client for a redirect address it does not know, too.
+        let asked = idp.lock().expect("the provider").token_calls[0].clone();
+        assert_eq!(
+            asked["redirect_uri"],
+            format!("{BASE}/api/auth/oidc/callback")
+        );
     }
 }
 
@@ -2079,7 +2096,7 @@ async fn the_oidc_test_finds_a_client_the_provider_refuses() {
 async fn the_oidc_test_says_whether_refresh_tokens_are_asked_for() {
     let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
     let app = server(state.path(), &idp, &[]);
-    let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc").await;
+    let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc", BASE).await;
     assert_eq!(
         (&answer["ok"], &answer["offline_access"]),
         (&json!(true), &json!("absent"))

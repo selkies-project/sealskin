@@ -222,12 +222,21 @@ pub async fn token_request(
     }
 }
 
-/// Whether the provider takes this client's credentials, by a refresh token it never gave: it
-/// refuses a client before it looks at the token. True where it answers anything else.
-pub async fn takes_client(settings: &Settings, doc: &Map<String, Value>) -> bool {
+/// Whether the provider takes this client's credentials, asked as a sign-in on `base_url` asks but
+/// with a code it never gave: it refuses a client before it looks at the code. True where it
+/// answers anything else.
+pub async fn takes_client(settings: &Settings, doc: &Map<String, Value>, base_url: &str) -> bool {
+    let redirect_uri = provider::oidc_redirect_uri(base_url);
+    // Not a refresh token: Authentik refuses that to a client that may not refresh, whatever its
+    // secret is.
     let form = [
-        ("grant_type", "refresh_token"),
-        ("refresh_token", "sealskin-sign-in-test"),
+        ("grant_type", "authorization_code"),
+        ("code", "sealskin-sign-in-test"),
+        ("redirect_uri", redirect_uri.as_str()),
+        (
+            "code_verifier",
+            "sealskin-sign-in-test-sealskin-sign-in-test",
+        ),
     ];
     !matches!(
         token_request(settings, doc, &form).await,
