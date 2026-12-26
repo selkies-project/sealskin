@@ -552,6 +552,29 @@ fn old_nvidia(module: &str) -> Option<String> {
     })
 }
 
+/// The `nvidia-drm` kernel module's `modeset` parameter, which root alone reads; none in the tests.
+const NVIDIA_MODESET: &str = if cfg!(test) {
+    ""
+} else {
+    "/sys/module/nvidia_drm/parameters/modeset"
+};
+
+/// What to say of a node whose NVIDIA driver runs without modesetting.
+const NO_MODESET: &str = "This node's NVIDIA driver was started without `nvidia-drm.modeset=1`: sessions are offered its GPUs and encode on them, but render in software. Set that kernel parameter and restart the host.";
+
+/// Whether the NVIDIA driver runs without modesetting, by its parameter at `path`: the server's
+/// own user cannot read it in the server's container, `own`, where a command runs as root. No where
+/// neither tells.
+async fn without_modeset(client: &crate::docker::Client, own: &str, path: &str) -> bool {
+    match std::fs::read_to_string(path) {
+        Ok(modeset) => modeset.trim() == "N",
+        Err(error) if own.is_empty() || error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => crate::provider::run_in(client, own, &["grep", "-qx", "N", path])
+            .await
+            .unwrap_or(false),
+    }
+}
+
 /// Where distributions keep the PCI ID database that names a GPU by its vendor and device numbers.
 const PCI_IDS_PATHS: [&str; 3] = [
     "/usr/share/hwdata/pci.ids",
@@ -1173,8 +1196,8 @@ impl App {
     }
 
     /// Keep NVIDIA GPUs the engine cannot give a container from sessions, and say why; an engine
-    /// that does not answer now is taken to have them. Of a driver too old for sessions it is said
-    /// alone, since some of what they do still works on it.
+    /// that does not answer now is taken to have them. Of a driver without modesetting or too old
+    /// for sessions it is said alone, since some of what they do still works on it.
     async fn withhold_gpus(&self) {
         let nvidia = |gpu: &Gpu| gpu.driver == "nvidia";
         let gpus = || {
@@ -1191,6 +1214,14 @@ impl App {
         if matches!(client.nvidia_by().await, Ok(None)) {
             gpus().retain(|gpu| !nvidia(gpu));
             self.note_gpus(NO_NVIDIA);
+        } else if without_modeset(
+            &client,
+            CONTAINER_NAME.get().map_or("", String::as_str),
+            NVIDIA_MODESET,
+        )
+        .await
+        {
+            self.note_gpus(NO_MODESET);
         } else if let Some(old) =
             old_nvidia(&std::fs::read_to_string(NVIDIA_VERSION).unwrap_or_default())
         {
@@ -1792,6 +1823,38 @@ pub(crate) mod tests {
             let note = old_nvidia(module);
             assert_eq!(note.is_some(), named.is_some(), "{module}");
             assert!(note.is_none_or(|note| note.contains(named.unwrap_or_default())));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_driver_without_modesetting_is_told_by_its_parameter() {
+        use crate::docker::stand_in::{self, Engine};
+        let tmp = tempfile::tempdir().expect("a directory");
+        let path = |name: &str| tmp.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(path("off"), "N\n").expect("written");
+        std::fs::write(path("on"), "Y\n").expect("written");
+        // No user reads a directory as a file, so it stands for what the server's user may not read.
+        std::fs::create_dir(path("denied")).expect("made");
+        for (name, own, failing_commands, without, asked) in [
+            ("off", "sealskin", 0, true, 0),
+            ("on", "sealskin", 0, false, 0),
+            ("absent", "sealskin", 0, false, 0),
+            ("denied", "", 0, false, 0),
+            ("denied", "sealskin", 0, true, 1),
+            ("denied", "sealskin", 1, false, 1),
+        ] {
+            let engine = stand_in::start(Engine {
+                failing_commands,
+                ..Engine::default()
+            })
+            .await;
+            let client = crate::docker::client().await.expect("the stand-in");
+            assert_eq!(
+                without_modeset(&client, own, &path(name)).await,
+                without,
+                "{name} in {own:?}, {failing_commands} failing"
+            );
+            assert_eq!(engine.held().commands.len(), asked, "{name} in {own:?}");
         }
     }
 
