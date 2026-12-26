@@ -291,7 +291,9 @@ pub fn memory_bytes(value: &Value) -> Option<i64> {
         .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
         .unwrap_or(text.len());
     let (number, unit) = text.split_at(unit_at);
-    let scale: i64 = match unit.to_lowercase().as_str() {
+    let unit = unit.trim_start().to_lowercase();
+    // `512mb` is `512m`, as the engine reads it.
+    let scale: i64 = match unit.strip_suffix('b').unwrap_or(&unit) {
         "" => 1,
         "k" => 1024,
         "m" => 1024 * 1024,
@@ -1094,6 +1096,25 @@ mod tests {
                 "/srv/policies/p/chromium.json": { "bind": "/etc/chromium/policies/managed/sealskin.json", "mode": "ro" },
             })
         );
+    }
+
+    #[test]
+    fn a_memory_limit_is_read_with_its_unit_in_either_form() {
+        for (asked, bytes) in [
+            (json!("512m"), Some(512 << 20)),
+            (json!("512mb"), Some(512 << 20)),
+            (json!("1.5 GB"), Some(3 << 29)),
+            (json!("1024b"), Some(1024)),
+            (json!(1024), Some(1024)),
+            (json!("lots"), None),
+        ] {
+            assert_eq!(memory_bytes(&asked), bytes, "{asked}");
+        }
+        let account = json!({ "session_memory_mb": 2048 });
+        let mut overrides = Map::new();
+        overrides.insert("mem_limit".into(), json!("512MB"));
+        cap_resources(&mut overrides, account.as_object().expect("an object"));
+        assert_eq!(overrides["mem_limit"], json!(512 << 20));
     }
 
     #[test]
