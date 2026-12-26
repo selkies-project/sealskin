@@ -40,6 +40,12 @@ const WEB = typeof __SHELL_TARGET__ !== 'undefined' && __SHELL_TARGET__ === 'ui'
 const EXTENSION = typeof __SHELL_TARGET__ === 'undefined' || __SHELL_TARGET__ === 'extension';
 // What this shell calls itself to the server when it signs in with an application key.
 const CLIENT = detectPlatform(typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_TARGET__ : 'extension');
+/**
+ * Whether the plain http API port may stand in where https fails: until the
+ * user accepts the certificate, that is. Firefox takes no accepted certificate
+ * for an extension's requests, so there it would be the connection for good.
+ */
+const PLAIN_HTTP = CLIENT !== 'firefox';
 // Thrown where a session's own origin cannot be reached; the pages translate it.
 const NO_SESSION_ORIGIN = 'noSessionOrigin';
 
@@ -218,7 +224,7 @@ async function decryptAesGcm(key: CryptoKey, iv: unknown, ciphertext: unknown): 
  * http for servers with a self-signed certificate that has not been accepted
  * yet), except for a server that has answered over https before
  * (`HTTPS_SEEN_KEY`): its failure is reported with the HTTPS_HELD prefix
- * instead. A server this client has
+ * instead, and except in Firefox (`PLAIN_HTTP`). A server this client has
  * completed the second handshake version with is pinned by its key in
  * `chrome.storage.local`, out of the bridge's reach, and from then on, like a
  * server whose key file says `"e2ee": 2`, must answer in that version.
@@ -250,10 +256,11 @@ async function performHandshake(config: Config): Promise<Session> {
   };
 
   const server = serverOf(config);
-  const held = server !== null && await httpsSeen(server) && !(await plainHttpAllowed(server));
+  const held = PLAIN_HTTP && server !== null && await httpsSeen(server) && !(await plainHttpAllowed(server));
   const endpoints = [];
   if (sessionPort) endpoints.push(`https://${serverIp}:${sessionPort}`);
-  if (!held) endpoints.push(`http://${serverIp}:${apiPort}`);
+  // A proxy may serve the API port over https, which is all Firefox reaches it by.
+  if (!held) endpoints.push(`${PLAIN_HTTP ? 'http' : 'https'}://${serverIp}:${apiPort}`);
 
   let lastError: unknown;
   let refused: HandshakeRefused | null = null;
@@ -269,7 +276,7 @@ async function performHandshake(config: Config): Promise<Session> {
       console.warn(`[SealSkin E2EE] Handshake failed on ${url}:`, e);
       lastError = e;
       if (e instanceof HandshakeRefused) refused = e;
-      failures.push(describeNetworkError(url, e));
+      if (PLAIN_HTTP || url === endpoints[0]) failures.push(describeNetworkError(url, e));
     }
   }
   // A refused answer is the server's (or something posing as it), not the connection's: no plain-HTTP offer for it.

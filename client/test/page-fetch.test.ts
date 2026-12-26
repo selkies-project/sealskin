@@ -1,7 +1,7 @@
 /**
  * What the extension's background asks a server over: HTTPS from its service
- * worker, or a page of the extension where Chrome refuses the worker a
- * certificate the user accepted.
+ * worker, a page of the extension where Chrome refuses the worker a
+ * certificate the user accepted, and plain HTTP, which Firefox never takes.
  * Runs after `npm run build`.
  * @module
  */
@@ -78,4 +78,15 @@ void test('the pages leave plain HTTP once the certificate is accepted', async (
   assert.equal(await base(browser), 'http://seal.example.org:8000');
   accepted = true;
   assert.equal(await base(browser), 'https://seal.example.org:8443');
+});
+
+void test('Firefox asks no server over plain HTTP, and offers it to nobody', async () => {
+  const seen: string[] = [];
+  const browser = new StandBrowser({
+    kind: 'firefox',
+    local: { sealskinConfig: FILE, sealskinHttpsSeen: { 'seal.example.org:8443': true } },
+    fetch: (url) => { seen.push(url); return url.startsWith('https:') ? refuse() : answer(url); },
+  });
+  assert.match(String(await base(browser)), /^Could not connect to https:\/\/seal\.example\.org:8443\.(?!.*:8000)/);
+  assert.deepEqual([...new Set(seen.map((url) => new URL(url).origin))], ['https://seal.example.org:8443', 'https://seal.example.org:8000']);
 });
