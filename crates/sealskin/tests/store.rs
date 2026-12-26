@@ -32,6 +32,8 @@ struct Bucket {
     mute: AtomicBool,
     /// What another node writes to an object right after a `HEAD` of it.
     after_head: Mutex<Option<Vec<u8>>>,
+    /// What other nodes write to an object just before each `PUT` of it, the last first.
+    before_put: Mutex<Vec<Vec<u8>>>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -81,6 +83,11 @@ impl Bucket {
         }
         let key = path.trim_start_matches("/bucket/").to_owned();
         let mut objects = held(&self.objects);
+        if method == "PUT"
+            && let Some(written) = held(&self.before_put).pop()
+        {
+            objects.insert(key.clone(), written);
+        }
         let tag = objects.get(&key).map(|data| Self::tag(data));
         let condition = |name: &str| headers.get(name).filter(|_| !self.careless);
         if method == "PUT" {
@@ -695,17 +702,28 @@ fn a_change_to_the_keys_that_another_node_overtook_is_made_again() {
     let key = |user: &str| json!({ "user": user, "hash": "h" });
     sealskin::persistence::write_yaml(&path, &json!({ "keys": { "a": key("alice") } }))
         .expect("written");
-    // Another node makes a key while this one still holds the records it wrote for fresh.
-    held(&bucket.objects).insert(
-        format!("prod/cluster/{}", sealskin::application_keys::YAML_NAME),
-        b"keys:\n  a:\n    user: alice\n    hash: h\n  b:\n    user: bob\n    hash: h\n".to_vec(),
-    );
+    // Other nodes make a key each time this one is about to write.
+    let others = ["bob", "carol", "dave", "erin"];
+    *held(&bucket.before_put) = (1..=others.len())
+        .rev()
+        .map(|count| {
+            let mut keys = json!({ "a": key("alice") });
+            for user in &others[..count] {
+                keys[*user] = key(user);
+            }
+            json!({ "keys": keys }).to_string().into_bytes()
+        })
+        .collect();
     let mut keys = sealskin::application_keys::Keys::new(&cluster, &state.path().to_string_lossy());
     assert_eq!(keys.revoke_all("alice").expect("revoked"), 1);
+    assert!(
+        held(&bucket.before_put).is_empty(),
+        "each of them was first"
+    );
     assert_eq!(
         sealskin::persistence::read_yaml(&path).expect("read"),
-        json!({ "keys": { "b": key("bob") } }),
-        "the user's key is gone, and the one made meanwhile stays"
+        json!({ "keys": { "bob": key("bob"), "carol": key("carol"), "dave": key("dave"), "erin": key("erin") } }),
+        "the user's key is gone, and those made meanwhile stay"
     );
     store::install(None);
 }

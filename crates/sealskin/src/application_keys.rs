@@ -83,6 +83,8 @@ pub const CLIENT_HEADER: &str = "x-sealskin-app";
 pub const TRIES: usize = 5;
 /// Seconds between two writes of a key's last use.
 pub const TOUCH_SECONDS: f64 = 600.0;
+/// How often a change to the records is tried where other nodes write them meanwhile.
+const WRITE_TRIES: u32 = 5;
 /// The most addresses whose wrong keys are counted at once.
 const MAX_FAILURE_SOURCES: usize = 10_000;
 
@@ -614,18 +616,28 @@ impl Keys {
         persistence::write_yaml(&self.path, &json!({ "keys": self.keys }))
     }
 
-    /// Apply a change to the records as the file holds them now, and write them back; once more
-    /// where another node wrote them in between, as it does with each use of a key.
+    /// Apply a change to the records as the file holds them now, and write them back; again where
+    /// another node wrote them in between, as it does with each use of a key, up to
+    /// [`WRITE_TRIES`] in all.
     fn mutate(&mut self, mut change: impl FnMut(&mut Map<String, Value>)) -> io::Result<()> {
-        self.load()?;
-        change(&mut self.keys);
-        match self.save() {
-            Err(error) if error.to_string() == crate::store::CONFLICT => {
-                self.load()?;
-                change(&mut self.keys);
-                self.save()
+        let mut tries = 1;
+        loop {
+            self.load()?;
+            change(&mut self.keys);
+            match self.save() {
+                Err(error)
+                    if tries < WRITE_TRIES && error.to_string() == crate::store::CONFLICT =>
+                {
+                    tries += 1;
+                    // Nodes that ran into each other once do not wait equally long.
+                    let mut wait = [0];
+                    let _ = aws_lc_rs::rand::fill(&mut wait);
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        5 + u64::from(wait[0]) / 8,
+                    ));
+                }
+                saved => return saved,
             }
-            saved => saved,
         }
     }
 
