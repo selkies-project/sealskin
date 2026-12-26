@@ -147,6 +147,20 @@ pub async fn mend_session_networks(app: &App) -> bool {
     !idle && keep_session_networks(app, true).await
 }
 
+/// Where this node's sessions answer, by session.
+fn session_addresses(app: &App) -> Vec<(String, std::net::SocketAddr)> {
+    app.sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter_map(|(session_id, session)| {
+            let ip = session["ip"].as_str()?.parse().ok()?;
+            let port = session["port"].as_u64()?.try_into().ok()?;
+            Some((session_id.clone(), std::net::SocketAddr::new(ip, port)))
+        })
+        .collect()
+}
+
 async fn keep_session_networks(app: &App, where_ended: bool) -> bool {
     if kube(app).is_some() {
         return false;
@@ -166,8 +180,15 @@ async fn keep_session_networks(app: &App, where_ended: bool) -> bool {
         registry_auth_path: &app.settings.registry_auth_path,
         pool: crate::provider::networks::pool_of(&app.settings.session_subnets),
     };
-    if where_ended && !crate::provider::networks::ended(&client, &host, &router).await {
-        return false;
+    if where_ended {
+        if !crate::provider::networks::ended(&client, &host, &router).await {
+            return false;
+        }
+    } else if let Err(failure) =
+        crate::provider::networks::raise_links(&client, &host, &router, session_addresses(app))
+            .await
+    {
+        log::warn!("Could not look at the links of the sessions' networks: {failure}");
     }
     if let Err(failure) =
         crate::provider::networks::reconcile(&client, &host, &router, crate::running::now()).await

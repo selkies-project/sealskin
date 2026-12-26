@@ -249,7 +249,11 @@ guessing and the scrypt work it costs the server.
    router and the resolvers again only until they are up: started as Docker
    starts, beside the server's container, one could be given the address a
    compose file fixes for the server, which then does not start. The server
-   looks every two seconds while sessions run, and starts one that ended;
+   looks every two seconds while sessions run, and starts one that ended.
+   A program on the host that takes down links it does not know, as TrueNAS
+   does when its network settings are saved, cuts off the sessions whose
+   networks hang off them: the pass asks each session for an answer, and
+   raises the link of one that gives none, with a line in the log;
    the Kubernetes provider creates a pod and waits for it to be scheduled and
    pull its image. Either then polls it over HTTP with the session
    credentials until it answers, up to a minute.

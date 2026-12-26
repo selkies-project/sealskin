@@ -2170,6 +2170,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_link_taken_down_under_a_session_is_raised_again() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.session_of = "live".into();
+            for (session, id, container) in [
+                ("live", "0123456789abcdef", "c1"),
+                ("fine", "fedcba9876543210", "c2"),
+            ] {
+                engine.networks.insert(
+                    networks::name_of(session),
+                    json!({ "Name": networks::name_of(session), "Id": id, "Driver": "macvlan",
+                            "Containers": { container: { "Name": format!("sealskin-{session}") }, "sealskin": { "Name": "sealskin" } },
+                            "Created": "2026-01-01T00:00:00Z", "IPAM": { "Config": [{ "Subnet": "10.228.0.0/27" }] } }),
+                );
+            }
+        }
+        let _engine = engine_stand(&engine).await;
+        let client = client().await.expect("the stand-in");
+        let (host, pool) = (container_host(), router("10.228.0.0/16"));
+        let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+        // A full queue leaves a connection without an answer, as a link that is down does; a port
+        // nobody listens on refuses it, as that of an application still starting.
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        socket
+            .bind("127.0.0.1:0".parse().expect("an address"))
+            .expect("a port");
+        let listener = socket.listen(0).expect("listening");
+        let silent = listener.local_addr().expect("an address");
+        let _queued = tokio::net::TcpStream::connect(silent)
+            .await
+            .expect("the one it holds");
+        let refusing = std::net::SocketAddr::from(([127, 0, 0, 1], free_port()));
+        let sessions = || vec![("live".to_owned(), silent), ("fine".to_owned(), refusing)];
+        for _ in 0..2 {
+            networks::raise_links(&client, &host, &pool, sessions())
+                .await
+                .expect("looked at");
+            networks::reconcile(&client, &host, &pool, now)
+                .await
+                .expect("reconciled");
+        }
+        let engine = engine.lock().expect("not poisoned");
+        let raised: Vec<Value> = made_of(&engine, "helper")
+            .into_iter()
+            .filter(|helper| helper["Cmd"][0] == "sh")
+            .collect();
+        assert_eq!(raised.len(), 1, "once until it answers: {raised:?}");
+        assert_eq!(raised[0]["HostConfig"]["NetworkMode"], "host");
+        assert_eq!(raised[0]["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
+        assert_eq!(raised[0]["Cmd"][4], "dm-0123456789ab");
+        assert_eq!(raised[0]["Cmd"].as_array().map(Vec::len), Some(5));
+    }
+
+    #[tokio::test]
     async fn a_route_the_engine_may_not_set_is_left_out() {
         // What the helper says -> how often three passes ask it.
         for (range, why, asked) in [

@@ -117,6 +117,10 @@ static NO_HOST_ROUTE: LazyLock<std::sync::Mutex<std::collections::HashSet<String
 static ROUTED_AGAIN: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Value>>> =
     LazyLock::new(Default::default);
 
+/// The sessions found cut off whose links [`raise_links`] looked at: not again until they answer.
+static LOOKED_AT: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+
 /// The sessions a launch is under way for, by how many: their networks wait for a container, for
 /// as long as its image takes to arrive.
 static LAUNCHING: LazyLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> =
@@ -1225,6 +1229,102 @@ pub async fn ended(client: &Client, host: &Host, router: &Router<'_>) -> bool {
             .flatten()
             .any(|found| is_infrastructure(&found["Labels"]))
     })
+}
+
+/// Seconds a session gets to answer a connection, well over what a container on this host takes.
+const ANSWER_SECONDS: u64 = 3;
+
+/// Raises the links named to it that are down, and prints those.
+const RAISE_LINKS: &str = r#"for link; do
+  if [ -z "$(ip link show dev "$link" up)" ]; then ip link set dev "$link" up && echo "$link"; fi
+done"#;
+
+/// Whether anything answers at `address`, a refusal included: a link that is down is silent.
+async fn answers(address: std::net::SocketAddr) -> bool {
+    let connecting = tokio::net::TcpStream::connect(address);
+    let limit = std::time::Duration::from_secs(ANSWER_SECONDS);
+    match tokio::time::timeout(limit, connecting).await {
+        Ok(Ok(_)) => true,
+        Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+        Err(_) => false,
+    }
+}
+
+/// Raise the host's links under the networks of those of `sessions` (each with its address) that
+/// no longer answer. Docker hangs an internal macvlan network off a dummy link on the host,
+/// `dm-` and the start of the network's id, and a program that takes down the links it does not
+/// know, as TrueNAS does when its network settings are saved, cuts the session off the server and
+/// the router. Neither sees that from its own end, where the links read up.
+///
+/// # Errors
+///
+/// The engine's refusals.
+pub async fn raise_links(
+    client: &Client,
+    host: &Host,
+    router: &Router<'_>,
+    sessions: Vec<(String, std::net::SocketAddr)>,
+) -> Result<(), Failure> {
+    if !server_is_container(host) || client.is_podman().await {
+        return Ok(());
+    }
+    let mut asked = tokio::task::JoinSet::new();
+    for (session_id, address) in sessions {
+        asked.spawn(async move { (!answers(address).await).then_some(session_id) });
+    }
+    let silent: std::collections::HashSet<String> =
+        asked.join_all().await.into_iter().flatten().collect();
+    let cut_off: Vec<String> = {
+        let mut looked_at = LOOKED_AT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let new = silent.difference(&looked_at).cloned().collect();
+        *looked_at = silent;
+        new
+    };
+    let mut links = Vec::new();
+    for session_id in &cut_off {
+        for name in listed(client, host, Some(session_id)).await? {
+            let network = inspect(client, "networks", &name)
+                .await?
+                .unwrap_or_default();
+            if network["Driver"] == "macvlan"
+                && let Some(id) = network["Id"].as_str().and_then(|id| id.get(..12))
+            {
+                links.push(format!("dm-{id}"));
+            }
+        }
+    }
+    if links.is_empty() {
+        return Ok(());
+    }
+    let mut command = vec![
+        "sh".to_owned(),
+        "-c".into(),
+        RAISE_LINKS.into(),
+        "sh".into(),
+    ];
+    command.extend(links);
+    let mut options = Map::new();
+    options.insert("image".into(), json!(router.image));
+    options.insert("command".into(), json!(command));
+    options.insert("network_mode".into(), json!("host"));
+    options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+    options.insert(
+        "labels".into(),
+        super::helpers::labels(crate::vpn::gateways::HELPER_VALUE, &host.instance_name),
+    );
+    let raised = super::run_once(client, &options).await?;
+    let raised: Vec<&str> = raised.split_whitespace().collect();
+    if !raised.is_empty() {
+        log::warn!(
+            "Something on the host took down links of the sessions' networks, which cut the sessions on them off; they are up again: {}.",
+            raised.join(", ")
+        );
+        // What took them down may have taken the host's route as well: the pass sets it again.
+        HOST_ROUTE.lock().await.remove(router.pool);
+    }
+    Ok(())
 }
 
 /// The router's address on the server's network, where it runs.
