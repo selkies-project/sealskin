@@ -879,12 +879,25 @@ fn keep_times(from: &Path, to: &Path, follow: bool) -> std::io::Result<()> {
     .map_err(std::io::Error::from)
 }
 
-fn new_ephemeral_dir(app: &Shared, suffix: &str) -> PathBuf {
+/// A new directory for a session that keeps nothing, removed with it.
+///
+/// # Errors
+///
+/// 500 where it cannot be made: the engine would make it in the server's place, as root.
+fn new_ephemeral_dir(app: &Shared, suffix: &str) -> Result<PathBuf, HttpError> {
     let path = ephemeral_base(app).join(format!("{}{suffix}", crate::catalog::random_uuid()));
     let mut builder = std::fs::DirBuilder::new();
     std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
-    let _ = builder.create(&path);
-    path
+    builder
+        .create(&path)
+        .map_err(|error| unmade(&path, &error))?;
+    Ok(path)
+}
+
+/// A session's directory that could not be made, and why in the log.
+fn unmade(path: &Path, error: &std::io::Error) -> HttpError {
+    log::error!("Could not make {}: {error}", path.display());
+    HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
 }
 
 /// The home and shared files of a new session, and what holds a home of the user's where it is
@@ -900,7 +913,9 @@ async fn resolve_storage(
 ) -> Result<(PathBuf, Option<PathBuf>, Option<InUse>), HttpError> {
     let persistent_allowed = truthy(effective.get("persistent_storage"));
     if let Some(forced) = forced {
-        let _ = fsutil::make_dirs(forced.to_path_buf(), 0o700).await;
+        fsutil::make_dirs(forced.to_path_buf(), 0o700)
+            .await
+            .map_err(|error| unmade(forced, &error))?;
         return Ok((forced.to_path_buf(), None, None));
     }
     let storage = Path::new(&app.settings.storage_path);
@@ -947,7 +962,7 @@ async fn resolve_storage(
         );
         let to = home.clone();
         let _ = tokio::task::spawn_blocking(move || copytree(&template, &to)).await;
-        return Ok((home, Some(new_ephemeral_dir(app, "_shared")), None));
+        return Ok((home, Some(new_ephemeral_dir(app, "_shared")?), None));
     }
     let persistent = persistent_allowed && truthy(installed.get("home_directories"));
     let home_name = if persistent {
@@ -977,8 +992,8 @@ async fn resolve_storage(
         return Ok((home, Some(shared), Some(in_use)));
     }
     Ok((
-        new_ephemeral_dir(app, ""),
-        Some(new_ephemeral_dir(app, "_shared")),
+        new_ephemeral_dir(app, "")?,
+        Some(new_ephemeral_dir(app, "_shared")?),
         None,
     ))
 }
@@ -1464,7 +1479,7 @@ pub(in crate::api) async fn ensure_container_for_session(
         .cloned()
         .unwrap_or_default();
     let home = if current_ephemeral || !keeps {
-        let home = new_ephemeral_dir(app, "");
+        let home = new_ephemeral_dir(app, "")?;
         // Each is deleted with the session, whichever app's home is the current one by then.
         cleanroom_homes.push(json!(home.to_string_lossy()));
         if let Some(template) = template {
@@ -2474,6 +2489,34 @@ mod tests {
         for name in ["../victim/private", "../../etc", "/etc"] {
             let refused = resolve(name).await.expect_err(name);
             assert_eq!(refused.status, StatusCode::NOT_FOUND, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_starts_with_no_directory_that_could_not_be_made() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = crate::api::tests::start_with(state.path(), &[]);
+        let base = ephemeral_base(&app);
+        std::fs::create_dir_all(base.parent().expect("a parent")).expect("a directory");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::write(&base, "in the way").expect("written");
+        let mut plain = Map::new();
+        plain.insert("name".into(), json!("Browser"));
+        for forced in [None, Some(base.join("lab"))] {
+            let made = resolve_storage(
+                &app,
+                &plain,
+                "s1",
+                "alice",
+                &Map::new(),
+                None,
+                forced.as_deref(),
+            )
+            .await;
+            let Err(refused) = made else {
+                panic!("started without {forced:?}");
+            };
+            assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
 

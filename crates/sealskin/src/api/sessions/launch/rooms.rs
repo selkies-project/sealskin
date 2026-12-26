@@ -115,7 +115,11 @@ async fn a_room_swap_caps_resources_and_keeps_the_network_rule() {
         json!({ "docker_overrides": { "nano_cpus": 4_000_000_000_i64 } }),
     )
     .await;
-    seed(&app, &new_ephemeral_dir(&app, ""), None);
+    seed(
+        &app,
+        &new_ephemeral_dir(&app, "").expect("a directory"),
+        None,
+    );
     let info = ensure_container_for_session(&app, "s", "app-2", None)
         .await
         .expect("started");
@@ -203,7 +207,7 @@ async fn every_cleanroom_home_of_a_room_lives_until_the_session_ends() {
     let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
     let settings = json!({ "persistent_storage": true });
     let (_stand, app) = server(dir.path(), &fake, &settings, None).await;
-    let first = new_ephemeral_dir(&app, "");
+    let first = new_ephemeral_dir(&app, "").expect("a directory");
     seed(&app, &first, None);
     let mut homes = vec![first];
     for app_id in ["app-2", "app-3"] {
@@ -244,7 +248,11 @@ async fn a_room_app_that_starts_after_its_session_stopped_goes_and_brings_nothin
     let around = Arc::new(OnceLock::new());
     let (_stand, app) = server(dir.path(), &fake, &json!({}), Some(around)).await;
     install(&app, "app-2", json!({})).await;
-    seed(&app, &new_ephemeral_dir(&app, ""), None);
+    seed(
+        &app,
+        &new_ephemeral_dir(&app, "").expect("a directory"),
+        None,
+    );
     let ended = ensure_container_for_session(&app, "s", "app-2", None)
         .await
         .expect_err("ended");
@@ -270,7 +278,11 @@ async fn a_room_is_held_to_the_limits_of_the_app_it_shows() {
         .save(template.as_object().expect("a map"))
         .expect("saved");
     install(&app, "short", json!({ "app_template": "Short" })).await;
-    seed(&app, &new_ephemeral_dir(&app, ""), None);
+    seed(
+        &app,
+        &new_ephemeral_dir(&app, "").expect("a directory"),
+        None,
+    );
     {
         let mut sessions = app.sessions.write().expect("not poisoned");
         sessions["s"]["created_at"] = json!(crate::running::now() - 1.5 * 3600.0);
