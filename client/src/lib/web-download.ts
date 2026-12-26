@@ -30,6 +30,30 @@ export async function downloadWorker(): Promise<ServiceWorker | null> {
 }
 
 /**
+ * Hand a download to the service worker. Its message and a frame's request
+ * for the address reach the worker by ways of their own, and the request may
+ * be there first, so the address is good only once the worker has answered.
+ * @param worker The worker, which the message starts where the browser has stopped it.
+ * @param id The last part of the download's address.
+ * @param filename The name the file is saved under.
+ * @param stream The file's bytes.
+ * @returns Whether the worker holds the download; false for one that does not say so in time.
+ */
+export function handToWorker(worker: ServiceWorker, id: string, filename: unknown, stream: ReadableStream<Uint8Array>): Promise<boolean> {
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    const end = (held: boolean): void => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(held);
+    };
+    const timer = setTimeout(end, WORKER_WAIT_MS, false);
+    port1.onmessage = () => { end(true); };
+    worker.postMessage({ id, filename, stream }, [stream, port2]);
+  });
+}
+
+/**
  * Start a download from a frame of its own: WebKit starts none from a link.
  * @param address What answers with the file.
  * @returns To call, however often, once the file's stream has ended: the frame goes a while after.

@@ -57,7 +57,10 @@ self.addEventListener('activate', (event) => event.waitUntil(worker.clients.clai
 self.addEventListener('message', (event: MessageEvent<unknown>) => {
   if (event.origin !== self.location.origin) return;
   const { id, filename, stream } = fields(event.data);
-  if (stream instanceof ReadableStream && typeof id === 'string') downloads.set(id, { filename: String(filename), stream });
+  if (!(stream instanceof ReadableStream) || typeof id !== 'string') return;
+  downloads.set(id, { filename: String(filename), stream });
+  // The app asks for the address once it hears that the download is here.
+  event.ports.at(0)?.postMessage(null);
 });
 self.addEventListener('fetch', (event) => {
   const { url } = event.request;

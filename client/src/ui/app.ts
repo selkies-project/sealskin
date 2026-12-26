@@ -52,7 +52,7 @@ import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { fields, isRecord, listOf, numberOr, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 import { overlays } from '../lib/overlay.ts';
 import { sendForgedSignIn } from '../lib/proxy-check.ts';
-import { downloadFrame, downloadWorker } from '../lib/web-download.ts';
+import { downloadFrame, downloadWorker, handToWorker } from '../lib/web-download.ts';
 import { randomUuid } from '../lib/uuid.ts';
 
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
@@ -909,23 +909,21 @@ function streamsTransfer(): boolean {
  * Save a file from the file manager to disk as it arrives: the stream pulls
  * one chunk at a time through the API, and the service worker
  * answers a download address with it. A worker that registered but never
- * activates fails it with `no-stream-worker`, on which the file manager
- * downloads through memory instead.
+ * activates, or does not take the stream, fails it with `no-stream-worker`,
+ * on which the file manager downloads through memory instead.
  * @param home The home the file is in.
  * @param path Its path there.
  * @param filename The name it is saved under.
- * @throws Error `no-stream-worker` where no worker is active in time.
+ * @throws Error `no-stream-worker` where no worker has the stream in time.
  */
 async function streamDownload(home: unknown, path: unknown, filename: unknown): Promise<void> {
   const active = await downloadWorker();
   if (!active) throw new Error('no-stream-worker');
   const keepalive = setInterval(() => active.postMessage(null), KEEPALIVE_MS);
   const id = randomUuid();
-  let drop: (() => void) | null = null;
-  const ended = (): void => {
-    clearInterval(keepalive);
-    drop?.();
-  };
+  let ended = (): void => {};
+  // A small file's stream ends while the worker still starts, before there is a frame.
+  const end = new Promise<void>((resolve) => { ended = resolve; }).then(() => { clearInterval(keepalive); });
   let index = 0;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -945,8 +943,11 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
     },
     cancel: ended,
   });
-  active.postMessage({ id, filename, stream }, [stream]);
-  drop = downloadFrame(`/ui/download/${id}`);
+  if (!(await handToWorker(active, id, filename, stream))) {
+    ended();
+    throw new Error('no-stream-worker');
+  }
+  void end.then(downloadFrame(`/ui/download/${id}`));
 }
 
 /** Hand the popup what this page was opened with: a link, a search, or a share. */
