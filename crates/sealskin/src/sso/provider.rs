@@ -101,6 +101,9 @@ impl Failure {
             Self::Xml(_) => "The provider's metadata is not well-formed XML.",
             Self::Value(_) => "The provider's answer could not be read.",
             Self::NotConfigured => "The sign-in is not configured.",
+            Self::Refused("client", _) => {
+                "The provider answered, but refuses this client: check the client ID and the client secret."
+            }
             _ => "The provider's configuration is not usable; the server's log says why.",
         }
     }
@@ -605,12 +608,15 @@ async fn second_look(app: &App, tried: &[Vec<u8>]) -> Option<Idp> {
 }
 
 /// What `POST /api/admin/cluster/signin/test` answers for `oidc` or `saml`: what the provider
-/// published, or why it could not be read.
+/// published, or why it could not be read, or that an OpenID Connect one refuses this client.
 pub async fn test(settings: &Settings, flows: &Flows, kind: &str) -> Value {
     let answer = match kind {
         "oidc" if !oidc_configured(settings) => return json!({ "ok": false, "error": "Set the issuer and the client ID first." }),
         "saml" if settings.saml_metadata_url.is_empty() => return json!({ "ok": false, "error": "No metadata URL is set." }),
-        "oidc" => discovery(settings, flows, true).await.map(|doc| {
+        "oidc" => match discovery(settings, flows, true).await {
+            Ok(doc) if !super::oidc::takes_client(settings, &doc).await => Err(Failure::Refused("client", "the token endpoint refused the client".into())),
+            found => found,
+        }.map(|doc| {
             let offered = doc.get("scopes_supported").and_then(Value::as_array).cloned().unwrap_or_default();
             let offline = if settings.oidc_scopes.split_whitespace().any(|scope| scope == "offline_access") {
                 "asked"

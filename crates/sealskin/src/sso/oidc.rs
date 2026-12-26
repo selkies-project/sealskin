@@ -38,6 +38,8 @@ static ENCODED: AtomicBool = AtomicBool::new(false);
 pub enum TokenFailure {
     /// The provider refused the grant (400 or 401): the sign-in is over.
     Ended(String),
+    /// It refused this client's ID or secret, which ends the sign-in as well.
+    Client(String),
     /// It could not be reached, failed otherwise, or answered what is no JSON.
     Failed(String),
 }
@@ -45,7 +47,7 @@ pub enum TokenFailure {
 impl std::fmt::Display for TokenFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Ended(why) | Self::Failed(why) => formatter.write_str(why),
+            Self::Ended(why) | Self::Client(why) | Self::Failed(why) => formatter.write_str(why),
         }
     }
 }
@@ -135,7 +137,8 @@ async fn post_token(
 ///
 /// # Errors
 ///
-/// [`TokenFailure::Ended`] when the provider refuses the grant, [`TokenFailure::Failed`] when it
+/// [`TokenFailure::Ended`] when the provider refuses the grant, [`TokenFailure::Client`] when it
+/// refuses the client, by the standard's status 401 or its name, [`TokenFailure::Failed`] when it
 /// cannot be reached or fails otherwise; a configuration without a token endpoint is Python's
 /// plain 500.
 pub async fn token_request(
@@ -197,8 +200,15 @@ pub async fn token_request(
         return Ok(Err(TokenFailure::Failed("no answer".into())));
     };
     if matches!(answer.status, 400 | 401) {
-        let text = answer.text();
-        return Ok(Err(TokenFailure::Ended(text.chars().take(200).collect())));
+        let why: String = answer.text().chars().take(200).collect();
+        // With 400, `unauthorized_client` is one the provider knows that may not ask this.
+        let client =
+            client_refused(&answer) && (answer.status == 401 || why.contains("invalid_client"));
+        return Ok(Err(if client {
+            TokenFailure::Client(why)
+        } else {
+            TokenFailure::Ended(why)
+        }));
     }
     if let Err(why) = answer.error_for_status() {
         return Ok(Err(TokenFailure::Failed(why)));
@@ -210,6 +220,19 @@ pub async fn token_request(
         )),
         Err(error) => Ok(Err(TokenFailure::Failed(error.to_string()))),
     }
+}
+
+/// Whether the provider takes this client's credentials, by a refresh token it never gave: it
+/// refuses a client before it looks at the token. True where it answers anything else.
+pub async fn takes_client(settings: &Settings, doc: &Map<String, Value>) -> bool {
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", "sealskin-sign-in-test"),
+    ];
+    !matches!(
+        token_request(settings, doc, &form).await,
+        Ok(Err(TokenFailure::Client(_)))
+    )
 }
 
 /// An ID token's claims once its signature, issuer, audience, times, and nonce check out.
@@ -587,7 +610,7 @@ pub async fn refresh(settings: &Settings, flows: &Flows, record: &Map<String, Va
     .await
     {
         Ok(Ok(tokens)) => tokens,
-        Ok(Err(TokenFailure::Ended(why))) => {
+        Ok(Err(TokenFailure::Ended(why) | TokenFailure::Client(why))) => {
             outcome.ended = Some(why);
             return outcome;
         }

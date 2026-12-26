@@ -2052,6 +2052,30 @@ async fn a_sign_in_short_for_want_of_a_refresh_token_is_logged_with_the_remedy()
 }
 
 #[tokio::test]
+async fn the_oidc_test_finds_a_client_the_provider_refuses() {
+    // What the client is registered with, what the token endpoint says of a grant -> whether the
+    // test passes. The settings name `sealskin` with `s3cret`.
+    for (client, grant, passes) in [
+        ("sealskin:s3cret", "invalid_grant", true),
+        // A client that may not refresh, which is no fault of its secret.
+        ("sealskin:s3cret", "unauthorized_client", true),
+        ("sealskin:another", "invalid_grant", false),
+    ] {
+        let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+        {
+            let mut idp = idp.lock().expect("the provider");
+            idp.client = client;
+            idp.refresh = Refresh::Answer(400, json!({ "error": grant }));
+        }
+        let app = server(state.path(), &idp, &[]);
+        let answer = crate::sso::provider::test(&app.settings, &app.sso_flows, "oidc").await;
+        assert_eq!(answer["ok"], passes, "{client}, {grant}: {answer}");
+        let told = answer["error"].as_str().unwrap_or_default();
+        assert_eq!(told.contains("client secret"), !passes, "{told}");
+    }
+}
+
+#[tokio::test]
 async fn the_oidc_test_says_whether_refresh_tokens_are_asked_for() {
     let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
     let app = server(state.path(), &idp, &[]);
