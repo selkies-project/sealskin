@@ -18,6 +18,7 @@ import { autoHomeName, bestHome, clusterOf, gpuOf, homeAllowed, nodesFor, type C
 import { gpuChoices, gpuRequest, savedGpu } from '../lib/gpus.ts';
 import { sessionsOutOfReach } from '../lib/session-origin.ts';
 import { randomUuid } from '../lib/uuid.ts';
+import { apiError } from '../lib/api-error.ts';
 import { fields, isRecord, listOf, messageOf, recordsOf, stringOr, type Fields } from '../lib/narrow.ts';
 
 let t: Translator;
@@ -101,6 +102,7 @@ const compact = (): boolean => Boolean(info) && (info?.shell === 'mobile'
 
 function setStatus(message: string, isError = false): void {
   statusDiv.textContent = message;
+  statusDiv.title = message;
   statusDiv.style.color = isError ? 'var(--color-danger-text)' : 'var(--text-muted)';
 }
 
@@ -117,10 +119,7 @@ function setContextualStatus(): void {
   } else if (sealskinContext.action === 'server-file' && sealskinContext.filename) {
     message = t('popup.status.openingServerFile', { filename: sealskinContext.filename });
   }
-  if (message) {
-    setStatus(message);
-    statusDiv.title = message;
-  }
+  if (message) setStatus(message);
 }
 
 function showView(viewName: string): void {
@@ -503,7 +502,7 @@ async function handleMoveHome(): Promise<void> {
     cluster = clusterOf(await secureFetch('/api/cluster', { method: 'GET' }));
     setStatus(t('popup.status.movedHome', { home, node: nodeName(node) }));
   } catch (error) {
-    setStatus(t('popup.status.error', { message: messageOf(error) }), true);
+    setStatus(t('popup.status.error', { message: apiError(error).detail }), true);
   }
   moveHomeSelect.disabled = false;
   launchBtn.disabled = availableApps.length === 0;
@@ -521,7 +520,7 @@ function showAllowance(given: unknown): void {
 }
 
 // What a shell answers when it cannot open a session, in the user's words.
-const shellError = (error: unknown): string | undefined => (messageOf(error) === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : messageOf(error));
+const shellError = (error: unknown): string | undefined => (messageOf(error) === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : apiError(error).detail);
 
 async function reopenOrFocusSession(session: unknown): Promise<void> {
   try {
@@ -554,7 +553,7 @@ async function closeSession(sessionId: string): Promise<void> {
     }
   } catch (error) {
     console.error('Failed to close session:', error);
-    setStatus(t('popup.status.errorClosingSession', { message: messageOf(error) || t('common.error') }), true);
+    setStatus(t('popup.status.errorClosingSession', { message: apiError(error).detail || t('common.error') }), true);
     closeButton.disabled = false;
     closeButton.innerHTML = '<i class="fas fa-times"></i>';
   }
@@ -596,7 +595,7 @@ async function handleSendFileToSession(sessionId: string): Promise<void> {
     const session = activeSessions.find((s) => s.session_id === sessionId);
     void reopenOrFocusSession(session);
   } catch (error) {
-    setStatus(t('popup.status.errorSendingFile', { message: messageOf(error) }), true);
+    setStatus(t('popup.status.errorSendingFile', { message: apiError(error).detail }), true);
   } finally {
     uploadProgressContainer.style.display = 'none';
   }
@@ -615,7 +614,7 @@ async function openWith(session: Fields): Promise<void> {
     try {
       await secureFetch(`/api/sessions/${String(session.session_id)}/open_url`, { method: 'POST', body: JSON.stringify({ url: sealskinContext.targetUrl }) });
     } catch (error) {
-      setStatus(t('popup.status.error', { message: messageOf(error) }), true);
+      setStatus(t('popup.status.error', { message: apiError(error).detail }), true);
       return;
     }
   }
@@ -651,7 +650,7 @@ async function handleUploadToStorage(): Promise<void> {
     uploadStorageSuccessContainer.style.display = 'block';
     setStatus(t('popup.status.uploadSuccess'));
   } catch (error) {
-    setStatus(t('popup.status.error', { message: messageOf(error) }), true);
+    setStatus(t('popup.status.error', { message: apiError(error).detail }), true);
     uploadStorageBtn.disabled = false;
     uploadStorageSpinner.style.display = 'none';
     uploadStorageBtnText.textContent = t('popup.uploadStorageView.uploadButton');
@@ -1025,7 +1024,7 @@ async function init(): Promise<void> {
 
     setContextualStatus();
   } catch (error) {
-    setStatus(t('popup.status.error', { message: messageOf(error) }), true);
+    setStatus(t('popup.status.error', { message: apiError(error).detail }), true);
     showView('launch');
     launchBtn.disabled = true;
   }
