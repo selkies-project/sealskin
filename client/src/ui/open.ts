@@ -27,6 +27,8 @@ import { byId as $, textOf } from '../lib/elements.ts';
 import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
 import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
+import { namedBy, probeSessionOrigin } from '../lib/session-origin.ts';
+import { sessionAddress } from '../lib/tab-address.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { gpuRequest } from '../lib/gpus.ts';
 import { GATEWAY_STATUSES } from '../lib/api-error.ts';
@@ -96,15 +98,24 @@ function toSignIn(): void {
   location.replace(`/?next=${encodeURIComponent(location.pathname + location.search)}`);
 }
 
-/** Take this tab to a session, whose address the server names as a path on this origin. */
-function go(url: unknown): void {
-  const target = new URL(String(url), location.href);
-  if (target.origin !== location.origin) {
+/** The names sessions open on apart from the web app, null where this browser reaches none; undefined where the server serves them on this origin. */
+let sessionNames: Promise<string | null> | undefined;
+
+/**
+ * Take this tab to a session, on the origin that serves it.
+ * @param session Its `session_id`, and `session_url`, which the server names as a path.
+ */
+async function go(session: Fields): Promise<void> {
+  const names = await sessionNames;
+  let href: string;
+  try {
+    href = sessionAddress(location.hostname, location.port || '443', session.session_id, session.session_url, names);
+  } catch (error) {
     view.fail(t('web.launch.failed'));
     return;
   }
   view.finish();
-  location.replace(location.origin + target.pathname + target.search + target.hash);
+  location.replace(href);
 }
 
 /** The storage directory the address names, as the launcher names it: `auto` is the application's own. */
@@ -178,9 +189,9 @@ async function homeDirs(): Promise<unknown[]> {
  * @param app The application.
  * @param status The server's status for the user.
  * @param home The storage directory, as `wantedHome` names it.
- * @returns The session's address, as the server names it.
+ * @returns The session, with its `session_id` and `session_url`.
  */
-async function launch(app: Fields, status: Fields, home: string): Promise<unknown> {
+async function launch(app: Fields, status: Fields, home: string): Promise<Fields> {
   const id = crypto.randomUUID();
   const key = rememberKey(home);
   if (home !== 'cleanroom' && home.startsWith('auto-') && !app.is_meta_app) {
@@ -223,7 +234,7 @@ async function launch(app: Fields, status: Fields, home: string): Promise<unknow
   try {
     const result = await Promise.race([request, following]);
     remember(key, null);
-    return fields(result).session_url;
+    return fields(result);
   } catch (error) {
     remember(key, null);
     throw error;
@@ -257,6 +268,9 @@ async function start(): Promise<void> {
       view.fail(t('web.open.notYours'));
       return;
     }
+    if (status.session_isolation) sessionNames = probeSessionOrigin(location.hostname, location.port || '443', namedBy(status));
+    // Said before a session starts that this browser could not open.
+    if (await sessionNames === null) throw new Error(t('popup.status.noSessionOrigin'));
     document.title = t('web.open.title', { app: app.name });
     $('app-name').textContent = textOf(app.name);
     view.showLogo(stringOr(app.logo) || '').catch(() => {});
@@ -270,7 +284,7 @@ async function start(): Promise<void> {
       .sort((a, b) => Number(a.created_at) - Number(b.created_at) || String(a.session_id).localeCompare(String(b.session_id)));
     if (sessions.length) {
       view.show('attaching', {}, t('web.open.attaching'));
-      go(sessions[0].session_url);
+      await go(sessions[0]);
       return;
     }
     const key = rememberKey(home);
@@ -279,14 +293,14 @@ async function start(): Promise<void> {
       try {
         const progress = await follow(pending, true);
         remember(key, null);
-        go(progress.session_url);
+        await go(progress);
         return;
       } catch (error) {
         if (statusOf(error) === 401) throw error;
         remember(key, null);
       }
     }
-    go(await launch(app, status, home));
+    await go(await launch(app, status, home));
   } catch (error) {
     if (statusOf(error) === 401) {
       toSignIn();
