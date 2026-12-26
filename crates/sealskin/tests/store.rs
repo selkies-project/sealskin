@@ -684,6 +684,33 @@ fn forgetting_the_last_home_keeps_one_another_node_recorded_meanwhile() {
 }
 
 #[test]
+fn a_change_to_the_keys_that_another_node_overtook_is_made_again() {
+    let _turn = one_at_a_time();
+    let state = tempfile::tempdir().expect("a directory");
+    let bucket = Arc::new(Bucket::default());
+    let endpoint = bucket.start();
+    store::install(Some(store_on(&endpoint, state.path())));
+    let cluster = state.path().join("cluster_path");
+    let path = cluster.join(sealskin::application_keys::YAML_NAME);
+    let key = |user: &str| json!({ "user": user, "hash": "h" });
+    sealskin::persistence::write_yaml(&path, &json!({ "keys": { "a": key("alice") } }))
+        .expect("written");
+    // Another node makes a key while this one still holds the records it wrote for fresh.
+    held(&bucket.objects).insert(
+        format!("prod/cluster/{}", sealskin::application_keys::YAML_NAME),
+        b"keys:\n  a:\n    user: alice\n    hash: h\n  b:\n    user: bob\n    hash: h\n".to_vec(),
+    );
+    let mut keys = sealskin::application_keys::Keys::new(&cluster, &state.path().to_string_lossy());
+    assert_eq!(keys.revoke_all("alice").expect("revoked"), 1);
+    assert_eq!(
+        sealskin::persistence::read_yaml(&path).expect("read"),
+        json!({ "keys": { "b": key("bob") } }),
+        "the user's key is gone, and the one made meanwhile stays"
+    );
+    store::install(None);
+}
+
+#[test]
 fn a_deleted_template_leaves_the_shared_store_too() {
     let _turn = one_at_a_time();
     let state = tempfile::tempdir().expect("a directory");

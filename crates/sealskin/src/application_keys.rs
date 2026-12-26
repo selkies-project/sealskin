@@ -614,11 +614,19 @@ impl Keys {
         persistence::write_yaml(&self.path, &json!({ "keys": self.keys }))
     }
 
-    /// Apply a change to the records as the file holds them now, and write them back.
-    fn mutate(&mut self, change: impl FnOnce(&mut Map<String, Value>)) -> io::Result<()> {
+    /// Apply a change to the records as the file holds them now, and write them back; once more
+    /// where another node wrote them in between, as it does with each use of a key.
+    fn mutate(&mut self, mut change: impl FnMut(&mut Map<String, Value>)) -> io::Result<()> {
         self.load()?;
         change(&mut self.keys);
-        self.save()
+        match self.save() {
+            Err(error) if error.to_string() == crate::store::CONFLICT => {
+                self.load()?;
+                change(&mut self.keys);
+                self.save()
+            }
+            saved => saved,
+        }
     }
 
     /// The records of the built-in administrator's keys.
@@ -685,7 +693,7 @@ impl Keys {
                     !(record.get("user").and_then(Value::as_str) == Some(users::ADMIN)
                         && record.get("name").and_then(Value::as_str) == Some(ENV_KEY_NAME))
                 });
-                keys.insert(env_id, record(ENV_KEY_NAME, env_hash));
+                keys.insert(env_id.clone(), record(ENV_KEY_NAME, env_hash.clone()));
             });
         }
         if !env_records.is_empty() {
@@ -706,7 +714,7 @@ impl Keys {
                 .values()
                 .any(|record| record.get("user").and_then(Value::as_str) == Some(users::ADMIN));
             if !has_root {
-                keys.insert(id.clone(), made);
+                keys.insert(id.clone(), made.clone());
             }
         });
         if let Err(error) = added {
