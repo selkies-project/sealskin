@@ -22,6 +22,7 @@ Create a client under **Clients**:
 | Client authentication | On |
 | Authentication flow | Standard flow |
 | Valid redirect URIs | `https://sealskin.example.com/api/auth/oidc/callback` |
+| Front channel logout | Off (the **Settings** tab of the saved client; the two fields below show only then) |
 | Backchannel logout URL | `https://sealskin.example.com/api/auth/oidc/backchannel-logout` |
 | Backchannel logout session required | On |
 

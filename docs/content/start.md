@@ -106,7 +106,8 @@ A few things about this file are not negotiable:
   joins, with the node's router beside them, so the container's user must be
   allowed to use the socket. A server run on the host rather than in a
   container, or an engine without macvlan networks, keeps its sessions on its
-  network, not isolated from one another, and the log warns of it at startup.
+  network, not isolated from one another, and the log warns of it at startup (of
+  macvlan at the first launch, which is when the engine refuses it).
   The router filters with nftables, so on a kernel without it every
   launch is refused, naming the router, until
   `SEALSKIN_SESSION_SUBNETS=none` keeps sessions on the server's network as
@@ -281,7 +282,9 @@ session:
    generate a key pair; the resulting configuration file is shown once, for
    you to hand to the user, who imports it exactly as you imported
    `admin.json`. Each user's permissions (storage, sharing, GPU, hardening,
-   limits) are set here or through **Groups**.
+   limits) are set here or through **Groups**. The web app shows no such
+   file: a user made there signs in through an identity provider, so make the
+   others in the extension or the mobile app.
 
 [Administration](administration.md) describes every panel.
 
