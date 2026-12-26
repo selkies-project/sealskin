@@ -134,7 +134,9 @@ each launch ends after a minute with "Container failed to become ready in
 time." So it does with `:Z`, which keeps the files for one container. The line
 of the socket stays as it is: with a `:z` there, systemd can no longer restart
 `podman.socket`. The rootless setup needs the same two changes. All of this
-was tried on Fedora 45.
+was tried on Fedora 45. The `:z` changes the label of every file below the two
+directories, so give the server directories of its own, never a home directory
+or one of the system's.
 
 ## Rootless
 
@@ -205,7 +207,9 @@ virtual machine, with an update to it. The two files:
   ```
 
   In `/etc/containers/storage.conf` the same lines would keep a user's own
-  Podman from starting.
+  Podman from starting. Podman 5, which SteamOS 3.8 ships, does not read the
+  other file: there `/etc/containers/storage.conf` is the place, with
+  `/etc/containers/storage.conf` added to the list above.
 * `/config` and `/storage` are directories under `/home`.
 
 The render node of the APU is open to all on SteamOS, so a rootless server
