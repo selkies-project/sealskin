@@ -9,9 +9,11 @@ import { openPage, settle } from './page-dom.ts';
 
 const recipe = { id: 'r1', name: 'Tools', base_app_id: 'gimp', base_name: 'GIMP', version: 1, mode: 'guided', steps: [], versions: [{ version: 1 }] };
 const baked = (state: string): object => ({ app_id: 'a1', app_name: 'GIMP tools', recipe_id: 'r1', version: 1, enabled: true, status: { state, build: 'b1', built_at: 1 } });
+// The page's own does not keep a test running past a second, for which Node 22 ends it.
+const after = setTimeout;
 const page = openPage('options.html', {});
 page.get('#Bakery').classList.add('active');
-const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+const wait = (ms: number): Promise<void> => new Promise((resolve) => { after(resolve, ms); });
 
 void test('a build is followed over a lost answer to what became of it', async () => {
   const list = (state: string): object => ({ available: true, recipes: [recipe], apps: [baked(state)], families: {}, others: [] });
