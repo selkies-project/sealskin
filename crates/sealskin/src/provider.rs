@@ -2289,6 +2289,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_launch_raises_the_link_taken_down_while_the_session_starts() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        engine.lock().expect("not poisoned").helpers_print = Some("");
+        let _engine = engine_stand(&engine).await;
+        // A full queue leaves a connection without an answer, as a link that is down does.
+        let (port, socket) = kept_port();
+        let listener = socket.listen(0).expect("listening");
+        let silent = listener.local_addr().expect("an address");
+        let _queued = tokio::net::TcpStream::connect(silent)
+            .await
+            .expect("the one it holds");
+        let raised = async {
+            loop {
+                let helpers = made_of(&engine.lock().expect("not poisoned"), "helper");
+                if let Some(look) = helpers.into_iter().find(|helper| helper["Cmd"][0] == "sh") {
+                    return look;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        };
+        let spec = spec(port, json!({}), None);
+        let look = tokio::select! {
+            _ = launched_from(SESSION, &spec, container_host(), "10.232.0.0/16") => None,
+            look = raised => Some(look),
+        };
+        let look = look.expect("its link is looked at before the launch gives up");
+        assert_eq!(look["HostConfig"]["NetworkMode"], "host");
+        assert_eq!(look["Cmd"][4], "dm-sealskin-ses");
+    }
+
+    #[tokio::test]
     async fn a_route_the_engine_may_not_set_is_left_out() {
         // What the helper says -> how often three passes ask it.
         for (range, why, asked) in [
@@ -3903,16 +3935,29 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
         ));
     }
     let port = config["port"].clone();
+    let asked = std::sync::atomic::AtomicU32::new(0);
     let current_ip = || async {
-        client
+        let container = client
             .call(
                 Method::GET,
                 &format!("/containers/{}/json", escaped(&container_id)),
                 None,
             )
             .await
-            .map(|container| container_ip(&container, &host.address).filter(|ip| !ip.is_empty()))
-            .map_err(|failure| failure.to_string())
+            .map_err(|failure| failure.to_string())?;
+        let ip = container_ip(&container, &host.address).filter(|ip| !ip.is_empty());
+        // The passes look at the links of sessions that are ready: every third try looks at that of
+        // one that does not get there.
+        if asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 3 == 2
+            && let Some(address) = ip
+                .as_deref()
+                .and_then(|ip| host_port(ip, &port).parse().ok())
+            && let Err(failure) =
+                networks::raise_link_of(&client, &host, &router, session_id, address).await
+        {
+            log::warn!("[{session_id}] Could not look at the link of its network: {failure}");
+        }
+        Ok(ip)
     };
     let ready = wait_until_ready(
         current_ip,

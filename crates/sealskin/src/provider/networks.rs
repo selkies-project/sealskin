@@ -1291,8 +1291,37 @@ pub async fn raise_links(
         *looked_at = silent;
         new
     };
+    raise(client, host, router, &cut_off).await
+}
+
+/// [`raise_links`] for a session that is not ready yet, which the passes do not ask: something may
+/// have taken its link down while it started.
+///
+/// # Errors
+///
+/// The engine's refusals.
+pub async fn raise_link_of(
+    client: &Client,
+    host: &Host,
+    router: &Router<'_>,
+    session_id: &str,
+    address: std::net::SocketAddr,
+) -> Result<(), Failure> {
+    if !server_is_container(host) || client.is_podman().await || answers(address).await {
+        return Ok(());
+    }
+    raise(client, host, router, &[session_id.to_owned()]).await
+}
+
+/// Raise the links under the networks of the sessions `cut_off` that are down.
+async fn raise(
+    client: &Client,
+    host: &Host,
+    router: &Router<'_>,
+    cut_off: &[String],
+) -> Result<(), Failure> {
     let mut links = Vec::new();
-    for session_id in &cut_off {
+    for session_id in cut_off {
         for name in listed(client, host, Some(session_id)).await? {
             let network = inspect(client, "networks", &name)
                 .await?
