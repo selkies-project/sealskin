@@ -285,6 +285,31 @@ void test('a chunk that is stuck on its way does not hold the canceling up', asy
   assert.equal(shownStatus(), 'files.uploadStatus.canceled');
 });
 
+void test('an upload that is canceled or fails gives its place up, and one being put together keeps it', async () => {
+  const freed = (id: string): number => asked(`/api/upload/${id}`);
+  let ids = 0;
+  answers['/api/upload/initiate'] = async () => { await settle(40); return { upload_id: `gone-${++ids}` }; };
+  answers['/api/upload/chunk'] = () => new Promise(() => {});
+  // Canceled while it begins, and with a chunk on its way.
+  for (const wait of [10, 80]) {
+    pick('file-upload-input', [new File(['x'], 'x.txt')]);
+    await settle(wait);
+    element('cancel-upload-btn').send('click');
+    await settle(80);
+  }
+  answers['/api/upload/chunk'] = () => Promise.reject(new Error('HTTP error! status: 413 - '));
+  pick('file-upload-input', [new File(['x'], 'x.txt')]);
+  await settle(100);
+  answers['/api/upload/chunk'] = () => ({});
+  const place = `/api/files/upload_to_dir/work`;
+  const before = answers[place];
+  answers[place] = () => Promise.reject(new Error('HTTP error! status: 504 - '));
+  pick('file-upload-input', [new File(['x'], 'x.txt')]);
+  await settle(100);
+  if (before) answers[place] = before; else delete answers[place];
+  assert.deepEqual([1, 2, 3, 4].map((id) => freed(`gone-${id}`)), [1, 1, 1, 0]);
+});
+
 /** Tick a file of the list. */
 function select(path: string): void {
   const box = new Stand('input');

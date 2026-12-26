@@ -185,14 +185,15 @@ function shareBaseUrl(): string {
 
 // --- API CALLS ---
 
-async function fetchHomeDirs(): Promise<string[]> {
+/** Read the user's home directories; null where the server does not tell them. */
+async function fetchHomeDirs(): Promise<string[] | null> {
   try {
     const data = fields(await secureFetch('/api/homedirs', { method: 'GET' }));
     state.homeDirs = listOf(data.home_dirs).filter((dir) => typeof dir === 'string');
     return state.homeDirs;
   } catch (error) {
     displayStatus(t('files.status.homeDirLoadFailed', { error: messageOf(error) }), true);
-    return [];
+    return null;
   }
 }
 
@@ -776,14 +777,23 @@ async function uploadAll(home: string, tasks: UploadTask[]): Promise<void> {
   void fetchFiles();
 }
 
+/** Have the server free the place of an upload that ends here, which it otherwise keeps for half an hour. */
+function giveUp(begun: Promise<unknown>): void {
+  // One canceled as it begins has its id later.
+  begun.then((id) => secureFetch(`/api/upload/${String(id)}`, { method: 'DELETE' })).catch(() => {});
+}
+
 async function uploadFile(uploadId: string, home: string, { file, path }: UploadTask, canceled: AbortSignal): Promise<void> {
   // Canceled, a chunk that is stuck on its way is not waited for.
   const gone = new Promise<never>((_, reject) => { canceled.addEventListener('abort', () => reject(new Error('canceled'))); });
   gone.catch(() => {});
+  let begun: Promise<unknown> | null = null;
+  let finalizing = false;
   try {
     canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'initiating', 0);
-    const serverUploadId = await Promise.race([beginUpload(file.name, file.size), gone]);
+    begun = beginUpload(file.name, file.size);
+    const serverUploadId = await Promise.race([begun, gone]);
 
     const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
     for (let i = 0; i < totalChunks; i++) {
@@ -795,6 +805,7 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
 
     canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'finalizing', 98);
+    finalizing = true;
     // The server puts a large file together, which takes it a while. It goes on where a proxy waits no longer (504): asked again, it would begin anew beside that.
     await pastGateway(() => secureFetch(`/api/files/upload_to_dir/${home}`, {
       method: 'POST',
@@ -803,6 +814,8 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
 
     updateUploadStatus(uploadId, 'completed', 100);
   } catch (error) {
+    // The server may still be putting the file together where the answer alone was lost.
+    if (begun && (canceled.aborted || !finalizing)) giveUp(begun);
     if (canceled.aborted) {
       updateUploadStatus(uploadId, 'canceled', state.uploadQueue.get(uploadId)?.progress || 0);
       return;
@@ -946,10 +959,11 @@ async function init(): Promise<void> {
   }
 
   const homeDirs = await fetchHomeDirs();
-  if (homeDirs.length > 0 || config.username === 'admin') {
+  // The shared files are there before the first home is.
+  if (homeDirs) {
     const urlParams = new URLSearchParams(window.location.search);
     const homeFromUrl = urlParams.get('home');
-    state.currentHome = homeFromUrl !== null && homeDirs.includes(homeFromUrl) ? homeFromUrl : (homeDirs.includes('Desktop') ? 'Desktop' : (homeDirs[0] ?? null));
+    state.currentHome = homeFromUrl !== null && homeDirs.includes(homeFromUrl) ? homeFromUrl : (homeDirs.includes('Desktop') ? 'Desktop' : (homeDirs[0] ?? SPECIAL_HOME));
     switchView('files', state.currentHome);
   } else {
     renderSidebar();
