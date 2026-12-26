@@ -1423,6 +1423,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let isWebcamOn = false;
     // Why the last capture came without a camera.
     let cameraRefusal = '';
+    // The camera's button pressed again while the camera was being opened for it.
+    let cameraCalledOff = false;
     let preferredMicId = localStorage.getItem('collab_preferredMicId') || null;
     let preferredCamId = localStorage.getItem('collab_preferredCamId') || null;
     let localAudioAnalyser: AnalyserNode | null = null;
@@ -1750,6 +1752,70 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
+    const capture = async (audio: boolean, video: boolean): Promise<MediaStream> => {
+        // A device chosen once may be unplugged by now: asked for strictly first, then as a wish.
+        const chosen = (id: string | null, strict: boolean): ConstrainDOMString | undefined => (id ? (strict ? { exact: id } : { ideal: id }) : undefined);
+        const audioConstraints = (strict: boolean): MediaTrackConstraints => ({
+            deviceId: chosen(preferredMicId, strict),
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            sampleRate: 48000,
+            channelCount: 1,
+        });
+
+        const videoConstraints = (strict: boolean): MediaTrackConstraints => ({
+            deviceId: chosen(preferredCamId, strict),
+            width: WEBCAM_WIDTH,
+            height: WEBCAM_HEIGHT,
+            frameRate: 30
+        });
+
+        const asked = (strict: boolean): MediaStreamConstraints => ({
+            audio: audio && audioConstraints(strict),
+            video: video && videoConstraints(strict),
+        });
+        try {
+            return await navigator.mediaDevices.getUserMedia(asked(true));
+        } catch (err) {
+            const gone = isRecord(err) && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError');
+            if (!gone || (!preferredMicId && !preferredCamId)) throw err;
+            return navigator.mediaDevices.getUserMedia(asked(false));
+        }
+    };
+
+    const showLocalVideo = (stream: MediaStream): void => {
+        localVideo.srcObject = stream;
+        localVideo.onloadedmetadata = () => {
+            localVideo.play().catch(e => console.warn("Local video autoplay was blocked.", e));
+        };
+    };
+
+    const mediaRefused = (err: unknown): false => {
+        console.error("Error getting user media:", err);
+        showNotice(t('alerts.mediaAccessError', { message: messageOf(err) }));
+        return false;
+    };
+
+    // Opens the camera beside a microphone that goes on as it is.
+    const startCamera = async (): Promise<boolean> => {
+        try {
+            const [track] = (await capture(false, true)).getVideoTracks();
+            // The session may have ended meanwhile.
+            if (!localStream) {
+                track.stop();
+                return false;
+            }
+            track.enabled = false;
+            localStream.addTrack(track);
+            showLocalVideo(localStream);
+            await setupVideoEncoder();
+            return true;
+        } catch (err) {
+            return mediaRefused(err);
+        }
+    };
+
     // `quiet` skips the error when the one device the rules allow is missing, as on joining.
     const startMedia = async (quiet = false): Promise<boolean> => {
         if (COLLAB_DATA.userPermission === 'readonly' || (!RULES.webcams && !RULES.microphones)) {
@@ -1762,42 +1828,11 @@ document.addEventListener('DOMContentLoaded', () => {
         claimRecordingAudioSession();
 
         try {
-            // A device chosen once may be unplugged by now: asked for strictly first, then as a wish.
-            const chosen = (id: string | null, strict: boolean): ConstrainDOMString | undefined => (id ? (strict ? { exact: id } : { ideal: id }) : undefined);
-            const audioConstraints = (strict: boolean): MediaTrackConstraints => ({
-                deviceId: chosen(preferredMicId, strict),
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true,
-                sampleRate: 48000,
-                channelCount: 1,
-            });
-
-            const videoConstraints = (strict: boolean): MediaTrackConstraints => ({
-                deviceId: chosen(preferredCamId, strict),
-                width: WEBCAM_WIDTH,
-                height: WEBCAM_HEIGHT,
-                frameRate: 30
-            });
-
-            const capture = async (video: boolean): Promise<MediaStream> => {
-                const asked = (strict: boolean): MediaStreamConstraints => ({
-                    audio: audio && audioConstraints(strict),
-                    video: video && videoConstraints(strict),
-                });
-                try {
-                    return await navigator.mediaDevices.getUserMedia(asked(true));
-                } catch (err) {
-                    const gone = isRecord(err) && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError');
-                    if (!gone || (!preferredMicId && !preferredCamId)) throw err;
-                    return navigator.mediaDevices.getUserMedia(asked(false));
-                }
-            };
             const audio = RULES.microphones;
             cameraRefusal = '';
             let stream: MediaStream;
             try {
-                stream = await capture(RULES.webcams);
+                stream = await capture(audio, RULES.webcams);
             } catch (err) {
                 if (!audio && quiet) {
                     console.warn('[Media] no camera to join with:', err);
@@ -1805,17 +1840,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 if (!audio || !RULES.webcams) throw err;
                 cameraRefusal = messageOf(err) ?? String(err);
-                stream = await capture(false);
+                stream = await capture(audio, false);
             }
             localStream = stream;
             const hasAudio = stream.getAudioTracks().length > 0;
 
-            if (stream.getVideoTracks().length > 0) {
-                localVideo.srcObject = stream;
-                localVideo.onloadedmetadata = () => {
-                    localVideo.play().catch(e => console.warn("Local video autoplay was blocked.", e));
-                };
-            }
+            if (stream.getVideoTracks().length > 0) showLocalVideo(stream);
 
             closeLocalAudioContext();
             localSpeakingData = null;
@@ -1841,15 +1871,14 @@ document.addEventListener('DOMContentLoaded', () => {
             mediaInitialized = true;
             return true;
         } catch (err) {
-            console.error("Error getting user media:", err);
-            showNotice(t('alerts.mediaAccessError', { message: messageOf(err) }));
             mediaInitialized = false;
-            return false;
+            return mediaRefused(err);
         }
     };
 
     const handleMediaToggle = async (type: 'mic' | 'video'): Promise<void> => {
         if (isInitializingMedia) {
+            if (type === 'video') cameraCalledOff = !cameraCalledOff;
             console.warn("Media initialization is already in progress. Please wait.");
             return;
         }
@@ -1858,17 +1887,21 @@ document.addEventListener('DOMContentLoaded', () => {
         if ((type === 'mic' && !RULES.microphones) || (type === 'video' && !RULES.webcams)) return;
         unlockAllAudio();
 
-        // Joined with the microphone alone, the camera is asked for again: it may be allowed or plugged in by now.
+        // The camera was given back when it went off, or the room was joined with the microphone alone and it may be allowed or plugged in by now.
         const lacksCamera = type === 'video' && !localStream?.getVideoTracks().length;
-        if (!mediaInitialized || lacksCamera) {
+        const opens = !mediaInitialized || lacksCamera;
+        if (opens) {
             isInitializingMedia = true;
+            cameraCalledOff = false;
+            let ready: boolean;
             try {
-                const success = await startMedia();
-                if (!success) {
-                    return;
-                }
+                ready = await (mediaInitialized ? startCamera() : startMedia());
             } finally {
                 isInitializingMedia = false;
+            }
+            if (!ready || (type === 'video' && cameraCalledOff)) {
+                void giveCameraBack();
+                return;
             }
         }
 
@@ -1889,6 +1922,34 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         updateMediaButtonUI();
+        // A press for the microphone gives back only the camera it opened itself: on joining, the camera goes on a second later.
+        if (!isWebcamOn && (opens || type === 'video')) void giveCameraBack();
+    };
+
+    const stopVideo = (): void => {
+        // Unwinds whatever the processor owns beyond the track itself: the worker's
+        // cloned track, or the shim's hidden <video>.
+        if (videoProcessor) videoProcessor.close();
+        videoProcessor = null;
+        if (videoEncoder && videoEncoder.state !== 'closed') videoEncoder.close();
+        videoEncoder = null;
+    };
+
+    // A disabled track still holds the camera, with its light on, so a camera that is off is given back.
+    // Not where the browser would ask the user again the next time: there the track stays.
+    const giveCameraBack = async (): Promise<void> => {
+        const track = localStream?.getVideoTracks()[0];
+        if (!track) return;
+        try {
+            if ((await navigator.permissions.query({ name: 'camera' })).state !== 'granted') return;
+        } catch (err) {
+            // Not every browser knows the name.
+            return;
+        }
+        if (isWebcamOn || !localStream?.getVideoTracks().includes(track)) return;
+        track.stop();
+        localStream.removeTrack(track);
+        stopVideo();
     };
 
     const stopMedia = (): void => {
@@ -1896,15 +1957,11 @@ document.addEventListener('DOMContentLoaded', () => {
             localStream.getTracks().forEach(track => track.stop());
             localStream = null;
         }
-        // Unwinds whatever the processor owns beyond the track itself: the worker's
-        // cloned track, or the shim's hidden <video> / AudioContext.
-        if (videoProcessor) videoProcessor.close();
+        stopVideo();
+        // The shim's AudioContext goes with its processor.
         if (audioProcessor) audioProcessor.close();
-        videoProcessor = null;
         audioProcessor = null;
-        if (videoEncoder && videoEncoder.state !== 'closed') videoEncoder.close();
         if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
-        videoEncoder = null;
         audioEncoder = null;
         localAudioAnalyser = null;
         localSpeakingData = null;
@@ -1924,6 +1981,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } finally {
             isInitializingMedia = false;
         }
+        if (!isWebcamOn) void giveCameraBack();
     };
 
     const composeCanvas = typeof OffscreenCanvas !== 'undefined'

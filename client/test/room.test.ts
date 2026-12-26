@@ -42,22 +42,37 @@ class Track {
   constructor(kind: string) { this.kind = kind; Track.all.push(this); }
   stop(): void { this.readyState = 'ended'; }
 }
-/** What the browser has to offer, and what it was asked for. */
-const devices = { camera: true, known: '', asked: [] as unknown[] };
+/** What the browser hands out for them. */
+class Stream {
+  tracks: Track[];
+  constructor(tracks: Track[]) { this.tracks = tracks; }
+  getTracks(): Track[] { return [...this.tracks]; }
+  getAudioTracks(): Track[] { return this.tracks.filter(({ kind }) => kind === 'audio'); }
+  getVideoTracks(): Track[] { return this.tracks.filter(({ kind }) => kind === 'video'); }
+  addTrack(track: Track): void { this.tracks.push(track); }
+  removeTrack(track: Track): void { this.tracks = this.tracks.filter((held) => held !== track); }
+}
+/** What the browser has to offer, how it stands with the camera, how long it takes to open, and what it was asked for. */
+const devices = { camera: true, known: '', permission: 'granted', opening: Promise.resolve(), asked: [] as unknown[] };
 const mediaDevices = {
-  getUserMedia(asked: unknown): Promise<object> {
+  async getUserMedia(asked: unknown): Promise<Stream> {
     devices.asked.push(asked);
+    await devices.opening;
     const { audio, video } = fields(asked);
     for (const kind of [audio, video]) {
       const wanted = fields(fields(kind).deviceId).exact;
-      if (wanted && wanted !== devices.known) return Promise.reject(Object.assign(new Error(''), { name: 'OverconstrainedError' }));
+      if (wanted && wanted !== devices.known) throw Object.assign(new Error(''), { name: 'OverconstrainedError' });
     }
-    if (video && !devices.camera) return Promise.reject(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
-    const tracks = [...(audio ? [new Track('audio')] : []), ...(video ? [new Track('video')] : [])];
-    const of = (kind: string): Track[] => tracks.filter((track) => track.kind === kind);
-    return Promise.resolve({ getTracks: () => tracks, getAudioTracks: () => of('audio'), getVideoTracks: () => of('video') });
+    if (video && !devices.camera) throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+    return new Stream([...(audio ? [new Track('audio')] : []), ...(video ? [new Track('video')] : [])]);
   },
   enumerateDevices: () => Promise.resolve([]),
+};
+const permissions = {
+  async query({ name }: { name: string }): Promise<object> {
+    if (name !== 'camera' || devices.permission === 'unknown') throw new TypeError(`'${name}' is no permission`);
+    return { state: devices.permission };
+  },
 };
 const network = { onLine: true };
 const windowListeners = new Map<string, () => void>();
@@ -67,7 +82,7 @@ const node = { connect() {}, disconnect() {} };
 
 before(async () => {
   Object.assign(console, { log() {}, info() {}, warn() {}, error() {} });
-  Object.defineProperty(globalThis, 'navigator', { value: Object.assign(network, { language: 'en', mediaDevices, clipboard: { writeText: () => Promise.resolve() } }), configurable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: Object.assign(network, { language: 'en', mediaDevices, permissions, clipboard: { writeText: () => Promise.resolve() } }), configurable: true });
   Object.assign(fields(globalThis).window ?? {}, {
     COLLAB_DATA: { sessionId: 's', userRole: 'controller', userToken: 'me', rules: {}, participantJoinUrl: '/join' },
     history: {}, AudioContext: class {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
@@ -164,4 +179,90 @@ void test('an invitation copied twice keeps the name of its button', async () =>
   invite.send('click');
   await settle(1300);
   assert.equal(invite.textContent, 'Collaborator Invite Link');
+});
+
+const running = (kind: string): Track[] => Track.all.filter((track) => track.kind === kind && track.readyState === 'live');
+/** What the camera's button shows, and how many cameras run. */
+const camera = (): unknown[] => [element('toggle-video-btn').attributes.get('aria-pressed'), running('video').length];
+async function press(): Promise<void> {
+  element('toggle-video-btn').send('click');
+  await settle(20);
+}
+
+void test('a camera that is off is given back, and asked for beside the microphone when it goes on again', async () => {
+  latest().open();
+  await settle(20);
+  const [microphone] = running('audio');
+  const before = told('video_state').length;
+  for (let round = 0; round < 2; round++) {
+    await press();
+    assert.deepEqual(camera(), ['false', 0]);
+    await press();
+    assert.deepEqual([...camera(), running('video')[0].enabled], ['true', 1, true]);
+    assert.equal(fields(devices.asked.at(-1)).audio, false);
+  }
+  assert.deepEqual(told('video_state').slice(before), [false, true, false, true]);
+  assert.deepEqual([running('audio').length, running('audio')[0] === microphone, microphone.enabled], [1, true, true]);
+});
+
+void test('the microphone muted while the room is being joined leaves the camera to go on', async () => {
+  Object.assign(element('username-input'), { value: 'Ada' });
+  await press();
+  devices.permission = 'prompt';
+  await press();
+  await press();
+  devices.permission = 'granted';
+  element('username-form').send('submit');
+  await settle(20);
+  element('toggle-mic-btn').send('click');
+  await settle(1100);
+  assert.deepEqual(camera(), ['true', 1]);
+  element('toggle-mic-btn').send('click');
+  await settle(20);
+});
+
+void test('a camera the browser would ask about again stays, disabled', async () => {
+  const [track] = running('video');
+  const asked = devices.asked.length;
+  for (const permission of ['prompt', 'denied', 'unknown']) {
+    devices.permission = permission;
+    await press();
+    assert.deepEqual([...camera(), track.enabled], ['false', 1, false], permission);
+    await press();
+    assert.deepEqual([...camera(), track.enabled], ['true', 1, true], permission);
+  }
+  assert.deepEqual([running('video')[0] === track, devices.asked.length], [true, asked]);
+  devices.permission = 'granted';
+});
+
+void test('a camera that does not come again is off for the button and the room, and one press brings it once it does', async () => {
+  await press();
+  const before = told('video_state').length;
+  devices.camera = false;
+  await press();
+  assert.deepEqual([...camera(), told('video_state').length], ['false', 0, before]);
+  devices.camera = true;
+  await press();
+  assert.deepEqual([...camera(), told('video_state').at(-1)], ['true', 1, true]);
+});
+
+void test('a camera called off while it is still opening does not stay on', async () => {
+  await press();
+  const before = told('video_state').length;
+  let come = (): void => {};
+  devices.opening = new Promise((resolve) => { come = resolve; });
+  await press();
+  await press();
+  come();
+  await settle(20);
+  assert.deepEqual([...camera(), told('video_state').length], ['false', 0, before]);
+});
+
+void test('a microphone chosen while the camera is off leaves the camera off', async () => {
+  const [before] = running('audio');
+  devices.known = 'headset';
+  element('audio-input-select').value = devices.known;
+  element('audio-input-select').send('change');
+  await settle(20);
+  assert.deepEqual([...camera(), running('audio').length, running('audio')[0] === before], ['false', 0, 1, false]);
 });
