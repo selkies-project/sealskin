@@ -74,7 +74,7 @@ fn refused_flow(failure: &Failure) -> Response {
 }
 
 /// The base address the browser reached this server on; `public_url` where it is set.
-fn base_url(app: &Shared, request: &Request) -> String {
+pub(super) fn base_url(app: &Shared, request: &Request) -> String {
     let public = app.settings.public_url.trim_end_matches('/');
     if public.is_empty() {
         format!(
