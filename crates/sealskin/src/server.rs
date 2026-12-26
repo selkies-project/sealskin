@@ -1068,13 +1068,18 @@ impl App {
     /// may request on Kubernetes, the stores' catalogs and autostart scripts fetched, the
     /// installed applications read and resolved, and their images asked after, which a Docker
     /// provider with no engine cannot answer; a node that runs no sessions asks for neither GPUs
-    /// nor images.
+    /// nor images. Where an earlier start has cached the catalogs, this one goes by them and the
+    /// stores are asked once it listens: with no way out, each would be waited for in vain.
+    ///
+    /// # Returns
+    ///
+    /// Whether it went by cached catalogs, which leaves their refresh to the caller.
     ///
     /// # Errors
     ///
     /// Installed applications whose images no engine answers for, or a GPU scan the API server
     /// did not answer.
-    pub async fn prepare(&self) -> Result<(), StartError> {
+    pub async fn prepare(&self) -> Result<bool, StartError> {
         let runs_sessions = crate::cluster::runs_sessions(&self.settings);
         if runs_sessions {
             self.find_gpus().await?;
@@ -1084,17 +1089,20 @@ impl App {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clear();
         }
-        log::info!("Populating app store cache...");
-        crate::catalog::refresh_store_caches(&self.catalog).await;
-        log::info!("Performing initial population of autostart script cache...");
-        crate::catalog::refresh_autostart_caches(&self.catalog).await;
+        let cached = self.catalog.write().await.load_cached();
+        if !cached {
+            log::info!("Populating app store cache...");
+            crate::catalog::refresh_store_caches(&self.catalog).await;
+            log::info!("Performing initial population of autostart script cache...");
+            crate::catalog::refresh_autostart_caches(&self.catalog).await;
+        }
         let mut catalog = self.catalog.write().await;
         catalog.load_installed();
         self.bakery
             .reload(&catalog)
             .map_err(failed(&self.settings.bakery_path))?;
         if !runs_sessions {
-            return Ok(());
+            return Ok(cached);
         }
         log::info!("Populating initial image metadata cache...");
         let mut images: Vec<String> = catalog
@@ -1110,7 +1118,7 @@ impl App {
             }
         }
         log::info!("Image metadata cache populated.");
-        Ok(())
+        Ok(cached)
     }
 
     /// Find the GPUs sessions may request, and warn of settings that leave others offered.
@@ -1834,6 +1842,45 @@ pub(crate) mod tests {
             assert_eq!(app.catalog.read().await.apps().count(), 1);
             assert_eq!(prepared.is_ok(), starts, "{roles}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_restart_goes_by_the_cached_catalogs_and_asks_no_store() {
+        let state = tempfile::tempdir().expect("a directory");
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = silent.local_addr().expect("an address").port();
+        let stores = state.path().join("storage/app_stores_path");
+        std::fs::create_dir_all(state.path().join("storage")).expect("a directory");
+        std::fs::write(
+            &stores,
+            serde_json::json!([{ "name": "Far", "url": format!("http://127.0.0.1:{port}/apps.yml") }])
+                .to_string(),
+        )
+        .expect("written");
+        // A frontend, which no engine keeps from starting.
+        let app = crate::api::tests::start_with(state.path(), &[("node_roles", "frontend")]);
+        // Connections are taken and never answered, as on a line that drops everything.
+        let first = tokio::time::timeout(std::time::Duration::from_millis(500), app.prepare());
+        assert!(
+            first.await.is_err(),
+            "the first start waits for its catalog"
+        );
+        let cache = app.catalog.read().await.cache_file("Far").expect("a file");
+        std::fs::write(
+            cache,
+            r#"{"apps": [{"id": "gimp", "name": "GIMP", "provider_config": {"image": "x", "autostart": true}}]}"#,
+        )
+        .expect("written");
+        let later = tokio::time::timeout(std::time::Duration::from_secs(5), app.prepare());
+        assert!(
+            later
+                .await
+                .expect("no store is waited for")
+                .expect("prepared")
+        );
+        assert_eq!(app.catalog.read().await.autostart_jobs().len(), 1);
     }
 
     #[test]

@@ -482,9 +482,14 @@ fn uvicorn_client(
     Some(if found.0.is_empty() { own } else { found })
 }
 
-/// Start the jobs the server runs on a timer, as the Python server's lifespan starts them.
-pub fn start_jobs(app: &Shared) {
+/// Start the jobs the server runs on a timer, as the Python server's lifespan starts them, and
+/// with `cached`, for a start on the store catalogs of an earlier one, the refresh of those.
+pub fn start_jobs(app: &Shared, cached: bool) {
     sessions::start_jobs(app);
+    if cached {
+        let app = app.clone();
+        tokio::spawn(async move { apps::refresh_stores(&app).await });
+    }
     apps::start_update_job(app);
     crate::prootapps::sync::reconcile(app);
     let baked = app.clone();

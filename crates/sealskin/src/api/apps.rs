@@ -476,6 +476,13 @@ pub(crate) async fn pull_and_cache(app: &Shared, image: &str) {
         .remove(image);
 }
 
+/// Fetch the stores' catalogs and autostart scripts again, and resolve what is installed by them.
+pub(super) async fn refresh_stores(app: &Shared) {
+    catalog::refresh_store_caches(&app.catalog).await;
+    catalog::refresh_autostart_caches(&app.catalog).await;
+    app.catalog.write().await.resolve_all();
+}
+
 /// Every `auto_update_interval_seconds` where `auto_update_apps` is on, as the Python server's
 /// `background_update_job`: idle crypto sessions dropped, the stores and autostart scripts fetched
 /// again, the images of applications that ask for it pulled, dangling images and unused web
@@ -491,9 +498,7 @@ pub(super) fn start_update_job(app: &Shared) {
             tokio::time::sleep(std::time::Duration::from_secs(seconds.max(1))).await;
             let ttl = u64::try_from(app.settings.crypto_session_ttl_seconds).unwrap_or(0);
             app.crypto.prune(std::time::Duration::from_secs(ttl));
-            catalog::refresh_store_caches(&app.catalog).await;
-            catalog::refresh_autostart_caches(&app.catalog).await;
-            app.catalog.write().await.resolve_all();
+            refresh_stores(&app).await;
             crate::log_as!(
                 "app.api",
                 info,

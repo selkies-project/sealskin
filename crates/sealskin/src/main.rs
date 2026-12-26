@@ -142,10 +142,10 @@ async fn listen(app: &Arc<App>, port: u16) -> Result<(), Box<dyn std::error::Err
             app.prepare().await
         } => prepared,
     };
-    if let Err(error) = prepared {
-        return Err(Box::new(startup_failed(error.0)));
+    match prepared {
+        Ok(cached) => sealskin::api::start_jobs(app, cached),
+        Err(error) => return Err(Box::new(startup_failed(error.0))),
     }
-    sealskin::api::start_jobs(app);
     // Every address, IPv6's and IPv4's, as uvicorn's `host=""` takes them; IPv4's alone where IPv6 is off.
     let listener = match tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port))
         .await

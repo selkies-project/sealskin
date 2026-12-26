@@ -246,7 +246,8 @@ user an administrator, as membership in a group that sets it does.
 The first start seeds it with the default store from
 `SEALSKIN_APP_RESOURCE_PATH`. Each store's YAML is downloaded into
 `app_stores_cache/` and refreshed by the auto-update job, or from the App
-Store panel. A store on a host that asks for a sign-in is fetched with the
+Store panel. A start goes by what is cached and refreshes it once the server
+answers. A store on a host that asks for a sign-in is fetched with the
 node's [netrc file](registries.md#hosts).
 
 ### App store catalogues

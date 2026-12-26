@@ -746,6 +746,22 @@ impl Catalog {
         Ok(processed)
     }
 
+    /// Read the entries from the catalogs an earlier start cached, where every store has one.
+    ///
+    /// # Returns
+    ///
+    /// Whether they were read: false where a store has yet to be fetched for the first time.
+    pub fn load_cached(&mut self) -> bool {
+        let cached = self.stores.iter().all(|store| {
+            self.cache_file(text(store, "name"))
+                .is_none_or(|path| path.exists())
+        });
+        if cached {
+            self.load_entries();
+        }
+        cached
+    }
+
     /// Parse every cached catalog into the entries the records resolve against.
     pub fn load_entries(&mut self) {
         let mut entries = IndexMap::new();
