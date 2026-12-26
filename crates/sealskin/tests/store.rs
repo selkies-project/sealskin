@@ -535,6 +535,51 @@ fn file_store_keeps_objects_where_the_settings_say_and_writes_conditionally() {
 }
 
 #[test]
+fn a_listing_reads_a_file_again_only_once_it_changed() {
+    /// The bytes this thread has read so far.
+    fn bytes_read() -> usize {
+        std::fs::read_to_string("/proc/thread-self/io")
+            .expect("the thread's counters")
+            .lines()
+            .find_map(|line| line.strip_prefix("rchar: ")?.parse().ok())
+            .expect("a count")
+    }
+    const SIZE: usize = 4 << 20;
+    let state = tempfile::tempdir().expect("a directory");
+    let settings = settings(state.path());
+    let files = store::FileStore::default();
+    let key = "files/alice/film";
+    let mut content = vec![1; SIZE];
+    let tag = files
+        .put(&settings, key, &content, None, true)
+        .expect("written");
+    let listed = || {
+        let before = bytes_read();
+        let found = files.list(&settings, "files/alice/")[key].clone();
+        (found, bytes_read() - before)
+    };
+    assert_eq!(listed().0, tag);
+    let (found, read) = listed();
+    assert_eq!(found, tag);
+    assert!(read < SIZE, "{read} bytes read of an unchanged file");
+    // One of the same size and time is another all the same.
+    let path = state.path().join("shared_files_path/alice/film");
+    let modified = std::fs::metadata(&path)
+        .and_then(|held| held.modified())
+        .expect("its time");
+    content[0] = 2;
+    let newer = files
+        .put(&settings, key, &content, Some(&tag), false)
+        .expect("written");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_modified(modified))
+        .expect("its time set back");
+    assert_eq!(listed().0, newer);
+}
+
+#[test]
 fn a_write_the_store_missed_leaves_the_record_writable() {
     let _turn = one_at_a_time();
     let state = tempfile::tempdir().expect("a directory");

@@ -12,7 +12,7 @@
 //! conditional on the object being as this node last read it. A write may be conditional on an
 //! object's tag or on its absence.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -161,6 +161,19 @@ fn tag_of(data: &[u8]) -> String {
 
 fn read(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
+}
+
+/// [`tag_of`] a file, read in pieces: a user's shared file may be large.
+fn tag_of_file(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    let mut piece = vec![0; 1 << 16];
+    loop {
+        match file.read(&mut piece).ok()? {
+            0 => return Some(hex(hash.finish().as_ref())),
+            length => hash.update(&piece[..length]),
+        }
+    }
 }
 
 static REMOTE: RwLock<Option<Arc<Mirrored>>> = RwLock::new(None);
@@ -380,33 +393,44 @@ pub fn describe() -> serde_json::Value {
 #[derive(Default)]
 pub struct FileStore {
     lock: Mutex<()>,
-    /// Each file's time, size, and content hash, so a listing hashes a file again only once it
-    /// changed.
-    tags: Mutex<std::collections::HashMap<PathBuf, (i128, u64, String)>>,
+    /// Each file's content hash with what its status was, so a listing hashes a file again only
+    /// once it changed.
+    tags: Mutex<std::collections::HashMap<PathBuf, (Stamp, String)>>,
 }
 
+/// What changes with a file's content: its inode, size, and the times of its content and status.
+type Stamp = (u64, u64, (i64, i64), (i64, i64));
+
 impl FileStore {
-    /// The content hash of `path`, hashed again only where its size or time changed.
-    fn tag(&self, path: &Path) -> Option<String> {
-        let mut tags = self
-            .tags
+    fn tags(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<PathBuf, (Stamp, String)>> {
+        self.tags
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Ok(metadata) = std::fs::metadata(path) else {
-            tags.remove(path);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The content hash of `path`, hashed again only where its status changed.
+    fn tag(&self, path: &Path) -> Option<String> {
+        let file = std::fs::metadata(path).ok();
+        let Some(metadata) = file.filter(std::fs::Metadata::is_file) else {
+            self.tags().remove(path);
             return None;
         };
         let stamp = (
-            i128::from(metadata.mtime()) * 1_000_000_000 + i128::from(metadata.mtime_nsec()),
+            metadata.ino(),
             metadata.len(),
+            (metadata.mtime(), metadata.mtime_nsec()),
+            (metadata.ctime(), metadata.ctime_nsec()),
         );
-        if let Some((time, size, tag)) = tags.get(path)
-            && (*time, *size) == stamp
+        if let Some((held, tag)) = self.tags().get(path)
+            && *held == stamp
         {
             return Some(tag.clone());
         }
-        let tag = tag_of(&read(path)?);
-        tags.insert(path.to_path_buf(), (stamp.0, stamp.1, tag.clone()));
+        // Not under the lock: a large file takes a while, and other listings go on meanwhile.
+        let tag = tag_of_file(path)?;
+        self.tags().insert(path.to_path_buf(), (stamp, tag.clone()));
         Some(tag)
     }
 
@@ -483,6 +507,7 @@ impl FileStore {
             return Err(Failed::Conflict);
         }
         std::fs::remove_file(&path)?;
+        self.tags().remove(&path);
         Ok(())
     }
 
@@ -544,9 +569,9 @@ impl FileStore {
                 .into_owned();
             let key = format!("{mount}{relative}");
             if key.starts_with(prefix)
-                && let Some(data) = read(path)
+                && let Some(tag) = self.tag(path)
             {
-                found.insert(key, tag_of(&data).into());
+                found.insert(key, tag.into());
             }
         }
         for (_, path, is_dir) in entries {
