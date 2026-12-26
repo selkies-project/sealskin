@@ -1398,7 +1398,11 @@ function bindEvents(): void {
     const list = visibleApps();
     // Text that names no application is a search to open in one.
     if (!context && list.length === 0) setContext(typedContext(true));
-    else if (list.length === 1) openDrawer(list[0]);
+    else if (list.length === 1) {
+      // The window puts the focus on its button, which the key would press.
+      event.preventDefault();
+      openDrawer(list[0]);
+    }
   });
   $('context-clear').addEventListener('click', () => {
     if (context && context.typed) heroInput.value = '';

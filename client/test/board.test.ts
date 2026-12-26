@@ -101,6 +101,21 @@ void test('Enter that ends a word of an input method opens nothing', () => {
   assert.equal(element('drawer').hidden, false);
 });
 
+void test('Enter in the search box opens the launch window of the one application left, and launches nothing', async () => {
+  const launches = (): number => calls.filter(({ url }) => url.startsWith('/api/launch/')).length;
+  const before = launches();
+  const search = element('hero-input');
+  search.value = 'fire';
+  search.send('input');
+  element('drawer').hidden = true;
+  let stopped = false;
+  search.send('keydown', search, { key: 'Enter', preventDefault() { stopped = true; } });
+  // The key's own action goes to what has the focus once the page has heard the key.
+  if (!stopped) Stand.focused?.send('click');
+  await settle();
+  assert.deepEqual([element('drawer').hidden, launches() - before], [false, 0]);
+});
+
 /** The board's window that was opened last. */
 const boardWindow = (): Stand => {
   const found = Stand.appended.findLast(({ id }) => id === 'board-window');
