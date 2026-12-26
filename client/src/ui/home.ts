@@ -76,6 +76,8 @@ const CHANNEL_LINGER_MS = 120000;
 const DEFAULT_SEARCH_ENGINE = 'https://google.com/search?q=';
 const LOOKS_LIKE_URL = /^(https?:\/\/\S+|[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/\S*)?)$/i;
 const LAYOUT_KEY = 'home_layout';
+// A layout the shell has not confirmed yet, in the page's own storage.
+const HELD_LAYOUT_KEY = 'home_layout_held';
 // An uploaded background is scaled to fit this and kept under the size, as browser storage is small.
 const BG_MAX_EDGE = 1920;
 const BG_MAX_BYTES = 1200000;
@@ -278,8 +280,26 @@ function saveMemory(): Promise<unknown> {
   return bridge.storageSet({ simple_launch_profile: memory }).catch((e: unknown) => console.warn('Could not save launch options:', e));
 }
 
+/** Have the shell keep the layout. What a page sends as it is left may not arrive, so it holds the layout itself until the shell has it. */
 function saveLayout(): Promise<unknown> {
-  return bridge.storageSet({ [LAYOUT_KEY]: layout }).catch((e: unknown) => console.warn('Could not save the layout:', e));
+  const held = JSON.stringify(layout);
+  holdLayout(held);
+  return bridge.storageSet({ [LAYOUT_KEY]: layout }).then(() => {
+    // One held since, by this page or in another tab, waits for its own answer.
+    if (heldLayout() === held) holdLayout(null);
+  }, (e: unknown) => console.warn('Could not save the layout:', e));
+}
+
+/** The layout held for the shell, as text; null for none, or where the browser gives the page no storage. */
+function heldLayout(): string | null {
+  try { return localStorage.getItem(HELD_LAYOUT_KEY); } catch (e) { return null; }
+}
+
+function holdLayout(text: string | null): void {
+  try {
+    if (text === null) localStorage.removeItem(HELD_LAYOUT_KEY);
+    else localStorage.setItem(HELD_LAYOUT_KEY, text);
+  } catch (e) { /* the shell alone keeps it */ }
 }
 
 const isFavorite = (app: Fields): boolean => Boolean(board && board.isFavorite(app));
@@ -1604,9 +1624,12 @@ async function init(): Promise<void> {
     const kept = fields(stored);
     const saved = fields(kept.simple_launch_profile);
     memory = { apps: fields(saved.apps), recent: listOf(saved.recent) };
-    const read = readLayout(fields(kept[LAYOUT_KEY]));
+    // One the shell never confirmed is newer than what it keeps.
+    const held = heldLayout();
+    const read = readLayout(fields(held ? JSON.parse(held) : kept[LAYOUT_KEY]));
     layout = read.layout;
     layout.hidden = listOf(layout.hidden).filter((id) => apps.some((app) => app.id === id));
+    if (held) void saveLayout();
     keepBackground(normalizeBackground(fields(layout.background)));
     applyBackground();
     board.load(dashboard, read.favorites);
