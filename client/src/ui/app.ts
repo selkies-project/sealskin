@@ -44,7 +44,7 @@ import { initHost, pageTransport, type HostApi } from '../shell/host.ts';
 import type { FetchOptions } from '../lib/bridge.ts';
 import { byId, findById, query, queryAll } from '../lib/elements.ts';
 import { callBackground, type BackgroundMessage } from '../lib/host-bridge.ts';
-import { apiError } from '../lib/api-error.ts';
+import { apiError, pastGateway } from '../lib/api-error.ts';
 import { asksRootKey, onlyWaits } from '../lib/first-panel.ts';
 import { escapeHtml, formatBytes, formatDate } from '../lib/format.ts';
 import { storePendingFile, takeShared } from '../lib/context-store.ts';
@@ -910,11 +910,12 @@ function streamsTransfer(): boolean {
  * one chunk at a time through the API, and the service worker
  * answers a download address with it. A worker that registered but never
  * activates, or does not take the stream, fails it with `no-stream-worker`,
- * on which the file manager downloads through memory instead.
+ * on which the file manager downloads through memory instead. It is over once
+ * the last chunk is on its way, or the user has canceled it in the browser.
  * @param home The home the file is in.
  * @param path Its path there.
  * @param filename The name it is saved under.
- * @throws Error `no-stream-worker` where no worker has the stream in time.
+ * @throws Error `no-stream-worker` where no worker has the stream in time, or why the file did not arrive whole.
  */
 async function streamDownload(home: unknown, path: unknown, filename: unknown): Promise<void> {
   const active = await downloadWorker();
@@ -922,14 +923,17 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
   const keepalive = setInterval(() => active.postMessage(null), KEEPALIVE_MS);
   const id = randomUuid();
   let ended = (): void => {};
+  let failed: (reason: unknown) => void = () => {};
   // A small file's stream ends while the worker still starts, before there is a frame.
-  const end = new Promise<void>((resolve) => { ended = resolve; }).then(() => { clearInterval(keepalive); });
+  const end = new Promise<void>((resolve, reject) => { ended = resolve; failed = reject; }).finally(() => { clearInterval(keepalive); });
+  // Nor does anybody wait for one that fails so early.
+  end.catch(() => {});
   let index = 0;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       const params = new URLSearchParams({ path: String(path), chunk_index: String(index++) });
       try {
-        const chunk = fields(await callBackground(pageTransport, 'secureFetch', { url: `/api/files/download/chunk/${String(home)}?${params}`, options: { method: 'GET' } }));
+        const chunk = fields(await pastGateway(() => api(`/api/files/download/chunk/${String(home)}?${params}`, { method: 'GET' })));
         const data = stringOr(chunk.chunk_data_b64);
         if (data) controller.enqueue(fromBase64(data));
         if (chunk.is_last_chunk) {
@@ -938,7 +942,7 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
         }
       } catch (e) {
         controller.error(e);
-        ended();
+        failed(e);
       }
     },
     cancel: ended,
@@ -947,7 +951,7 @@ async function streamDownload(home: unknown, path: unknown, filename: unknown): 
     ended();
     throw new Error('no-stream-worker');
   }
-  void end.then(downloadFrame(`/ui/download/${id}`));
+  await end.finally(downloadFrame(`/ui/download/${id}`));
 }
 
 /** Hand the popup what this page was opened with: a link, a search, or a share. */

@@ -8,7 +8,7 @@
  */
 
 import { bridge, request, type FetchOptions, type RequestOptions } from './bridge.ts';
-import { GATEWAY_STATUSES, apiError } from './api-error.ts';
+import { apiError, pastGateway } from './api-error.ts';
 import { fields } from './narrow.ts';
 
 /**
@@ -135,8 +135,17 @@ export function mayLeave(question: string): boolean {
   return true;
 }
 
-/** The pauses before a chunk is sent again, as long as the shells wait for a lost network. */
-const CHUNK_RETRY_MS = [1000, 2000, 3000, 4000];
+/**
+ * Begin an upload.
+ * @param filename The name to store the file under.
+ * @param size Its bytes.
+ * @returns The upload's id.
+ */
+export async function beginUpload(filename: string, size: number): Promise<unknown> {
+  const body = JSON.stringify({ filename, total_size: size });
+  // One begun by a request whose answer was lost stays empty, and gives way as one that broke off.
+  return fields(await pastGateway(() => secureFetch('/api/upload/initiate', { method: 'POST', body }))).upload_id;
+}
 
 /**
  * Send one chunk of an upload, for as long as its way takes: on a slow uplink that is minutes.
@@ -146,16 +155,8 @@ const CHUNK_RETRY_MS = [1000, 2000, 3000, 4000];
  */
 export async function sendChunk(uploadId: unknown, index: number, chunk: Blob): Promise<void> {
   const body = JSON.stringify({ upload_id: uploadId, chunk_index: index, chunk_data_b64: await readBlobAsBase64(chunk) });
-  for (const pause of [...CHUNK_RETRY_MS, null]) {
-    try {
-      await secureFetch('/api/upload/chunk', { method: 'POST', body }, { timeout: 0 });
-      return;
-    } catch (error) {
-      // A proxy in front found no server for a moment, as while it starts again. A chunk sent twice takes its own place.
-      if (pause === null || !GATEWAY_STATUSES.has(Number(fields(error).status))) throw error;
-      await new Promise((resolve) => { setTimeout(resolve, pause); });
-    }
-  }
+  // A chunk sent twice takes its own place.
+  await pastGateway(() => secureFetch('/api/upload/chunk', { method: 'POST', body }, { timeout: 0 }));
 }
 
 /** How `uploadInChunks` sends a file. */
@@ -179,10 +180,7 @@ export function uploadInChunks(blob: Blob, filename: string, opts: UploadOptions
 
 async function sendInChunks(blob: Blob, filename: string, opts: UploadOptions): Promise<{ uploadId: unknown; totalChunks: number }> {
   const chunkSize = opts.chunkSize || 1024 * 1024;
-  const { upload_id: uploadId } = fields(await secureFetch('/api/upload/initiate', {
-    method: 'POST',
-    body: JSON.stringify({ filename, total_size: blob.size }),
-  }));
+  const uploadId = await beginUpload(filename, blob.size);
   const totalChunks = Math.ceil(blob.size / chunkSize);
   for (let i = 0; i < totalChunks; i++) {
     await sendChunk(uploadId, i, blob.slice(i * chunkSize, Math.min((i + 1) * chunkSize, blob.size)));

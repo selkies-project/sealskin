@@ -41,9 +41,9 @@ function openHome(home: string): void {
   element('homedir-sidebar').send('click', link);
 }
 /** Click a folder's name in the list. */
-function openFolder(path: string, type = 'click', more: object = {}): void {
+function openFolder(path: string, type = 'click', more: object = {}, isDir = true): void {
   const row = new Stand('tr');
-  Object.assign(row.dataset, { path, isDir: 'true' });
+  Object.assign(row.dataset, { path, isDir: String(isDir) });
   const name = new Stand();
   name.near = new Map([['tr', row], ['.file-item-name', name]]);
   element('file-list-body').send(type, name, more);
@@ -206,6 +206,8 @@ class Reader {
   }
 }
 Object.assign(globalThis, { FileReader: Reader });
+/** How often an address of the stand-in server was asked for. */
+const asked = (url: string): number => calls.filter((call) => call.url === url).length;
 const statuses = (): string[] => calls.filter(({ url }) => url === '/api/upload/chunk' || url.startsWith('/api/files/upload_to_dir')).map(({ url }) => url.split('/')[3]);
 
 /** The state shown of the one file in the upload window. */
@@ -239,21 +241,38 @@ void test('a chunk on a slow uplink and a large file being put together are wait
 void test('a proxy that finds no server for a moment does not end an upload, and a refusal does', async () => {
   const { setTimeout: later } = globalThis;
   Object.assign(globalThis, { setTimeout: (run: () => void, ms: number) => later(run, ms >= 1000 ? ms / 100 : ms) });
-  answers['/api/files/upload_to_dir/work'] = {};
-  const sent = async (failures: string[]): Promise<[string, number]> => {
-    const before = statuses().filter((step) => step === 'chunk').length;
-    answers['/api/upload/chunk'] = () => { const failure = failures.shift(); return failure ? Promise.reject(new Error(failure)) : {}; };
+  const last = '/api/files/upload_to_dir/work';
+  const sent = async (url: string, failures: string[]): Promise<[string, number]> => {
+    Object.assign(answers, { '/api/upload/initiate': { upload_id: 'u' }, '/api/upload/chunk': {}, [last]: {} });
+    const answer = answers[url];
+    answers[url] = () => { const failure = failures.shift(); return failure ? Promise.reject(new Error(failure)) : answer; };
+    const before = asked(url);
     pick('file-upload-input', [new File(['a'], 'a.txt')]);
     await settle(400);
-    return [shownStatus(), statuses().filter((step) => step === 'chunk').length - before];
+    return [shownStatus(), asked(url) - before];
   };
   try {
-    assert.deepEqual(await sent(['HTTP error! status: 502 - Bad Gateway', 'HTTP error! status: 503 - ']), ['files.uploadStatus.completed', 3]);
-    assert.deepEqual(await sent(['HTTP error! status: 413 - {"detail":"Chunk too large."}']), ['files.uploadStatus.error', 1]);
-    assert.deepEqual(await sent(Array.from({ length: 9 }, () => 'HTTP error! status: 502 - ')), ['files.uploadStatus.error', 5]);
+    for (const url of ['/api/upload/initiate', '/api/upload/chunk', last]) {
+      assert.deepEqual(await sent(url, ['HTTP error! status: 502 - Bad Gateway', 'HTTP error! status: 503 - ']), ['files.uploadStatus.completed', 3], url);
+      assert.deepEqual(await sent(url, ['HTTP error! status: 413 - {"detail":"Too large."}']), ['files.uploadStatus.error', 1], url);
+      assert.deepEqual(await sent(url, Array.from({ length: 9 }, () => 'HTTP error! status: 502 - ')), ['files.uploadStatus.error', 5], url);
+    }
+    // The server is still putting the file together, and would begin again.
+    assert.deepEqual(await sent(last, ['HTTP error! status: 504 - ']), ['files.uploadStatus.error', 1]);
   } finally {
     globalThis.setTimeout = later;
   }
+});
+
+void test('a download read into memory goes on where a proxy found no server for a moment', async () => {
+  const url = `/api/files/download/chunk/work?${new URLSearchParams({ path: '/work.txt', chunk_index: '0' }).toString()}`;
+  let tries = 0;
+  answers[url] = () => (++tries < 2 ? Promise.reject(new Error('HTTP error! status: 502 - ')) : { chunk_data_b64: btoa('work'), is_last_chunk: true });
+  const saved: Stand[] = [];
+  Object.assign(Stand.prototype, { click(this: Stand) { saved.push(this); } });
+  openFolder('/work.txt', 'click', {}, false);
+  await settle(1200);
+  assert.deepEqual([asked(url), saved.length], [2, 1]);
 });
 
 void test('a chunk that is stuck on its way does not hold the canceling up', async () => {

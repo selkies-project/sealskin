@@ -56,6 +56,8 @@ const download = (path: string): Promise<object> => new Promise((resolve) => {
   hear({ data: { sealskin: 1, id: asked, type: 'downloadFile', payload: { home: 'work', path, filename: path.slice(1) } }, source: manager, origin: ORIGIN });
 });
 
+/** How many of the next chunks a proxy answers for in place of the server. */
+let refusals = 0;
 const { element } = standPage('index.html', {});
 const kept = new Map<string, string>();
 Object.assign(element('app-frame'), { contentWindow: manager });
@@ -68,6 +70,7 @@ Object.assign(globalThis, window, {
   addEventListener: (type: string, listener: Listener) => { if (type === 'message') hear = listener; },
   fetch: async (url: string) => {
     const path = new URL(url, ORIGIN).searchParams.get('path');
+    if (path && refusals-- > 0) return new Response('', { status: 502 });
     return Response.json(path ? { chunk_data_b64: btoa(FILES[path]), is_last_chunk: true } : { username: 'ada', via: 'root', settings: {} });
   },
 });
@@ -78,7 +81,7 @@ await import(new URL(script, UI).href);
 await settle();
 Object.assign(console, { error, warn });
 
-beforeEach(() => { waiting.length = 0; frames.clear(); });
+beforeEach(() => { waiting.length = 0; frames.clear(); refusals = 0; });
 
 void test('a file is asked for once the worker holds it, however late it takes the message', async (context) => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
@@ -104,6 +107,27 @@ void test('where the worker does not answer, the file manager is told to do with
   context.mock.timers.tick(3000);
   assert.deepEqual(await clicked, { ok: false, error: 'no-stream-worker' });
   assert.equal(frames.size, 0);
+});
+
+void test('a proxy that finds no server for a moment does not end a download, and the file manager is told of one that failed', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  refusals = 1;
+  const saved = download('/a.txt');
+  await turns();
+  take();
+  await turns();
+  context.mock.timers.tick(1000);
+  assert.deepEqual(await saved, { ok: true });
+  assert.equal(await [...frames.values()][0]?.text(), 'first');
+
+  refusals = Infinity;
+  const lost = download('/b.txt');
+  for (const pause of [1000, 2000, 3000, 4000]) {
+    await turns();
+    take();
+    context.mock.timers.tick(pause);
+  }
+  assert.deepEqual(await lost, { ok: false, error: 'HTTP error! status: 502 - ' });
 });
 
 /** Let everything run that waits for no timer. */

@@ -22,6 +22,7 @@
  */
 
 import type { FetchOptions } from '../lib/bridge.ts';
+import { pastGateway } from '../lib/api-error.ts';
 import { attachmentHeaders } from '../lib/attachment.ts';
 import { arrayBufferToBase64, generateJwtNative } from '../lib/crypto-utils.ts';
 import { HandshakeRefused, connect as e2eeConnect, serverKeyId, unpin } from '../lib/e2ee.ts';
@@ -1043,7 +1044,7 @@ function handleStreamingDownload(request: Request): Response {
         // A pull that hands over nothing is not repeated, so an empty chunk is passed over here.
         for (let sent = false; !sent;) {
           const params = new URLSearchParams({ path, chunk_index: String(index++) });
-          const chunk = await whileAwake(() => secureFetchInBackground(`/api/files/download/chunk/${home}?${params}`));
+          const chunk = await whileAwake(() => pastGateway(() => secureFetchInBackground(`/api/files/download/chunk/${home}?${params}`)));
           if (!isRecord(chunk)) throw new TypeError('The server answered no chunk.');
           if (typeof chunk.chunk_data_b64 === 'string' && chunk.chunk_data_b64) {
             controller.enqueue(Uint8Array.from(atob(chunk.chunk_data_b64), (c) => c.charCodeAt(0)));

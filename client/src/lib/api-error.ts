@@ -25,3 +25,25 @@ export function apiError(error: unknown): { status: number; detail: string } {
 
 /** What a reverse proxy in front answers when it gave up on the server, which is no answer of the server's. */
 export const GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+/** The pauses before a request is made again, as long as the shells wait for a lost network. */
+const GATEWAY_RETRY_MS = [1000, 2000, 3000, 4000];
+
+/**
+ * Make a request, and make it again where a proxy in front found no server for a moment, as while it starts again.
+ * @param request Makes it. The server may get it twice, as an answer can be lost on its way.
+ * @param statuses The answers to make it again on.
+ * @returns What it returns.
+ * @throws What it threw last, or at once for any other failure.
+ */
+export async function pastGateway<T>(request: () => Promise<T>, statuses: ReadonlySet<number> = GATEWAY_STATUSES): Promise<T> {
+  for (const pause of GATEWAY_RETRY_MS) {
+    try {
+      return await request();
+    } catch (error) {
+      if (!statuses.has(Number(fields(error).status) || apiError(error).status)) throw error;
+      await new Promise((resolve) => { setTimeout(resolve, pause); });
+    }
+  }
+  return request();
+}

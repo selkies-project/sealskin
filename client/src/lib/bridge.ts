@@ -380,7 +380,7 @@ export const bridge = {
   },
 
   downloadFile(home: string, path: string, filename: string): Promise<unknown> {
-    return request('downloadFile', { home, path, filename });
+    return request('downloadFile', { home, path, filename }, { timeout: 0 });
   },
 
   saveBlob(blob: Blob, filename: string): Promise<unknown> {

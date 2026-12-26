@@ -6,7 +6,8 @@
  */
 
 import { bridge, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
-import { secureFetch, sendChunk, whileSending } from '../lib/api.ts';
+import { beginUpload, secureFetch, sendChunk, whileSending } from '../lib/api.ts';
+import { pastGateway } from '../lib/api-error.ts';
 import { byId, checkedIn, closestTo, inputText, query, queryAll } from '../lib/elements.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { confirmDialog, holdFocus, noticeDialog } from '../lib/modal.ts';
@@ -553,7 +554,7 @@ async function fetchFileAsBlob(home: string, path: string): Promise<Blob> {
   const chunks: BlobPart[] = [];
   while (!isLastChunk) {
     const params = new URLSearchParams({ path, chunk_index: String(chunkIndex) });
-    const response = fields(await secureFetch(`/api/files/download/chunk/${home}?${params.toString()}`, { method: 'GET' }));
+    const response = fields(await pastGateway(() => secureFetch(`/api/files/download/chunk/${home}?${params.toString()}`, { method: 'GET' })));
     if (response.chunk_data_b64) {
       const binaryString = atob(String(response.chunk_data_b64));
       const bytes = new Uint8Array(binaryString.length);
@@ -573,9 +574,10 @@ async function downloadFile(home: string, path: string): Promise<void> {
   if (caps.streamDownload) {
     // The Chrome extension and the web app: a service worker streams the chunks straight into a download.
     try {
-      await bridge.downloadFile(home, path, filename);
       // The browser shows the download with its first bytes, which a slow connection takes a while for.
       displayStatus(t('files.status.downloading', { filename }));
+      // The extension answers once the download has begun, the web app once it is over.
+      await bridge.downloadFile(home, path, filename);
       return;
     } catch (error) {
       if (messageOf(error) !== 'no-stream-worker') {
@@ -730,6 +732,8 @@ function isDirectoryEntry(entry: FileSystemEntry): entry is FileSystemDirectoryE
 
 // --- UPLOAD LOGIC ---
 const CHUNK_SIZE = 2 * 1024 * 1024;
+/** What a proxy in front answers where it reached no server at all. */
+const NO_SERVER_STATUSES = new Set([502, 503]);
 
 /** Files sent at once: the server takes no more than 16 unfinished uploads of a user. */
 const UPLOADS_AT_ONCE = 4;
@@ -779,10 +783,7 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
   try {
     canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'initiating', 0);
-    const serverUploadId = fields(await secureFetch('/api/upload/initiate', {
-      method: 'POST',
-      body: JSON.stringify({ filename: file.name, total_size: file.size }),
-    })).upload_id;
+    const serverUploadId = await Promise.race([beginUpload(file.name, file.size), gone]);
 
     const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
     for (let i = 0; i < totalChunks; i++) {
@@ -794,11 +795,11 @@ async function uploadFile(uploadId: string, home: string, { file, path }: Upload
 
     canceled.throwIfAborted();
     updateUploadStatus(uploadId, 'finalizing', 98);
-    // The server puts a large file together, which takes it a while.
-    await secureFetch(`/api/files/upload_to_dir/${home}`, {
+    // The server puts a large file together, which takes it a while. It goes on where a proxy waits no longer (504): asked again, it would begin anew beside that.
+    await pastGateway(() => secureFetch(`/api/files/upload_to_dir/${home}`, {
       method: 'POST',
       body: JSON.stringify({ path, filename: file.name, upload_id: serverUploadId, total_chunks: totalChunks }),
-    }, { timeout: 0 });
+    }, { timeout: 0 }), NO_SERVER_STATUSES);
 
     updateUploadStatus(uploadId, 'completed', 100);
   } catch (error) {
