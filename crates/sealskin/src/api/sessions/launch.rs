@@ -832,6 +832,10 @@ fn copy_into(source: &Path, target: &Path, errors: &mut Vec<String>) {
             } else if kind.is_dir() {
                 copy_into(&from, &to, errors);
                 Ok(())
+            } else if !kind.is_file() {
+                // Opening a named pipe waits for somebody to write to it.
+                let why = format!("{} is no regular file", from.display());
+                Err(std::io::Error::other(why))
             } else {
                 std::fs::copy(&from, &to)?;
                 keep_times(&from, &to, true)
@@ -2114,6 +2118,33 @@ mod tests {
             image,
         };
         container_spec(app, container).await
+    }
+
+    #[test]
+    fn a_named_pipe_left_in_a_template_holds_up_no_copy() {
+        let state = tempfile::tempdir().expect("a directory");
+        let (from, to) = (state.path().join("template"), state.path().join("home"));
+        std::fs::create_dir_all(from.join("sub")).expect("a directory");
+        nix::unistd::mkfifo(
+            &from.join("pipe"),
+            nix::sys::stat::Mode::from_bits_truncate(0o600),
+        )
+        .expect("a pipe");
+        std::fs::write(from.join("sub/kept"), "kept").expect("written");
+        let (done, copied) = std::sync::mpsc::channel();
+        let home = to.clone();
+        std::thread::spawn(move || {
+            copytree(&from, &home);
+            let _ = done.send(());
+        });
+        copied
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("copied in time");
+        assert_eq!(
+            std::fs::read(to.join("sub/kept")).expect("the file"),
+            b"kept"
+        );
+        assert!(!to.join("pipe").exists());
     }
 
     #[tokio::test]
