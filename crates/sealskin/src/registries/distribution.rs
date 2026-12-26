@@ -115,12 +115,9 @@ pub async fn ask(
     let response = open(client, method, url, headers, timeout).await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let body = tokio::time::timeout(timeout, response.into_body().collect())
+    let body = tokio::time::timeout(timeout, crate::fetch::body(response.into_body(), None))
         .await
-        .map_err(|_| "ReadTimeout".to_owned())?
-        .map_err(|error| crate::fetch::describe(&error))?
-        .to_bytes()
-        .to_vec();
+        .map_err(|_| "ReadTimeout".to_owned())??;
     Ok(Answer {
         status,
         headers,

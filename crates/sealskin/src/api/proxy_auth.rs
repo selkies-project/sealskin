@@ -297,7 +297,6 @@ async fn get_unchecked(
     (host, name): &(String, String),
     sent: &[(&str, String)],
 ) -> Result<(u16, Vec<u8>), String> {
-    use http_body_util::BodyExt as _;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let algorithms = provider.signature_verification_algorithms;
     let tls = rustls::ClientConfig::builder_with_provider(provider)
@@ -334,13 +333,10 @@ async fn get_unchecked(
         .await
         .map_err(|error| crate::fetch::describe(&error))?;
     let status = response.status().as_u16();
-    let body = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(|error| error.to_string())?
-        .to_bytes();
-    Ok((status, body.to_vec()))
+    Ok((
+        status,
+        crate::fetch::body(response.into_body(), None).await?,
+    ))
 }
 
 async fn ask(target: &Target, sent: &[(&str, String)]) -> Result<(u16, Vec<u8>), String> {

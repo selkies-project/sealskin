@@ -9,6 +9,69 @@
 use super::*;
 use std::sync::Mutex;
 
+/// A server on the loopback address whose answers go on far past any limit: its port, and the most
+/// a connection took of one. They end all the same, for a client that reads on.
+pub(crate) async fn endless() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = socket.local_addr().expect("an address").port();
+    let most = Arc::new(AtomicUsize::new(0));
+    let noted = most.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = socket.accept().await {
+            let noted = noted.clone();
+            tokio::spawn(async move {
+                let _ = stream.read(&mut [0; 4096]).await;
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+                let piece = vec![b' '; 1 << 18];
+                let mut sent = 0;
+                while sent < 512 << 20 && stream.write_all(&piece).await.is_ok() {
+                    sent += piece.len();
+                    noted.fetch_max(sent, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    (port, most)
+}
+
+/// What the sockets between the two may hold of an answer nobody reads any more.
+pub(crate) const UNREAD: usize = 32 << 20;
+
+#[tokio::test]
+async fn an_answer_no_caller_bounds_is_bounded_all_the_same() {
+    let (port, most) = endless().await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let long = Duration::from_secs(60);
+    let refused = get(&url, true, long, "", &[], None)
+        .await
+        .map(drop)
+        .expect_err("too long");
+    assert!(too_long(&refused), "{refused}");
+    let refused = post_form(&url, &[], String::new(), long)
+        .await
+        .map(drop)
+        .expect_err("too long");
+    assert!(too_long(&refused), "{refused}");
+    use crate::registries::distribution;
+    let refused = distribution::ask(
+        &distribution::pool(long),
+        &hyper::Method::GET,
+        &url,
+        &[],
+        long,
+    )
+    .await
+    .map(drop)
+    .expect_err("too long");
+    assert!(too_long(&refused), "{refused}");
+    let taken = most.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(taken < MOST + UNREAD, "{taken} bytes were taken");
+}
+
 /// A listener on the loopback address answering each path from `routes` (status, type, body),
 /// 404 otherwise, and noting every request's path and `Authorization`.
 pub(crate) async fn listener(

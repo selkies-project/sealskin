@@ -935,6 +935,33 @@ pub fn too_long(error: &str) -> bool {
     error.starts_with(TOO_LONG)
 }
 
+/// The most read of an answer no caller holds to less, such as what a place an administrator named
+/// publishes: above the longest there is, a federation's SAML metadata.
+const MOST: usize = 128 * 1024 * 1024;
+
+/// An answer's body, read as far as `most`, or [`MOST`].
+///
+/// # Errors
+///
+/// One cut short, or longer.
+pub(crate) async fn body(
+    mut body: hyper::body::Incoming,
+    most: Option<usize>,
+) -> Result<Vec<u8>, String> {
+    let most = most.unwrap_or(MOST);
+    let mut data = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|error| describe(&error))?;
+        if let Some(chunk) = frame.data_ref() {
+            data.extend_from_slice(chunk);
+            if data.len() > most {
+                return Err(format!("{TOO_LONG} {most} bytes."));
+            }
+        }
+    }
+    Ok(data)
+}
+
 async fn read(
     response: hyper::Response<hyper::body::Incoming>,
     url: &url::Url,
@@ -942,21 +969,10 @@ async fn read(
 ) -> Result<Answer, String> {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let mut body = response.into_body();
-    let mut data = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|error| describe(&error))?;
-        if let Some(chunk) = frame.data_ref() {
-            data.extend_from_slice(chunk);
-            if most.is_some_and(|most| data.len() > most) {
-                return Err(format!("{TOO_LONG} {} bytes.", most.unwrap_or(0)));
-            }
-        }
-    }
     Ok(Answer {
         status,
         headers,
-        body: data,
+        body: body(response.into_body(), most).await?,
         url: url.to_string(),
     })
 }
@@ -1188,7 +1204,7 @@ fn parse(url: &str) -> Result<url::Url, String> {
 /// # Errors
 ///
 /// What httpx raises as a `RequestError`: an address that is not one, no connection, a timeout,
-/// too many redirects, or a body cut short or longer than `most`.
+/// too many redirects, or a body cut short or longer than `most` (128 MiB for none).
 pub async fn get(
     url: &str,
     follow: bool,

@@ -2805,6 +2805,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_start_page_without_an_end_is_not_read_into_memory() {
+        let (port, most) = crate::fetch::tests::endless().await;
+        let port_value = json!(port);
+        let env = Map::new();
+        // Neither comes to an end within the test: such a page is asked for again until the launch
+        // gives up.
+        let page = wait_until_ready(
+            || async { Ok(Some("127.0.0.1".to_owned())) },
+            &port_value,
+            &env,
+            None,
+            "s",
+            &quiet,
+        );
+        let base = format!("http://127.0.0.1:{port}/");
+        let stream = wait_for_stream("s", &base, &[]);
+        let waited = std::time::Duration::from_secs(5);
+        let (page, stream) = tokio::join!(
+            tokio::time::timeout(waited, page),
+            tokio::time::timeout(waited, stream)
+        );
+        assert!(page.is_err() && stream.is_err(), "no answer counts");
+        let taken = most.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            taken < READY_BYTES + crate::fetch::tests::UNREAD,
+            "{taken} bytes were taken"
+        );
+    }
+
+    #[tokio::test]
     async fn a_session_is_ready_once_its_stream_route_answers() {
         let env = json!({ "SUBFOLDER": "/sess/" })
             .as_object()
