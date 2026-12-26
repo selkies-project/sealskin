@@ -90,22 +90,30 @@ impl Gateway {
         self.root.path().join("state")
     }
 
-    fn run(&self, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Run {
-        let log = self.root.path().join("log");
+    /// The entrypoint with `args`, the stand-ins on its PATH.
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let path = format!(
             "{}:{}",
             self.root.path().join("bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let mut child = Command::new("sh")
+        let mut command = Command::new("sh");
+        command
             .arg(ENTRYPOINT)
             .args(args)
             .env("PATH", path)
-            .env("LOG", &log)
+            .env("LOG", self.root.path().join("log"))
             .env("SEALSKIN_VPN_CONF", self.conf())
             .env("SEALSKIN_VPN_STATE", self.state())
             .env("SEALSKIN_VPN_WG_KEYS", self.root.path().join("wg"))
-            .envs(env.iter().copied())
+            .envs(env.iter().copied());
+        command
+    }
+
+    fn run(&self, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Run {
+        let log = self.root.path().join("log");
+        let mut child = self
+            .command(args, env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -616,6 +624,44 @@ fn the_router_forwards_the_sessions_to_the_servers_network_alone_and_relays_and_
     ] {
         assert!(calls.iter().any(|made| made == call), "{call}: {calls:?}");
     }
+}
+
+#[test]
+fn a_router_that_is_told_to_stop_does_at_once() {
+    let router = Gateway::new();
+    router.fake(
+        "dnsmasq",
+        "#!/bin/sh\nsleep 9 > /dev/null 2>&1 &\necho $! > \"$SEALSKIN_VPN_STATE/dnsmasq.pid\"\n",
+    );
+    router.fake(
+        "sealskin-relay",
+        "#!/bin/sh\nexec sleep 9 > /dev/null 2>&1\n",
+    );
+    let mut command = router.command(&["router"], &[("SESSIONS_NET", "10.232.0.0/16")]);
+    let mut running = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("sh");
+    let healthy = router.state().join("healthy");
+    let started = std::time::Instant::now();
+    while !healthy.exists() {
+        assert!(started.elapsed().as_secs() < 9, "it did not come up");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let told = std::time::Instant::now();
+    let pid = running.id().to_string();
+    assert!(
+        Command::new("kill")
+            .arg(&pid)
+            .status()
+            .expect("kill")
+            .success()
+    );
+    // The first process of a container gets the signal only where it takes it, and then has a code.
+    assert_eq!(running.wait().expect("ended").code(), Some(143));
+    assert!(told.elapsed().as_secs() < 3, "after {:?}", told.elapsed());
 }
 
 /// A server's network made `internal` hands the router no default route.

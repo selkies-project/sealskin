@@ -70,6 +70,10 @@
 # the container runs unconfined (a kind cluster's pods, a rootless runtime).
 set -eu
 trap 'rc=$?; [ "$rc" -eq 0 ] || echo "[sealskin-vpn] failed with status $rc at line $LINENO"' EXIT
+# The first process of a container is sent no signal it does not take: the engine would wait 10 s to
+# kill this one. `rest` is a sleep that ends with it, where a command would be waited for.
+trap 'trap - EXIT; exit 143' TERM
+rest() { sleep 5 & wait "$!"; }
 
 CONF=${SEALSKIN_VPN_CONF:-/run/sealskin-vpn}
 STATE=${SEALSKIN_VPN_STATE:-/run/sealskin-vpn-state}
@@ -292,7 +296,7 @@ RULES
   relay=$!
   log "routing the sessions in $SESSIONS_NET out through $SERVED on $EGRESS_IF, relaying their broadcast and multicast, and answering their names"
   touch "$STATE/healthy"
-  while [ -s "$STATE/dnsmasq.pid" ] && kill -0 "$(cat "$STATE/dnsmasq.pid")" 2>/dev/null && kill -0 "$relay" 2>/dev/null; do sleep 5; done
+  while [ -s "$STATE/dnsmasq.pid" ] && kill -0 "$(cat "$STATE/dnsmasq.pid")" 2>/dev/null && kill -0 "$relay" 2>/dev/null; do rest; done
   log "the resolver or the relay exited"
   exit 1
 fi
@@ -305,7 +309,7 @@ if [ "$MODE" = resolver ]; then
     --server=127.0.0.11 --bogus-nxdomain="$SESSIONS_NET" --pid-file="$STATE/dnsmasq.pid"
   log "answering a session's names through Docker's resolver on $EGRESS_IF"
   touch "$STATE/healthy"
-  while [ -s "$STATE/dnsmasq.pid" ] && kill -0 "$(cat "$STATE/dnsmasq.pid")" 2>/dev/null; do sleep 5; done
+  while [ -s "$STATE/dnsmasq.pid" ] && kill -0 "$(cat "$STATE/dnsmasq.pid")" 2>/dev/null; do rest; done
   log "the resolver exited"
   exit 1
 fi
@@ -360,7 +364,7 @@ RULES
   done
   log "connected to the hub at $HUB_ENDPOINT; the pod leaves through it, $LOCAL_SET stay direct"
   touch "$STATE/healthy"
-  while ip link show wg0 >/dev/null 2>&1; do sleep 5; done
+  while ip link show wg0 >/dev/null 2>&1; do rest; done
   log "the spoke interface is gone"
   exit 1
 fi
@@ -809,17 +813,17 @@ fi
 touch "$STATE/healthy"
 
 if [ "$KIND" = tailscale ]; then
-  while kill -0 "$(cat "$STATE/tailscaled.pid")" 2>/dev/null && ip link show "$TUN" >/dev/null 2>&1; do sleep 5; done
+  while kill -0 "$(cat "$STATE/tailscaled.pid")" 2>/dev/null && ip link show "$TUN" >/dev/null 2>&1; do rest; done
   log "the mesh client exited"
   tail -n 10 "$STATE/tailscaled.log" || true
   exit 1
 fi
 if [ "$KIND" = openvpn ]; then
-  while openvpn_runs; do sleep 5; done
+  while openvpn_runs; do rest; done
   log "OpenVPN exited"
   tail -n 20 "$STATE/openvpn.log" || true
   exit 1
 fi
-while ip link show "$TUN" >/dev/null 2>&1; do sleep 5; done
+while ip link show "$TUN" >/dev/null 2>&1; do rest; done
 log "the tunnel interface is gone"
 exit 1

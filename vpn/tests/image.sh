@@ -22,7 +22,8 @@
 #
 # The router, and a resolver of a session's own, answer a session with what Docker's resolver says
 # on the server's network. They and the gateway join a session's network with their dnsmasq
-# looking at the new address before the kernel has its route, as on a busy host.
+# looking at the new address before the kernel has its route, as on a busy host. Told to stop,
+# they do so at once.
 #
 # Keys stay off the output and off command lines: `wg show` prints them hidden, the hub takes a
 # spoke's key on stdin, and the spokes take theirs from a file.
@@ -234,6 +235,8 @@ names_from() {
   join_busy "$name" "$TAG-sessions-0" "${GATEWAY_IPS[0]}" "$TAG-server"
   answer=$(docker run --rm --label "$TAG" --network "$TAG-sessions-0" "$IMAGE" nslookup "$TAG-server" "${GATEWAY_IPS[0]}" 2>&1 || true)
   contains "$answer" "$SERVER_IP" || fail "a session gets no name from its $mode: $answer"
+  docker stop -t 20 "$name" > /dev/null
+  [[ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 143 ]] || fail "the $mode does not end when told to stop"
   docker rm -f "$name" > /dev/null
   say "ok: $mode"
 }
