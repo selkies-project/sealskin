@@ -12,6 +12,7 @@
 //! socket's messages are handled in order; one that is no JSON object ends it, closed with no
 //! close frame, as the Python server's handler ending on the exception leaves it.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -536,7 +537,7 @@ pub(super) async fn room_socket(
             return;
         };
         let socket = ServerBuilder::new().serve(TokioIo::new(upgraded));
-        serve(app, session_id, token, is_controller, socket).await;
+        serve(app, session_id, token, is_controller, socket, KEEPALIVE).await;
         // The websockets server's line, on uvicorn's logger, which the Python server lets
         // through at `DEBUG` alone.
         if log::max_level() >= log::LevelFilter::Debug {
@@ -595,41 +596,80 @@ fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
 /// How long a socket whose close the server sent waits for the client's.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The writer of one socket: what [`Out`] sends, until the sender is gone or a close is sent.
-async fn write<S>(mut sink: S, mut outgoing: collaboration::Inbox)
+/// Between two pings of a socket. They keep one that is quiet through a proxy that ends those
+/// (nginx after 60 seconds), and find one whose client went without a word.
+const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Nothing came of a socket's client since its last ping.
+const SILENT: u8 = 0;
+/// Something did.
+const HEARD: u8 = 1;
+/// A message of its is being handled, and nothing is read until that is done.
+const BUSY: u8 = 2;
+
+/// The writer of one socket: what [`Out`] sends, and a ping `every` so long, until the sender is
+/// gone or a close is sent; whether the client is gone instead, which `client` tells by the next
+/// ping, or a message that does not leave within two.
+async fn write<S>(
+    mut sink: S,
+    mut outgoing: collaboration::Inbox,
+    client: std::sync::Arc<AtomicU8>,
+    every: std::time::Duration,
+) -> bool
 where
     S: futures_util::Sink<Message> + Unpin,
 {
-    while let Some(out) = outgoing.next().await {
-        let sent = match out {
-            Out::Text(text) => sink.send(Message::text(text)).await,
-            Out::Binary(bytes) => sink.send(Message::binary(bytes)).await,
-            Out::Close(code) => {
-                let code = CloseCode::try_from(code).unwrap_or(CloseCode::NORMAL_CLOSURE);
-                let _ = sink.send(Message::close(Some(code), "")).await;
-                let _ = sink.close().await;
-                return;
+    let mut due = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    due.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let message = tokio::select! {
+            out = outgoing.next() => match out {
+                Some(Out::Text(text)) => Message::text(text),
+                Some(Out::Binary(bytes)) => Message::binary(bytes),
+                Some(Out::Close(code)) => {
+                    let code = CloseCode::try_from(code).unwrap_or(CloseCode::NORMAL_CLOSURE);
+                    let _ = tokio::time::timeout(every, async {
+                        let _ = sink.send(Message::close(Some(code), "")).await;
+                        let _ = sink.close().await;
+                    })
+                    .await;
+                    return false;
+                }
+                None => return false,
+            },
+            _ = due.tick() => {
+                let heard =
+                    client.compare_exchange(HEARD, SILENT, Ordering::Relaxed, Ordering::Relaxed);
+                if heard == Err(SILENT) {
+                    return true;
+                }
+                Message::ping("")
             }
         };
-        if sent.is_err() {
-            return;
+        if !matches!(
+            tokio::time::timeout(every * 2, sink.send(message)).await,
+            Ok(Ok(()))
+        ) {
+            return true;
         }
     }
 }
 
-/// One participant's socket, from its join to its cleanup.
+/// One participant's socket, from its join to its cleanup, pinged `every` so long.
 async fn serve<S>(
     app: Shared,
     session_id: String,
     token: String,
     is_controller: bool,
     socket: tokio_websockets::WebSocketStream<S>,
+    every: Duration,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let (sink, mut stream) = socket.split();
     let (sender, outgoing) = collaboration::outbox();
-    let writer = tokio::spawn(write(sink, outgoing));
+    let client = std::sync::Arc::new(AtomicU8::new(HEARD));
+    let writer = tokio::spawn(write(sink, outgoing, client.clone(), every));
     let is_viewer = !is_controller;
     let viewer_of = |app: &Shared| {
         session(app, &session_id).and_then(|data| {
@@ -714,10 +754,12 @@ async fn serve<S>(
     let short: String = token.chars().take(6).collect();
     let mut unhandled = None;
     // Once the writer ends, having sent a close (the token joined again elsewhere, or the socket
-    // fell behind), the client has `CLOSE_GRACE` to answer it before the connection is dropped.
+    // fell behind), the client has `CLOSE_GRACE` to answer it before the connection is dropped;
+    // it is at once where the client is gone.
     let mut writer = writer;
     let mut closing = false;
     loop {
+        client.store(HEARD, Ordering::Relaxed);
         let message = if closing {
             match tokio::time::timeout(CLOSE_GRACE, stream.next()).await {
                 Ok(Some(Ok(message))) => message,
@@ -729,12 +771,17 @@ async fn serve<S>(
                     Some(Ok(message)) => message,
                     _ => break,
                 },
-                _ = &mut writer => {
+                gone = &mut writer => {
+                    if gone.unwrap_or(true) {
+                        log::info!("[{session_id}] {alias} ({short}) no longer answers.");
+                        break;
+                    }
                     closing = true;
                     continue;
                 }
             }
         };
+        client.store(BUSY, Ordering::Relaxed);
         if message.is_close() {
             break;
         }
@@ -2308,6 +2355,18 @@ mod tests {
         tokio_websockets::WebSocketStream<tokio::io::DuplexStream>,
         tokio::task::JoinHandle<()>,
     ) {
+        join_pinged(app, token, KEEPALIVE)
+    }
+
+    /// [`join`], pinged `every` so long.
+    fn join_pinged(
+        app: &Shared,
+        token: &str,
+        every: Duration,
+    ) -> (
+        tokio_websockets::WebSocketStream<tokio::io::DuplexStream>,
+        tokio::task::JoinHandle<()>,
+    ) {
         let (ours, theirs) = tokio::io::duplex(1 << 16);
         let served = tokio::spawn(serve(
             app.clone(),
@@ -2315,6 +2374,7 @@ mod tests {
             token.to_owned(),
             false,
             ServerBuilder::new().serve(theirs),
+            every,
         ));
         (
             tokio_websockets::ClientBuilder::new().take_over(ours),
@@ -2331,6 +2391,58 @@ mod tests {
             .expect("a message")
             .expect("a frame");
         serde_json::from_str(message.as_text().expect("text")).expect("JSON")
+    }
+
+    #[tokio::test]
+    async fn a_quiet_participant_is_pinged_and_one_that_is_gone_gives_up_their_place() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let _stand = selkies(&app).await;
+        let every = Duration::from_millis(500);
+        let there = |token: &str| app.rooms.held()[SESSION].viewers.contains_key(token);
+        // Bo's end is never read, as a client's whose network went away.
+        let (_bo, bo_served) = join_pinged(&app, "v2", every);
+        let (mut ann, _ann_served) = join_pinged(&app, "v1", every);
+        let mut pings = 0;
+        let began = std::time::Instant::now();
+        while pings < 6 {
+            let message = tokio::time::timeout(Duration::from_secs(10), ann.next())
+                .await
+                .expect("in time")
+                .expect("a message")
+                .expect("a frame");
+            pings += usize::from(message.is_ping());
+        }
+        assert!(began.elapsed() >= every * 5, "{:?}", began.elapsed());
+        tokio::time::timeout(Duration::from_secs(10), bo_served)
+            .await
+            .expect("ended in time")
+            .expect("served");
+        assert!(there("v1"), "one that answers stays");
+        assert!(!there("v2"), "one that does not is gone");
+        assert_eq!(slot_of(&app, 1), Value::Null, "and holds no gamepad");
+    }
+
+    #[tokio::test]
+    async fn a_participant_whose_message_takes_long_is_not_taken_for_gone() {
+        let every = Duration::from_millis(100);
+        let client = std::sync::Arc::new(AtomicU8::new(BUSY));
+        let (sender, outgoing) = collaboration::outbox();
+        let mut writer = tokio::spawn(write(
+            futures_util::sink::drain(),
+            outgoing,
+            client.clone(),
+            every,
+        ));
+        let waited = tokio::time::timeout(every * 6, &mut writer).await;
+        assert!(waited.is_err(), "it goes on while a message is handled");
+        client.store(HEARD, Ordering::Relaxed);
+        let gone = tokio::time::timeout(Duration::from_secs(10), writer)
+            .await
+            .expect("in time")
+            .expect("written");
+        assert!(gone, "and ends once nothing is heard");
+        drop(sender);
     }
 
     #[tokio::test]
