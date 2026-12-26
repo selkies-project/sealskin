@@ -2473,3 +2473,26 @@ async fn a_cluster_setting_is_not_written_over_settings_that_cannot_be_read() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(std::fs::read_to_string(&path).expect("read"), broken);
 }
+
+#[tokio::test]
+async fn a_home_sent_as_a_link_is_not_put_in_place() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let source = tempfile::tempdir().expect("a directory");
+    std::os::unix::fs::symlink(state.path(), source.path().join("games")).expect("a link");
+    let archive = tokio::process::Command::new("tar")
+        .arg("-C")
+        .arg(source.path())
+        .args(["-cf", "-", "--", "games"])
+        .output()
+        .await
+        .expect("tar");
+    let chunks = futures_util::stream::iter([Ok(axum::body::Bytes::from(archive.stdout))]);
+    let received = super::moves::receive(&app, "alice", "games", chunks).await;
+    assert_eq!(
+        received.err().map(|refused| refused.status),
+        Some(StatusCode::INTERNAL_SERVER_ERROR)
+    );
+    let home = Path::new(&app.settings.storage_path).join("alice/games");
+    assert!(std::fs::symlink_metadata(home).is_err());
+}

@@ -492,7 +492,8 @@ pub(super) async fn receive(
             .map_err(|error| not_unpacked(&error.to_string()))?
             .map_err(|error| not_unpacked(&crate::fetch::describe(&error)))?;
         let done = staging.join(fsutil::basename(home));
-        if !done.is_dir() {
+        // Never a link in the home's place, which the user's sessions would mount.
+        if !std::fs::symlink_metadata(&done).is_ok_and(|found| found.is_dir()) {
             return Err(not_unpacked("it holds no such directory."));
         }
         let placed = path.clone();
