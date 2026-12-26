@@ -49,6 +49,7 @@ use serde_json::{Map, Value, json};
 use super::{INSTANCE_LABEL, LaunchError, MANAGED_BY_LABEL, SESSION_LABEL};
 use crate::docker::{Client, Failure, escaped, query};
 use crate::running::Host;
+use crate::vpn::gateways::NONLOCAL_BIND;
 
 /// The start of the name of every session's network.
 pub const NAME_PREFIX: &str = "sealskin-session-";
@@ -587,7 +588,10 @@ async fn ensure_router(client: &Client, host: &Host, router: &Router<'_>) -> Res
     let _held = ROUTER.lock().await;
     let mut more = Map::new();
     more.insert("cap_add".into(), json!(["NET_ADMIN", "NET_RAW"]));
-    more.insert("sysctls".into(), json!({ "net.ipv4.ip_forward": "1" }));
+    more.insert(
+        "sysctls".into(),
+        json!({ "net.ipv4.ip_forward": "1", NONLOCAL_BIND: "1" }),
+    );
     let name = router_name(host);
     infrastructure(client, host, router, &name, "router", ROUTER_LABEL, more).await
 }
@@ -789,6 +793,7 @@ async fn ensure_resolver(
     }
     let mut more = Map::new();
     more.insert("dns".into(), json!(servers));
+    more.insert("sysctls".into(), json!({ NONLOCAL_BIND: "1" }));
     infrastructure(
         client,
         host,

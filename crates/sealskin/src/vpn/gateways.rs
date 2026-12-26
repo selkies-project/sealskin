@@ -75,6 +75,11 @@ static RENEWED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
 /// Seconds a gateway gets to bring its tunnel up.
 const HEALTHY_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Set where the gateway image answers names on the networks it is joined to. Its dnsmasq binds an
+/// address as the kernel announces it, which can be before the address has the local route `bind`
+/// asks for, and a refused one is not tried again until another address comes or goes.
+pub const NONLOCAL_BIND: &str = "net.ipv4.ip_nonlocal_bind";
+
 /// The gateway's healthcheck, `vpn/Dockerfile`'s, given on create since Podman ignores an OCI
 /// image's.
 fn healthcheck() -> Value {
@@ -992,6 +997,7 @@ async fn make(
             "net.ipv4.ip_forward": "1",
             "net.ipv6.conf.all.disable_ipv6": "1",
             "net.ipv4.conf.all.rp_filter": "2",
+            NONLOCAL_BIND: "1",
         }),
     );
     options.insert(

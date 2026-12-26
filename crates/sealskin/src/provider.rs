@@ -1092,7 +1092,8 @@ mod tests {
         );
         assert_eq!(
             router["HostConfig"]["Sysctls"],
-            json!({ "net.ipv4.ip_forward": "1" })
+            json!({ "net.ipv4.ip_forward": "1", "net.ipv4.ip_nonlocal_bind": "1" }),
+            "it answers names on every network it is joined to"
         );
         assert_eq!(
             router["HostConfig"]["RestartPolicy"]["Name"],
@@ -1205,6 +1206,10 @@ mod tests {
                 "on the server's network, for its names"
             );
             assert!(made[0]["HostConfig"].get("CapAdd").is_none());
+            assert_eq!(
+                made[0]["HostConfig"]["Sysctls"],
+                json!({ "net.ipv4.ip_nonlocal_bind": "1" })
+            );
             let joined = engine
                 .joins
                 .iter()

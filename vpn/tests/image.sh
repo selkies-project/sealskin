@@ -19,6 +19,10 @@
 # a spoke whose hub lacks its key never completes a handshake; and a hub started anew from its
 # files, as a pod from its Secret, takes both spokes back, with the key and without it.
 #
+# The router, and a resolver of a session's own, answer a session with what Docker's resolver says
+# on the server's network. They and the gateway join a session's network with their dnsmasq
+# looking at the new address before the kernel has its route, as on a busy host.
+#
 # Keys stay off the output and off command lines: `wg show` prints them hidden, the hub takes a
 # spoke's key on stdin, and the spokes take theirs from a file.
 #
@@ -110,11 +114,28 @@ ENV
   printf 'sealskin\n%s\n' "$(cat "$WORK/pki/password")" > "$d/auth.txt"
 }
 
+# --- A session's network, joined on a busy host -----------------------------------------------
+
+# Joins container $1 to the network $2 at the address $3 with the timing a busy host can have: the
+# kernel announces an address before it adds its local route, and dnsmasq looks at it in between.
+# It is held until that route is gone, and has looked once it answers for $4, a name it passes on.
+join_busy() {
+  docker exec "$1" sh -c 'kill -STOP $(pidof dnsmasq)'
+  docker network connect --ip "$3" "$2" "$1"
+  docker exec --privileged "$1" sh -ec "
+    route=\$(ip route show table local | grep '^local $3 ')
+    ip route del table local \$route
+    kill -CONT \$(pidof dnsmasq)
+    nslookup -type=a $4 127.0.0.1 > /dev/null
+    ip route add table local \$route" || fail "$1 does not answer for $4, or has no route to $3"
+}
+
 # --- A Docker gateway and a session behind it ------------------------------------------------
 
 start_gateway() {
   docker run -d --name "$TAG-gateway" --label "$TAG" --cap-add NET_ADMIN --device /dev/net/tun \
     --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
+    --sysctl net.ipv4.ip_nonlocal_bind=1 \
     -e SESSIONS_NET="$SESSIONS_NET" \
     -v "$WORK/gateway:/run/sealskin-vpn:ro" --network "$NET" "$IMAGE" > /dev/null
   healthy "$TAG-gateway"
@@ -123,7 +144,7 @@ start_gateway() {
 # Session $1 on a network of its own, which the gateway joins at its .2, its names at the gateway.
 start_session() {
   local n=$1
-  docker network connect --ip "${GATEWAY_IPS[$n]}" "$TAG-sessions-$n" "$TAG-gateway"
+  join_busy "$TAG-gateway" "$TAG-sessions-$n" "${GATEWAY_IPS[$n]}" "$CHECK_NAME"
   echo "nameserver ${GATEWAY_IPS[$n]}" > "$WORK/resolv-$n.conf"
   docker run -d --name "$TAG-session-$n" --label "$TAG" --network "$TAG-sessions-$n" \
     -v "$WORK/resolv-$n.conf:/etc/resolv.conf:ro" "$IMAGE" sleep 3600 > /dev/null
@@ -192,6 +213,24 @@ gateway_of_0_5_3() {
   contains "$answer" "$CHECK_ANSWER" || fail "a session does not resolve through a 0.5.3 server's gateway: $answer"
   docker rm -f "$TAG-gateway" "$TAG-session-0" > /dev/null
   say "ok: 0.5.3"
+}
+
+# --- The router, and a session's resolver ----------------------------------------------------
+
+# The image as $1, started with the options that follow, answers a session for a container of the
+# server's network.
+names_from() {
+  local mode=$1 name=$TAG-$1 answer
+  shift
+  say "A session's names from its $mode"
+  docker run -d --name "$name" --label "$TAG" --network "$NET" --sysctl net.ipv4.ip_nonlocal_bind=1 \
+    -e SESSIONS_NET="$SESSIONS_NET" "$@" "$IMAGE" "$mode" > /dev/null
+  healthy "$name"
+  join_busy "$name" "$TAG-sessions-0" "${GATEWAY_IPS[0]}" "$TAG-server"
+  answer=$(docker run --rm --label "$TAG" --network "$TAG-sessions-0" "$IMAGE" nslookup "$TAG-server" "${GATEWAY_IPS[0]}" 2>&1 || true)
+  contains "$answer" "$SERVER_IP" || fail "a session gets no name from its $mode: $answer"
+  docker rm -f "$name" > /dev/null
+  say "ok: $mode"
 }
 
 # --- A Kubernetes hub and its spokes ---------------------------------------------------------
@@ -342,5 +381,7 @@ gateway_against 2.6 "$ALPINE_321" x25519
 docker rm -f "$TAG-server" > /dev/null
 gateway_against 2.7 "$ALPINE_324" X25519MLKEM768
 gateway_of_0_5_3
+names_from router --cap-add NET_ADMIN --cap-add NET_RAW --sysctl net.ipv4.ip_forward=1
+names_from resolver
 hub_and_spokes
 say "All passed"

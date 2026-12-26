@@ -249,8 +249,9 @@ vpn/tests/kind.sh sealskin-vpn:test ghcr.io/selkies-project/sealskin-vpn:0.5.3
 ```
 
 A gateway connects to an OpenVPN 2.6 and an OpenVPN 2.7 server and serves a
-session behind it, and a hub carries spokes over WireGuard, with a preshared
-key and without one. On a kind cluster, the server's own code, signed in as
+session behind it, the router and a session's resolver answer a session's
+names, and a hub carries spokes over WireGuard, with a preshared key and
+without one. On a kind cluster, the server's own code, signed in as
 the service account `kubernetes/sealskin.yml` grants, starts hubs of the
 image and of the release before it, adds spokes over `pods/exec` with their
 preshared keys, and starts a deleted hub again (the kind tests of

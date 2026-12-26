@@ -854,6 +854,15 @@ async fn the_sessions_network_crosses_no_host_bridge_where_the_server_joins_it()
             "2",
             "{case}"
         );
+        assert_eq!(
+            fleet(&running, |fleet| {
+                fleet.containers[&gateway].made["HostConfig"]["Sysctls"]
+                ["net.ipv4.ip_nonlocal_bind"]
+                .clone()
+            }),
+            "1",
+            "{case}: it answers names on every network it is joined to"
+        );
         // Docker hangs an internal macvlan network off a dummy link of its own only when it is given no parent.
         assert_eq!(network.made["Driver"], driver, "{case}");
         assert_eq!(network.made["Internal"], true, "{case}");
