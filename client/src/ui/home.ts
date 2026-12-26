@@ -148,6 +148,8 @@ let statusRead = false;
 let apps: Fields[] = [];
 let sessions: Fields[] = [];
 let homeDirs: string[] = [];
+// Whether the server has listed them: without the list, a home the user has would look like one still to be made.
+let homesRead = false;
 // The latest thumbnail of each session, `{image, taken_at}` by session id, and the sessions being asked for one.
 const shots = new Map<unknown, Fields>();
 const shotFlights = new Set<unknown>();
@@ -190,6 +192,12 @@ const shellError = (error: unknown): string | undefined => {
 
 // --- Data ---------------------------------------------------------------------
 
+/** Take the server's list of the user's home directories, null where it could not be read. */
+function takeHomes(answer: unknown): void {
+  homesRead = isRecord(answer);
+  homeDirs = listOf(fields(answer).home_dirs).filter((dir) => typeof dir === 'string');
+}
+
 async function loadAll(): Promise<void> {
   // Started beside the status when the settings the shell saved say they will be wanted; the status has the last word.
   const known = info.config || {};
@@ -213,7 +221,7 @@ async function loadAll(): Promise<void> {
     status.settings.persistent_storage ? early.homes || get('/api/homedirs') : null,
   ]);
   cluster = clusterOf(mine);
-  homeDirs = listOf(fields(homes).home_dirs).filter((dir) => typeof dir === 'string');
+  takeHomes(homes);
 }
 
 async function refreshSessions(): Promise<void> {
@@ -603,7 +611,7 @@ function fillSelect(select: HTMLSelectElement, choices: [unknown, unknown, unkno
  */
 function fillHomes(app: Fields, wanted: string): void {
   const nodes = nodesFor(cluster, whereSelect.value);
-  const autoName = autoHomeName(String(app.name));
+  const autoName = autoHomeName(String(app.name), homeDirs);
   const allowed = (choice: string): boolean => homeAllowed(cluster, nodes, choice, autoName);
   // In a cluster each home is named with the node that holds it.
   const held = (dir: string): string => (cluster && cluster.homes[dir] ? ` (${String(nodeName(cluster.homes[dir]))})` : '');
@@ -1034,7 +1042,6 @@ async function launch(app: Fields, options: LaunchOptions, remembered = options)
   const id = crypto.randomUUID();
   const opening = context;
   const typed = heroInput.value;
-  const home = options.homeDir === 'auto' ? autoHomeName(String(app.name)) : options.homeDir;
   // Under way from the click on, whatever is still asked before it: its tile is busy, so a second click starts nothing.
   const flight: Flight = { id, app, stage: 'requesting', detail: {}, view: createLaunchView(t, partsOf(id)) };
   flights.set(id, flight);
@@ -1051,6 +1058,16 @@ async function launch(app: Fields, options: LaunchOptions, remembered = options)
     renderSessions();
   };
 
+  if (options.homeDir === 'auto' && !homesRead && !app.is_meta_app) {
+    try {
+      takeHomes(await secureFetch('/api/homedirs', { method: 'GET' }));
+    } catch (error) {
+      giveUp();
+      notify(t('popup.status.error', { message: messageOf(error) }), true);
+      return;
+    }
+  }
+  const home = options.homeDir === 'auto' ? autoHomeName(String(app.name), homeDirs) : options.homeDir;
   const using = await homeInUse(home, () => sessionUsing(sessions.filter((s) => !stopping.has(s.session_id)), home, app), refreshSessions, options.newTab);
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {

@@ -70,8 +70,29 @@ export function clusterOf(value: unknown): LaunchCluster | null {
   };
 }
 
-/** The name of the per-app home directory a launch with `auto` uses. */
-export const autoHomeName = (appName: string): string => `auto-${appName.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+/** FNV-1a over a text's UTF-16 code units, as eight hex digits. */
+function shortHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * The name of the per-app home directory a launch with `auto` uses. A
+ * directory's name takes ASCII letters alone, so applications named in other
+ * letters would share one: theirs ends in a hash of the name, unless the user
+ * has the directory without it, whose files the application goes on with.
+ * @param appName The application's name.
+ * @param homes The user's home directories.
+ * @returns The directory's name.
+ */
+export function autoHomeName(appName: string, homes: string[]): string {
+  const name = appName.toLowerCase();
+  const plain = `auto-${name.replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+  if (!/\P{ASCII}/u.test(name)) return plain;
+  const own = `${plain}-${shortHash(name)}`;
+  return homes.includes(plain) && !homes.includes(own) ? plain : own;
+}
 
 /**
  * The ids of the nodes a `where` choice allows, or null for any node.

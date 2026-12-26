@@ -24,6 +24,7 @@
  */
 
 import { byId as $, textOf } from '../lib/elements.ts';
+import { autoHomeName } from '../lib/homes.ts';
 import { loadTranslator, type Translator } from '../lib/i18n.ts';
 import { createLaunchView, stageDetail, type LaunchView } from '../lib/launch-view.ts';
 import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
@@ -119,11 +120,11 @@ async function go(session: Fields): Promise<void> {
 }
 
 /** The storage directory the address names, as the launcher names it: `auto` is the application's own. */
-function wantedHome(app: Fields, status: Fields): string {
+async function wantedHome(app: Fields, status: Fields): Promise<string> {
   if (!fields(status.settings).persistent_storage || app.is_meta_app) return app.is_meta_app ? 'auto' : 'cleanroom';
   const home = (params.get('home') || 'auto').trim();
   if (home.toLowerCase() === 'cleanroom') return 'cleanroom';
-  if (home === 'auto') return `auto-${String(app.name).toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+  if (home === 'auto') return autoHomeName(String(app.name), await homeDirs());
   return home;
 }
 
@@ -180,8 +181,8 @@ function follow(id: string, known = false): Promise<Fields> {
 }
 
 /** The storage directories the server lists for the user. */
-async function homeDirs(): Promise<unknown[]> {
-  return listOf(fields(await api('/api/homedirs')).home_dirs);
+async function homeDirs(): Promise<string[]> {
+  return listOf(fields(await api('/api/homedirs')).home_dirs).filter((dir) => typeof dir === 'string');
 }
 
 /**
@@ -276,7 +277,7 @@ async function start(): Promise<void> {
     view.showLogo(stringOr(app.logo) || '').catch(() => {});
 
     view.show('looking', {}, t('web.open.looking'));
-    const home = wantedHome(app, status);
+    const home = await wantedHome(app, status);
     const room = flag(params.get('room'));
     const sessions = listOf(await api('/api/sessions'))
       .filter(isRecord)

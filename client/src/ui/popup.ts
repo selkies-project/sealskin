@@ -406,7 +406,7 @@ const nodeName = (id: unknown): unknown => {
 function populateHomeDirDropdown(): void {
   const current = homeDirSelect.value;
   const app = availableApps.find((a) => a.id === selectedAppId);
-  const autoName = app ? autoHomeName(String(app.name)) : '';
+  const autoName = app ? autoHomeName(String(app.name), homeDirs) : '';
   const nodes = nodesFor(cluster, whereSelect.value);
   const allowed = (choice: string): boolean => homeAllowed(cluster, nodes, choice, autoName);
   // In a cluster each home is named with the node that holds it.
@@ -681,7 +681,7 @@ async function handleLaunch(): Promise<void> {
   const collaborationMode = byId('collaborationMode', 'input').checked;
   const waylandMode = waylandModeCheckbox.checked;
   const selectedApp = availableApps.find((app) => app.id === selectedAppId);
-  const home = selectedHomeDirValue === 'auto' ? autoHomeName(String(selectedApp?.name)) : selectedHomeDirValue;
+  const home = selectedHomeDirValue === 'auto' ? autoHomeName(String(selectedApp?.name), homeDirs) : selectedHomeDirValue;
   const using = await homeInUse(home, () => sessionUsing(activeSessions, home, selectedApp ?? {}), refreshActiveSessions, info?.shell === 'web');
   const choice = using ? await askHomeInUse(t, using) : 'launch';
   if (choice !== 'launch') {
