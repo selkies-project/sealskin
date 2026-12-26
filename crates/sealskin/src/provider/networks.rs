@@ -643,7 +643,15 @@ async fn up(client: &Client, id: &str, name: &str, image: &str) -> Result<(), Fa
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
     let why = if crate::vpn::gateways::holds_router(client, image).await {
-        reason(client, id).await
+        let why = reason(client, id).await;
+        // What `nft` says of a kernel that takes no rules names no cause.
+        if why.contains(": Error: ") {
+            format!(
+                "this host's kernel has no nftables, or lacks a part of it the router needs ({why})"
+            )
+        } else {
+            why
+        }
     } else {
         format!(
             "the gateway image {image} here is an earlier release's, which has no router; pull this release's"

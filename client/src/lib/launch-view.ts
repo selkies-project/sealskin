@@ -73,6 +73,7 @@ export function createLaunchView(t: Translator, $: (id: string) => HTMLElement):
   const seconds = (): number => Math.round((Date.now() - started) / 1000);
   let stage: string | null = null;
   let done = false;
+  let failed = false;
   // The stages reached, in order, with the second each began at.
   const steps: { text: string; at: number }[] = [];
 
@@ -89,7 +90,7 @@ export function createLaunchView(t: Translator, $: (id: string) => HTMLElement):
       const at = document.createElement('span');
       label.textContent = step.text;
       at.textContent = t('web.launch.seconds', { count: i + 1 < steps.length ? steps[i + 1].at - step.at : seconds() - step.at });
-      if (i === steps.length - 1 && !done) item.className = 'current';
+      if (i === steps.length - 1 && (failed || !done)) item.className = failed ? 'failed' : 'current';
       item.append(label, at);
       return item;
     }));
@@ -113,6 +114,7 @@ export function createLaunchView(t: Translator, $: (id: string) => HTMLElement):
   function fail(message: string): void {
     if (done) return;
     done = true;
+    failed = true;
     $('spinner').hidden = true;
     $('stage').textContent = t('web.launch.failed');
     $('hint').hidden = true;

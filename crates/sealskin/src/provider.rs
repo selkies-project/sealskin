@@ -2082,25 +2082,34 @@ mod tests {
 
     #[tokio::test]
     async fn a_router_that_falls_on_a_slow_engine_is_not_waited_for_to_the_end() {
-        let engine = Shared::default();
-        servers_network(&engine);
-        {
-            let mut engine = engine.lock().expect("not poisoned");
-            engine.old_image = true;
-            engine.falling_router = true;
-            engine.slow_falls = Some(0);
-        }
-        let _engine = engine_stand(&engine).await;
-        let spec = spec(free_port(), json!({}), None);
-        let asked = std::time::Instant::now();
-        match launched_from(SESSION, &spec, container_host(), "10.248.0.0/16").await {
-            Err(LaunchError::Refused(_, why)) => {
-                assert!(why.contains("an earlier release's"), "{why}");
+        // Whether the image has no router, what it prints -> what the launch is told.
+        for (old_image, printed, told) in [
+            (true, None, "an earlier release's"),
+            (
+                false,
+                Some("netlink: Error: cache initialization failed: Invalid argument"),
+                "this host's kernel has no nftables",
+            ),
+        ] {
+            let engine = Shared::default();
+            servers_network(&engine);
+            {
+                let mut engine = engine.lock().expect("not poisoned");
+                engine.old_image = old_image;
+                engine.helpers_fail = printed;
+                engine.falling_router = true;
+                engine.slow_falls = Some(0);
             }
-            Err(LaunchError::Failed(why)) => panic!("{why}"),
-            Ok(_) => panic!("a session without a router started"),
+            let _engine = engine_stand(&engine).await;
+            let spec = spec(free_port(), json!({}), None);
+            let asked = std::time::Instant::now();
+            match launched_from(SESSION, &spec, container_host(), "10.248.0.0/16").await {
+                Err(LaunchError::Refused(_, why)) => assert!(why.contains(told), "{why}"),
+                Err(LaunchError::Failed(why)) => panic!("{why}"),
+                Ok(_) => panic!("a session without a router started"),
+            }
+            assert!(asked.elapsed().as_secs() < 15, "{:?}", asked.elapsed());
         }
-        assert!(asked.elapsed().as_secs() < 15, "{:?}", asked.elapsed());
     }
 
     /// The `hostroute` helpers run, by their command.
@@ -2166,6 +2175,30 @@ mod tests {
                 json!(["hostroute", "del", "10.241.0.0/16", "172.18.0.0/16"]),
             ],
             "the route goes with the router"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_launch_says_why_its_image_could_not_be_pulled() {
+        let why = "no matching manifest for linux/arm64/v8 in the manifest list entries";
+        let _engine = stand_in::start(stand_in::Engine {
+            on_call: Some(Box::new(move |call| {
+                (call.path.starts_with("/images/"))
+                    .then(|| Reply::Json(404, json!({ "message": why })))
+            })),
+            ..stand_in::Engine::default()
+        })
+        .await;
+        let spec = spec(free_port(), json!({}), None);
+        let Err(LaunchError::Refused(status, told)) =
+            launched_from(SESSION, &spec, host(), "").await
+        else {
+            panic!("not told");
+        };
+        assert_eq!(status, hyper::StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            told,
+            format!("The image img:latest could not be pulled: {why}")
         );
     }
 
@@ -3635,7 +3668,14 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
         Err(failure) if failure.not_found() => {
             log::info!("[{session_id}] Image '{image}' not found locally, pulling...");
             step("image", &[("image", &image)]);
-            pull(&client, &image, registry_auth_path).await?;
+            pull(&client, &image, registry_auth_path)
+                .await
+                .map_err(|failure| {
+                    LaunchError::Refused(
+                        hyper::StatusCode::BAD_GATEWAY,
+                        format!("The image {image} could not be pulled: {}", failure.message),
+                    )
+                })?;
         }
         Err(failure) => return Err(failure.into()),
     }

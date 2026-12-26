@@ -522,7 +522,7 @@ fn numbered(mut found: Vec<Gpu>) -> Vec<Gpu> {
 }
 
 /// Why a node with NVIDIA GPUs offers none of them.
-const NO_NVIDIA: &str = "NVIDIA GPUs are not offered to sessions: Docker has neither the `nvidia` runtime nor a CDI device for them. Install the NVIDIA Container Toolkit, register it with Docker, and start Docker and this server again.";
+const NO_NVIDIA: &str = "NVIDIA GPUs are not offered to sessions: Docker has neither the `nvidia` runtime nor a CDI device for them (Docker lists those from 28.2 on). Install the NVIDIA Container Toolkit, register it with Docker, and start Docker and this server again.";
 
 /// Where distributions keep the PCI ID database that names a GPU by its vendor and device numbers.
 const PCI_IDS_PATHS: [&str; 3] = [
