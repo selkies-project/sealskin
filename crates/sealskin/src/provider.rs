@@ -591,6 +591,8 @@ mod tests {
         start_refused: Option<String>,
         /// What a helper prints as it fails.
         helpers_fail: Option<&'static str>,
+        /// What the helpers print, `ok` unless it is said.
+        helpers_print: Option<&'static str>,
         /// The node's router and the sessions' resolvers by name, as an inspection shows them.
         routers: Map<String, Value>,
         /// The restart policies given to one of them after it was made, in order.
@@ -919,7 +921,11 @@ mod tests {
             }
             ("GET", route) if route.ends_with("/logs") => match engine.helpers_fail {
                 Some(why) => Reply::Text(200, why.to_owned()),
-                None => Reply::Text(200, "\u{1}\0\0\0\0\0\0\u{3}ok\n".to_owned()),
+                None => {
+                    let printed = engine.helpers_print.unwrap_or("ok\n");
+                    let length = char::from(u8::try_from(printed.len()).expect("a short line"));
+                    Reply::Text(200, format!("\u{1}\0\0\0\0\0\0{length}{printed}"))
+                }
             },
             ("GET", route) if route.ends_with("/archive") => {
                 if engine.archive_missing {
@@ -2253,20 +2259,29 @@ mod tests {
             .expect("the one it holds");
         let refusing = std::net::SocketAddr::from(([127, 0, 0, 1], free_port()));
         let sessions = || vec![("live".to_owned(), silent), ("fine".to_owned(), refusing)];
-        for _ in 0..2 {
+        let looks = || -> Vec<Value> {
+            made_of(&engine.lock().expect("not poisoned"), "helper")
+                .into_iter()
+                .filter(|helper| helper["Cmd"][0] == "sh")
+                .collect()
+        };
+        // The links a look raises, pass after pass -> the looks so far. The link goes down again
+        // before the session answered; then it is up, and the session silent for another reason.
+        let link = "dm-0123456789ab\n";
+        for (pass, (raised, looked)) in [(link, 1), (link, 2), ("", 3), ("", 3)]
+            .into_iter()
+            .enumerate()
+        {
+            engine.lock().expect("not poisoned").helpers_print = Some(raised);
             networks::raise_links(&client, &host, &pool, sessions())
                 .await
                 .expect("looked at");
             networks::reconcile(&client, &host, &pool, now)
                 .await
                 .expect("reconciled");
+            assert_eq!(looks().len(), looked, "after pass {pass}");
         }
-        let engine = engine.lock().expect("not poisoned");
-        let raised: Vec<Value> = made_of(&engine, "helper")
-            .into_iter()
-            .filter(|helper| helper["Cmd"][0] == "sh")
-            .collect();
-        assert_eq!(raised.len(), 1, "once until it answers: {raised:?}");
+        let raised = looks();
         assert_eq!(raised[0]["HostConfig"]["NetworkMode"], "host");
         assert_eq!(raised[0]["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
         assert_eq!(raised[0]["Cmd"][4], "dm-0123456789ab");

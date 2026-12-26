@@ -117,7 +117,8 @@ static NO_HOST_ROUTE: LazyLock<std::sync::Mutex<std::collections::HashSet<String
 static ROUTED_AGAIN: LazyLock<tokio::sync::Mutex<std::collections::HashMap<String, Value>>> =
     LazyLock::new(Default::default);
 
-/// The sessions found cut off whose links [`raise_links`] looked at: not again until they answer.
+/// The sessions that are silent though none of their links was down when [`raise_links`] looked:
+/// not again until they answer.
 static LOOKED_AT: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
 
@@ -1331,6 +1332,11 @@ pub async fn raise_links(
         );
         // What took them down may have taken the host's route as well: the pass sets it again.
         HOST_ROUTE.lock().await.remove(router.pool);
+        // It may take them down again before the next pass, which therefore looks once more.
+        LOOKED_AT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
     Ok(())
 }
