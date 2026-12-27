@@ -121,7 +121,8 @@ async fn serve(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     };
     let caddy = app.run_caddy();
     // Whatever ends the server ends the proxy: left behind, it holds the ports of the next start
-    // and marks its requests with a secret that start does not know.
+    // and marks its requests with a secret that start does not know. One a kill leaves is ended by
+    // the next `run_caddy`.
     let ended = listen(&app, port).await;
     stop_caddy(caddy).await;
     ended

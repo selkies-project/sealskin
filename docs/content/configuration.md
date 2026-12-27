@@ -70,7 +70,8 @@ in a cluster's shared store are not copied.
     cluster/usage/<day>/<id>.yml   session time each node ran, per user
     node/                          this node's own: peer certificates (ECDSA and ML-DSA) and
                                    keys, the trust bundle, the cluster it joined, shared-file sync state,
-                                   and the state of its copy of each PRoot Apps catalog
+                                   the state of its copy of each PRoot Apps catalog, and the PID of
+                                   its Caddy
     sso_keys.yml                   this node's web sign-ins
     sessions.yml                   live sessions, rewritten by the server
     public_shares.yml              public share metadata

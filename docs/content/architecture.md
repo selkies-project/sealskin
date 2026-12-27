@@ -30,7 +30,9 @@ A SealSkin installation is one server container and any number of clients.
 * **Caddy** is the data plane. It listens on the session port (`8443`) with
   the proxy certificate, forwards the API and the served UI to the API
   server, and reverse-proxies every session path to the right container
-  after asking the API server whether the request may pass.
+  after asking the API server whether the request may pass. It is the
+  server's child process; one that outlives a killed server is ended at the
+  next start.
 * **Session containers** are Selkies-based application images started
   through the Docker socket, each session on an internal network of its own
   that the server's container joins, or as pods in the server's namespace on

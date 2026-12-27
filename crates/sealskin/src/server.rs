@@ -339,6 +339,63 @@ pub fn set_discovered_ports(settings: &Settings, api: Option<i64>, session: Opti
     }
 }
 
+/// File of `node_state_path` naming the Caddy this server started, by its PID and start time.
+const CADDY_RECORD: &str = "caddy.pid";
+
+/// When a process started, in the kernel's ticks since boot, which with its PID names it alone;
+/// none where it is gone.
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command's name, in parentheses, may hold spaces and parentheses of its own.
+    let (_, fields) = stat.rsplit_once(')')?;
+    fields.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Keep the PID and start time of the Caddy just started for the next start to find.
+fn record_caddy(record: &Path, pid: u32) {
+    let Some(started) = process_start(pid) else {
+        return;
+    };
+    let written = record
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(record, format!("{pid} {started}\n")));
+    if let Err(error) = written {
+        log::warn!("Could not write {}: {error}", record.display());
+    }
+}
+
+/// Kill the Caddy a killed server left running: it shares the ports with the next one and marks
+/// its requests with a secret the new server refuses. A PID that is another process's by now has
+/// another start time and is let be.
+fn end_left_caddy(record: &Path) {
+    let Ok(text) = std::fs::read_to_string(record) else {
+        return;
+    };
+    let mut fields = text.split_whitespace();
+    let (Some(pid), Some(started)) = (
+        fields.next().and_then(|pid| pid.parse::<u32>().ok()),
+        fields
+            .next()
+            .and_then(|started| started.parse::<u64>().ok()),
+    ) else {
+        return;
+    };
+    if process_start(pid) != Some(started) {
+        return;
+    }
+    let Some(group) = i32::try_from(pid).ok().filter(|pid| *pid > 1) else {
+        return;
+    };
+    log::warn!("Ending the Caddy an earlier start of this server left (PID: {pid}).");
+    if let Err(error) = nix::sys::signal::killpg(
+        nix::unistd::Pid::from_raw(group),
+        nix::sys::signal::Signal::SIGKILL,
+    ) {
+        log::error!("Could not end it, and requests it takes will be refused: {error}");
+    }
+}
+
 /// The URL browsers reach this node's web app on.
 #[must_use]
 pub fn public_url(settings: &Settings) -> String {
@@ -1049,8 +1106,9 @@ impl App {
         Ok(app)
     }
 
-    /// Write the Caddyfile and start Caddy on it, in a process group of its own; none where
-    /// there is no `caddy` on the `PATH` or the Caddyfile cannot be written.
+    /// Write the Caddyfile and start Caddy on it, in a process group of its own, once the one a
+    /// killed server left is ended; none where there is no `caddy` on the `PATH` or the Caddyfile
+    /// cannot be written.
     #[must_use]
     pub fn run_caddy(&self) -> Option<tokio::process::Child> {
         if !on_path("caddy") {
@@ -1082,6 +1140,8 @@ impl App {
             "Starting Caddy with command: caddy run --config {} --adapter caddyfile",
             self.settings.caddyfile_path
         );
+        let record = Path::new(&self.settings.node_state_path).join(CADDY_RECORD);
+        end_left_caddy(&record);
         let mut command = tokio::process::Command::new("caddy");
         command
             .args([
@@ -1101,6 +1161,9 @@ impl App {
                     "Caddy process started with PID: {}",
                     child.id().unwrap_or_default()
                 );
+                if let Some(pid) = child.id() {
+                    record_caddy(&record, pid);
+                }
                 *self
                     .cluster
                     .proxy
@@ -1455,6 +1518,28 @@ pub(crate) mod tests {
         };
         assert!(!listed(CADDYFILE_TEMPLATE));
         assert!(!listed(&caddyfile(&Settings::read(|_| None), "s3cret", "")));
+    }
+
+    #[test]
+    fn a_caddy_left_running_is_ended_and_a_pid_used_again_is_not() {
+        use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let record = dir.path().join("node").join(CADDY_RECORD);
+        end_left_caddy(&record);
+        let mut left = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        record_caddy(&record, left.id());
+        let kept = std::fs::read_to_string(&record).unwrap();
+        std::fs::write(&record, format!("{} 1\n", left.id())).unwrap();
+        end_left_caddy(&record);
+        assert!(left.try_wait().unwrap().is_none());
+        std::fs::write(&record, kept).unwrap();
+        end_left_caddy(&record);
+        assert_eq!(left.wait().unwrap().signal(), Some(9));
+        end_left_caddy(&record);
     }
 
     #[test]
