@@ -5,8 +5,9 @@
 //! The sources fetched over HTTPS, through the proxy the environment names for them.
 //!
 //! A rate limit or server error (429, 5xx) and a dropped connection are tried again after a wait
-//! that doubles each time, or the wait a numeric `Retry-After` asks for: the sources throttle a
-//! burst of requests from a shared runner address.
+//! that doubles each time, or the seconds a numeric `Retry-After` asks for: the sources throttle a
+//! burst of requests from a shared runner address. A `Retry-After` of 0 names no wait: a source
+//! that is busy for a few seconds sends it with every 503.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,6 +41,7 @@ pub struct Fetcher {
     runtime: tokio::runtime::Runtime,
     tls: Arc<rustls::ClientConfig>,
     proxies: Matcher,
+    first_wait: Duration,
 }
 
 impl Fetcher {
@@ -67,6 +69,7 @@ impl Fetcher {
             runtime,
             tls: Arc::new(tls),
             proxies: Matcher::from_env(),
+            first_wait: FIRST_WAIT,
         })
     }
 
@@ -76,7 +79,7 @@ impl Fetcher {
     ///
     /// The last attempt's failure, or the first error status that is not worth another attempt.
     pub fn fetch(&self, url: &str) -> Result<Vec<u8>, String> {
-        let mut wait = FIRST_WAIT;
+        let mut wait = self.first_wait;
         let mut attempt = 1;
         loop {
             let failure = match self.runtime.block_on(self.follow(url)) {
@@ -94,6 +97,7 @@ impl Fetcher {
                             !asked.is_empty() && asked.bytes().all(|byte| byte.is_ascii_digit())
                         })
                         .and_then(|asked| asked.parse().ok())
+                        .filter(|seconds| *seconds > 0)
                         .map_or(wait, Duration::from_secs)
                 }
                 Failure::Transport(why) => {
@@ -295,8 +299,16 @@ mod tests {
         let busy = answer("502 Bad Gateway", "Retry-After: 0\r\n", "");
         let answers = vec![busy.as_str(); ATTEMPTS as usize];
         let (url, server) = serve(&answers);
-        let error = Fetcher::new().expect("a fetcher").fetch(&url);
+        let mut fetcher = Fetcher::new().expect("a fetcher");
+        fetcher.first_wait = Duration::from_millis(20);
+        let started = Instant::now();
+        let error = fetcher.fetch(&url);
+        let waited = started.elapsed();
         assert_eq!(error, Err(format!("{url}: HTTP Error 502")));
+        assert!(
+            waited >= fetcher.first_wait * 31,
+            "a wait of 0 s is none: the attempts were over after {waited:?}"
+        );
         assert_eq!(server.join().expect("the server"), ATTEMPTS as usize);
     }
 
