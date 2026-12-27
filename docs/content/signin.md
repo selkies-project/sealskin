@@ -171,7 +171,9 @@ issue for minutes (Authentik's last five). **Test** under **Sign In** says
 whether the provider takes the client ID and secret, whether it offers
 `offline_access`, and whether the scopes ask for it. When a
 sign-in comes back that short, the server logs a warning and **Test** advises
-the scope. Register
+the scope. Some providers ignore `offline_access` unless the sign-in asks for
+consent, as the standard has it: `SEALSKIN_OIDC_CONSENT=true`, in the
+environment alone, asks at every sign-in. Register
 `/api/auth/oidc/backchannel-logout` as the back-channel logout URL, or
 `/api/auth/oidc/frontchannel-logout` as the front-channel one, for a logout at
 the provider to end the sign-in at once.

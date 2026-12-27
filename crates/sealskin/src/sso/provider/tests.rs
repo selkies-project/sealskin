@@ -15,6 +15,18 @@ const REDIRECT_QUERY_ML_DSA: &str =
     include_str!("../../../../../tests/parity/fixtures/saml/logout-redirect-mldsa.txt");
 
 #[test]
+fn a_sign_in_asks_for_consent_and_credentials_where_the_settings_say() {
+    let mut settings = Settings::read(|_| None);
+    assert_eq!(oidc_prompt(&settings), None);
+    settings.oidc_consent = true;
+    assert_eq!(oidc_prompt(&settings), Some("consent"));
+    settings.sso_force_login = true;
+    assert_eq!(oidc_prompt(&settings), Some("login consent"));
+    settings.oidc_consent = false;
+    assert_eq!(oidc_prompt(&settings), Some("login"));
+}
+
+#[test]
 fn a_providers_metadata_names_its_entity_its_sign_on_and_logout_and_its_certificates() {
     let found = parse_metadata(METADATA.as_bytes()).expect("read");
     assert_eq!(

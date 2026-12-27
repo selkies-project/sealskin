@@ -698,6 +698,16 @@ pub(super) fn oidc_redirect_uri(base_url: &str) -> String {
     format!("{base_url}/api/auth/oidc/callback")
 }
 
+/// What the provider is told to ask the user for at a sign-in, whatever session it has.
+const fn oidc_prompt(settings: &Settings) -> Option<&'static str> {
+    match (settings.sso_force_login, settings.oidc_consent) {
+        (true, true) => Some("login consent"),
+        (true, false) => Some("login"),
+        (false, true) => Some("consent"),
+        (false, false) => None,
+    }
+}
+
 /// Begin an authorization code flow with PKCE: the provider's address to send the browser to.
 ///
 /// # Errors
@@ -725,8 +735,8 @@ pub async fn oidc_start(
         verifier.as_bytes(),
     ));
     let mut pairs: Vec<(&str, &str)> = Vec::new();
-    if settings.sso_force_login {
-        pairs.push(("prompt", "login"));
+    if let Some(prompt) = oidc_prompt(settings) {
+        pairs.push(("prompt", prompt));
     }
     pairs.extend([
         ("response_type", "code"),

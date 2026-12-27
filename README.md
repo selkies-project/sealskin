@@ -65,8 +65,8 @@ administrators and carry limits. Plan on one of those before inviting a
 second person. [Signing in](https://selkies-project.github.io/sealskin/signin)
 and [Behind a reverse proxy](https://selkies-project.github.io/sealskin/reverse-proxy)
 show how, with tested configurations for Authelia, Authentik, Keycloak,
-Pocket ID, Tinyauth, oauth2-proxy, SWAG, Traefik, Nginx Proxy Manager, and
-Caddy.
+Pocket ID, VoidAuth, Tinyauth, oauth2-proxy, SWAG, Traefik, Nginx Proxy
+Manager, and Caddy.
 
 On Kubernetes, one manifest installs the server in any namespace you
 administer, with no cluster-scoped objects, and every session runs as a pod
@@ -114,7 +114,7 @@ kubectl apply -n <namespace> -f sealskin.yml
 | [Getting Started](https://selkies-project.github.io/sealskin/start) | Install the server, connect a client, launch an application. |
 | [Signing in](https://selkies-project.github.io/sealskin/signin) | The web sign-in, identity providers, groups and limits, reverse proxies. |
 | [Behind a reverse proxy](https://selkies-project.github.io/sealskin/reverse-proxy) | What a proxy in front needs, with guides for SWAG, Traefik, Nginx Proxy Manager, and Caddy. |
-| [External authentication](https://selkies-project.github.io/sealskin/reverse-proxy/sign-in) | Forward-auth and identity providers: Authelia, Authentik, Keycloak, Pocket ID, Tinyauth, oauth2-proxy. |
+| [External authentication](https://selkies-project.github.io/sealskin/reverse-proxy/sign-in) | Forward-auth and identity providers: Authelia, Authentik, Keycloak, Pocket ID, VoidAuth, Tinyauth, oauth2-proxy. |
 | [Clusters](https://selkies-project.github.io/sealskin/cluster) | Several servers as one: nodes, the shared store, pools, and a lab to try it. |
 | [Kubernetes](https://selkies-project.github.io/sealskin/kubernetes) | Run the server in any namespace, with sessions as pods beside it. |
 | [Usage](https://selkies-project.github.io/sealskin/usage) | The launcher, context menus, sessions, storage, files, and rooms. |

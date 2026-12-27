@@ -87,6 +87,7 @@ paths refer to.
 | `SEALSKIN_OIDC_CLIENT_ID` | `str` | _(empty)_ | Client ID of SealSkin at the OpenID Connect provider. |
 | `SEALSKIN_OIDC_CLIENT_SECRET` | `str` | _(empty)_ | Client secret of SealSkin at the OpenID Connect provider; empty for a public client. |
 | `SEALSKIN_OIDC_SCOPES` | `str` | `openid profile email` | Scopes requested from the OpenID Connect provider. |
+| `SEALSKIN_OIDC_CONSENT` | `bool` | `false` | Ask the OpenID Connect provider for consent at every sign-in, without which some providers (VoidAuth) ignore the `offline_access` scope and give no refresh token. |
 | `SEALSKIN_SAML_METADATA_URL` | `str` | _(empty)_ | Metadata URL of a SAML identity provider the web app offers sign-in with; empty offers none. |
 | `SEALSKIN_SSO_USERNAME_CLAIM` | `str` | _(empty)_ | Claim (OpenID Connect) or attribute (SAML, by its `Name` or `FriendlyName`) naming the SealSkin user; empty takes `preferred_username`, or the SAML attribute `username`, else the SAML NameID. |
 | `SEALSKIN_SSO_GROUPS_CLAIM` | `str` | `groups` | Claim or attribute listing the user's groups at the identity provider. |

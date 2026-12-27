@@ -12,6 +12,7 @@
     "keycloak",
     "pocket-id",
     "dex",
+    "voidauth",
     "tinyauth",
     "oauth2-proxy",
     "troubleshooting"

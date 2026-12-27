@@ -410,6 +410,9 @@ settings_table! {
     oidc_client_secret: Str = "";
     /// Scopes requested from the OpenID Connect provider.
     oidc_scopes: Str = "openid profile email";
+    /// Ask the OpenID Connect provider for consent at every sign-in, without which some providers
+    /// (VoidAuth) ignore the `offline_access` scope and give no refresh token.
+    oidc_consent: Bool = false;
     /// Metadata URL of a SAML identity provider the web app offers sign-in with; empty offers none.
     saml_metadata_url: Str = "";
     /// Claim (OpenID Connect) or attribute (SAML, by its `Name` or `FriendlyName`) naming the

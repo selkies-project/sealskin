@@ -392,7 +392,7 @@ fn note_short_sign_in(seconds: f64) {
     #[expect(clippy::cast_possible_truncation, reason = "a whole number of seconds")]
     let seconds = seconds.max(0.0) as i64;
     log::warn!(
-        "OpenID Connect sign-ins end with their ID token, {seconds} seconds from now, since the provider gave no refresh token: give the provider the offline_access scope and add it to oidc_scopes (Sign In shows whether it is offered)."
+        "OpenID Connect sign-ins end with their ID token, {seconds} seconds from now, since the provider gave no refresh token: give the provider the offline_access scope and add it to oidc_scopes (Sign In shows whether it is offered), and set oidc_consent where the provider gives none without consent."
     );
 }
 
