@@ -257,6 +257,8 @@ async fn the_autostart_refresh_fetches_a_few_at_a_time_over_one_client() {
 #[tokio::test]
 async fn a_refresh_leaves_a_store_that_was_removed_or_moved_meanwhile() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    // A refresh fetches the pictures of every address handed out, another test's as well.
+    let _turn = logos::tests::TURNS.lock().await;
     let directory = tempfile::tempdir().expect("a directory");
     let mut catalog = with_firefox(directory.path());
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
