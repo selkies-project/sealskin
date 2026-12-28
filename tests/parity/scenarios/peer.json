@@ -933,7 +933,7 @@
           "kubernetes": false,
           "session_domain": "",
           "session_host": "",
-          "session_isolation": true,
+          "session_isolation": false,
           "signin": {
             "enabled": {
               "oidc": false,

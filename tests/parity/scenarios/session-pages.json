@@ -1,5 +1,8 @@
 {
   "title": "A session's own pages, and what the proxy asks before passing its requests on",
+  "settings": {
+    "SEALSKIN_SESSION_ISOLATION": "true"
+  },
   "seed": {
     "config/.config/sealskin/sessions.yml": "seed/sessions.yml"
   },

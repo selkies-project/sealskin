@@ -1,5 +1,8 @@
 {
   "title": "The room page: who a token lets in, and as what",
+  "settings": {
+    "SEALSKIN_SESSION_ISOLATION": "true"
+  },
   "seed": {
     "config/.config/sealskin/sessions.yml": "seed/sessions-rooms.yml"
   },
