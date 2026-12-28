@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  XCODE: /Applications/Xcode_26.2.app
+  XCODE: /Applications/Xcode_27.2.app
 
 jobs:
   android:
@@ -101,7 +101,7 @@ jobs:
 
   ios:
     name: iOS simulator build
-    runs-on: macos-26
+    runs-on: xcode-27
     defaults:
       run:
         shell: bash
@@ -163,6 +163,34 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             | xcbeautify --renderer github-actions
+
+      # An app built with this SDK that does not start by scenes builds, and ends as it opens
+      - name: Open the app in a simulator
+        timeout-minutes: 20
+        env:
+          BUNDLE_ID: io.linuxserver.sealskinisolation
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
+          device="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[]
+            | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone 17"))][0].udid // empty')"
+          [ -n "$device" ] || { echo "::error::No simulator of iOS 27 here"; exit 1; }
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" "$BUNDLE_ID"
+          sleep 30
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/opened.png" || true
+          xcrun simctl spawn "$device" launchctl list | grep -F "UIKitApplication:$BUNDLE_ID" \
+            || { echo "::error::The app ended after it was opened"; exit 1; }
+
+      - name: Keep the picture of the opened app
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-opened
+          path: ${{ runner.temp }}/opened.png
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Check generated dependency metadata is committed
         if: ${{ !inputs.refresh_dependencies }}

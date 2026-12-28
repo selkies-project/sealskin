@@ -33,7 +33,7 @@ env:
   TEAM_ID: 3HWXQ6BR8S
   BUNDLE_ID: io.linuxserver.sealskinisolation
   PACKAGE_NAME: io.linuxserver.sealskin
-  XCODE: /Applications/Xcode_26.2.app
+  XCODE: /Applications/Xcode_27.2.app
 
 jobs:
   version:
@@ -129,7 +129,7 @@ jobs:
   ios:
     name: Build iOS
     needs: version
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: release
     defaults:
       run:
@@ -169,7 +169,15 @@ jobs:
           # A throwaway keychain that lives only for this job.
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # Some Xcode 27 images refuse the password a keychain was just made with, and take
+          # none (actions/runner-images#14837).
+          if ! security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"; then
+            security delete-keychain "$KEYCHAIN"
+            KEYCHAIN_PASSWORD=""
+            security create-keychain -p "" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "" "$KEYCHAIN"
+          fi
           security import "$CERT" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN"
@@ -345,8 +353,7 @@ jobs:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          sudo xcode-select -s "$XCODE"
-
+          # The image's own Xcode: this only hands over the file
           # altool looks for the key at ~/private_keys/AuthKey_<KEY_ID>.p8
           mkdir -p ~/private_keys
           echo "$APPSTORE_PRIVATE_KEY" | base64 --decode > ~/private_keys/"AuthKey_${APPSTORE_KEY_ID}.p8"

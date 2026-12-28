@@ -36,7 +36,7 @@ packaged for Chrome, Firefox, and Capacitor.
   (26 for the parity harness)
 * Caddy on the `PATH` (the server starts it as a child process)
 * Docker, with your user able to reach `/var/run/docker.sock`
-* For the mobile shells: Android Studio with a JDK 21, or Xcode
+* For the mobile shells: Android Studio with a JDK 21, or Xcode 27
 
 ## The server
 
