@@ -40,8 +40,9 @@ there. The rest of this page is the web sign-in and the keys.
   still the image's code, which its publisher wrote, so where it is served
   on the web app's origin it runs with the viewer's sign-in.
 
-Session isolation (`SEALSKIN_SESSION_ISOLATION`, on unless set to `false`)
-keeps it off that origin: every
+Session isolation keeps it off that origin. It is off until
+`SEALSKIN_SESSION_DOMAIN` or `SEALSKIN_SESSION_HOST` names where sessions
+open, or `SEALSKIN_SESSION_ISOLATION=true` asks for it. With it every
 session of a web sign-in is then served on an origin of its own,
 `<session id>.<session domain>`, and nowhere else, so it shares no storage,
 cookies, or service workers with the web app or with other sessions. That
@@ -52,9 +53,9 @@ under another one than the web app. `SEALSKIN_SESSION_HOST` serves them all
 on [one more name](reverse-proxy/index.md#one-name-for-all-sessions) instead,
 which takes no wildcard and keeps them apart from the web app, though not
 from each other. Without either a web sign-in's session does not open, and the web app says what it needs. A collaboration room of a
-web sign-in opens on its session's origin too. Turning isolation off serves
-those sessions on the web app's origin, which trusts the publisher of every
-installed image with its viewers' sign-ins.
+web sign-in opens on its session's origin too. With isolation off
+those sessions are served on the web app's origin, which trusts the publisher
+of every installed image with its viewers' sign-ins.
 
 ## The built-in administrator
 

@@ -37,7 +37,7 @@ async fn server(
         }),
     };
     let stand = Stand::start(handler).await;
-    let app = server_with(dir, stand.kube(dir), &[]);
+    let app = server_with(dir, stand.kube(dir), &[("session_isolation", "true")]);
     if let Some(around) = around {
         let _ = around.set(app.clone());
     }

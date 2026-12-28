@@ -58,9 +58,8 @@ terminates TLS, and not through one that asks for a sign-in of its own.
 
 * **Serve the web app's name**, `sealskin.example.com`, where sessions open
   too, at `/<session id>/`.
-* **Serve the session names as well, with session isolation.** Unless
-  `SEALSKIN_SESSION_ISOLATION` is off or `SEALSKIN_SESSION_HOST` names one
-  name for them all, every session of a web sign-in opens
+* **Serve the session names as well, with session isolation.** With
+  `SEALSKIN_SESSION_DOMAIN` every session of a web sign-in opens
   on a name of its own, `<session id>.<session domain>`. The proxy sends
   those to SealSkin too, which takes DNS for `*.<session domain>` and a
   certificate that covers it: a wildcard certificate, which a certificate
@@ -86,17 +85,19 @@ terminates TLS, and not through one that asks for a sign-in of its own.
 
 ## Session isolation
 
-By default every session of a web sign-in is served on a name of its own,
+A session of a web sign-in opens on the web app's name, which needs nothing
+more. With session isolation it is served on a name of its own instead,
 `<session id>.<session domain>`, so that it shares no storage, cookies, or
 service workers with the web app or with other sessions. That is what the
 wildcard name, the wildcard certificate, and the session rule on each proxy
-page are for.
+page are for. Setting `SEALSKIN_SESSION_DOMAIN` or `SEALSKIN_SESSION_HOST`
+turns it on.
 
 | | Needs | Keeps a session's page apart from |
 | --- | --- | --- |
-| A name for each session, the default | Wildcard DNS and a wildcard certificate | the web app and every other session |
+| A name for each session, `SEALSKIN_SESSION_DOMAIN` | Wildcard DNS and a wildcard certificate | the web app and every other session |
 | [One name for all sessions](#one-name-for-all-sessions), `SEALSKIN_SESSION_HOST` | One more DNS name and an ordinary certificate | the web app |
-| `SEALSKIN_SESSION_ISOLATION=false` | Nothing more | nothing |
+| No isolation, the default | Nothing more | nothing |
 
 With isolation off a session is served at `/<session id>/` on the web app's
 name by SealSkin's own copy of the application's web client, which it takes
@@ -147,9 +148,9 @@ services:
 | Setting | Meaning |
 | --- | --- |
 | `SEALSKIN_PUBLIC_URL` | The web app's address as browsers type it, with the port when it is not 443. Identity provider redirects are built from it. |
-| `SEALSKIN_SESSION_ISOLATION` | On, the default, sessions of a web sign-in open on names apart from the web app's, which the proxy then serves too (see [session isolation](#session-isolation)). `false` opens them on the web app's name. |
-| `SEALSKIN_SESSION_HOST` | With session isolation, the [one name](#one-name-for-all-sessions) all sessions open on, in place of a wildcard. |
-| `SEALSKIN_SESSION_DOMAIN` | With session isolation, the domain sessions open under: `example.com` gives `<session id>.example.com`. Empty leaves the web app to try its own name and its parent's. Name it whenever the proxy signs users in on the session names too. |
+| `SEALSKIN_SESSION_ISOLATION` | `true` opens sessions of a web sign-in on names apart from the web app's, which the proxy then serves too (see [session isolation](#session-isolation)). Not set, it is on where one of the next two is set; `false` opens sessions on the web app's name all the same. |
+| `SEALSKIN_SESSION_HOST` | Turns session isolation on with the [one name](#one-name-for-all-sessions) all sessions open on, in place of a wildcard. |
+| `SEALSKIN_SESSION_DOMAIN` | Turns session isolation on with the domain sessions open under: `example.com` gives `<session id>.example.com`. Empty, with `SEALSKIN_SESSION_ISOLATION=true`, leaves the web app to try its own name and its parent's. Name it whenever the proxy signs users in on the session names too. |
 | `SEALSKIN_TRUSTED_PROXIES` | The proxy's address on the network it reaches SealSkin over. From that address the server takes the browser's address out of `X-Forwarded-For`, serves the [plain HTTP listener](#the-plain-http-listener), and believes a [sign-in header](sign-in.md). |
 
 Give the proxy a fixed address and list that address alone. Sessions are

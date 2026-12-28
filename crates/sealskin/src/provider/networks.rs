@@ -297,16 +297,23 @@ pub fn layout(
     }
 }
 
-/// Warn once that the sessions share the server's network, and why.
-fn shared(why: &str) {
+/// Say once that the sessions share the server's network, and why: a warning where networks of their
+/// own were asked for.
+fn shared(asked: bool, why: &str) {
     if !SHARED_LOGGED.swap(true, Ordering::SeqCst) {
-        log::warn!(
+        let level = if asked {
+            log::Level::Warn
+        } else {
+            log::Level::Info
+        };
+        log::log!(
+            level,
             "Sessions share the server's network and are not isolated from one another: {why}."
         );
     }
 }
 
-/// Whether this node's sessions get networks of their own ([`layout`]); warned of once where not.
+/// Whether this node's sessions get networks of their own ([`layout`]); said once where not.
 pub async fn isolated(client: &Client, host: &Host, router: &Router<'_>) -> bool {
     let podman = server_is_container(host) && client.is_podman().await;
     match layout(
@@ -320,7 +327,7 @@ pub async fn isolated(client: &Client, host: &Host, router: &Router<'_>) -> bool
     ) {
         Ok(()) => true,
         Err(why) => {
-            shared(why);
+            shared(!pool_of(router.pool).is_empty(), why);
             false
         }
     }
@@ -921,7 +928,10 @@ fn no_macvlan(name: &str, pool: &str, failure: &Failure) -> Option<Own> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(pool.to_owned());
-    shared(layout("x", true, false, true).err().unwrap_or_default());
+    shared(
+        true,
+        layout("x", true, false, true).err().unwrap_or_default(),
+    );
     None
 }
 

@@ -102,29 +102,15 @@ A few things about this file are not negotiable:
   among its records; `hostname: sealskin` or `SEALSKIN_NODE_NAME` pins it for
   a container run under another name.
 * **The Docker socket is required.** Every session is a container the server
-  starts through it, on a network of its own that the server's container
-  joins, with the node's router beside them, so the container's user must be
-  allowed to use the socket. A server run on the host rather than in a
-  container, or an engine without macvlan networks, keeps its sessions on its
-  network, not isolated from one another, and the log warns of it at startup (of
-  macvlan at the first launch, which is when the engine refuses it).
-  The router filters with nftables, so on a kernel without it every
-  launch is refused, naming the router, until
-  `SEALSKIN_SESSION_SUBNETS=none` keeps sessions on the server's network as
-  well (the container drops a variable set empty, so the word is needed). The host has one route per range: give each of several
-  servers on one host a range of its own in `SEALSKIN_SESSION_SUBNETS`, or the
-  other containers of a server's network lose its sessions. On Docker 26 or
-  older add `sysctls: [net.ipv4.ip_forward=0]` to the service: those engines
-  let the server's container forward between the sessions' networks for the
-  second between its start and the server's. The line leaves some hundredths of
-  that second. If launches fail with a permission error from Docker, make the
-  socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).
+  starts through it, on the server's network, so the container's user must be
+  allowed to use the socket. If launches fail with a permission error from
+  Docker, make the socket group-writable on the host
+  (`sudo chmod g+rw /var/run/docker.sock`).
+* **Sessions share the server's network** unless you give them
+  [networks of their own](#a-network-for-each-session).
 * **Rootless Docker** takes the same file with the socket of the user's own
   daemon, `/run/user/1000/docker.sock:/var/run/docker.sock` for user 1000.
-  Its sessions have networks of their own as well. From Docker 29.5 on the
-  other containers of the server's network reach them only with
-  `DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` in the daemon's
-  environment. What the server and its sessions write belongs to the user's
+  What the server and its sessions write belongs to the user's
   subordinate IDs, and a session has the user's rights to a GPU.
 * **`PUID` and `PGID` own everything.** The server, its files, and every
   session container run as that user, so the `/config` and `/storage`
@@ -132,16 +118,47 @@ A few things about this file are not negotiable:
 * **`HOST_URL`** is written into the generated admin configuration file so it
   can be imported as-is. Without it you edit the file once by hand.
 
-* **The web app needs a name for its sessions.** A session started from the
-  web app, or with an application key, opens on a name apart from the web
-  app's: by default one of its own, which takes wildcard DNS and a wildcard
-  certificate. A launch is refused where the browser cannot reach that name.
-  `SEALSKIN_SESSION_HOST` names one more host for all of them, which takes a
-  DNS record and a certificate that covers both names;
-  `SEALSKIN_SESSION_ISOLATION=false`, which the installer writes, takes
-  neither and serves sessions beside the web app's sign-in.
+* **The web app's sessions open on the web app's own name**, which takes no
+  DNS record or certificate beside the web app's. The script of an
+  application's web client, which the image's publisher wrote, then runs with
+  the viewer's sign-in, so install images of publishers you trust.
+  `SEALSKIN_SESSION_HOST` puts all sessions on one more name, and
+  `SEALSKIN_SESSION_DOMAIN` each on a name of its own, which takes wildcard
+  DNS and a wildcard certificate.
   [Session isolation](reverse-proxy/index.md#session-isolation) compares the
   three. The extension and the mobile app with a key file need none of them.
+
+### A network for each session
+
+On one network, a session can reach another's ports, and one that runs as
+root can read or redirect another's traffic. Where users should not trust
+each other's sessions, give each session a network of its own:
+
+```yaml
+      - SEALSKIN_SESSION_SUBNETS=10.232.0.0/16
+```
+
+Each session then gets a `/27` of that range, and reaches the server's
+network and the internet through the node's router. That needs:
+
+* the [gateway image](vpn.md#settings), which runs the router and which the
+  server pulls at the first launch;
+* nftables in the host's kernel, or every launch is refused, naming the
+  router;
+* Docker with macvlan networks, and the server in a container. A server run
+  on the host, Podman, and an engine that refuses a macvlan network keep
+  sessions on the server's network, and the log warns of it;
+* a range no network the host reaches uses. The host has one route per range:
+  give each of several servers on one host a range of its own, or the other
+  containers of a server's network lose its sessions;
+* on Docker 26 or older, `sysctls: [net.ipv4.ip_forward=0]` in the service:
+  those engines let the server's container forward between the sessions'
+  networks for the second between its start and the server's. The line leaves
+  some hundredths of that second;
+* with rootless Docker 29.5 or later,
+  `DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` in the daemon's
+  environment, for the other containers of the server's network to reach the
+  sessions.
 
 To use your own certificate, place the PEM files at
 `config/ssl/proxy_cert.pem` and `config/ssl/proxy_key.pem` before the first

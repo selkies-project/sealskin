@@ -94,9 +94,10 @@
   that came through this node's proxy; the server publishes no OpenAPI description; a session's container
   sets no cookie on the origin it is served from, and a session whose container serves its own page on the
   web app's origin (a key-file client's, of an image with no client to export) answers no request that
-  carries a web sign-in; a session of a web sign-in opens on an origin of its own (`session_isolation`, on unless an
-  administrator turns it off, which trusts every installed image's publisher with its viewers' sign-ins), so the web
-  client an image carries never runs on the web app's origin by default; on Docker every session's containers
+  carries a web sign-in; where an administrator turns `session_isolation` on, by a `session_domain`, a `session_host`,
+  or itself, a session of a web sign-in opens on an origin apart from the web app's, so the web client an image carries
+  never runs there; without it, the default, every installed image's publisher is trusted with its viewers' sign-ins;
+  on Docker with a range in `session_subnets`, which is `none` by default, every session's containers
   start on a network of their own (`provider::networks`), a VPN session's an internal one its gateway joins, that
   the server's container joins with forwarding off and its default route kept, so a session, even as root with raw
   sockets, shares no segment with another and cannot read, spoof, or redirect another session's traffic, the
@@ -107,10 +108,10 @@
   and the router, the router's relay carries broadcast and multicast between a session's network and the server's alone (a session's answers out, none naming a session's address in)
   and none that names an address of the sessions' range, and neither the router nor a session's resolver (a
   template's `DOCKER_DNS`) answers a name with another session's address; that holds unless a template names a
-  network of its own (`DOCKER_NETWORK_MODE`), the session runs on the host's network, `session_subnets` is `none`,
+  network of its own (`DOCKER_NETWORK_MODE`), the session runs on the host's network, `session_subnets` is left at `none`,
   the server runs on the host rather than in a container, or the engine is Podman or refuses a macvlan network,
-  where sessions share the server's network as they used to, not isolated from one another (the log warns at
-  startup); a node that only runs sessions rewrites its own record but not its roles, pool, or
+  where sessions share the server's network not isolated from one another (the log says so, and warns where a range was
+  set); a node that only runs sessions rewrites its own record but not its roles, pool, or
   approval in it (`api/cluster/peers.rs`), so it never makes itself a frontend, which acts for users, hands a user's
   upload over only as a frontend, and places or removes a copy of a home only as the node the records name as
   holding it; a store's or a PRoot Apps remote's logo address is fetched as a user's address is (public hosts

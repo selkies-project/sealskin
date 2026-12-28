@@ -37,8 +37,9 @@ A SealSkin installation is one server container and any number of clients.
   through the Docker socket, each session on an internal network of its own
   that the server's container joins, or as pods in the server's namespace on
   [Kubernetes](kubernetes.md). They are never published on a host port; only
-  Caddy reaches them, and no session shares a network segment with another,
-  so none can read or spoof another's traffic. What a session reached on the
+  Caddy reaches them. With `SEALSKIN_SESSION_SUBNETS` set, no session shares a
+  network segment with another, so none can read or spoof another's traffic,
+  and the rest of this is about that. What a session reached on the
   server's Docker network (its containers by name and address, over any IP
   protocol, and their UDP broadcast and multicast, mDNS and SSDP among it)
   it reaches through the node's **router**, the VPN gateway image run as
@@ -82,11 +83,11 @@ reverse proxy in front can pass the path unguarded.
 A cookie travels with any request the browser
 makes to the origin, so each of these routes also asks the browser's own
 account of where the request came from (`Sec-Fetch-Site`, else `Origin`) and
-refuses anything but the web app's pages; and a web sign-in's session is
-served on an origin of its own (`session_isolation`, on by default), or on
+refuses anything but the web app's pages. With session isolation a web
+sign-in's session is served on an origin of its own (`session_domain`), or on
 the one all sessions share (`session_host`), so the
 web client its image carries, the image publisher's code, never runs on the
-origin that holds the cookie. With isolation turned off the page is the
+origin that holds the cookie. Without it, the default, the page is the
 server's own copy of that client (`webclient`), never the container's,
 and its script runs on the web app's origin.
 
@@ -206,8 +207,9 @@ guessing and the scrypt work it costs the server.
    `KUBERNETES_POD_OVERLAY` holds on Kubernetes. If the app has an autostart script, it is
    written into the home directory as the `openbox` or `labwc` autostart.
 4. The provider starts the instance: the Docker provider pulls the image if
-   needed, makes the session's own internal network (a `/27` of
-   `session_subnets`: a macvlan one on a dummy link, so the session's routed
+   needed and runs the container on the server's network. Where
+   `session_subnets` names a range, it first makes the session's own internal
+   network (a `/27` of that range: a macvlan one on a dummy link, so the session's routed
    packets cross no host bridge whose `br_netfilter` would drop them, and the
    host holds no address on it), which the node's router joins
    at `.2` and the server's container joins with forwarding off there, and
@@ -246,7 +248,7 @@ guessing and the scrypt work it costs the server.
    engine that refuses a macvlan network, whose session networks would be
    bridges the host routes to itself, cutting the server network's other
    containers off the sessions. Sessions are isolated only where all of it
-   holds, and the log warns at startup where they are not. The networks go
+   holds, and the log warns where they were asked to be and are not. The networks go
    with the session's last container, and the reconcile pass joins the server
    and the router to the networks of running sessions again after a restart
    (the router also after its image changes), removes those no running

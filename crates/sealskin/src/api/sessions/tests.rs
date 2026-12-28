@@ -781,15 +781,11 @@ fn web_client(state: &Path) -> String {
 }
 
 #[tokio::test]
-async fn a_web_sign_in_session_opens_on_its_own_origin_by_default() {
+async fn a_web_sign_in_session_opens_on_its_own_origin_alone_where_isolation_is_on() {
     let state = tempfile::tempdir().expect("a directory");
     let root = web_client(state.path());
     origin_session(state.path(), &json!({ "native": true, "web_root": root }));
-    let app = start_with(state.path(), &[]);
-    assert!(
-        app.settings.session_isolation,
-        "isolated unless the administrator turns it off"
-    );
+    let app = start_with(state.path(), &[("session_isolation", "true")]);
     let exchange = format!("/{SID}/?access_token=tok");
     let (status, _, refused) = call_full(
         &app,

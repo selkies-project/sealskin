@@ -210,7 +210,13 @@ macro_rules! settings_table {
             /// environment variable by the setting's name, or none.
             pub fn read(lookup: impl Fn(&str) -> Option<String>) -> Self {
                 let lookup = |name: &str| lookup(name);
-                Self { $($name: setting_value!(lookup, $name, $kind, $default),)* }
+                let mut read = Self { $($name: setting_value!(lookup, $name, $kind, $default),)* };
+                // Whoever names where sessions open has the names, and asks for them.
+                if lookup("session_isolation").is_none() {
+                    read.session_isolation =
+                        !read.session_domain.trim().is_empty() || read.session_host().is_some();
+                }
+                read
             }
 
             /// A setting's value by name, as JSON.
@@ -315,13 +321,13 @@ settings_table! {
     /// `/27` per session behind its gateway; change it when it collides with a network the host
     /// reaches.
     vpn_subnets: Str = "10.230.0.0/16";
-    /// On Docker, address range each session's own internal network is carved from, one `/27` per
-    /// session, so no two sessions share a network and each reaches the server's network through
-    /// the node's router, which the host routes the range to for the server network's containers;
-    /// `none`, a server on the host, Podman or an engine without macvlan puts every session on the
-    /// server's network instead, not isolated, with a warning. Change it when it collides with a
-    /// network the host reaches.
-    session_subnets: Str = "10.232.0.0/16";
+    /// On Docker, address range to carve a network of its own from for each session, one `/27` per
+    /// session, `10.232.0.0/16` for one: no two sessions share a network then, and each reaches the
+    /// server's through the node's router, which runs the image of `vpn_image` and which the host
+    /// routes the range to for the server network's containers. Take a range no network the host
+    /// reaches uses. `none` runs every session on the server's network, not isolated from the
+    /// others, and so do a server on the host, Podman, and an engine without macvlan.
+    session_subnets: Str = "none";
     /// Enable automatic pulling of the latest app images in the background.
     auto_update_apps: Bool = true;
     /// How often to check for app image updates (in seconds).
@@ -508,8 +514,8 @@ settings_table! {
     /// Off serves sessions at `/<session id>/` on the web app's origin, where this node serves the
     /// application's web client itself and the container answers its API alone: the script of that
     /// client, which the image's publisher wrote, then runs with the viewer's sign-in to the web
-    /// app.
-    session_isolation: Bool = true;
+    /// app. Where this is not set at all, a `session_domain` or a `session_host` turns it on.
+    session_isolation: Bool = false;
     /// Directory of an application image holding the Selkies web client, one dashboard per
     /// subdirectory as the linuxserver images keep them, which this node exports once per image and
     /// serves to browsers in place of the container's own copy.
@@ -747,6 +753,30 @@ impl std::ops::Deref for Live {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn what_needs_more_than_the_server_is_off_until_it_is_asked_for() {
+        let read = |set: &[(&str, &str)]| {
+            Settings::read(|name| {
+                set.iter()
+                    .find(|(known, _)| *known == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        let plain = read(&[("public_url", "https://sealskin.example.com")]);
+        assert_eq!(
+            crate::provider::networks::pool_of(&plain.session_subnets),
+            ""
+        );
+        assert!(!plain.session_isolation);
+        let domain = ("session_domain", "apps.example.com");
+        let host = ("session_host", "sessions.example.com");
+        assert!(read(&[domain]).session_isolation);
+        assert!(read(&[host]).session_isolation);
+        assert!(!read(&[domain, ("session_isolation", "false")]).session_isolation);
+        assert!(read(&[("session_isolation", "true")]).session_isolation);
+        assert!(!read(&[("session_domain", " ")]).session_isolation);
+    }
 
     #[test]
     fn the_name_sessions_share_is_a_host_name_apart_from_the_web_apps() {
