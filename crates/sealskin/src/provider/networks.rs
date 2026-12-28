@@ -1125,6 +1125,8 @@ pub async fn reconcile(
         && found["Config"]["Image"].as_str() != Some(router.image)
     {
         let _wiring = WIRING.write().await;
+        // The one made anew may have another address, and no range is left to set its route by.
+        drop_host_routes(client, host, router).await;
         log::info!("Making the router {name} anew from {}.", router.image);
         remove_container(client, &name).await?;
     }
@@ -1214,6 +1216,7 @@ pub async fn reconcile(
         let _wiring = WIRING.write().await;
         if listed(client, host, None).await?.is_empty()
             && inspect(client, "containers", &name).await?.is_some()
+            && drop_host_routes(client, host, router).await
         {
             log::info!("Removing the router {name}, which no session uses.");
             remove_container(client, &name).await?;
@@ -1394,6 +1397,54 @@ async fn router_address(client: &Client, host: &Host) -> Result<Option<String>, 
             .filter(|address| !address.is_empty())
             .map(str::to_owned),
     )
+}
+
+/// Removes the routes the gateway image set on the host through the address named to it, and prints
+/// their ranges.
+const DROP_ROUTES: &str = r#"ip -4 route show proto 246 via "$1" | while read -r range rest; do
+  ip route del "$range" via "$1" proto 246 && echo "$range"
+done"#;
+
+/// Remove the host's routes through this server's router where `session_subnets` names no range any
+/// more, but a server that had one left the router to its sessions: whether the router may go. The
+/// routes are told by the router's address, which no other server's have while it holds it, so it
+/// stays for the next pass where they could not be removed.
+async fn drop_host_routes(client: &Client, host: &Host, router: &Router<'_>) -> bool {
+    if !router.pool.is_empty() || !server_is_container(host) || client.is_podman().await {
+        return true;
+    }
+    let dropped = async {
+        let Some(address) = router_address(client, host).await? else {
+            return Ok(String::new());
+        };
+        let mut options = Map::new();
+        options.insert("image".into(), json!(router.image));
+        options.insert(
+            "command".into(),
+            json!(["sh", "-c", DROP_ROUTES, "sh", address]),
+        );
+        options.insert("network_mode".into(), json!("host"));
+        options.insert("cap_add".into(), json!(["NET_ADMIN"]));
+        options.insert(
+            "labels".into(),
+            super::helpers::labels(crate::vpn::gateways::HELPER_VALUE, &host.instance_name),
+        );
+        super::run_once(client, &options).await
+    };
+    match dropped.await {
+        Ok(ranges) => {
+            for range in ranges.split_whitespace() {
+                log::info!("The host's route to {range} is removed.");
+            }
+            true
+        }
+        Err(failure) => {
+            log::warn!(
+                "Could not remove the host's route through the router ({failure}); the next pass tries again."
+            );
+            false
+        }
+    }
 }
 
 /// Point the host's route to `session_subnets` at the router, or remove it where no router runs,

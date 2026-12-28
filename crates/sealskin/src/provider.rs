@@ -2200,6 +2200,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_hosts_route_goes_with_the_router_where_the_range_was_taken_out() {
+        let engine = Shared::default();
+        servers_network(&engine);
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.session_of = "live".into();
+            engine.networks.insert(
+                networks::name_of("live"),
+                json!({ "Name": networks::name_of("live"), "Containers": { "c1": { "Name": "sealskin-live" }, "sealskin": { "Name": "sealskin" } },
+                        "Created": "2026-01-01T00:00:00Z", "IPAM": { "Config": [{ "Subnet": "10.227.0.0/27" }] } }),
+            );
+        }
+        let _engine = engine_stand(&engine).await;
+        let client = client().await.expect("the stand-in");
+        let now = epoch("2026-01-01T01:00:00Z").expect("a time");
+        let pass = async |range: &str| {
+            networks::reconcile(&client, &container_host(), &router(range), now)
+                .await
+                .expect("reconciled");
+        };
+        let dropped = || -> Vec<Value> {
+            made_of(&engine.lock().expect("not poisoned"), "helper")
+                .into_iter()
+                .filter(|helper| helper["Cmd"][0] == "sh")
+                .collect()
+        };
+        pass("10.227.0.0/16").await;
+        pass("").await;
+        assert!(dropped().is_empty(), "its session still runs");
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.status = "exited".into();
+            engine.helpers_fail = Some("no route today");
+        }
+        pass("").await;
+        assert_eq!(dropped().len(), 1);
+        assert!(
+            !engine.lock().expect("not poisoned").routers.is_empty(),
+            "the router's address tells the route until it is gone"
+        );
+        {
+            let mut engine = engine.lock().expect("not poisoned");
+            engine.helpers_fail = None;
+            engine.helpers_print = Some("10.227.0.0/16\n");
+        }
+        for _ in 0..2 {
+            pass("").await;
+        }
+        let dropped = dropped();
+        assert_eq!(dropped.len(), 2, "not once the router is gone");
+        assert_eq!(dropped[1]["Cmd"][4], "172.18.0.9");
+        assert_eq!(dropped[1]["HostConfig"]["NetworkMode"], "host");
+        assert_eq!(dropped[1]["HostConfig"]["CapAdd"], json!(["NET_ADMIN"]));
+        assert!(engine.lock().expect("not poisoned").routers.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_launch_says_why_its_image_could_not_be_pulled() {
         let why = "no matching manifest for linux/arm64/v8 in the manifest list entries";
         let _engine = stand_in::start(stand_in::Engine {
