@@ -29,6 +29,11 @@ const SHORT_SIGN_IN_SECONDS: f64 = 3600.0;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const HOPS: usize = 4;
 
+/// The record's field that says whether the provider names the sign-in's groups at UserInfo: its ID
+/// token left them out, or UserInfo has named them since. An answer without the claim is then no
+/// group, as some providers leave an empty claim out.
+pub(super) const USERINFO_GROUPS: &str = "oidc_userinfo_groups";
+
 static SHORT_SIGN_IN_LOGGED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Whether the provider last took credentials encoded where it refused them as written.
 static ENCODED: AtomicBool = AtomicBool::new(false);
@@ -287,6 +292,42 @@ pub async fn verify_id_token(
     Ok(claims)
 }
 
+/// What the UserInfo endpoint answers an access token, none where the provider has no such
+/// endpoint or gave no token.
+///
+/// # Errors
+///
+/// The endpoint cannot be reached, refuses, or answers no object.
+async fn userinfo(
+    tokens: &Map<String, Value>,
+    doc: &Map<String, Value>,
+) -> Result<Option<Map<String, Value>>, String> {
+    let endpoint = doc
+        .get("userinfo_endpoint")
+        .filter(|endpoint| users::truthy(Some(endpoint)));
+    let access_token = tokens
+        .get("access_token")
+        .filter(|token| users::truthy(Some(token)));
+    let (Some(endpoint), Some(access_token)) = (endpoint, access_token) else {
+        return Ok(None);
+    };
+    let headers = [
+        (
+            "authorization",
+            format!("Bearer {}", python_str(access_token)),
+        ),
+        ("accept", "application/json".to_owned()),
+    ];
+    let answer =
+        crate::fetch::get(&python_str(endpoint), true, TIMEOUT, "", &headers, None).await?;
+    answer.error_for_status()?;
+    match serde_json::from_slice(&answer.body) {
+        Ok(Value::Object(info)) => Ok(Some(info)),
+        Ok(_) => Err("the UserInfo answer names no account".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// `claims` with the user name and groups the ID token left to the UserInfo endpoint, believed
 /// only for the account the ID token names.
 ///
@@ -304,31 +345,11 @@ pub async fn with_userinfo(
         .into_iter()
         .filter(|name| !name.is_empty() && !claims.contains_key(*name))
         .collect();
-    let endpoint = doc
-        .get("userinfo_endpoint")
-        .filter(|endpoint| users::truthy(Some(endpoint)));
-    let access_token = tokens
-        .get("access_token")
-        .filter(|token| users::truthy(Some(token)));
-    let (Some(endpoint), Some(access_token)) = (endpoint, access_token) else {
-        return Ok(claims);
-    };
     if missing.is_empty() {
         return Ok(claims);
     }
-    let headers = [
-        (
-            "authorization",
-            format!("Bearer {}", python_str(access_token)),
-        ),
-        ("accept", "application/json".to_owned()),
-    ];
-    let answer =
-        crate::fetch::get(&python_str(endpoint), true, TIMEOUT, "", &headers, None).await?;
-    answer.error_for_status()?;
-    let info: Value = serde_json::from_slice(&answer.body).map_err(|error| error.to_string())?;
-    let Value::Object(info) = info else {
-        return Err("the UserInfo answer names another account than the ID token".into());
+    let Some(info) = userinfo(tokens, doc).await? else {
+        return Ok(claims);
     };
     if info.get("sub") != claims.get("sub") {
         return Err("the UserInfo answer names another account than the ID token".into());
@@ -535,6 +556,7 @@ pub async fn finish(
         Some(field("nonce")),
     )
     .await?;
+    let groups_in_token = claims.contains_key(&settings.sso_groups_claim);
     let claims = with_userinfo(settings, claims, &tokens, &doc)
         .await
         .map_err(|why| refused("failed", format!("the UserInfo request failed: {why}")))?;
@@ -574,6 +596,7 @@ pub async fn finish(
                 "oidc_sid",
                 claims.get("sid").cloned().unwrap_or(Value::Null),
             ),
+            (USERINFO_GROUPS, json!(!groups_in_token)),
         ],
     })
 }
@@ -585,6 +608,10 @@ pub struct Refreshed {
     pub ended: Option<String>,
     /// Why the sign-in could not be checked, where it could not: it goes on.
     pub failed: Option<String>,
+    /// Why the groups could not be read where the refresh gave no ID token: they stay.
+    pub unread: Option<String>,
+    /// Whether UserInfo named the groups.
+    pub userinfo_groups: bool,
     /// The refresh token the provider gave in place of the last.
     pub refresh_token: Option<Value>,
     /// The groups the provider names now, where it named them.
@@ -593,8 +620,51 @@ pub struct Refreshed {
     pub expires_in: Option<f64>,
 }
 
+/// Take the groups of a sign-in refreshed without an ID token from UserInfo, where the account is
+/// the record's: another one ends the sign-in, and an answer that does not come or says nothing of
+/// the groups leaves them as they are.
+async fn groups_from_userinfo(
+    settings: &Settings,
+    doc: &Map<String, Value>,
+    tokens: &Map<String, Value>,
+    record: &Map<String, Value>,
+    outcome: &mut Refreshed,
+) {
+    let unread = |why: &str| {
+        Some(format!(
+            "the refresh gave no ID token, and the groups stay as they were: {why}"
+        ))
+    };
+    let info = match userinfo(tokens, doc).await {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            outcome.unread = unread("the provider offers no UserInfo or gave no access token");
+            return;
+        }
+        Err(why) => {
+            outcome.unread = unread(&format!("the UserInfo request failed: {why}"));
+            return;
+        }
+    };
+    let Some(sub) = info.get("sub").filter(|sub| users::truthy(Some(sub))) else {
+        outcome.unread = unread("the UserInfo answer names no account");
+        return;
+    };
+    if Some(sub) != record.get("oidc_sub") {
+        outcome.ended = Some("the UserInfo answer names another account".into());
+        return;
+    }
+    let claim = info.get(&settings.sso_groups_claim);
+    if claim.is_none() && record.get(USERINFO_GROUPS) != Some(&Value::Bool(true)) {
+        outcome.unread = unread("the UserInfo answer has no groups claim");
+        return;
+    }
+    outcome.userinfo_groups = claim.is_some();
+    outcome.groups = Some(groups(claim));
+}
+
 /// Refresh an OpenID Connect sign-in with its refresh token, taking the groups the provider names
-/// now.
+/// now, in the new ID token or, where it gives none, at UserInfo.
 pub async fn refresh(settings: &Settings, flows: &Flows, record: &Map<String, Value>) -> Refreshed {
     let mut outcome = Refreshed::default();
     let doc = match provider::discovery(settings, flows, false).await {
@@ -660,6 +730,11 @@ pub async fn refresh(settings: &Settings, flows: &Flows, record: &Map<String, Va
                     return outcome;
                 }
             }
+        }
+    } else if !settings.sso_groups_claim.is_empty() {
+        groups_from_userinfo(settings, &doc, &tokens, record, &mut outcome).await;
+        if outcome.ended.is_some() {
+            return outcome;
         }
     }
     outcome.expires_in = tokens

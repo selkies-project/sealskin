@@ -626,6 +626,66 @@ async fn a_refresh_takes_the_groups_the_provider_names_now_and_its_refusal_ends_
     assert_eq!(other.status(&app).await.0, StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+async fn a_refresh_without_an_id_token_takes_the_groups_userinfo_names() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let says = |info: Value| idp.lock().expect("the provider").userinfo = Some(info);
+    let answers = |tokens: Value| {
+        idp.lock().expect("the provider").refresh = Refresh::Answer(200, tokens);
+    };
+    let checked = async |client: &SignedIn| {
+        age(&app, &client.kid, "checked", json!(0.0));
+        let (status, data) = client.status(&app).await;
+        (status, data["is_admin"].clone())
+    };
+    let admin = (StatusCode::OK, json!(true));
+    let user = (StatusCode::OK, json!(false));
+    answers(json!({ "access_token": "at-1" }));
+    let kept = |client: &SignedIn, field: &str| {
+        let mut sign_ins = app.sign_ins.lock().expect("the sign-ins");
+        sign_ins.keys_mut()[&client.kid][field].clone()
+    };
+    says(json!({ "sub": "b-1", "groups": ["/admins"] }));
+    // The groups in the ID token of the sign-in, then left to UserInfo.
+    let named = json!({ "sub": "b-1", "preferred_username": "bob", "groups": ["admins"] });
+    let bare = json!({ "sub": "b-1", "preferred_username": "bob" });
+    let client = sign_in(&app, &idp, named.clone(), json!({ "access_token": "at-1" })).await;
+    let other = sign_in(&app, &idp, bare, json!({ "access_token": "at-1" })).await;
+    // An answer that is refused, names no account, or says nothing of groups takes nothing.
+    answers(json!({ "access_token": "at-2" }));
+    assert_eq!(checked(&client).await, admin);
+    answers(json!({ "access_token": "at-1" }));
+    says(json!({ "error": "busy" }));
+    assert_eq!(checked(&client).await, admin);
+    says(json!({ "sub": "b-1" }));
+    assert_eq!(checked(&client).await, admin);
+    let unread = kept(&client, "oidc_groups_unread");
+    assert!(
+        unread
+            .as_str()
+            .is_some_and(|why| why.contains("no groups claim"))
+    );
+    // Where the sign-in's groups came from UserInfo, its silence means none.
+    assert_eq!(checked(&other).await, user);
+    // Once UserInfo has named them, the same silence means none for the first as well.
+    says(json!({ "sub": "b-1", "groups": ["admins"] }));
+    assert_eq!(checked(&client).await, admin);
+    assert_eq!(kept(&client, "oidc_groups_unread"), Value::Null);
+    says(json!({ "sub": "b-1" }));
+    assert_eq!(checked(&client).await, user);
+    // Another account ends the sign-in.
+    says(json!({ "sub": "b-2", "groups": ["users"] }));
+    assert_eq!(checked(&client).await.0, StatusCode::UNAUTHORIZED);
+    // A provider without UserInfo ends none and takes nothing.
+    idp.lock().expect("the provider").userinfo = None;
+    let app = server(&state.path().join("bare"), &idp, &[]);
+    let client = sign_in(&app, &idp, named, json!({})).await;
+    age(&app, &client.kid, "checked", json!(0.0));
+    let (status, data) = client.status(&app).await;
+    assert_eq!((status, data["is_admin"].clone()), admin);
+}
+
 /// Make `client`'s user an application key and return it.
 async fn app_key(app: &crate::api::Shared, client: &SignedIn) -> String {
     let mut headers = web(app);

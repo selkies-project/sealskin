@@ -77,6 +77,15 @@ fn lapsed(record: &Value, now: f64) -> bool {
     }
 }
 
+/// The record's field with the reason last logged for groups that could not be read again.
+const UNREAD: &str = "oidc_groups_unread";
+
+/// Keep why a sign-in's groups could not be read; whether that is another reason than the last, so
+/// that a provider that never names them is logged once and not at every check.
+fn newly_unread(record: &mut Map<String, Value>, why: &str) -> bool {
+    record.insert(UNREAD.into(), json!(why)) != Some(json!(why))
+}
+
 /// What a sign-in's token names now.
 #[derive(Debug)]
 pub enum Current {
@@ -284,6 +293,18 @@ impl SignIns {
         if let Some(groups) = outcome.groups {
             record.insert("groups".into(), json!(groups));
             record.insert("admin".into(), json!(admin));
+            record.shift_remove(UNREAD);
+        }
+        if outcome.userinfo_groups {
+            record.insert(oidc::USERINFO_GROUPS.into(), json!(true));
+        }
+        if let Some(why) = outcome.unread
+            && newly_unread(record, &why)
+        {
+            log::warn!(
+                "Could not read the groups of '{username}' again: {}",
+                crate::users::python_repr(&why)
+            );
         }
         if let Some(seconds) = outcome.expires_in {
             let created = number(record.get("created"));
@@ -501,6 +522,14 @@ mod tests {
                 .ok(),
             Some(0o600)
         );
+    }
+
+    #[test]
+    fn why_groups_were_not_read_is_new_once_for_each_reason() {
+        let mut record = Map::new();
+        let new = ["no claim", "no claim", "no answer", "no answer"]
+            .map(|why| newly_unread(&mut record, why));
+        assert_eq!(new, [true, false, true, false]);
     }
 
     #[test]
