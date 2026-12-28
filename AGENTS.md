@@ -78,8 +78,10 @@ they are. ESLint refuses the rest and takes no inline configuration.
   its handler refuses what it must; a route the proxy or the nodes alone call sits under a prefix
   `Caddyfile.tpl` refuses to clients. `every_route_takes_a_credential_but_the_public_ones` fails on
   a route that is neither, so the check is made where the route is added, not remembered later.
-- The web sign-in is a cookie on the web app's origin, so a session of a web sign-in is never
-  served on that origin, and every route it authenticates checks `api::credentials::same_origin`.
+- The web sign-in is a cookie on the web app's origin, so what a session's container serves never
+  opens there in a browser with such a sign-in: a session of one opens on an origin of its own with
+  session isolation, and without it as this server's copy of the image's web client. Every route it
+  authenticates checks `api::credentials::same_origin`.
 - The collaboration and token tables (`crates/sealskin/src/collaboration.rs`) drive Selkies' secure mode as
   its documentation describes it, and are a reference implementation of it: a change there is
   measured against a Selkies session, not reasoned about.
@@ -141,3 +143,18 @@ One commit per concern under a one-line `type: Sentence` subject, the contributo
 on it, no generated bundles, and the suites run named in the pull request. Pushes to `main` alone
 publish anything: the pre-release, the site, the mobile store uploads, and the release; every other
 ref builds self-contained. An issue is closed by a maintainer, never by you.
+
+**The release notes are kept in the same commit.** `release-notes/<version>.md`, of the version after
+the last tag, is written as the work happens and not at release time. A commit that changes what
+somebody who runs or uses SealSkin sees adds a line there, or amends or removes the one it makes
+untrue: a feature, a setting or its default, a mend of what a release had, something removed. What an
+operator or a user has to do goes under **Upgrading**. These need no line: a mend of what no release has
+had, tests, workflows, comments, and refactoring. The mend of a flaw that is still private gets its line
+on the day of the release. Whoever lands somebody else's pull request adds the line it lacks. The first
+such change after a release starts the next version's file; `VERSION` moves with the release. The notes
+of a version that is tagged are changed no more.
+
+**A default asks for no more than the last release did.** A release is a generic setup that people
+adapt. A new function that needs something a plain Docker host may lack (a domain, a certificate,
+another image, a kernel's feature) is off until it is asked for, or falls back by itself to what was
+there before.

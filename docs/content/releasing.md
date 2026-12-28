@@ -17,7 +17,8 @@ description: Versioning, release notes, the GitHub workflows, what each release 
 ## Cutting a release
 
 1. Set the new version in `VERSION` (for example `0.4.0`).
-2. Write `release-notes/0.4.0.md`. It becomes the body of the GitHub release,
+2. Read `release-notes/0.4.0.md` through, which each change has written its line
+   into, and give it its lead. It becomes the body of the GitHub release,
    so it is user-facing: what changed, what to do when upgrading.
 3. Regenerate the [Settings Reference](settings.md) if settings changed, and
    update the [documentation](development.md#this-documentation) for anything
@@ -91,7 +92,7 @@ nothing beyond `contents: write` for creating releases.
 ## Release notes
 
 `release-notes/<VERSION>.md` is required for a stable release and is written
-by hand. Keep the tone of the existing notes: a short lead on what the
+by hand, a line with each change as it lands. Keep the tone of the existing notes: a short lead on what the
 release means for someone running SealSkin, then **Highlights**, per-component
 sections where useful, and an **Upgrading** section whenever an operator or
 a user has to do something.
