@@ -1404,6 +1404,12 @@ fn signed_in(
         .get(username)
         .ok_or_else(|| HttpError::new(StatusCode::UNAUTHORIZED, "Invalid token."))?;
     let mut effective = directory.effective_settings(username, Some(provider_groups));
+    if users::switched_off(&user, &effective) {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "User account is inactive.",
+        ));
+    }
     let is_admin = user.is_admin || admin || truthy(effective.get("admin"));
     let mut held = false;
     if is_admin {
@@ -1436,11 +1442,6 @@ fn signed_in(
             }
         }
         effective = admin_settings;
-    } else if !truthy(effective.get("active")) {
-        return Err(HttpError::new(
-            StatusCode::FORBIDDEN,
-            "User account is inactive.",
-        ));
     } else if directory.held(username, Some(provider_groups)) {
         held = true;
         effective.extend(held_settings());

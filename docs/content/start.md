@@ -116,7 +116,8 @@ A few things about this file are not negotiable:
   other containers of a server's network lose its sessions. On Docker 26 or
   older add `sysctls: [net.ipv4.ip_forward=0]` to the service: those engines
   let the server's container forward between the sessions' networks for the
-  second between its start and the server's. If launches fail with a permission error from Docker, make the
+  second between its start and the server's. The line leaves some hundredths of
+  that second. If launches fail with a permission error from Docker, make the
   socket group-writable on the host (`sudo chmod g+rw /var/run/docker.sock`).
 * **Rootless Docker** takes the same file with the socket of the user's own
   daemon, `/run/user/1000/docker.sock:/var/run/docker.sock` for user 1000.

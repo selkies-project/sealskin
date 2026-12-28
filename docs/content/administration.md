@@ -43,7 +43,7 @@ Each user carries these settings, editable later:
 
 | Setting | Effect |
 | --- | --- |
-| **Active Account** | An inactive user is refused. |
+| **Active Account** | An inactive user is refused, an administrator by a group too. One with the switch **Administrator** below is not: take that away first. |
 | **Groups** | The groups the user is in, beside those the identity provider puts them in, which the form lists. In none, the user is in `default` (see [Groups](#groups)). |
 | **Administrator** | The user administers the server. |
 | **Allow Persistent Storage** | Without it every session is a cleanroom, the file manager is unavailable, and files cannot be sent to sessions. |

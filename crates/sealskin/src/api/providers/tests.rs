@@ -626,6 +626,115 @@ async fn a_refresh_takes_the_groups_the_provider_names_now_and_its_refusal_ends_
     assert_eq!(other.status(&app).await.0, StatusCode::UNAUTHORIZED);
 }
 
+/// Make `client`'s user an application key and return it.
+async fn app_key(app: &crate::api::Shared, client: &SignedIn) -> String {
+    let mut headers = web(app);
+    headers.push(("cookie", client.cookie.clone()));
+    let body = r#"{"name": "Phone"}"#;
+    let (status, _, made) = call_full(app, "POST", "/api/keys", &headers, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    made["key"].as_str().expect("a key").to_owned()
+}
+
+/// What the server answers an app that signs in with `key`.
+async fn with_app_key(app: &crate::api::Shared, key: &str) -> (StatusCode, Value) {
+    let headers = [
+        ("x-sealskin-secret", app.proxy_secret.clone()),
+        ("authorization", format!("Bearer {key}")),
+        ("x-sealskin-app", "chrome".into()),
+        ("x-sealskin-client", "203.0.113.1".into()),
+    ];
+    let path = crate::api::STATUS_PATH;
+    let (status, _, answer) = call_full(app, "POST", path, &headers, "{}").await;
+    (status, answer)
+}
+
+/// Switch `username`'s **Active Account**, as the dashboard saves a user.
+fn set_active(app: &crate::api::Shared, username: &str, more: &Value) {
+    let mut settings = crate::users::default_user_settings();
+    settings.extend(more.as_object().expect("an object").clone());
+    app.users
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .update_user_settings(username, &settings)
+        .expect("saved");
+}
+
+#[tokio::test]
+async fn an_application_key_loses_what_a_refresh_takes_from_its_user() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let claims = json!({ "sub": "b-1", "preferred_username": "bob", "groups": ["/admins"] });
+    let client = sign_in(&app, &idp, claims, json!({})).await;
+    let key = app_key(&app, &client).await;
+    assert_eq!(with_app_key(&app, &key).await.1["is_admin"], json!(true));
+    let token = idp
+        .lock()
+        .expect("the provider")
+        .id_token(&json!({ "sub": "b-1", "groups": ["users"] }), None);
+    idp.lock().expect("the provider").refresh =
+        Refresh::Answer(200, json!({ "refresh_token": "r2", "id_token": token }));
+    age(&app, &client.kid, "checked", json!(0.0));
+    assert_eq!(client.status(&app).await.1["is_admin"], json!(false));
+    let (status, answer) = with_app_key(&app, &key).await;
+    assert_eq!(
+        (status, &answer["is_admin"], &answer["provider_groups"]),
+        (StatusCode::OK, &json!(false), &json!(["users"]))
+    );
+    let mut group = serde_json::Map::new();
+    group.insert("application_key_follow_sign_in".into(), json!(true));
+    app.users
+        .write()
+        .expect("the users")
+        .write_group("users", &group)
+        .expect("written");
+    // A provider that cannot be reached takes nothing; its refusal puts the keys to sleep at once.
+    idp.lock().expect("the provider").refresh = Refresh::Down;
+    age(&app, &client.kid, "checked", json!(0.0));
+    assert_eq!(client.status(&app).await.0, StatusCode::OK);
+    assert_eq!(with_app_key(&app, &key).await.0, StatusCode::OK);
+    idp.lock().expect("the provider").refresh =
+        Refresh::Answer(400, json!({ "error": "invalid_grant" }));
+    age(&app, &client.kid, "checked", json!(0.0));
+    assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(with_app_key(&app, &key).await.1["detail"], json!("dormant"));
+}
+
+#[tokio::test]
+async fn an_inactive_administrator_of_the_provider_is_refused_by_either_protocol_and_by_key() {
+    for saml in [false, true] {
+        let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+        let app;
+        let client = if saml {
+            let published = SamlIdp::publish(&idp);
+            app = saml_server(state.path(), &idp, &[]);
+            saml_signed_in(&app, &published, 1).await
+        } else {
+            app = server(state.path(), &idp, &[]);
+            let claims =
+                json!({ "sub": "a-1", "preferred_username": "alice", "groups": ["admins"] });
+            sign_in(&app, &idp, claims, json!({})).await
+        };
+        let key = app_key(&app, &client).await;
+        let answers = async || {
+            [
+                client.status(&app).await,
+                with_app_key(&app, &key).await,
+                client.call(&app, "GET", "/api/sessions").await,
+            ]
+            .map(|(status, _)| status)
+        };
+        assert_eq!(answers().await, [StatusCode::OK; 3], "SAML: {saml}");
+        set_active(&app, "alice", &json!({ "active": false }));
+        assert_eq!(answers().await, [StatusCode::FORBIDDEN; 3], "SAML: {saml}");
+        // The user's own switch is the administrators' to give, and it holds.
+        set_active(&app, "alice", &json!({ "active": false, "admin": true }));
+        assert_eq!(answers().await, [StatusCode::OK; 3], "SAML: {saml}");
+        set_active(&app, "alice", &json!({}));
+        assert_eq!(answers().await, [StatusCode::OK; 3], "SAML: {saml}");
+    }
+}
+
 #[tokio::test]
 async fn an_id_token_that_does_not_verify_or_answers_another_flow_is_refused() {
     let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);

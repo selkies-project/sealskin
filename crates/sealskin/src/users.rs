@@ -368,6 +368,19 @@ pub struct Directory {
     groups_path: PathBuf,
 }
 
+/// Whether the account is inactive, by `effective`, the user's settings with the groups that count.
+/// It binds an administrator whom a provider's group or a group's `admin` made one, or nothing here
+/// would end the rights of somebody who left. The built-in administrator, those of `keys/admins`,
+/// and users whose own `admin` switch is on are never inactive.
+#[must_use]
+pub fn switched_off(user: &User, effective: &Map<String, Value>) -> bool {
+    let own = user
+        .settings
+        .as_ref()
+        .is_some_and(|settings| truthy(settings.get("admin")));
+    !(user.is_admin || (own && truthy(effective.get("admin"))) || truthy(effective.get("active")))
+}
+
 impl Directory {
     /// Read the users, administrators, and groups.
     ///
@@ -561,23 +574,11 @@ impl Directory {
             && self.groups_of(username, Some(provider_groups)).is_empty()
     }
 
-    /// Whether a user may no longer use what runs in their name: deleted, or inactive. An
-    /// administrator is never inactive.
+    /// Whether a user may no longer use what runs in their name: deleted, or inactive.
     #[must_use]
     pub fn shut_out(&self, username: &str) -> bool {
-        let Some(user) = self.get(username) else {
-            return true;
-        };
-        let named = user
-            .settings
-            .as_ref()
-            .map(|settings| items(settings.get("provider_groups")).to_vec())
-            .unwrap_or_default();
-        let effective = self.effective_settings(username, None);
-        !(user.is_admin
-            || self.in_admin_group(&named)
-            || truthy(effective.get("admin"))
-            || truthy(effective.get("active")))
+        self.get(username)
+            .is_none_or(|user| switched_off(&user, &self.effective_settings(username, None)))
     }
 
     /// The settings a user's sessions and requests run under (see the module's account).
@@ -959,7 +960,8 @@ impl Directory {
     }
 
     /// Whether a user signs in as an administrator: one of `keys/admins`, or a user whose last
-    /// sign-in named `sso_admin_group` or placed them in a group that sets `admin`.
+    /// sign-in named `sso_admin_group` or placed them in a group that sets `admin`, while the
+    /// account is active.
     #[must_use]
     pub fn administers(&self, username: &str) -> bool {
         let Some(user) = self.users.get(username) else {
@@ -970,8 +972,10 @@ impl Directory {
         }
         let empty = Map::new();
         let stored = user.settings.as_ref().unwrap_or(&empty);
-        self.in_admin_group(items(stored.get("provider_groups")))
-            || truthy(self.effective_settings(username, None).get("admin"))
+        let effective = self.effective_settings(username, None);
+        !switched_off(user, &effective)
+            && (self.in_admin_group(items(stored.get("provider_groups")))
+                || truthy(effective.get("admin")))
     }
 
     fn user_file(&self, username: &str) -> PathBuf {
@@ -1241,6 +1245,34 @@ impl Directory {
             .get(username)
             .cloned()
             .ok_or_else(|| Refused::Invalid(format!("User '{username}' not found.")))
+    }
+
+    /// Keep the groups a provider names for a user between two sign-ins, which the application keys
+    /// and the dashboard go by. Administrators of `keys/admins` have none.
+    ///
+    /// # Errors
+    ///
+    /// The user file cannot be written.
+    pub fn note_provider_groups(
+        &mut self,
+        username: &str,
+        provider_groups: &[String],
+    ) -> io::Result<()> {
+        let Some(user) = self.users.get(username).filter(|user| !user.is_admin) else {
+            return Ok(());
+        };
+        let mut settings = user.settings.clone().unwrap_or_default();
+        let listed = listed_groups(provider_groups);
+        if kept_groups(&settings) == listed {
+            return Ok(());
+        }
+        settings.insert("provider_groups".into(), json!(listed));
+        let public_key = user.public_key.clone();
+        self.write_user_file(username, &public_key, &settings)?;
+        if let Some(user) = self.users.get_mut(username) {
+            user.settings = Some(settings);
+        }
+        Ok(())
     }
 
     /// Record that a user is signed in on the web until `until`, as the application keys'

@@ -178,7 +178,9 @@ pub(super) async fn oidc_callback(
 }
 
 /// Refresh the OpenID Connect sign-in a request's cookie names where one is due, as the Python
-/// server's `sso.current` does before it answers: one request at a time asks the provider.
+/// server's `sso.current` does before it answers: one request at a time asks the provider. The
+/// groups it names now, or the end it gives, go on the user's record too, by which the
+/// application keys are judged.
 pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
     let Some(token) = super::credentials::cookie(headers, crate::sso::SESSION_COOKIE)
         .filter(|token| !token.is_empty())
@@ -212,10 +214,29 @@ pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
             });
             #[expect(clippy::cast_precision_loss, reason = "seconds")]
             let max_age = app.settings.sso_max_age_seconds as f64;
+            let username = record
+                .get("username")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let (ended, groups) = (outcome.ended.is_some(), outcome.groups.clone());
             app.sign_ins
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .refreshed(&kid, outcome, admin, max_age);
+            let mut directory = app
+                .users
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let noted = if ended {
+                directory.end_web_sign_in(username)
+            } else if let Some(groups) = groups {
+                directory.note_provider_groups(username, &groups)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = noted {
+                log::warn!("Could not note what the provider said of '{username}': {error}");
+            }
         }
     }
     drop(lock);

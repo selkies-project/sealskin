@@ -335,6 +335,72 @@ fn a_user_the_provider_puts_in_a_group_or_an_administrator_made_is_never_held() 
 }
 
 #[test]
+fn an_inactive_account_is_no_administrator_but_by_its_own_switch() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    directory
+        .write_group(
+            "chiefs",
+            json!({"admin": true, "sso_groups": ["idp-chiefs"]})
+                .as_object()
+                .expect("an object"),
+        )
+        .expect("written");
+    let mut directory = Directory::load(
+        &root.path().join("keys"),
+        &root.path().join("groups"),
+        "sealskin-admins",
+    )
+    .expect("read");
+    for (name, groups, own) in [
+        ("greg", vec!["sealskin-admins"], json!({})),
+        ("hugo", vec!["idp-chiefs"], json!({})),
+        ("ida", vec![], json!({"groups": ["chiefs"]})),
+        ("jane", vec!["sealskin-admins"], json!({"admin": true})),
+        ("kim", vec!["employees"], json!({})),
+    ] {
+        directory
+            .ensure_user(name, "proxy", "", &names(&groups), true, false)
+            .expect("made");
+        let mut judged = |active: bool| {
+            let mut settings = settings_with(&own);
+            settings.insert("active".into(), json!(active));
+            directory
+                .update_user_settings(name, &settings)
+                .expect("saved");
+            (directory.administers(name), directory.shut_out(name))
+        };
+        let (admin, own) = (name != "kim", name == "jane");
+        assert_eq!(judged(true), (admin, false), "{name}, active");
+        assert_eq!(judged(false), (own, !own), "{name}, inactive");
+    }
+    assert!(!directory.shut_out(ADMIN));
+}
+
+#[test]
+fn the_groups_a_refresh_names_take_the_place_of_those_kept() {
+    let root = tempfile::tempdir().expect("a directory");
+    let mut directory = policy(root.path());
+    directory
+        .ensure_user("kim", "oidc", "idp 1", &names(&["employees"]), true, false)
+        .expect("made");
+    assert_eq!(directory.groups_of("kim", None), ["staff"]);
+    directory
+        .note_provider_groups("kim", &names(&["/power", " "]))
+        .expect("kept");
+    assert_eq!(directory.groups_of("kim", None), ["power"]);
+    directory.reload().expect("read");
+    assert_eq!(directory.groups_of("kim", None), ["power"]);
+    directory.note_provider_groups("kim", &[]).expect("kept");
+    assert!(directory.groups_of("kim", None).is_empty());
+    // Nobody is made by it.
+    directory
+        .note_provider_groups("nobody", &names(&["power"]))
+        .expect("passed over");
+    assert!(directory.get("nobody").is_none());
+}
+
+#[test]
 fn the_catalog_is_the_users_own_else_the_first_groups() {
     let root = tempfile::tempdir().expect("a directory");
     let mut directory = policy(root.path());

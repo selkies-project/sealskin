@@ -191,6 +191,38 @@ async fn a_peer_request_is_taken_only_signed_by_an_approved_node_on_the_peer_lis
 }
 
 #[tokio::test]
+async fn a_frontend_does_not_act_for_an_inactive_administrator_of_the_provider() {
+    let state = tempfile::tempdir().expect("a directory");
+    let app = start(state.path());
+    let (front, front_key) = other_node(&app, "charlie", &["frontend"], true);
+    let act = json!({
+        "username": "alice", "provider_groups": ["admins"], "is_admin": true, "via": "saml",
+    });
+    for (active, expected) in [(true, StatusCode::OK), (false, StatusCode::FORBIDDEN)] {
+        let mut settings = crate::users::default_user_settings();
+        settings.insert("active".into(), json!(active));
+        {
+            let mut users = app
+                .users
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if active {
+                users.create_user("alice", None, &settings).expect("a user");
+            } else {
+                users
+                    .update_user_settings("alice", &settings)
+                    .expect("saved");
+            }
+        }
+        let path = "/api/admin/status";
+        let act = Some(act.clone());
+        let token = signed(&app, &front, &front_key, "POST", path, b"{}", act);
+        let (status, _, answer) = call_full(&app, "POST", path, &on_peer(&app, token), "{}").await;
+        assert_eq!(status, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
 async fn only_a_frontend_may_act_for_a_user() {
     let state = tempfile::tempdir().expect("a directory");
     let app = start(state.path());
