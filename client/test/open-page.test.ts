@@ -53,6 +53,17 @@ void test('a session opens on the web app\'s origin where the server keeps it th
   assert.equal(asked.some((url) => url.endsWith('/sealskin-origin')), false);
 });
 
+void test('a running session opens on the origin it was started for after isolation was turned off', async () => {
+  const running = [{ session_id: ID, app_id: 'paint', home: 'cleanroom', session_url: `/${ID}/?access_token=tok`, own_origin: true, created_at: 1 }];
+  const off = { session_isolation: false };
+  assert.deepEqual((await visit('kept', off, running, () => true)).went, [`https://${ID}.seal.example.org:8443/${ID}/?access_token=tok`]);
+  const { went, said } = await visit('kept-unreachable', off, running, () => false);
+  assert.deepEqual(went, []);
+  assert.match(said, /noSessionOrigin/);
+  const [shared] = running;
+  assert.deepEqual((await visit('kept-shared', off, [{ ...shared, own_origin: false }], () => true)).went, [`https://seal.example.org:8443/${ID}/?access_token=tok`]);
+});
+
 void test('no session is started that this browser could not open', async () => {
   const { went, asked, said } = await visit('unreachable', { session_isolation: true }, [], () => false);
   assert.deepEqual(went, []);

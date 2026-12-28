@@ -23,9 +23,10 @@ const ELSEWHERE = `https://pages.example.com/${ID}/`;
  * Open the web app where the server serves sessions as its status says, then
  * a session and an address of another site.
  * @param names The status's fields on where sessions open.
+ * @param listed The session as the list of running ones has it, opened from there; none for one just launched.
  * @returns The addresses the web app took its own tab to, and those it opened a tab at.
  */
-async function openedWith(names: object) {
+async function openedWith(names: object, listed?: object) {
   const went: string[] = [];
   const opened: string[] = [];
   standPage('index.html', {});
@@ -36,12 +37,13 @@ async function openedWith(names: object) {
     localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) },
     fetch: async (url: string) => new Response(url.endsWith('/sealskin-origin') ? 'sealskin' : JSON.stringify({ username: 'ada', via: 'root', settings: {}, session_isolation: true, session_domain: '', session_host: '', ...names })),
   });
-  await import(`${new URL(script, UI).href}?${new URLSearchParams(Object.entries(names))}`);
+  await import(`${new URL(script, UI).href}?${new URLSearchParams(Object.entries({ ...names, ...listed }).map(([key, value]) => [key, String(value)]))}`);
   await settle();
   const { handleMessage } = window;
   assert.ok(handleMessage);
   const call = (type: string, payload: object) => new Promise<unknown>((resolve) => { handleMessage({ type, payload }, {}, resolve); });
-  for (const [type, payload] of [['createTabAndTrack', { sessionId: ID, session_url: PATH }], ['openExternal', { url: ELSEWHERE }]] as const) {
+  const session = listed ? ['focusOrCreateTab', { session: { session_id: ID, session_url: PATH, ...listed } }] as const : ['createTabAndTrack', { sessionId: ID, session_url: PATH }] as const;
+  for (const [type, payload] of [session, ['openExternal', { url: ELSEWHERE }]] as const) {
     assert.equal(fields(await call(type, payload)).success, true);
   }
   return { went, opened };
@@ -58,6 +60,13 @@ void test('a session takes the web app\'s tab on any origin the server serves it
       [{ session_host: 'sessions.example.org' }, 'https://sessions.example.org'],
     ] as const) {
       assert.deepEqual(await openedWith(names), { went: [origin + PATH], opened: [ELSEWHERE] });
+    }
+    // A running session stays where it was started for, though isolation was turned off since.
+    for (const [listed, origin] of [
+      [{ own_origin: true }, `https://${ID}.seal.example.org`],
+      [{ own_origin: false }, 'https://seal.example.org'],
+    ] as const) {
+      assert.deepEqual(await openedWith({ session_isolation: false }, listed), { went: [origin + PATH], opened: [ELSEWHERE] });
     }
   } finally {
     Object.assign(console, { error, warn });

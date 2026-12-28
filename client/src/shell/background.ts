@@ -614,13 +614,15 @@ type Handler = (payload: Fields, sender: unknown) => Promise<unknown>;
 
 /**
  * Open a session in a tab of its own, at the origin that serves it, and remember the tab.
- * @param sess The session: `session_id`, `session_url`, and `own_origin`, which the web app does without.
+ * @param sess The session: `session_id`, `session_url`, and `own_origin`, which a
+ *   running session keeps where the server's isolation was turned off since. The web app goes by the server's
+ *   isolation as well: a session nobody opened yet may be listed without an origin of its own.
  * @throws Error `noSessionOrigin` where there is no name to open it under.
  */
 async function openSessionTab(sess: Fields): Promise<void> {
   const config = await getConfig();
   if (!config) throw new Error('Extension is not configured.');
-  const own = WEB ? webSessionIsolation && opensOnOwnOrigin(String(sess.session_url)) : sess.own_origin;
+  const own = WEB ? (sess.own_origin === true || webSessionIsolation) && opensOnOwnOrigin(String(sess.session_url)) : sess.own_origin;
   let names = own ? await sessionOriginNames(config) : null;
   if (own && !names) {
     // The server serves such a session on its own origin alone. A tab there still says what is in the way, a certificate say.

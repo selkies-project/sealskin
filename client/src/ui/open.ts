@@ -102,13 +102,21 @@ function toSignIn(): void {
 
 /** The names sessions open on apart from the web app, null where this browser reaches none; undefined where the server serves them on this origin. */
 let sessionNames: Promise<string | null> | undefined;
+/** The names the server's status gives sessions, which a probe tries first. */
+let givenNames = '';
 
 /**
  * Take this tab to a session, on the origin that serves it.
- * @param session Its `session_id`, and `session_url`, which the server names as a path.
+ * @param session Its `session_id`, `session_url`, which the server names as a path, and `own_origin`: a
+ *   running session stays on the origin it was started for, wherever the server opens new ones.
  */
 async function go(session: Fields): Promise<void> {
+  if (session.own_origin === true) sessionNames ??= probeSessionOrigin(location.hostname, location.port || '443', givenNames);
   const names = await sessionNames;
+  if (names === null) {
+    view.fail(t('popup.status.noSessionOrigin'));
+    return;
+  }
   let href: string;
   try {
     href = sessionAddress(location.hostname, location.port || '443', session.session_id, session.session_url, names);
@@ -270,7 +278,8 @@ async function start(): Promise<void> {
       view.fail(t('web.open.notYours'));
       return;
     }
-    if (status.session_isolation) sessionNames = probeSessionOrigin(location.hostname, location.port || '443', namedBy(status));
+    givenNames = namedBy(status);
+    if (status.session_isolation) sessionNames = probeSessionOrigin(location.hostname, location.port || '443', givenNames);
     // Said before a session starts that this browser could not open.
     if (await sessionNames === null) throw new Error(t('popup.status.noSessionOrigin'));
     document.title = t('web.open.title', { app: app.name });
