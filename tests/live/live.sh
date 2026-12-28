@@ -87,7 +87,9 @@ trap cleanup EXIT
 # --- The server, and its API as the web app calls it -----------------------------------------
 
 # Starts the server image $1 with the gateway image $2 on the same files; further arguments go to
-# `docker run`.
+# `docker run`. RANGE is where the sessions' own networks come from: empty sets nothing, which is
+# the server as it comes.
+RANGE="$NET.128.0/17"
 server() {
   local image=$1 gateway=$2
   shift 2
@@ -95,7 +97,7 @@ server() {
   docker run -d --name "$NAME" --hostname "$NAME" --network "$NAME" -p "127.0.0.1:$PORT:8443" \
     -v "$WORK/config:/config" -v "$WORK/storage:/storage" -v "$SOCKET:/var/run/docker.sock" \
     -e PUID="$(id -u)" -e PGID="$(id -g)" -e HOST_URL="$HOST" -e SEALSKIN_VPN_IMAGE="$gateway" \
-    -e SEALSKIN_SESSION_SUBNETS="$NET.128.0/17" -e SEALSKIN_VPN_SUBNETS="$NET.64.0/18" \
+    ${RANGE:+-e "SEALSKIN_SESSION_SUBNETS=$RANGE"} -e SEALSKIN_VPN_SUBNETS="$NET.64.0/18" \
     -e SEALSKIN_AUTO_UPDATE_APPS=false "$@" "$image" > /dev/null
   within 120 sign_in || fail "no sign-in with the root key on $image"
 }
@@ -170,6 +172,7 @@ prepare() {
   cat > "$WORK/app/Dockerfile" << 'APP'
 FROM busybox:1
 COPY index.html /www/index.html
+COPY index.html /usr/share/selkies/selkies-dashboard/index.html
 # The server looks for the session, and for its stream's route, under the path it serves it at.
 CMD d=/www${SUBFOLDER%/}; mkdir -p "$d/api"; [ "$d" = /www ] || cp /www/index.html "$d/"; cp /www/index.html "$d/api/websockets"; exec httpd -f -p 3000 -h /www
 APP
@@ -237,12 +240,12 @@ launches() {
   [[ "$answer" == *"$PREVIOUS_GATEWAY"* && "$answer" == *SEALSKIN_SESSION_SUBNETS=none* ]] || fail "the refusal does not say what is wrong: $answer"
   say "ok: a gateway image without a router is refused after $took s"
 
-  server "$SERVER_IMAGE" "$PREVIOUS_GATEWAY" -e SEALSKIN_SESSION_SUBNETS=none
+  RANGE='' server "$SERVER_IMAGE" "$PREVIOUS_GATEWAY"
   session=$(launch pinned)
   [[ "$(network_of "$(container_of "$session")")" = "$NAME" ]] || fail "the session is not on the server's network"
-  [[ "$(docker logs "$NAME" 2>&1 | grep -c 'not isolated from one another')" = 1 ]] || fail "the log does not warn once"
+  [[ "$(docker logs "$NAME" 2>&1 | grep -c 'not isolated from one another')" = 1 ]] || fail "the log does not say so once"
   stop "$session"
-  say "ok: with no range the sessions share the server's network, and the log says so"
+  say "ok: with nothing set the sessions share the server's network, and the log says so"
 }
 
 # --- 3. Two sessions --------------------------------------------------------------------------
