@@ -279,7 +279,7 @@ pub fn layout(
     no_macvlan: bool,
 ) -> Result<(), &'static str> {
     if pool_of(pool).is_empty() {
-        Err("session_subnets names no range")
+        Err("SEALSKIN_SESSION_SUBNETS names no range")
     } else if !server_in_container {
         Err(
             "this server runs on the host, not in a container, and cannot join a session's internal network",
@@ -297,18 +297,19 @@ pub fn layout(
     }
 }
 
-/// Say once that the sessions share the server's network, and why: a warning where networks of their
-/// own were asked for.
+/// Say once that the sessions share the server's network: a warning with the reason where networks
+/// of their own were asked for, else how to ask for them.
 fn shared(asked: bool, why: &str) {
-    if !SHARED_LOGGED.swap(true, Ordering::SeqCst) {
-        let level = if asked {
-            log::Level::Warn
-        } else {
-            log::Level::Info
-        };
-        log::log!(
-            level,
+    if SHARED_LOGGED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if asked {
+        log::warn!(
             "Sessions share the server's network and are not isolated from one another: {why}."
+        );
+    } else {
+        log::info!(
+            "Sessions run on the server's network, the default. On Docker, SEALSKIN_SESSION_SUBNETS gives each a network of its own."
         );
     }
 }
