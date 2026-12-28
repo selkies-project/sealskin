@@ -52,7 +52,9 @@ challenge; `SEALSKIN_SESSION_DOMAIN` names the domain when sessions live
 under another one than the web app. `SEALSKIN_SESSION_HOST` serves them all
 on [one more name](reverse-proxy/index.md#one-name-for-all-sessions) instead,
 which takes no wildcard and keeps them apart from the web app, though not
-from each other. Without either a web sign-in's session does not open, and the web app says what it needs. A collaboration room of a
+from each other. With isolation on and no such name
+that the browser reaches, a session does not open, and the web app says what
+it needs. A collaboration room of a
 web sign-in opens on its session's origin too. With isolation off
 those sessions are served on the web app's origin, which trusts the publisher
 of every installed image with its viewers' sign-ins.

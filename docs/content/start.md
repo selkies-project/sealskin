@@ -128,6 +128,12 @@ A few things about this file are not negotiable:
   [Session isolation](reverse-proxy/index.md#session-isolation) compares the
   three. The extension and the mobile app with a key file need none of them.
 
+To use your own certificate, place the PEM files at
+`config/ssl/proxy_cert.pem` and `config/ssl/proxy_key.pem` before the first
+start (or replace the self-signed ones later and restart). Everything else the
+server needs it generates itself; [Configuration](configuration.md) lists the
+files.
+
 ### A network for each session
 
 On one network, a session can reach another's ports, and one that runs as
@@ -159,12 +165,6 @@ network and the internet through the node's router. That needs:
   `DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` in the daemon's
   environment, for the other containers of the server's network to reach the
   sessions.
-
-To use your own certificate, place the PEM files at
-`config/ssl/proxy_cert.pem` and `config/ssl/proxy_key.pem` before the first
-start (or replace the self-signed ones later and restart). Everything else the
-server needs it generates itself; [Configuration](configuration.md) lists the
-files.
 
 ### Other ways to run it
 
