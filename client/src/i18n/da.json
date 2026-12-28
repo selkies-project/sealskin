@@ -195,7 +195,9 @@
       "started": "Startet",
       "noSessionsUser": "Ingen aktive sessioner fundet.",
       "noSessionsAdmin": "Ingen aktive sessioner fundet for nogen bruger.",
-      "sessionsFor": "Sessioner for {username} ({count})"
+      "sessionsFor": "Sessioner for {username} ({count})",
+      "lowLimits": "Begrænset af klyngen: {limits}",
+      "lowLimitsHelp": "SealSkin har ikke bedt om disse grænser, og de er små for et skrivebord. Den sandsynlige årsag er et LimitRange i navnerummet. Angiv grænser i Kubernetes-session-overlayet, eller CPU- og hukommelsesgrænserne i applikationens skabelon, for brugeren eller for en gruppe."
     },
     "pinned": {
       "title": "Fastgjort Udvidelsesadfærd",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Åbn App Stores",
       "popupBlocked": "Browseren blokerede sessionens fane. Tillad pop op-vinduer for dette websted, og start igen.",
       "serverFileNeedsHome": "En fil, der ligger på serveren, kan ikke åbnes i Cleanroom-tilstand. Vælg en lagermappe.",
+      "lowLimits": "Klyngen gav denne session få ressourcer ({limits}), så den kan være langsom. En administrator kan hæve grænserne.",
       "copyLink": "Kopiér link",
       "copyLinkHelp": "Et link, der åbner denne applikation med disse indstillinger: gem det som bogmærke, eller installer det som en app",
       "copyLinkManual": "Browseren tillod ikke kopiering. Markér linket nedenfor, og kopiér det.",

@@ -195,7 +195,9 @@
       "started": "Avviata",
       "noSessionsUser": "Nessuna sessione attiva trovata.",
       "noSessionsAdmin": "Nessuna sessione attiva trovata per alcun utente.",
-      "sessionsFor": "Sessioni per {username} ({count})"
+      "sessionsFor": "Sessioni per {username} ({count})",
+      "lowLimits": "Limitata dal cluster: {limits}",
+      "lowLimitsHelp": "SealSkin non ha chiesto questi limiti, che sono bassi per un desktop. La causa probabile è un LimitRange del namespace. Imposta i limiti nell'overlay di sessione Kubernetes, oppure i limiti di CPU e memoria del modello dell'applicazione, dell'utente o di un gruppo."
     },
     "pinned": {
       "title": "Comportamento Fissato dell'Estensione",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Apri gli App Store",
       "popupBlocked": "Il browser ha bloccato la scheda della sessione. Consenti i pop-up per questo sito, poi avvia di nuovo.",
       "serverFileNeedsHome": "Un file conservato sul server non può essere aperto in modalità Cleanroom. Scegli una cartella di archiviazione.",
+      "lowLimits": "Il cluster ha dato poche risorse a questa sessione ({limits}), che quindi può essere lenta. Un amministratore può aumentarne i limiti.",
       "copyLink": "Copia link",
       "copyLinkHelp": "Un link che apre questa applicazione con queste opzioni: aggiungilo ai segnalibri o installalo come app",
       "copyLinkManual": "Il browser non ha consentito la copia. Seleziona il link qui sotto e copialo.",

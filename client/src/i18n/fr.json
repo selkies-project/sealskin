@@ -195,7 +195,9 @@
       "started": "Démarrée",
       "noSessionsUser": "Aucune session active trouvée.",
       "noSessionsAdmin": "Aucune session active trouvée pour aucun utilisateur.",
-      "sessionsFor": "Sessions pour {username} ({count})"
+      "sessionsFor": "Sessions pour {username} ({count})",
+      "lowLimits": "Limitée par le cluster : {limits}",
+      "lowLimitsHelp": "SealSkin n'a pas demandé ces limites, et elles sont faibles pour un bureau. La cause probable est un LimitRange de l'espace de noms. Définissez des limites dans la surcouche de session Kubernetes, ou les limites de CPU et de mémoire du modèle de l'application, de l'utilisateur ou d'un groupe."
     },
     "pinned": {
       "title": "Comportement Épinglé de l'Extension",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Ouvrir les Magasins d'Applications",
       "popupBlocked": "Le navigateur a bloqué l'onglet de la session. Autorisez les fenêtres pop-up pour ce site, puis relancez.",
       "serverFileNeedsHome": "Un fichier conservé sur le serveur ne peut pas être ouvert en mode Salle Blanche. Choisissez un dossier de stockage.",
+      "lowLimits": "Le cluster a donné peu de ressources à cette session ({limits}) : elle peut être lente. Un administrateur peut relever ses limites.",
       "copyLink": "Copier le lien",
       "copyLinkHelp": "Un lien qui ouvre cette application avec ces options : ajoutez-le aux favoris, ou installez-le comme application",
       "copyLinkManual": "Le navigateur n'a pas autorisé la copie. Sélectionnez le lien ci-dessous et copiez-le.",

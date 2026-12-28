@@ -195,7 +195,9 @@
       "started": "Sinimulan",
       "noSessionsUser": "Walang nahanap na aktibong sesyon.",
       "noSessionsAdmin": "Walang nahanap na aktibong sesyon para sa sinumang user.",
-      "sessionsFor": "Mga sesyon para kay {username} ({count})"
+      "sessionsFor": "Mga sesyon para kay {username} ({count})",
+      "lowLimits": "Nilimitahan ng cluster: {limits}",
+      "lowLimitsHelp": "Hindi hiningi ng SealSkin ang mga limitasyong ito, at maliit ang mga ito para sa isang desktop. Ang malamang na dahilan ay isang LimitRange ng namespace. Magtakda ng mga limitasyon sa Kubernetes session overlay, o ng mga limitasyon sa CPU at memorya ng template ng application, ng user, o ng isang grupo."
     },
     "pinned": {
       "title": "Naka-pin na Gawi ng Extension",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Buksan ang mga Tindahan ng App",
       "popupBlocked": "Hinarang ng browser ang tab ng sesyon. Payagan ang mga pop-up para sa site na ito, pagkatapos ay ilunsad muli.",
       "serverFileNeedsHome": "Hindi mabubuksan sa Cleanroom mode ang file na nakatago sa server. Pumili ng directory ng imbakan.",
+      "lowLimits": "Kaunti ang ibinigay ng cluster sa session na ito ({limits}), kaya maaaring mabagal ito. Maaaring itaas ng administrator ang mga limitasyon nito.",
       "copyLink": "Kopyahin ang link",
       "copyLinkHelp": "Isang link na nagbubukas ng aplikasyong ito gamit ang mga opsyong ito: i-bookmark ito, o i-install bilang app",
       "copyLinkManual": "Hindi pinayagan ng browser ang pagkopya. Piliin ang link sa ibaba at kopyahin ito.",

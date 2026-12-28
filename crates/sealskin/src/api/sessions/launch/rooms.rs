@@ -547,6 +547,45 @@ async fn a_session_keeps_the_limits_its_template_held_when_it_started() {
     );
 }
 
+/// The `low_limits` of `username`'s sessions as an administrator's list has them.
+async fn listed_low_limits(app: &Shared, state: &Path) -> Vec<Value> {
+    use crate::api::tests::{call_full, root_key, sign_in, web};
+    let mut headers = web(app);
+    headers.push(("cookie", sign_in(app, &root_key(state)).await.0));
+    let (status, _, listed) = call_full(app, "GET", "/api/admin/sessions", &headers, "").await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    listed[0]["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|session| session["low_limits"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_launch_and_the_administrators_list_tell_limits_the_cluster_set_too_low() {
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    timed(&app, json!({})).await;
+    let answer = kiosk_answer(&app, "ann", "key").await;
+    assert_eq!(answer.get("low_limits"), None);
+    let small = json!({ "cpu": "100m", "memory": "1Gi" });
+    fake.with(|state| state.default_limits = small.clone());
+    let answer = kiosk_answer(&app, "ann", "key").await;
+    assert_eq!(answer["low_limits"], small);
+    let logged = &app.kube.get().expect("a client").low_limits;
+    assert!(
+        logged
+            .lock()
+            .expect("the limits")
+            .contains("cpu 100m and memory 1Gi")
+    );
+    assert_eq!(
+        listed_low_limits(&app, dir.path()).await,
+        [small, Value::Null]
+    );
+}
+
 #[tokio::test]
 async fn a_launch_says_whether_only_an_origin_apart_serves_its_session() {
     let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));

@@ -195,7 +195,9 @@
       "started": "시작 시간",
       "noSessionsUser": "활성 세션이 없습니다.",
       "noSessionsAdmin": "어떤 사용자의 활성 세션도 찾을 수 없습니다.",
-      "sessionsFor": "{username}의 세션 ({count})"
+      "sessionsFor": "{username}의 세션 ({count})",
+      "lowLimits": "클러스터가 제한함: {limits}",
+      "lowLimitsHelp": "SealSkin이 요청하지 않은 제한이며 데스크톱에는 부족합니다. 네임스페이스의 LimitRange가 원인일 가능성이 높습니다. Kubernetes 세션 오버레이에서 제한을 설정하거나 애플리케이션 템플릿, 사용자 또는 그룹의 CPU 및 메모리 제한을 설정하세요."
     },
     "pinned": {
       "title": "고정된 확장 프로그램 동작",
@@ -2692,6 +2694,7 @@
       "openAppStores": "앱 스토어 열기",
       "popupBlocked": "브라우저가 세션 탭을 차단했습니다. 이 사이트의 팝업을 허용한 다음 다시 시작하세요.",
       "serverFileNeedsHome": "서버에 보관된 파일은 클린룸 모드에서 열 수 없습니다. 스토리지 디렉터리를 선택하세요.",
+      "lowLimits": "클러스터가 이 세션에 할당한 리소스가 적어({limits}) 느릴 수 있습니다. 관리자가 제한을 높일 수 있습니다.",
       "copyLink": "링크 복사",
       "copyLinkHelp": "이 옵션으로 이 애플리케이션을 여는 링크입니다. 북마크하거나 앱으로 설치하세요",
       "copyLinkManual": "브라우저에서 복사를 허용하지 않았습니다. 아래 링크를 선택하여 복사하세요.",

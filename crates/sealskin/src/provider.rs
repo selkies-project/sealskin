@@ -3458,6 +3458,8 @@ pub struct Instance {
     pub port: Value,
     /// The launch it is of, until its session is recorded: no pass takes it for a leftover.
     pub launching: Option<networks::Launching>,
+    /// The CPU and memory limits, too low for a desktop, that the cluster gave it unasked.
+    pub low_limits: Option<Value>,
 }
 
 /// A room's control plane, seeded with its first tokens once the instance answers.
@@ -4006,6 +4008,7 @@ async fn run(launch: Launch<'_>, routed: Option<networks::Own>) -> Result<Instan
             ip,
             port,
             launching: None,
+            low_limits: None,
         }),
         Err(refused) => {
             if let Err(error) = stop(&container_id).await {

@@ -45,7 +45,7 @@
 import { bridge, request, type HelloInfo } from '../lib/bridge.ts';
 import { secureFetch, getContextBlob, uploadInChunks, openPage, mayLeave } from '../lib/api.ts';
 import { byId as $, closestTo, composing, query, queryAll } from '../lib/elements.ts';
-import { postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
+import { lowLimits, postLaunch, type LaunchPayload } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { defaultLanguage as nearestLanguage, supportedLangs } from '../lib/languages.ts';
 import { browserTimezone } from '../lib/timezone.ts';
@@ -1210,6 +1210,8 @@ async function launch(app: Fields, options: LaunchOptions, remembered = options)
       throw error;
     }
     channel.close();
+    const limits = lowLimits(data.low_limits);
+    if (limits) notify(t('web.home.lowLimits', { limits }));
   } catch (error) {
     tell({ error: shellError(error) });
     // What was being opened is still there to try again.

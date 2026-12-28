@@ -1005,6 +1005,39 @@ async fn a_mirror_names_the_image_a_session_runs() {
 }
 
 #[test]
+fn quantities_and_the_limits_too_low_for_a_desktop() {
+    for (text, number) in [
+        ("100m", 0.1),
+        ("2", 2.0),
+        ("0.5", 0.5),
+        ("1Gi", 1_073_741_824.0),
+        ("1500M", 1.5e9),
+        ("1e3", 1000.0),
+        ("2E", 2e18),
+    ] {
+        assert_eq!(pods::quantity(text), Some(number), "{text}");
+    }
+    assert_eq!(pods::quantity("much"), None);
+    let pod = |limits: Value| {
+        json!({ "spec": { "containers": [
+        { "name": "beside", "resources": { "limits": { "cpu": "10m" } } },
+        { "name": "app", "resources": { "limits": limits } },
+    ] } })
+    };
+    let low = |sent: Value, admitted: Value| pods::low_limits(&pod(sent), &pod(admitted));
+    let small = json!({ "cpu": "100m", "memory": "1Gi" });
+    assert_eq!(low(json!({}), small.clone()), Some(small.clone()));
+    // What SealSkin asked for is its administrator's choice, each of the two by itself.
+    assert_eq!(low(small.clone(), small.clone()), None);
+    assert_eq!(
+        low(json!({ "cpu": "100m" }), small),
+        Some(json!({ "memory": "1Gi" }))
+    );
+    assert_eq!(low(json!({}), json!({ "cpu": "1", "memory": "2Gi" })), None);
+    assert_eq!(low(json!({}), json!({ "nvidia.com/gpu": "1" })), None);
+}
+
+#[test]
 fn docker_quantity() {
     assert_eq!(pods::docker_quantity(&json!("2g")), "2Gi");
     assert_eq!(pods::docker_quantity(&json!("512m")), "512Mi");

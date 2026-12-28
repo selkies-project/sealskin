@@ -195,7 +195,9 @@
       "started": "Gestart",
       "noSessionsUser": "Geen actieve sessies gevonden.",
       "noSessionsAdmin": "Geen actieve sessies gevonden voor enige gebruiker.",
-      "sessionsFor": "Sessies voor {username} ({count})"
+      "sessionsFor": "Sessies voor {username} ({count})",
+      "lowLimits": "Beperkt door het cluster: {limits}",
+      "lowLimitsHelp": "SealSkin heeft niet om deze limieten gevraagd en ze zijn krap voor een desktop. De waarschijnlijke oorzaak is een LimitRange van de namespace. Stel limieten in de Kubernetes-sessieoverlay in, of de CPU- en geheugenlimieten van het sjabloon van de applicatie, de gebruiker of een groep."
     },
     "pinned": {
       "title": "Vastgezet Extensiegedrag",
@@ -2692,6 +2694,7 @@
       "openAppStores": "App Stores openen",
       "popupBlocked": "De browser heeft het tabblad van de sessie geblokkeerd. Sta pop-ups toe voor deze site en start daarna opnieuw.",
       "serverFileNeedsHome": "Een bestand dat op de server staat, kan niet in de Cleanroom-modus worden geopend. Kies een opslagmap.",
+      "lowLimits": "Het cluster gaf deze sessie weinig middelen ({limits}), dus ze kan traag zijn. Een beheerder kan de limieten verhogen.",
       "copyLink": "Link kopiëren",
       "copyLinkHelp": "Een link die deze applicatie met deze opties opent: zet hem in uw favorieten of installeer hem als app",
       "copyLinkManual": "De browser stond kopiëren niet toe. Selecteer de link hieronder en kopieer deze.",

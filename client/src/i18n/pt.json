@@ -195,7 +195,9 @@
       "started": "Iniciado",
       "noSessionsUser": "Nenhuma sessão ativa encontrada.",
       "noSessionsAdmin": "Nenhuma sessão ativa encontrada para nenhum usuário.",
-      "sessionsFor": "Sessões para {username} ({count})"
+      "sessionsFor": "Sessões para {username} ({count})",
+      "lowLimits": "Limitada pelo cluster: {limits}",
+      "lowLimitsHelp": "O SealSkin não pediu estes limites, e eles são baixos para um desktop. A causa provável é um LimitRange do namespace. Defina limites na sobreposição de sessão do Kubernetes, ou os limites de CPU e memória do modelo da aplicação, do usuário ou de um grupo."
     },
     "pinned": {
       "title": "Comportamento Fixo da Extensão",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Abrir as Lojas de Aplicativos",
       "popupBlocked": "O navegador bloqueou a aba da sessão. Permita pop-ups para este site e inicie de novo.",
       "serverFileNeedsHome": "Um arquivo guardado no servidor não pode ser aberto no modo Sala Limpa. Escolha um diretório de armazenamento.",
+      "lowLimits": "O cluster deu poucos recursos a esta sessão ({limits}), por isso ela pode ficar lenta. Um administrador pode aumentar os limites.",
       "copyLink": "Copiar link",
       "copyLinkHelp": "Um link que abre este aplicativo com estas opções: salve-o nos favoritos ou instale-o como aplicativo",
       "copyLinkManual": "O navegador não permitiu copiar. Selecione o link abaixo e copie-o.",

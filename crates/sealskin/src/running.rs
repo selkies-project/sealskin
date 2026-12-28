@@ -278,7 +278,7 @@ impl Running {
         view.insert("detail".into(), Value::Object(run.detail.clone()));
         view.insert("elapsed".into(), json!(elapsed));
         if run.stage == "ready" {
-            for name in ["session_url", "session_id", "own_origin"] {
+            for name in ["session_url", "session_id", "own_origin", "low_limits"] {
                 if let Some(value) = run.result.get(name).filter(|value| !value.is_null()) {
                     view.insert(name.into(), value.clone());
                 }

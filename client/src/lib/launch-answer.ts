@@ -15,6 +15,16 @@ import { GATEWAY_STATUSES } from './api-error.ts';
 import type { FetchOptions, RequestOptions } from './bridge.ts';
 import { fields, isRecord, numberOr } from './narrow.ts';
 
+/**
+ * The limits too low for a desktop that the cluster gave a session, as a person reads them.
+ * @param value The `low_limits` of a launch's answer or a listed session: Kubernetes quantities.
+ * @returns For example `CPU 100m, RAM 1Gi`, or nothing where there are none.
+ */
+export function lowLimits(value: unknown): string {
+  const { cpu, memory } = fields(value);
+  return [cpu && `CPU ${String(cpu)}`, memory && `RAM ${String(memory)}`].filter(Boolean).join(', ');
+}
+
 /** What makes a launch's calls: `secureFetch`, but in a test. */
 export type Fetcher = (url: string, options?: FetchOptions, opts?: RequestOptions) => Promise<unknown>;
 
@@ -39,7 +49,7 @@ export interface LaunchPayload {
  * @param endpoint The launch route.
  * @param payload The request body.
  * @param fetcher What makes the calls.
- * @returns The launch's answer: its `session_id`, `session_url`, and `own_origin`.
+ * @returns The launch's answer: its `session_id`, `session_url`, `own_origin`, and any `low_limits`.
  * @throws Error The request's own error, or the reason the server's progress gives.
  */
 export async function postLaunch(endpoint: string, payload: LaunchPayload, fetcher: Fetcher = secureFetch): Promise<unknown> {
@@ -61,7 +71,7 @@ export async function postLaunch(endpoint: string, payload: LaunchPayload, fetch
       if (progress) {
         seen = Date.now();
         const reached = fields(progress);
-        if (reached.stage === 'ready') return { session_id: reached.session_id, session_url: reached.session_url, own_origin: reached.own_origin };
+        if (reached.stage === 'ready') return { session_id: reached.session_id, session_url: reached.session_url, own_origin: reached.own_origin, low_limits: reached.low_limits };
         if (reached.stage === 'failed') {
           const reason = reached.error || fields(error).message;
           throw Object.assign(new Error(reason === undefined ? undefined : String(reason)), { status: 500 });

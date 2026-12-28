@@ -1650,6 +1650,9 @@ pub(in crate::api) async fn ensure_container_for_session(
     if let Some(held) = &held_vpn {
         entry["vpn"] = held.clone();
     }
+    if let Some(low) = &instance.low_limits {
+        entry["low_limits"] = low.clone();
+    }
     let registered = {
         let mut sessions = app
             .sessions
@@ -1687,7 +1690,8 @@ pub(in crate::api) async fn ensure_container_for_session(
 }
 
 /// Start a new session for a user on this node: `{"session_url", "session_id", "own_origin"}`,
-/// the last whether only an origin apart from the web app's serves it.
+/// the last whether only an origin apart from the web app's serves it, and `low_limits` where the
+/// cluster gave it limits too low for a desktop ([`crate::kubernetes::pods::low_limits`]).
 #[expect(
     clippy::too_many_lines,
     reason = "one launch, as the Python server runs it"
@@ -2022,6 +2026,9 @@ pub(in crate::api) async fn launch_application(
             }
         },
     });
+    if let Some(low) = &instance.low_limits {
+        session["container_registry"][&application_id]["low_limits"] = low.clone();
+    }
     let own_origin = native && app.settings.session_isolation;
     if own_origin {
         session["own_origin"] = json!(true);
@@ -2059,6 +2066,10 @@ pub(in crate::api) async fn launch_application(
     result.insert("session_url".into(), json!(url));
     result.insert("session_id".into(), json!(session_id));
     result.insert("own_origin".into(), json!(own_origin));
+    if let Some(low) = &instance.low_limits {
+        result.insert("low_limits".into(), low.clone());
+    }
+    let mut answer = result.clone();
     app.running.finish(followed, result, "");
     end_unless_opened(app, followed, &session_id, None);
     crate::audit::record(
@@ -2085,11 +2096,9 @@ pub(in crate::api) async fn launch_application(
         instance.ip,
         instance.port
     );
-    Ok(json!({
-        "session_url": session_url_for(&session_id, &access_token, if room { controller.as_deref() } else { None }),
-        "session_id": session_id,
-        "own_origin": own_origin,
-    }))
+    let controller = if room { controller.as_deref() } else { None };
+    answer["session_url"] = json!(session_url_for(&session_id, &access_token, controller));
+    Ok(Value::Object(answer))
 }
 
 #[cfg(test)]

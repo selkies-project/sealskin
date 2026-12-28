@@ -1718,6 +1718,7 @@ body:has(.popup-container)::before { display: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; margin-top: 0.25rem;
 }
 .session-context i { margin-inline-end: 0.3rem; }
+.session-low-limits { font-size: 0.82rem; color: var(--color-warning-text); margin-top: 0.25rem; }
 
 /* --------------------------------------------------------------------------
    Responsive

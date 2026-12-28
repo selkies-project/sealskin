@@ -164,7 +164,13 @@ spec:
 
 Resources belong here on clusters that impose small default limits or require
 them: a pod without its own requests and limits gets whatever the namespace's
-LimitRange or admission policy sets, which can be too little for a desktop.
+LimitRange or admission policy sets, which can be too little for a desktop:
+slow, coarse, or a black screen. Where that leaves a session under one CPU or
+2 Gi of memory, SealSkin still starts it and says so to whoever launched it, in
+the administrator's list of active sessions, and once in the server's log. The
+`resources` above settle it for every session; the CPU and memory limits of an
+[app template](#pod-templates-per-application), a user, or a group do so for
+theirs, and limits set in any of these places are never reported, however low.
 The overlay is read at every launch, so a change applies to the next session,
 and a value the nodes would refuse is not saved ([What a pod overlay
 takes](#what-a-pod-overlay-takes)).

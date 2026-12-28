@@ -183,6 +183,8 @@ pub struct Kube {
     pub(crate) refused_gpu_options: Mutex<String>,
     /// The pull secrets' credentials and when they were read.
     pub(crate) pull_secrets: tokio::sync::Mutex<Option<(std::time::Instant, Auths)>>,
+    /// The low limits logged ([`pods::low_limits`]), so the same ones are logged once.
+    pub(crate) low_limits: Mutex<HashSet<String>>,
     /// The VPN hub pods, by uid, whose image takes preshared keys.
     pub(crate) takes_psk: Mutex<HashSet<String>>,
 }
@@ -238,6 +240,7 @@ impl Kube {
             scanned: tokio::sync::Mutex::default(),
             refused_gpu_options: Mutex::default(),
             pull_secrets: tokio::sync::Mutex::default(),
+            low_limits: Mutex::default(),
             takes_psk: Mutex::default(),
         }
     }

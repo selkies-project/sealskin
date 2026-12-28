@@ -195,7 +195,9 @@
       "started": "Başlatıldı",
       "noSessionsUser": "Aktif oturum bulunamadı.",
       "noSessionsAdmin": "Hiçbir kullanıcı için aktif oturum bulunamadı.",
-      "sessionsFor": "{username} için oturumlar ({count})"
+      "sessionsFor": "{username} için oturumlar ({count})",
+      "lowLimits": "Küme tarafından sınırlandı: {limits}",
+      "lowLimitsHelp": "Bu sınırları SealSkin istemedi ve bir masaüstü için düşükler. Olası neden, ad alanının bir LimitRange'idir. Sınırları Kubernetes oturum katmanında ya da uygulama şablonunun, kullanıcının veya bir grubun CPU ve bellek sınırlarında ayarlayın."
     },
     "pinned": {
       "title": "Sabitlenmiş Uzantı Davranışı",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Uygulama Mağazalarını Aç",
       "popupBlocked": "Tarayıcı oturumun sekmesini engelledi. Bu site için açılır pencerelere izin verin, ardından yeniden başlatın.",
       "serverFileNeedsHome": "Sunucuda tutulan bir dosya Temiz Oda modunda açılamaz. Bir depolama dizini seçin.",
+      "lowLimits": "Küme bu oturuma az kaynak verdi ({limits}), bu yüzden yavaş olabilir. Bir yönetici sınırlarını yükseltebilir.",
       "copyLink": "Bağlantıyı kopyala",
       "copyLinkHelp": "Bu uygulamayı bu seçeneklerle açan bir bağlantı: yer imlerine ekleyin veya uygulama olarak yükleyin",
       "copyLinkManual": "Tarayıcı kopyalamaya izin vermedi. Aşağıdaki bağlantıyı seçip kopyalayın.",

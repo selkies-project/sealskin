@@ -144,6 +144,11 @@ async fn all_sessions(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
             ));
+            if let Some(low) =
+                crate::quota::shown_entry(data).and_then(|entry| entry.get("low_limits"))
+            {
+                info["low_limits"] = low.clone();
+            }
             by_user.entry(username).or_default().push(info);
         }
     }

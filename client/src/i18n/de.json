@@ -195,7 +195,9 @@
       "started": "Gestartet",
       "noSessionsUser": "Keine aktiven Sitzungen gefunden.",
       "noSessionsAdmin": "Keine aktiven Sitzungen für einen Benutzer gefunden.",
-      "sessionsFor": "Sitzungen für {username} ({count})"
+      "sessionsFor": "Sitzungen für {username} ({count})",
+      "lowLimits": "Vom Cluster begrenzt: {limits}",
+      "lowLimitsHelp": "SealSkin hat diese Limits nicht angefordert, und für einen Desktop sind sie knapp. Die wahrscheinliche Ursache ist eine LimitRange des Namespace. Legen Sie Limits im Kubernetes-Sitzungs-Overlay fest oder die CPU- und Speicherlimits in der Vorlage der Anwendung, beim Benutzer oder bei einer Gruppe."
     },
     "pinned": {
       "title": "Gepinntes Erweiterungsverhalten",
@@ -2692,6 +2694,7 @@
       "openAppStores": "App Stores öffnen",
       "popupBlocked": "Der Browser hat den Tab der Sitzung blockiert. Erlauben Sie Pop-ups für diese Website und starten Sie dann erneut.",
       "serverFileNeedsHome": "Eine auf dem Server abgelegte Datei kann im Cleanroom-Modus nicht geöffnet werden. Wählen Sie ein Speicherverzeichnis.",
+      "lowLimits": "Der Cluster hat dieser Sitzung wenig Ressourcen gegeben ({limits}), sie kann daher langsam sein. Ein Administrator kann die Limits erhöhen.",
       "copyLink": "Link kopieren",
       "copyLinkHelp": "Ein Link, der diese Anwendung mit diesen Optionen öffnet: Setzen Sie ein Lesezeichen oder installieren Sie ihn als App",
       "copyLinkManual": "Der Browser hat das Kopieren nicht erlaubt. Markieren Sie den Link unten und kopieren Sie ihn.",

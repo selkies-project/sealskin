@@ -56,6 +56,8 @@ pub(crate) struct State {
     pub reject_runtime_class: bool,
     pub refuse_pods: bool,
     pub pod_status: Value,
+    /// The limits a LimitRange gives a container that sets none of its own.
+    pub default_limits: Value,
     pub pod_templates: BTreeMap<String, Value>,
     pub pod_templates_failure: Option<u16>,
     pub pod_templates_unanswered: bool,
@@ -81,6 +83,7 @@ impl Default for State {
             reject_runtime_class: false,
             refuse_pods: false,
             pod_status: json!({"phase": "Running", "podIP": "fd00::5"}),
+            default_limits: json!({}),
             pod_templates: BTreeMap::new(),
             pod_templates_failure: None,
             pod_templates_unanswered: false,
@@ -247,6 +250,18 @@ impl State {
             body["status"] = self.pod_status.clone();
             self.pods.insert(name, body.clone());
             self.posted.push(body.clone());
+            for container in body["spec"]["containers"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                for (name, limit) in self.default_limits.as_object().into_iter().flatten() {
+                    let limits = &mut container["resources"]["limits"];
+                    if limits[name].is_null() {
+                        limits[name] = limit.clone();
+                    }
+                }
+            }
             return Answer::Json(201, body);
         }
         if path.ends_with("/pods") && method == "GET" {

@@ -10,7 +10,7 @@
 import { bridge, request, type FetchOptions, type HelloInfo, type PublicConfig } from '../lib/bridge.ts';
 import { secureFetch, fetchSchema, openPage } from '../lib/api.ts';
 import { byId as $, closestTo, findById, inputText, query, queryAll, textOf, type Control } from '../lib/elements.ts';
-import { postLaunch } from '../lib/launch-answer.ts';
+import { lowLimits, postLaunch } from '../lib/launch-answer.ts';
 import { loadTranslator, applyTranslations, type Translator } from '../lib/i18n.ts';
 import { browserTimezone } from '../lib/timezone.ts';
 import { defaultLanguage, supportedLangs } from '../lib/languages.ts';
@@ -4264,6 +4264,8 @@ function sessionRowHtml(s: Fields): string {
     const value = escapeHtml(context.value);
     contextHtml = `<div class="session-context" title="${value}"><i class="fas ${icon}"></i> ${value}</div>`;
   }
+  const limits = lowLimits(s.low_limits);
+  const limitsHtml = limits && `<div class="session-low-limits" title="${escapeHtml(t('options.sessions.lowLimitsHelp'))}"><i class="fas fa-exclamation-triangle"></i> ${escapeHtml(t('options.sessions.lowLimits', { limits }))}</div>`;
   return `
                         <tr>
                             <td>
@@ -4272,6 +4274,7 @@ function sessionRowHtml(s: Fields): string {
                                     <div>
                                         <span><bdi>${escapeHtml(s.app_name)}</bdi></span>
                                         ${contextHtml}
+                                        ${limitsHtml}
                                     </div>
                                 </div>
                             </td>

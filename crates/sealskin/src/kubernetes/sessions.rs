@@ -515,6 +515,31 @@ async fn create(
     }
 }
 
+/// Log the limits too low for a desktop that a session got from the cluster, the same ones once.
+fn note_low_limits(kube: &Kube, session_id: &str, low: Option<&Value>) {
+    let Some(low) = low else {
+        return;
+    };
+    let given: Vec<String> = low
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, limit)| format!("{name} {}", limit.as_str().unwrap_or_default()))
+        .collect();
+    let given = given.join(" and ");
+    let new = kube
+        .low_limits
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(given.clone());
+    if !new {
+        return;
+    }
+    log::warn!(
+        "[{session_id}] The cluster limited the session to {given}, which SealSkin did not ask for and is little for a desktop. The likely cause is a LimitRange of the namespace. Set limits for the container app in the session overlay (kubernetes_session_overlay), or the CPU and memory limits of the application's template, the user, or a group."
+    );
+}
+
 /// Wait until the pod runs and has an address.
 ///
 /// # Errors
@@ -803,6 +828,8 @@ pub async fn launch(app: &App, kube: &Kube, launch: Launch<'_>) -> Result<Instan
             .as_str()
             .unwrap_or_default()
     );
+    let low_limits = pods::low_limits(&manifest, &pod);
+    note_low_limits(kube, session_id, low_limits.as_ref());
     let port = config["port"].clone();
     let ready = async {
         let ip = wait_running(kube, &name).await?;
@@ -838,6 +865,7 @@ pub async fn launch(app: &App, kube: &Kube, launch: Launch<'_>) -> Result<Instan
             ip,
             port,
             launching: None,
+            low_limits,
         }),
         Err(failure) => {
             stop(kube, &name).await;

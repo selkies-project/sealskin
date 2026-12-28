@@ -195,7 +195,9 @@
       "started": "开始时间",
       "noSessionsUser": "未找到活跃会话。",
       "noSessionsAdmin": "未找到任何用户的活跃会话。",
-      "sessionsFor": "用户 {username} 的会话 ({count})"
+      "sessionsFor": "用户 {username} 的会话 ({count})",
+      "lowLimits": "受集群限制：{limits}",
+      "lowLimitsHelp": "这些限制并非 SealSkin 所设，对桌面来说偏低。可能的原因是命名空间的 LimitRange。请在 Kubernetes 会话覆盖层中设置限制，或设置应用模板、用户或用户组的 CPU 和内存限制。"
     },
     "pinned": {
       "title": "固定的扩展行为",
@@ -2692,6 +2694,7 @@
       "openAppStores": "打开应用商店",
       "popupBlocked": "浏览器拦截了会话的标签页。请允许此站点弹出窗口，然后重新启动。",
       "serverFileNeedsHome": "保存在服务器上的文件无法在无尘室模式下打开。请选择一个存储目录。",
+      "lowLimits": "集群分配给此会话的资源较少（{limits}），因此可能运行缓慢。管理员可以提高其限制。",
       "copyLink": "复制链接",
       "copyLinkHelp": "以这些选项打开此应用程序的链接：可将其加入书签，或安装为应用",
       "copyLinkManual": "浏览器不允许复制。请选中下方的链接并复制。",

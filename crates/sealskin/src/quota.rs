@@ -360,6 +360,13 @@ pub fn allowance(
     json!({ "hours": hours, "period": period, "used": used })
 }
 
+/// The `container_registry` entry of the application a session shows.
+#[must_use]
+pub fn shown_entry(data: &Map<String, Value>) -> Option<&Value> {
+    let app_id = data.get("provider_app_id")?.as_str()?;
+    data.get("container_registry")?.get(app_id)
+}
+
 /// The settings a session is held to: its user's, with the limits of the template of the
 /// application it shows in their place.
 #[must_use]
@@ -367,10 +374,7 @@ pub fn session_settings(
     data: &Map<String, Value>,
     effective: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let shown = data
-        .get("provider_app_id")
-        .and_then(Value::as_str)
-        .and_then(|app_id| data.get("container_registry")?.get(app_id))
+    let shown = shown_entry(data)
         .and_then(|entry| entry.get("template_limits"))
         .and_then(Value::as_object);
     let mut held = effective.clone();

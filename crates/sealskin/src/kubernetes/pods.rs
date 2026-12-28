@@ -44,6 +44,65 @@ pub fn spoke_secret_name(session_id: &str) -> String {
         .collect()
 }
 
+/// The least CPU and memory a desktop runs well in, below which a limit nobody asked for is told.
+const DESKTOP_LEAST: [(&str, f64); 2] = [("cpu", 1.0), ("memory", 2_147_483_648.0)];
+
+/// The number a Kubernetes quantity (`100m`, `1Gi`, `1e3`) stands for.
+#[must_use]
+pub fn quantity(text: &str) -> Option<f64> {
+    const SUFFIXES: [(&str, f64); 15] = [
+        ("Ki", 1024.0),
+        ("Mi", 1_048_576.0),
+        ("Gi", 1_073_741_824.0),
+        ("Ti", 1_099_511_627_776.0),
+        ("Pi", 1_125_899_906_842_624.0),
+        ("Ei", 1_152_921_504_606_846_976.0),
+        ("n", 1e-9),
+        ("u", 1e-6),
+        ("m", 1e-3),
+        ("k", 1e3),
+        ("M", 1e6),
+        ("G", 1e9),
+        ("T", 1e12),
+        ("P", 1e15),
+        ("E", 1e18),
+    ];
+    let text = text.trim();
+    if let Ok(number) = text.parse() {
+        return Some(number);
+    }
+    let (number, scale) = SUFFIXES
+        .iter()
+        .find_map(|(suffix, scale)| Some((text.strip_suffix(suffix)?, scale)))?;
+    Some(number.parse::<f64>().ok()? * scale)
+}
+
+/// The CPU and memory limits of the session's container in the pod the API server admitted that
+/// are too low for a desktop and not in the manifest sent, as `{"cpu", "memory"}` with what is
+/// low; none where nothing is. A LimitRange of the namespace gives such limits.
+#[must_use]
+pub fn low_limits(sent: &Value, admitted: &Value) -> Option<Value> {
+    let limits = |pod: &Value| {
+        pod["spec"]["containers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|container| container["name"] == "app")
+            .map(|container| container["resources"]["limits"].clone())
+            .unwrap_or_default()
+    };
+    let (asked, given) = (limits(sent), limits(admitted));
+    let low: Map<String, Value> = DESKTOP_LEAST
+        .iter()
+        .filter(|(name, _)| asked[*name].is_null())
+        .filter_map(|(name, least)| {
+            let limit = given[*name].as_str()?;
+            (quantity(limit)? < *least).then(|| ((*name).to_owned(), json!(limit)))
+        })
+        .collect();
+    (!low.is_empty()).then_some(Value::Object(low))
+}
+
 /// A Docker size (`2g`, `512m`, bytes) as a Kubernetes quantity; anything else as it is.
 #[must_use]
 pub fn docker_quantity(value: &Value) -> String {

@@ -195,7 +195,9 @@
       "started": "Iniciado",
       "noSessionsUser": "No se encontraron sesiones activas.",
       "noSessionsAdmin": "No se encontraron sesiones activas para ningún usuario.",
-      "sessionsFor": "Sesiones para {username} ({count})"
+      "sessionsFor": "Sesiones para {username} ({count})",
+      "lowLimits": "Limitada por el clúster: {limits}",
+      "lowLimitsHelp": "SealSkin no pidió estos límites, y son escasos para un escritorio. La causa probable es un LimitRange del espacio de nombres. Establezca límites en la superposición de sesión de Kubernetes, o los límites de CPU y memoria de la plantilla de la aplicación, del usuario o de un grupo."
     },
     "pinned": {
       "title": "Comportamiento Anclado de la Extensión",
@@ -2692,6 +2694,7 @@
       "openAppStores": "Abrir las Tiendas de Apps",
       "popupBlocked": "El navegador bloqueó la pestaña de la sesión. Permita las ventanas emergentes para este sitio y vuelva a iniciar.",
       "serverFileNeedsHome": "Un archivo guardado en el servidor no se puede abrir en modo Sala Limpia. Elija un directorio de almacenamiento.",
+      "lowLimits": "El clúster dio pocos recursos a esta sesión ({limits}), por lo que puede ir lenta. Un administrador puede aumentar sus límites.",
       "copyLink": "Copiar enlace",
       "copyLinkHelp": "Un enlace que abre esta aplicación con estas opciones: guárdelo como marcador o instálelo como app",
       "copyLinkManual": "El navegador no permitió copiar. Seleccione el enlace de abajo y cópielo.",

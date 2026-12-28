@@ -131,12 +131,14 @@ proxy's: a key, or a key-file client, cannot manage keys.
 | `POST /api/launch/url` | encrypted, user | As above plus `url`; the container receives `SEALSKIN_URL`. |
 | `POST /api/launch/file` | encrypted, user | As above plus `filename`, `upload_id`, `total_chunks`, `open_file_on_launch?`; the uploaded file is placed in `Desktop/files` and, if requested, `SEALSKIN_FILE` points at it. |
 | `POST /api/launch/file_path` | encrypted, user, persistent storage | Launch with a file already in the caller's shared files (`filename`). |
-| `GET /api/launch/progress/{launch_id}` | encrypted, user | Where a launch is. Any launch request may carry `launch_id`, a UUID the client makes up; this answers `stage` (`placing`, `forwarding`, `storage`, `files`, `baking`, `image`, `starting`, `waiting`, `ready`, or `failed`), `detail` (`node`, `image`), `elapsed`, and, at the end, `session_url`, `session_id`, and `own_origin`, or `error`. A launch runs to its end though its client goes away; its session is ended 5 minutes later if the client has not asked here how the launch ended and nobody has opened the session. |
+| `GET /api/launch/progress/{launch_id}` | encrypted, user | Where a launch is. Any launch request may carry `launch_id`, a UUID the client makes up; this answers `stage` (`placing`, `forwarding`, `storage`, `files`, `baking`, `image`, `starting`, `waiting`, `ready`, or `failed`), `detail` (`node`, `image`), `elapsed`, and, at the end, `session_url`, `session_id`, `own_origin`, and any `low_limits`, or `error`. A launch runs to its end though its client goes away; its session is ended 5 minutes later if the client has not asked here how the launch ended and nobody has opened the session. |
 
 A launch returns `{"session_url", "session_id", "own_origin"}`; `session_url`
 is relative to the session port and contains the one-time access token, and
 `own_origin` says whether only an [origin of its own](configuration.md)
-serves the session.
+serves the session. On Kubernetes it may carry `low_limits` as well, the
+`cpu` and `memory` limits the cluster set [too low for a
+desktop](kubernetes.md#the-session-template).
 
 | Method and path | Auth | Purpose |
 | --- | --- | --- |
@@ -234,7 +236,7 @@ All *encrypted, admin*.
 | `POST /api/admin/apps/meta` | Create a meta-app (`name`, `base_app_id`, `logo`, autostart scripts, `users`, `groups`) of an installed application or a baked one. |
 | `POST /api/admin/launch/meta_customize` | Launch a meta-app with its template mounted read-write; `409` while the caller has one open. |
 | `GET`/`POST /api/admin/apps/templates`, `DELETE /api/admin/apps/templates/{name}` | Templates (`name`, `settings`, and the session limits `session_hours` and `session_idle_minutes`, `null` where unset; a limit a request leaves out keeps its value); also open to a user allowed to edit app templates, short of their `DOCKER_*` and `KUBERNETES_*` settings and their session limits. |
-| `GET /api/admin/sessions` | Every session grouped by user. |
+| `GET /api/admin/sessions` | Every session grouped by user, with the `low_limits` of one the cluster gave too little. |
 | `DELETE /api/admin/sessions/{session_id}` | Stop any session. |
 | `GET /api/admin/branding` | Every brand with its pictures: the brand itself, then its variants. |
 | `PUT /api/admin/branding` | Replace the brand's record, its `variants` included (each an `id`, `label`, `hosts`, `groups`, and the brand's own fields) (`name`, `logo_link`, `accent`, `apps` with a `client`, `url`, and `enabled` per companion app, the `wallpaper_*` fields, `links`); the pictures stay. |
