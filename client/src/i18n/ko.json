@@ -2435,6 +2435,7 @@
       "uploadSuccess": "파일이 성공적으로 업로드되었습니다!",
       "creatingAutoHome": "자동 홈 디렉터리 생성 중...",
       "noSessionOrigin": "이 브라우저는 세션 고유의 주소에 연결할 수 없습니다. 서버에는 세션 이름을 위한 와일드카드 DNS와 인증서가 필요하며, 관리자가 SEALSKIN_SESSION_DOMAIN 을 설정해야 합니다. 와일드카드가 없으면 SEALSKIN_SESSION_HOST가 모든 세션을 추가 이름 하나에서 엽니다.",
+      "oldSessionOrigin": "이 세션은 고유의 주소로 시작되었는데, 이 브라우저는 그 주소에 연결할 수 없습니다. 세션을 중지하고 다시 시작하세요.",
       "movingHome": "'{home}' 이동 중...",
       "movedHome": "'{home}'을(를) {node}(으)로 이동했습니다."
     },

@@ -2435,6 +2435,7 @@
       "uploadSuccess": "Dosya başarıyla yüklendi!",
       "creatingAutoHome": "Otomatik ana dizin oluşturuluyor...",
       "noSessionOrigin": "Bu tarayıcı oturumun kendi adresine ulaşamıyor. Sunucunun oturum adları için wildcard DNS ve bir sertifikaya ihtiyacı var; yönetici SEALSKIN_SESSION_DOMAIN değişkenini ayarlar. Wildcard yoksa SEALSKIN_SESSION_HOST tüm oturumları tek bir ek ad üzerinde açar.",
+      "oldSessionOrigin": "Bu oturum, bu tarayıcının ulaşamadığı kendi adresinde başlatıldı. Oturumu durdurup yeniden başlatın.",
       "movingHome": "'{home}' taşınıyor...",
       "movedHome": "'{home}', {node} düğümüne taşındı."
     },

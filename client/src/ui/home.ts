@@ -189,7 +189,7 @@ const notify = (message: string, isError = false): void => showToast(message, is
 // What the shell answers when it cannot open a tab for a session, in the user's words.
 const shellError = (error: unknown): string | undefined => {
   const message = messageOf(error);
-  const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), popupBlocked: t('web.home.popupBlocked') };
+  const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), oldSessionOrigin: t('popup.status.oldSessionOrigin'), popupBlocked: t('web.home.popupBlocked') };
   return (message === undefined ? undefined : reasons[message]) || message;
 };
 

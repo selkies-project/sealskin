@@ -49,6 +49,8 @@ const CLIENT = detectPlatform(typeof __SHELL_TARGET__ !== 'undefined' ? __SHELL_
 const PLAIN_HTTP = CLIENT !== 'firefox';
 // Thrown where a session's own origin cannot be reached; the pages translate it.
 const NO_SESSION_ORIGIN = 'noSessionOrigin';
+/** The same of a session from before the server's isolation was turned off, which a new start puts within reach. */
+const OLD_SESSION_ORIGIN = 'oldSessionOrigin';
 
 /** This background's scope where it is a service worker, or null. */
 const worker = typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope ? self : null;
@@ -617,7 +619,7 @@ type Handler = (payload: Fields, sender: unknown) => Promise<unknown>;
  * @param sess The session: `session_id`, `session_url`, and `own_origin`, which a
  *   running session keeps where the server's isolation was turned off since. The web app goes by the server's
  *   isolation as well: a session nobody opened yet may be listed without an origin of its own.
- * @throws Error `noSessionOrigin` where there is no name to open it under.
+ * @throws Error `noSessionOrigin` where there is no name to open it under, `oldSessionOrigin` where a session started now needs none.
  */
 async function openSessionTab(sess: Fields): Promise<void> {
   const config = await getConfig();
@@ -626,6 +628,7 @@ async function openSessionTab(sess: Fields): Promise<void> {
   let names = own ? await sessionOriginNames(config) : null;
   if (own && !names) {
     // The server serves such a session on its own origin alone. A tab there still says what is in the way, a certificate say.
+    if (WEB && !webSessionIsolation) throw new Error(OLD_SESSION_ORIGIN);
     if (WEB || !hasNamesUnder(String(config.serverIp))) throw new Error(NO_SESSION_ORIGIN);
     names = `*.${String(config.serverIp)}`;
   }

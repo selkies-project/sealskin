@@ -2435,6 +2435,7 @@
       "uploadSuccess": "Fil uploadet med succes!",
       "creatingAutoHome": "Opretter automatisk hjemmemappe...",
       "noSessionOrigin": "Denne browser kan ikke nå en adresse, der er sessionens egen. Serveren kræver wildcard-DNS og et certifikat til sessionsnavne; administratoren angiver SEALSKIN_SESSION_DOMAIN. Uden wildcard åbner SEALSKIN_SESSION_HOST alle sessioner på ét ekstra navn.",
+      "oldSessionOrigin": "Denne session blev startet på sin egen adresse, som denne browser ikke kan nå. Stop sessionen, og start den igen.",
       "movingHome": "Flytter '{home}'...",
       "movedHome": "'{home}' flyttet til {node}."
     },

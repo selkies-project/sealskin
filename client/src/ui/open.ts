@@ -113,8 +113,9 @@ let givenNames = '';
 async function go(session: Fields): Promise<void> {
   if (session.own_origin === true) sessionNames ??= probeSessionOrigin(location.hostname, location.port || '443', givenNames);
   const names = await sessionNames;
+  // Where new sessions open on names as well, that was said before this.
   if (names === null) {
-    view.fail(t('popup.status.noSessionOrigin'));
+    view.fail(t('popup.status.oldSessionOrigin'));
     return;
   }
   let href: string;

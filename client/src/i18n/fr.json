@@ -2435,6 +2435,7 @@
       "uploadSuccess": "Fichier téléversé avec succès !",
       "creatingAutoHome": "Création du répertoire personnel automatique...",
       "noSessionOrigin": "Ce navigateur ne peut pas joindre une adresse propre à la session. Le serveur nécessite un DNS wildcard et un certificat pour les noms de session ; l'administrateur définit SEALSKIN_SESSION_DOMAIN. Sans wildcard, SEALSKIN_SESSION_HOST ouvre toutes les sessions sur un seul nom supplémentaire.",
+      "oldSessionOrigin": "Cette session a été démarrée à une adresse qui lui est propre, que ce navigateur ne peut pas joindre. Arrêtez la session et relancez-la.",
       "movingHome": "Déplacement de '{home}'...",
       "movedHome": "'{home}' déplacé vers {node}."
     },

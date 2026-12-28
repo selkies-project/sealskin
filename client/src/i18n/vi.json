@@ -2435,6 +2435,7 @@
       "uploadSuccess": "Tệp đã được tải lên thành công!",
       "creatingAutoHome": "Đang tạo thư mục chính tự động...",
       "noSessionOrigin": "Trình duyệt này không truy cập được địa chỉ riêng của phiên. Máy chủ cần DNS wildcard và chứng chỉ cho các tên phiên; quản trị viên đặt SEALSKIN_SESSION_DOMAIN. Nếu không có wildcard, SEALSKIN_SESSION_HOST mở mọi phiên trên một tên bổ sung duy nhất.",
+      "oldSessionOrigin": "Phiên này được bắt đầu trên một địa chỉ riêng mà trình duyệt này không truy cập được. Hãy dừng phiên rồi bắt đầu lại.",
       "movingHome": "Đang di chuyển '{home}'...",
       "movedHome": "Đã di chuyển '{home}' đến {node}."
     },

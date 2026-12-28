@@ -2435,6 +2435,7 @@
       "uploadSuccess": "Datei erfolgreich hochgeladen!",
       "creatingAutoHome": "Automatisches Home-Verzeichnis wird erstellt...",
       "noSessionOrigin": "Dieser Browser kann keine eigene Adresse der Sitzung erreichen. Der Server benötigt Wildcard-DNS und ein Zertifikat für Sitzungsnamen; der Administrator setzt SEALSKIN_SESSION_DOMAIN. Ohne Wildcard öffnet SEALSKIN_SESSION_HOST alle Sitzungen unter einem einzigen zusätzlichen Namen.",
+      "oldSessionOrigin": "Diese Sitzung wurde unter einer eigenen Adresse gestartet, die dieser Browser nicht erreicht. Beenden Sie die Sitzung und starten Sie sie erneut.",
       "movingHome": "'{home}' wird verschoben...",
       "movedHome": "'{home}' auf {node} verschoben."
     },

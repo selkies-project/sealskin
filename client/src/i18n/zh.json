@@ -2435,6 +2435,7 @@
       "uploadSuccess": "文件上传成功！",
       "creatingAutoHome": "正在创建自动主目录...",
       "noSessionOrigin": "此浏览器无法访问会话自己的地址。服务器需要为会话名称配置通配符 DNS 和证书；由管理员设置 SEALSKIN_SESSION_DOMAIN。没有通配符时，SEALSKIN_SESSION_HOST 会在一个额外的名称上打开所有会话。",
+      "oldSessionOrigin": "此会话是在它自己的地址上启动的，而此浏览器无法访问该地址。请停止该会话，然后重新启动。",
       "movingHome": "正在移动“{home}”...",
       "movedHome": "已将“{home}”移动到 {node}。"
     },

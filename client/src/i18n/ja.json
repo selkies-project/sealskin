@@ -2435,6 +2435,7 @@
       "uploadSuccess": "ファイルが正常にアップロードされました！",
       "creatingAutoHome": "自動ホームディレクトリを作成中...",
       "noSessionOrigin": "このブラウザーはセッション固有のアドレスに到達できません。サーバーにはセッション名用のワイルドカードDNSと証明書が必要です。管理者が SEALSKIN_SESSION_DOMAIN を設定します。ワイルドカードがない場合は、SEALSKIN_SESSION_HOST ですべてのセッションを追加の1つの名前で開けます。",
+      "oldSessionOrigin": "このセッションは固有のアドレスで開始されましたが、このブラウザーはそのアドレスに到達できません。セッションを停止して、もう一度開始してください。",
       "movingHome": "'{home}' を移動中...",
       "movedHome": "'{home}' を {node} に移動しました。"
     },

@@ -1499,7 +1499,8 @@ function bindWebLabEvents(): void {
       await bridge.focusSession(labSession);
     } catch (error) {
       const message = messageOf(error);
-      displayStatus(String(message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : message), true);
+      const reasons: Record<string, string | undefined> = { noSessionOrigin: t('popup.status.noSessionOrigin'), oldSessionOrigin: t('popup.status.oldSessionOrigin') };
+      displayStatus(String((message === undefined ? undefined : reasons[message]) ?? message), true);
     }
   });
   wlab('close-btn').addEventListener('click', async () => {

@@ -2435,6 +2435,7 @@
       "uploadSuccess": "File uploaded successfully!",
       "creatingAutoHome": "Creating automatic home directory...",
       "noSessionOrigin": "This browser cannot reach an address of the session's own. The server needs wildcard DNS and a certificate for session names; the administrator sets SEALSKIN_SESSION_DOMAIN. Without a wildcard, SEALSKIN_SESSION_HOST opens every session on one more name.",
+      "oldSessionOrigin": "This session was started on an address of its own, which this browser cannot reach. Stop the session and start it again.",
       "movingHome": "Moving '{home}'...",
       "movedHome": "Moved '{home}' to {node}."
     },

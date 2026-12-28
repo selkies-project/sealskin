@@ -520,15 +520,21 @@ function showAllowance(given: unknown): void {
 }
 
 // What a shell answers when it cannot open a session, in the user's words.
-const shellError = (error: unknown): string | undefined => (messageOf(error) === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : apiError(error).detail);
+const noOrigin = (error: unknown): string | undefined => {
+  const message = messageOf(error);
+  if (message === 'oldSessionOrigin') return t('popup.status.oldSessionOrigin');
+  return message === 'noSessionOrigin' ? t('popup.status.noSessionOrigin') : undefined;
+};
+const shellError = (error: unknown): string | undefined => noOrigin(error) ?? apiError(error).detail;
 
 async function reopenOrFocusSession(session: unknown): Promise<void> {
   try {
     await bridge.focusSession(session);
   } catch (error) {
     console.error('Failed to focus session:', error);
-    if (messageOf(error) === 'noSessionOrigin') {
-      setStatus(shellError(error) ?? '', true);
+    const reason = noOrigin(error);
+    if (reason !== undefined) {
+      setStatus(reason, true);
       return;
     }
   }

@@ -59,7 +59,7 @@ void test('a running session opens on the origin it was started for after isolat
   assert.deepEqual((await visit('kept', off, running, () => true)).went, [`https://${ID}.seal.example.org:8443/${ID}/?access_token=tok`]);
   const { went, said } = await visit('kept-unreachable', off, running, () => false);
   assert.deepEqual(went, []);
-  assert.match(said, /noSessionOrigin/);
+  assert.match(said, /oldSessionOrigin/, 'a new start is what helps');
   const [shared] = running;
   assert.deepEqual((await visit('kept-shared', off, [{ ...shared, own_origin: false }], () => true)).went, [`https://seal.example.org:8443/${ID}/?access_token=tok`]);
 });

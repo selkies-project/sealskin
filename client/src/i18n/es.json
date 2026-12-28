@@ -2435,6 +2435,7 @@
       "uploadSuccess": "¡Archivo subido con éxito!",
       "creatingAutoHome": "Creando directorio personal automático...",
       "noSessionOrigin": "Este navegador no puede acceder a una dirección propia de la sesión. El servidor necesita DNS wildcard y un certificado para los nombres de sesión; el administrador define SEALSKIN_SESSION_DOMAIN. Sin wildcard, SEALSKIN_SESSION_HOST abre todas las sesiones en un único nombre adicional.",
+      "oldSessionOrigin": "Esta sesión se inició en una dirección propia a la que este navegador no puede acceder. Detén la sesión e iníciala de nuevo.",
       "movingHome": "Moviendo '{home}'...",
       "movedHome": "'{home}' movido a {node}."
     },

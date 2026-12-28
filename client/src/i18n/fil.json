@@ -2435,6 +2435,7 @@
       "uploadSuccess": "Matagumpay na na-upload ang file!",
       "creatingAutoHome": "Gumagawa ng awtomatikong home directory...",
       "noSessionOrigin": "Hindi maabot ng browser na ito ang sariling address ng sesyon. Kailangan ng server ng wildcard DNS at certificate para sa mga pangalan ng sesyon; itinatakda ng administrator ang SEALSKIN_SESSION_DOMAIN. Kung walang wildcard, binubuksan ng SEALSKIN_SESSION_HOST ang lahat ng session sa iisang dagdag na pangalan.",
+      "oldSessionOrigin": "Sinimulan ang sesyong ito sa sarili nitong address, na hindi maabot ng browser na ito. Ihinto ang sesyon at simulan itong muli.",
       "movingHome": "Inililipat ang '{home}'...",
       "movedHome": "Nailipat ang '{home}' sa {node}."
     },

@@ -1012,6 +1012,11 @@ impl App {
             );
             Map::new()
         };
+        if std::env::var_os("SEALSKIN_SESSION_ISOLATION").is_none()
+            && let Some(told) = left_on_their_names(&sessions, settings.session_isolation)
+        {
+            log::info!("{told}");
+        }
         let running = crate::running::Running::default();
         *running
             .host
@@ -1405,9 +1410,40 @@ impl App {
     }
 }
 
+/// What the log says at the start where sessions run on names of their own, but new ones open on the
+/// web app's by the default.
+fn left_on_their_names(sessions: &Map<String, Value>, isolation: bool) -> Option<String> {
+    let left = sessions
+        .values()
+        .filter(|session| crate::users::truthy(session.get("own_origin")))
+        .count();
+    (left > 0 && !isolation).then(|| {
+        format!(
+            "{left} session(s) stay on names of their own; new ones open on the web app's name, the default. SEALSKIN_SESSION_ISOLATION=true opens them on names of their own again."
+        )
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_left_on_their_names_are_told_of_where_new_ones_have_none() {
+        let sessions = |own: &[Value]| -> Map<String, Value> {
+            own.iter()
+                .enumerate()
+                .map(|(i, own)| (i.to_string(), json!({ "own_origin": own })))
+                .collect()
+        };
+        let left = sessions(&[json!(true), json!(false), Value::Null, json!(true)]);
+        let told = left_on_their_names(&left, false).expect("told");
+        assert!(
+            told.starts_with("2 session(s)") && told.contains("SEALSKIN_SESSION_ISOLATION=true")
+        );
+        assert_eq!(left_on_their_names(&left, true), None);
+        assert_eq!(left_on_their_names(&sessions(&[json!(false)]), false), None);
+    }
 
     #[test]
     fn a_gpu_is_named_by_its_driver_or_the_pci_id_database() {

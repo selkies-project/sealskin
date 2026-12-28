@@ -24,9 +24,10 @@ const ELSEWHERE = `https://pages.example.com/${ID}/`;
  * a session and an address of another site.
  * @param names The status's fields on where sessions open.
  * @param listed The session as the list of running ones has it, opened from there; none for one just launched.
- * @returns The addresses the web app took its own tab to, and those it opened a tab at.
+ * @param reached Whether the browser reaches the names.
+ * @returns The addresses the web app took its own tab to, those it opened a tab at, and why the session did not open.
  */
-async function openedWith(names: object, listed?: object) {
+async function openedWith(names: object, listed?: object, reached = true) {
   const went: string[] = [];
   const opened: string[] = [];
   standPage('index.html', {});
@@ -35,18 +36,20 @@ async function openedWith(names: object, listed?: object) {
   Object.assign(globalThis, window, {
     window: globalThis, history: { pushState() {}, replaceState() {} }, open: (url: string) => { opened.push(url); return null; },
     localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) },
-    fetch: async (url: string) => new Response(url.endsWith('/sealskin-origin') ? 'sealskin' : JSON.stringify({ username: 'ada', via: 'root', settings: {}, session_isolation: true, session_domain: '', session_host: '', ...names })),
+    fetch: async (url: string) => new Response(url.endsWith('/sealskin-origin') ? (reached ? 'sealskin' : 'another server') : JSON.stringify({ username: 'ada', via: 'root', settings: {}, session_isolation: true, session_domain: '', session_host: '', ...names })),
   });
-  await import(`${new URL(script, UI).href}?${new URLSearchParams(Object.entries({ ...names, ...listed }).map(([key, value]) => [key, String(value)]))}`);
+  await import(`${new URL(script, UI).href}?${new URLSearchParams(Object.entries({ ...names, ...listed, reached }).map(([key, value]) => [key, String(value)]))}`);
   await settle();
   const { handleMessage } = window;
   assert.ok(handleMessage);
   const call = (type: string, payload: object) => new Promise<unknown>((resolve) => { handleMessage({ type, payload }, {}, resolve); });
   const session = listed ? ['focusOrCreateTab', { session: { session_id: ID, session_url: PATH, ...listed } }] as const : ['createTabAndTrack', { sessionId: ID, session_url: PATH }] as const;
+  let refused: unknown;
   for (const [type, payload] of [session, ['openExternal', { url: ELSEWHERE }]] as const) {
-    assert.equal(fields(await call(type, payload)).success, true);
+    const answer = fields(await call(type, payload));
+    if (!answer.success) refused = answer.error;
   }
-  return { went, opened };
+  return { went, opened, refused };
 }
 
 void test('a session takes the web app\'s tab on any origin the server serves it on, and no other address does', async () => {
@@ -59,15 +62,18 @@ void test('a session takes the web app\'s tab on any origin the server serves it
       [{ session_domain: 'example.org' }, `https://${ID}.example.org`],
       [{ session_host: 'sessions.example.org' }, 'https://sessions.example.org'],
     ] as const) {
-      assert.deepEqual(await openedWith(names), { went: [origin + PATH], opened: [ELSEWHERE] });
+      assert.deepEqual(await openedWith(names), { went: [origin + PATH], opened: [ELSEWHERE], refused: undefined });
     }
     // A running session stays where it was started for, though isolation was turned off since.
     for (const [listed, origin] of [
       [{ own_origin: true }, `https://${ID}.seal.example.org`],
       [{ own_origin: false }, 'https://seal.example.org'],
     ] as const) {
-      assert.deepEqual(await openedWith({ session_isolation: false }, listed), { went: [origin + PATH], opened: [ELSEWHERE] });
+      assert.deepEqual(await openedWith({ session_isolation: false }, listed), { went: [origin + PATH], opened: [ELSEWHERE], refused: undefined });
     }
+    const unreached = { went: [], opened: [ELSEWHERE] };
+    assert.deepEqual(await openedWith({ session_isolation: false }, { own_origin: true }, false), { ...unreached, refused: 'oldSessionOrigin' });
+    assert.deepEqual(await openedWith({ session_isolation: true }, { own_origin: true }, false), { ...unreached, refused: 'noSessionOrigin' });
   } finally {
     Object.assign(console, { error, warn });
   }
