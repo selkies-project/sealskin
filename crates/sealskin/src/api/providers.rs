@@ -188,19 +188,60 @@ pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
         return;
     };
     let kid = crate::sso::session_id(token);
-    let due = |app: &App| {
+    if refresh_due(app, &kid).is_some() {
+        check(app, &kid, false).await;
+    }
+}
+
+/// How long a request with an application key waits for a refresh, from the refresh's start.
+const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Refresh the OpenID Connect sign-in of an application key's user where the provider last
+/// answered for it too long ago ([`crate::sso::KEY_CHECK_SECONDS`]), so that a key does not keep a
+/// group its user left while no browser of theirs asks. Whether it was done within [`KEY_WAIT`],
+/// and the key is to be judged again; the refresh goes on by itself otherwise, since a provider
+/// that rotates refresh tokens may have spent the old one.
+pub(super) async fn refresh_for_key(app: &Shared, username: &str) -> bool {
+    let due = |app: &App, username: &str| {
         app.sign_ins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .refresh_due(&kid)
+            .key_check_due(username)
     };
-    if due(app).is_none() {
-        return;
-    }
-    let lock = app.sso_flows.refreshing(&kid);
+    let running = app.sso_flows.key_check(username, || {
+        due(app, username)?;
+        let (running, done) = tokio::sync::watch::channel(());
+        let (app, username) = (app.clone(), username.to_owned());
+        tokio::spawn(async move {
+            // A sign-in the provider ended leaves the user's next one to ask with.
+            while let Some(kid) = due(&app, &username) {
+                check(&app, &kid, true).await;
+            }
+            drop(running);
+        });
+        Some(done)
+    });
+    let Some((began, mut done)) = running else {
+        return false;
+    };
+    tokio::time::timeout_at((began + KEY_WAIT).into(), done.changed())
+        .await
+        .is_ok()
+}
+
+fn refresh_due(app: &App, kid: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    app.sign_ins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .refresh_due(kid)
+}
+
+/// Refresh the sign-in kept under `kid` where it is still due once no other request does.
+async fn check(app: &App, kid: &str, for_key: bool) {
+    let lock = app.sso_flows.refreshing(kid);
     {
         let _held = lock.lock().await;
-        if let Some(record) = due(app) {
+        if let Some(record) = refresh_due(app, kid) {
             let outcome = oidc::refresh(&app.settings, &app.sso_flows, &record).await;
             let admin = outcome.groups.as_ref().is_some_and(|groups| {
                 let groups: Vec<serde_json::Value> = groups
@@ -219,15 +260,22 @@ pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             let (ended, groups) = (outcome.ended.is_some(), outcome.groups.clone());
-            app.sign_ins
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .refreshed(&kid, outcome, admin, max_age);
+            // Where a key asked, another browser's sign-in that lasts still counts for the keys.
+            let signed_in = {
+                let mut sign_ins = app
+                    .sign_ins
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                sign_ins.refreshed(kid, outcome, admin, max_age, for_key);
+                for_key && sign_ins.lasts_for(username)
+            };
             let mut directory = app
                 .users
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let noted = if ended {
+            let noted = if ended && signed_in {
+                Ok(())
+            } else if ended {
                 directory.end_web_sign_in(username)
             } else if let Some(groups) = groups {
                 directory.note_provider_groups(username, &groups)
@@ -240,7 +288,7 @@ pub(super) async fn refresh(app: &App, headers: &HeaderMap) {
         }
     }
     drop(lock);
-    app.sso_flows.refreshed(&kid);
+    app.sso_flows.refreshed(kid);
 }
 
 /// A form's fields; 400 for a multipart body that is none, as Starlette answers it.

@@ -168,7 +168,9 @@ then set `SEALSKIN_OIDC_ISSUER`, `SEALSKIN_OIDC_CLIENT_ID`, and
 `SEALSKIN_OIDC_CLIENT_SECRET`. SealSkin uses PKCE. Where the provider issues
 refresh tokens (the `offline_access` scope on some providers, set in
 `SEALSKIN_OIDC_SCOPES`), SealSkin checks the sign-in with it every minute
-while it is in use and takes the user's groups as the provider names them then;
+while it is in use and takes the user's groups as the provider names them then,
+and asks for the user's application keys while the web app is closed (see
+[When somebody leaves](#when-somebody-leaves));
 otherwise the sign-in ends when its ID token expires, which some providers
 issue for minutes (Authentik's last five). **Test** under **Sign In** says
 whether the provider takes the client ID and secret, whether it offers
@@ -273,7 +275,8 @@ When a sign-in ends, by signing out, by a logout at the provider, or because
 the provider no longer lets the user in, the web app is gone and the sessions
 run on. Each still answers the browser it was opened in, by a cookie of its
 own, and an application key goes on with the groups of the last sign-in or
-refresh, unless a [rule](#application-keys) puts it to sleep. To shut a user
+refresh, unless a [rule](#application-keys) puts it to sleep (see
+[When somebody leaves](#when-somebody-leaves)). To shut a user
 out of all of it, make the user inactive in the dashboard. That ends an
 administrator's rights as well where the provider's group or a SealSkin group
 gave them; one with the switch **Administrator** has to lose that first. The
@@ -290,6 +293,32 @@ browser on one node (sticky sessions), or users signed in on one answer 401
 on the next. A provider's user named like an existing key-file user is that
 user, with that user's home directories; the provider's user named like an
 administrator or `admin` is refused.
+
+## When somebody leaves
+
+The web app follows the provider within a minute. An application key goes by
+the groups the server last kept for its user, and how old those may be depends
+on the web sign-in:
+
+* While an OpenID Connect sign-in with a refresh token lasts on the node the
+  key reaches, a key used with the web app closed has the server ask the
+  provider again once its last answer is 15 minutes old. A group left there is
+  then lost to the key too. The request waits for the answer for at most three
+  seconds and otherwise goes by the groups kept, the next one by the answer. A
+  provider that is down takes nothing away. This does not lengthen the web
+  sign-in.
+* Once that sign-in ended, there is nothing left to ask with, and the key goes
+  on with the groups last kept. It ends after `SEALSKIN_SSO_MAX_AGE_SECONDS`,
+  12 hours unless set, or sooner where the provider says so or refuses the
+  user. The same holds for sign-ins by SAML or a reverse proxy, for a provider
+  that gives no refresh token, and for a key used on another node of a cluster
+  than the sign-in.
+
+So when somebody leaves, make the user inactive or revoke their keys. To have
+that happen by itself, set **Hours after the last web sign-in at which
+application keys sleep** on the groups that matter, the administrators' first:
+their keys then wait for a new sign-in, which brings the groups as they are
+then and which the provider refuses to an account that is closed.
 
 ## Groups from the provider
 

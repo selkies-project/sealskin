@@ -139,9 +139,14 @@ pub(super) fn now() -> f64 {
 pub struct Flows {
     tables: Mutex<Tables>,
     refreshing: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    key_checks: Mutex<HashMap<String, KeyCheck>>,
     /// When the SAML metadata was last read again for a message it did not verify; held while it is.
     second_look: tokio::sync::Mutex<Option<Instant>>,
 }
+
+/// A user's sign-in being refreshed for their application keys: since when, and a channel that
+/// closes as it is done.
+pub type KeyCheck = (Instant, tokio::sync::watch::Receiver<()>);
 
 #[derive(Debug, Default)]
 struct Tables {
@@ -277,6 +282,26 @@ impl Flows {
             .entry(kid.to_owned())
             .or_default()
             .clone()
+    }
+
+    /// The refresh running for `username`'s application keys, or the one `begin` starts where one
+    /// is due.
+    pub fn key_check(
+        &self,
+        username: &str,
+        begin: impl FnOnce() -> Option<tokio::sync::watch::Receiver<()>>,
+    ) -> Option<KeyCheck> {
+        let mut checks = self
+            .key_checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        checks.retain(|_, (_, done)| done.has_changed().is_ok());
+        if let Some(check) = checks.get(username) {
+            return Some(check.clone());
+        }
+        let check = (Instant::now(), begin()?);
+        checks.insert(username.to_owned(), check.clone());
+        Some(check)
     }
 
     /// Forget a sign-in's refresh lock once nobody waits on it.

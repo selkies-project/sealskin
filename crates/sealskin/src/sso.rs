@@ -17,7 +17,9 @@
 //! A provider's sign-in (OpenID Connect, SAML) is taken while it lasts. An OpenID Connect one with
 //! a refresh token is refreshed with the provider when its last check is older than
 //! [`CHECK_SECONDS`] ([`SignIns::refresh_due`], then [`SignIns::refreshed`]): a refusal ends it, an
-//! unreachable provider does not.
+//! unreachable provider does not. While its browser is away, an application key of its user has it
+//! refreshed once the provider's last answer is older than [`KEY_CHECK_SECONDS`]
+//! ([`SignIns::key_check_due`]), which never lengthens it.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,6 +43,10 @@ pub const ROOT_RENEW_SECONDS: f64 = 86_400.0;
 pub const RENEWED_GRACE_SECONDS: f64 = 60.0;
 /// How often a sign-in is checked against what it rests on.
 pub const CHECK_SECONDS: f64 = 60.0;
+/// How old a provider's last answer about a user may be before an application key of theirs asks
+/// for another: shorter than the half hour many providers let an unused refresh token last, and a
+/// fifteenth of what an open web app asks.
+pub const KEY_CHECK_SECONDS: f64 = 900.0;
 
 fn now() -> f64 {
     std::time::SystemTime::now()
@@ -75,6 +81,26 @@ fn lapsed(record: &Value, now: f64) -> bool {
         }
         expires => number(expires) <= now,
     }
+}
+
+/// The record's field with when the provider last answered for the sign-in.
+const ANSWERED: &str = "answered";
+
+/// When the provider last answered for a sign-in: at a refresh, or as it began.
+fn answered(record: &Value) -> f64 {
+    number(record.get(ANSWERED).or_else(|| record.get("created")))
+}
+
+/// Whether a sign-in is `username`'s.
+fn is_of(record: &Value, username: &str) -> bool {
+    record.get("username").and_then(Value::as_str) == Some(username)
+}
+
+/// Whether a sign-in is by OpenID Connect, lasts, and holds a refresh token.
+fn refreshable(record: &Value, now: f64) -> bool {
+    record.get("via").and_then(Value::as_str) == Some("oidc")
+        && crate::users::truthy(record.get("refresh_token"))
+        && !lapsed(record, now)
 }
 
 /// The record's field with the reason last logged for groups that could not be read again.
@@ -250,24 +276,49 @@ impl SignIns {
     /// last checked [`CHECK_SECONDS`] ago or more.
     #[must_use]
     pub fn refresh_due(&self, kid: &str) -> Option<Map<String, Value>> {
-        let record = self.keys.get(kid)?.as_object()?;
-        let due = record.get("via").and_then(Value::as_str) == Some("oidc")
-            && crate::users::truthy(record.get("refresh_token"))
-            && !lapsed(&self.keys[kid], now())
-            && now() - number(record.get("checked")) >= CHECK_SECONDS;
-        due.then(|| record.clone())
+        let record = self.keys.get(kid)?;
+        let now = now();
+        let due = refreshable(record, now) && now - number(record.get("checked")) >= CHECK_SECONDS;
+        due.then(|| record.as_object().cloned())?
+    }
+
+    /// The sign-in to refresh for an application key of `username`: of those that last and hold a
+    /// refresh token, the one the provider answered for last, where that was [`KEY_CHECK_SECONDS`]
+    /// ago or more. One the provider did not answer for is due again after [`CHECK_SECONDS`].
+    #[must_use]
+    pub fn key_check_due(&self, username: &str) -> Option<String> {
+        let now = now();
+        let (kid, record) = self
+            .keys
+            .iter()
+            .filter(|(_, record)| is_of(record, username) && refreshable(record, now))
+            .max_by(|(_, one), (_, other)| answered(one).total_cmp(&answered(other)))?;
+        let due = now - answered(record) >= KEY_CHECK_SECONDS
+            && now - number(record.get("checked")) >= CHECK_SECONDS;
+        due.then(|| kid.clone())
+    }
+
+    /// Whether a sign-in of `username` lasts on this node.
+    #[must_use]
+    pub fn lasts_for(&self, username: &str) -> bool {
+        let now = now();
+        self.keys
+            .values()
+            .any(|record| is_of(record, username) && !lapsed(record, now))
     }
 
     /// Take what a refresh of the sign-in kept under `kid` came to, where it still lasts: an end
     /// the provider gave revokes it; otherwise it is checked now, with the refresh token, groups,
     /// and end the provider gave, `admin` where the groups it names now grant administration.
-    /// Whether it goes on.
+    /// One refreshed `for_key`, with its browser away, ends no later than it did. Whether it goes
+    /// on.
     pub fn refreshed(
         &mut self,
         kid: &str,
         outcome: oidc::Refreshed,
         admin: bool,
         max_age: f64,
+        for_key: bool,
     ) -> bool {
         let Some(Value::Object(record)) = self.keys.get_mut(kid) else {
             return false;
@@ -308,10 +359,14 @@ impl SignIns {
         }
         if let Some(seconds) = outcome.expires_in {
             let created = number(record.get("created"));
-            record.insert(
-                "expires".into(),
-                json!((now + seconds).min(created + max_age)),
-            );
+            let mut expires = (now + seconds).min(created + max_age);
+            if for_key {
+                expires = expires.min(number(record.get("expires")));
+            }
+            record.insert("expires".into(), json!(expires));
+        }
+        if outcome.failed.is_none() {
+            record.insert(ANSWERED.into(), json!(now));
         }
         if let Some(why) = outcome.failed {
             log::warn!(
@@ -438,7 +493,7 @@ impl SignIns {
 
     /// End every sign-in of a user on this node, as when the account goes.
     pub fn end_sign_ins_of(&mut self, username: &str) {
-        self.end_where(|record| record.get("username").and_then(Value::as_str) == Some(username));
+        self.end_where(|record| is_of(record, username));
     }
 }
 

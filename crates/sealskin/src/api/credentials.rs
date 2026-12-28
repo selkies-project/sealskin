@@ -244,6 +244,22 @@ fn app_key_user(
     Ok(Some(user))
 }
 
+/// The user of a request's application key, judged by what the identity provider says now where
+/// its last answer is old and it gives another soon enough.
+async fn checked_app_key_user(
+    app: &Shared,
+    headers: &HeaderMap,
+    companion: bool,
+) -> Result<Option<SignedIn>, HttpError> {
+    let user = app_key_user(app, headers, companion)?;
+    if let Some(user) = &user
+        && super::providers::refresh_for_key(app, &user.username).await
+    {
+        return app_key_user(app, headers, companion);
+    }
+    Ok(user)
+}
+
 /// The `POST` routes that change nothing, their arguments being a body, and the one that takes the
 /// parts of an upload: they lie apart, and what starts an upload and what makes a file of it both
 /// count as changes. So does every other request of an administrator that is not a `GET`.
@@ -434,17 +450,19 @@ pub async fn verify_token(app: &Shared, parts: &Parts) -> Result<SignedIn, HttpE
     }
     if companion_lane(app, headers) {
         // A reverse proxy lets the lane through unguarded: a cookie or a proxy's header counts for nothing.
-        return app_key_user(app, headers, true)?.ok_or_else(|| {
-            HttpError::new(
-                StatusCode::UNAUTHORIZED,
-                "The companion lane takes application keys alone.",
-            )
-        });
+        return checked_app_key_user(app, headers, true)
+            .await?
+            .ok_or_else(|| {
+                HttpError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "The companion lane takes application keys alone.",
+                )
+            });
     }
     if let Some(user) = web_user(app, method, headers)? {
         return Ok(user);
     }
-    if let Some(user) = app_key_user(app, headers, false)? {
+    if let Some(user) = checked_app_key_user(app, headers, false).await? {
         return Ok(user);
     }
     if let Some(user) = proxy_user(app, parts).await? {

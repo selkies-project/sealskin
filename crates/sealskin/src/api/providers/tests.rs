@@ -54,6 +54,8 @@ pub(crate) struct Provider {
     client: &'static str,
     /// The grants that client may ask with, looked at before its secret, as Authentik does.
     grants: &'static [&'static str],
+    /// What an answer of `/token` waits for, where it is slow.
+    held: Option<Arc<tokio::sync::Notify>>,
 }
 
 fn key() -> EcdsaKeyPair {
@@ -195,6 +197,7 @@ pub(crate) async fn provider() -> Shared {
         saml_metadata_reads: 0,
         client: "sealskin:s3cret",
         grants: &["authorization_code", "refresh_token"],
+        held: None,
     }));
     let served = shared.clone();
     tokio::spawn(async move {
@@ -239,6 +242,10 @@ pub(crate) async fn provider() -> Shared {
                 header("authorization").as_deref(),
                 &body,
             );
+            let held = served.lock().expect("the provider").held.clone();
+            if let Some(held) = held.filter(|_| path == "/token") {
+                held.notified().await;
+            }
             let Some((status, answer)) = reply else {
                 continue;
             };
@@ -758,6 +765,155 @@ async fn an_application_key_loses_what_a_refresh_takes_from_its_user() {
     age(&app, &client.kid, "checked", json!(0.0));
     assert_eq!(client.status(&app).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(with_app_key(&app, &key).await.1["detail"], json!("dormant"));
+}
+
+/// Bob, an administrator by the provider's group, signed in with `tokens`, and a key of his.
+async fn bob_with_key(app: &crate::api::Shared, idp: &Shared, tokens: Value) -> (SignedIn, String) {
+    let claims = json!({ "sub": "b-1", "preferred_username": "bob", "groups": ["/admins"] });
+    let client = sign_in(app, idp, claims, tokens).await;
+    let key = app_key(app, &client).await;
+    assert_eq!(with_app_key(app, &key).await.1["is_admin"], json!(true));
+    (client, key)
+}
+
+/// Let the provider's last answer about a sign-in be old, and the last try with it.
+fn long_unasked(app: &crate::api::Shared, client: &SignedIn) {
+    age(app, &client.kid, "checked", json!(0.0));
+    age(app, &client.kid, "answered", json!(1.0));
+}
+
+/// Have the provider answer a refresh with `groups` for bob.
+fn names_groups(idp: &Shared, groups: &Value) {
+    let mut idp = idp.lock().expect("the provider");
+    let token = idp.id_token(&json!({ "sub": "b-1", "groups": groups }), None);
+    idp.refresh = Refresh::Answer(
+        200,
+        json!({ "refresh_token": "r2", "id_token": token, "refresh_expires_in": 86_400 }),
+    );
+}
+
+fn refreshes(idp: &Shared) -> usize {
+    let idp = idp.lock().expect("the provider");
+    let asked = |form: &&HashMap<String, String>| form["grant_type"] == "refresh_token";
+    idp.token_calls.iter().filter(asked).count()
+}
+
+#[tokio::test]
+async fn an_application_key_alone_loses_the_group_its_user_left() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let tokens = json!({ "refresh_expires_in": 1800 });
+    let (client, key) = bob_with_key(&app, &idp, tokens).await;
+    names_groups(&idp, &json!(["users"]));
+    // The provider's last answer is young still, however long ago the browser asked.
+    age(&app, &client.kid, "checked", json!(0.0));
+    assert_eq!(with_app_key(&app, &key).await.1["is_admin"], json!(true));
+    assert_eq!(refreshes(&idp), 0);
+    let kept = |field: &str| {
+        let mut sign_ins = app.sign_ins.lock().expect("the sign-ins");
+        sign_ins.keys_mut()[&client.kid][field].clone()
+    };
+    let expires = kept("expires");
+    long_unasked(&app, &client);
+    // Of the requests of an app that starts, one asks, and all are judged by the answer.
+    let (one, other) = tokio::join!(with_app_key(&app, &key), with_app_key(&app, &key));
+    for (status, answer) in [one, other] {
+        assert_eq!(
+            (status, &answer["is_admin"], &answer["provider_groups"]),
+            (StatusCode::OK, &json!(false), &json!(["users"]))
+        );
+    }
+    assert_eq!(refreshes(&idp), 1);
+    // The new refresh token is kept, and the browser's sign-in ends when it would have.
+    assert_eq!(kept("refresh_token"), json!("r2"));
+    assert_eq!(kept("expires"), expires);
+    assert_eq!(with_app_key(&app, &key).await.0, StatusCode::OK);
+    assert_eq!(refreshes(&idp), 1);
+    // A sign-in that ended is asked about no more.
+    long_unasked(&app, &client);
+    age(&app, &client.kid, "expires", json!(1.0));
+    assert_eq!(with_app_key(&app, &key).await.0, StatusCode::OK);
+    assert_eq!(refreshes(&idp), 1);
+}
+
+#[tokio::test]
+async fn a_key_outlasts_a_provider_that_is_down_and_waits_for_a_slow_one_briefly() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let (client, key) = bob_with_key(&app, &idp, json!({})).await;
+    let admin = async || {
+        let began = std::time::Instant::now();
+        let (status, answer) = with_app_key(&app, &key).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        (answer["is_admin"] == true, began.elapsed())
+    };
+    idp.lock().expect("the provider").refresh = Refresh::Down;
+    long_unasked(&app, &client);
+    assert!(admin().await.0);
+    let asked = refreshes(&idp);
+    assert!(asked > 0);
+    // Not at every request, but as soon as a browser would ask again.
+    assert!(admin().await.0);
+    assert_eq!(refreshes(&idp), asked);
+    names_groups(&idp, &json!(["users"]));
+    age(&app, &client.kid, "checked", json!(0.0));
+    let held = Arc::new(tokio::sync::Notify::new());
+    idp.lock().expect("the provider").held = Some(held.clone());
+    let (still, waited) = admin().await;
+    assert!(still && waited < 2 * KEY_WAIT, "{waited:?}");
+    // Those that come later wait no more for the same answer, which goes to the next one after it.
+    let (still, waited) = admin().await;
+    assert!(still && waited < KEY_WAIT / 2, "{waited:?}");
+    held.notify_one();
+    for _ in 0..200 {
+        if client_groups(&app) == json!(["users"]) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!admin().await.0);
+    assert_eq!(refreshes(&idp), asked + 1);
+}
+
+/// The provider's groups on bob's record.
+fn client_groups(app: &crate::api::Shared) -> Value {
+    let directory = app.users.read().expect("the users");
+    let settings = directory.get("bob").and_then(|user| user.settings);
+    settings.map_or(Value::Null, |settings| settings["provider_groups"].clone())
+}
+
+#[tokio::test]
+async fn a_key_finds_its_users_sign_in_ended_and_asks_with_the_next() {
+    let (state, idp) = (tempfile::tempdir().expect("a directory"), provider().await);
+    let app = server(state.path(), &idp, &[]);
+    let (first, key) = bob_with_key(&app, &idp, json!({})).await;
+    let (second, _) = bob_with_key(&app, &idp, json!({})).await;
+    let mut group = serde_json::Map::new();
+    group.insert("application_key_follow_sign_in".into(), json!(true));
+    app.users
+        .write()
+        .expect("the users")
+        .write_group("admins", &group)
+        .expect("written");
+    let lasting = || {
+        let mut sign_ins = app.sign_ins.lock().expect("the sign-ins");
+        [&first, &second].map(|client| sign_ins.keys_mut().contains_key(&client.kid))
+    };
+    idp.lock().expect("the provider").refresh =
+        Refresh::Answer(400, json!({ "error": "invalid_grant" }));
+    // The other browser was heard of a moment ago as far as the server knows.
+    long_unasked(&app, &first);
+    assert_eq!(with_app_key(&app, &key).await.0, StatusCode::OK);
+    assert_eq!((lasting(), refreshes(&idp)), ([true, true], 0));
+    // The provider ends the one, and the other, tried a moment ago, still counts.
+    age(&app, &first.kid, "answered", json!(2.0));
+    age(&app, &second.kid, "answered", json!(1.0));
+    assert_eq!(with_app_key(&app, &key).await.0, StatusCode::OK);
+    assert_eq!((lasting(), refreshes(&idp)), ([false, true], 1));
+    // With the last one gone, a key that follows the sign-in sleeps at once.
+    age(&app, &second.kid, "checked", json!(0.0));
+    assert_eq!(with_app_key(&app, &key).await.1["detail"], json!("dormant"));
+    assert_eq!((lasting(), refreshes(&idp)), ([false, false], 2));
 }
 
 #[tokio::test]
