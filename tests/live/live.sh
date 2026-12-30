@@ -243,7 +243,7 @@ launches() {
   RANGE='' server "$SERVER_IMAGE" "$PREVIOUS_GATEWAY"
   session=$(launch pinned)
   [[ "$(network_of "$(container_of "$session")")" = "$NAME" ]] || fail "the session is not on the server's network"
-  [[ "$(docker logs "$NAME" 2>&1 | grep -c 'not isolated from one another')" = 1 ]] || fail "the log does not say so once"
+  [[ "$(docker logs "$NAME" 2>&1 | grep -c "Sessions run on the server's network, the default")" = 1 ]] || fail "the log does not say so once"
   stop "$session"
   say "ok: with nothing set the sessions share the server's network, and the log says so"
 }
