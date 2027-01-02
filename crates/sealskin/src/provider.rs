@@ -2215,7 +2215,7 @@ mod tests {
         let _engine = engine_stand(&engine).await;
         let client = client().await.expect("the stand-in");
         let now = epoch("2026-01-01T01:00:00Z").expect("a time");
-        let pass = async |range: &str| {
+        let reconcile = async |range: &str| {
             networks::reconcile(&client, &container_host(), &router(range), now)
                 .await
                 .expect("reconciled");
@@ -2226,15 +2226,15 @@ mod tests {
                 .filter(|helper| helper["Cmd"][0] == "sh")
                 .collect()
         };
-        pass("10.227.0.0/16").await;
-        pass("").await;
+        reconcile("10.227.0.0/16").await;
+        reconcile("").await;
         assert!(dropped().is_empty(), "its session still runs");
         {
             let mut engine = engine.lock().expect("not poisoned");
             engine.status = "exited".into();
             engine.helpers_fail = Some("no route today");
         }
-        pass("").await;
+        reconcile("").await;
         assert_eq!(dropped().len(), 1);
         assert!(
             !engine.lock().expect("not poisoned").routers.is_empty(),
@@ -2246,7 +2246,7 @@ mod tests {
             engine.helpers_print = Some("10.227.0.0/16\n");
         }
         for _ in 0..2 {
-            pass("").await;
+            reconcile("").await;
         }
         let dropped = dropped();
         assert_eq!(dropped.len(), 2, "not once the router is gone");
