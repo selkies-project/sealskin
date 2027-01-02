@@ -208,6 +208,26 @@ pub struct Pushes {
     pub again: std::sync::atomic::AtomicBool,
 }
 
+/// How long a guest who is not in the room is one who may come at any moment: who is asked for a
+/// name yet, or whose device sleeps.
+const AWAY: std::time::Duration = std::time::Duration::from_secs(600);
+
+struct Away {
+    since: std::time::Instant,
+    was_in: bool,
+}
+
+/// How a viewer who is not in the room is kept, the first to be forgotten first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kept {
+    /// They are away for longer than [`AWAY`].
+    Long,
+    /// They opened the link just now and were not in the room yet.
+    Expected,
+    /// They left just now.
+    Left,
+}
+
 /// How often a room is told the whole list of its people.
 struct States {
     allowance: Allowance,
@@ -235,6 +255,7 @@ pub struct Rooms {
     pub endpoints: Mutex<HashMap<String, String>>,
     pushes: Mutex<HashMap<String, std::sync::Arc<Pushes>>>,
     left: Mutex<HashMap<String, u64>>,
+    away: Mutex<HashMap<String, Away>>,
     allowances: Mutex<HashMap<String, HashMap<String, SharedAllowances>>>,
     states: Mutex<HashMap<String, States>>,
     next: AtomicU64,
@@ -362,8 +383,36 @@ impl Rooms {
             .remove(session_id);
     }
 
+    /// Keep since when a viewer is not in the room, and whether they were in it before.
+    pub fn is_away(&self, token: &str, was_in: bool) {
+        let mut away = self.away.lock().unwrap_or_else(PoisonError::into_inner);
+        away.retain(|_, away| away.since.elapsed() < AWAY);
+        let since = std::time::Instant::now();
+        away.insert(token.to_owned(), Away { since, was_in });
+    }
+
+    /// How a viewer who is away is kept.
+    pub fn kept(&self, token: &str) -> Kept {
+        let away = self.away.lock().unwrap_or_else(PoisonError::into_inner);
+        match away.get(token).filter(|away| away.since.elapsed() < AWAY) {
+            None => Kept::Long,
+            Some(away) if away.was_in => Kept::Left,
+            Some(_) => Kept::Expected,
+        }
+    }
+
+    /// Have everyone who is away be so for long, for tests.
+    #[cfg(test)]
+    pub fn all_away_for_long(&self) {
+        self.away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     /// Keep that a viewer left just now; what tells this time from a later one.
     pub fn leaves(&self, token: &str) -> u64 {
+        self.is_away(token, true);
         let id = self.next_id();
         self.left
             .lock()

@@ -158,8 +158,8 @@ the **controller**. The room page wraps the streamed application with:
   input, and **read-only viewers**. Guests need no SealSkin account; the link
   carries a token, and each guest receives a personal token on first visit.
   A guest gets the stream through the room's page alone, which lists them
-  for everyone. A hundred guests who are not in the room are remembered; one
-  who was forgotten comes in by the invite link again.
+  for everyone. A hundred guests who are not in the room are remembered, and up
+  to a thousand for ten minutes after they opened the link or left; one who was forgotten comes in by the invite link again.
 * **Chat**, with display names guests choose for themselves. A name somebody in
   the room has gets a number, and the controller's is not given to a guest.
 * **Voice and video** between everyone in the room, with a designated speaker

@@ -431,7 +431,8 @@ async fn page(
                         .get(session_id)
                         .is_some_and(|room| room.viewers.contains_key(token))
                 };
-                streamed = forget_away(viewers, here);
+                streamed = forget_away(viewers, here, |token| app.rooms.kept(token));
+                app.rooms.is_away(&new_token, false);
                 viewers.push(json!({
                     "token": new_token, "slot": null, "mk_control": false,
                     "username": username, "permission": permission, "admitted": false,
@@ -516,28 +517,38 @@ async fn page(
 /// The guests a room keeps who are not in it. An invite makes one at each visit, and every state
 /// of the room lists them.
 const MOST_AWAY: usize = 100;
+/// Those it keeps where more than [`MOST_AWAY`] came or left within minutes, who may yet come in.
+const MOST_EXPECTED: usize = 1000;
 
-/// Forget the oldest guests who are not in the room, past the most kept, those who left it just now
-/// last of all; they may come in by an invite again. Whether one of them still had the stream,
-/// which a push of the token table takes back.
-fn forget_away(viewers: &mut Vec<Value>, here: impl Fn(&str) -> bool) -> bool {
-    let away = |viewer: &Value| {
-        viewer
-            .get("token")
-            .and_then(Value::as_str)
-            .is_none_or(|token| !here(token))
+/// Forget guests who are not in the room, past the most kept: first who is away for long, then who
+/// never came in, and last who left it just now, of each the oldest; they may come in by an invite
+/// again. Whether one of them still had the stream, which a push of the token table takes back.
+fn forget_away(
+    viewers: &mut Vec<Value>,
+    here: impl Fn(&str) -> bool,
+    kept: impl Fn(&str) -> collaboration::Kept,
+) -> bool {
+    use collaboration::Kept;
+    let away = |viewer: &Value| match viewer.get("token").and_then(Value::as_str) {
+        Some(token) if here(token) => None,
+        Some(token) => Some(kept(token)),
+        None => Some(Kept::Long),
     };
-    let mut streamed = false;
-    let mut over = viewers
+    let count = viewers
         .iter()
-        .filter(|viewer| away(viewer))
-        .count()
-        .saturating_sub(MOST_AWAY);
-    for streams in [false, true] {
+        .filter(|viewer| away(viewer).is_some())
+        .count();
+    let mut forgotten = 0;
+    let mut streamed = false;
+    for (kind, most) in [
+        (Kept::Long, MOST_AWAY),
+        (Kept::Expected, MOST_EXPECTED),
+        (Kept::Left, MOST_EXPECTED),
+    ] {
         viewers.retain(|viewer| {
-            let goes = over > 0 && away(viewer) && (streams || !may_stream(viewer));
-            over -= usize::from(goes);
-            streamed |= goes && streams;
+            let goes = count - forgotten > most && away(viewer) == Some(kind);
+            forgotten += usize::from(goes);
+            streamed |= goes && may_stream(viewer);
             !goes
         });
     }
@@ -2993,15 +3004,88 @@ mod tests {
         let app = room(state.path());
         let (mut first, _served) = join(&app, "v1");
         next_json(&mut first).await;
-        for _ in 0..MOST_AWAY + 20 {
+        let (left, served) = join(&app, "v2");
+        drop(left);
+        served.await.expect("served");
+        let kept = || {
+            session(&app, SESSION).expect("the room")["viewers"]
+                .as_array()
+                .map_or(0, Vec::len)
+        };
+        let visit = async || {
             answered(&app, &[("token", "readonly-invite")]).await;
+            let data = session(&app, SESSION).expect("the room");
+            let last = data["viewers"].as_array().expect("viewers").last().cloned();
+            last.expect("a viewer")["token"]
+                .as_str()
+                .expect("a token")
+                .to_owned()
+        };
+        // Who may come in at any moment is kept, however many they are.
+        let early = visit().await;
+        for _ in 0..MOST_AWAY + 20 {
+            visit().await;
         }
-        let data = session(&app, SESSION).expect("the room");
-        let viewers = data["viewers"].as_array().expect("viewers");
-        assert!(viewers.len() <= MOST_AWAY + 2, "{}", viewers.len());
-        for (token, why) in [("v1", "in the room"), ("v2", "has the stream yet")] {
-            assert_ne!(viewer(&app, token), Value::Null, "{token} is {why}");
+        assert_eq!(kept(), MOST_AWAY + 23);
+        for token in ["v1", "v2", &early] {
+            assert_ne!(viewer(&app, token), Value::Null, "{token}");
         }
+        // And who did not for long is not.
+        app.rooms.all_away_for_long();
+        let late = visit().await;
+        assert_eq!(kept(), MOST_AWAY + 2);
+        assert_eq!(viewer(&app, &early), Value::Null);
+        for token in ["v1", &late] {
+            assert_ne!(viewer(&app, token), Value::Null, "{token}");
+        }
+    }
+
+    #[test]
+    fn who_was_in_the_room_just_now_is_forgotten_last() {
+        use collaboration::Kept;
+        let kept = |token: &str| match token.as_bytes()[0] {
+            b'a' => Kept::Left,
+            b'b' => Kept::Expected,
+            _ => Kept::Long,
+        };
+        let guests = |counts: [(&str, usize); 3]| -> Vec<Value> {
+            counts
+                .iter()
+                .flat_map(|(kind, count)| {
+                    (0..*count).map(move |index| json!({ "token": format!("{kind}{index}"), "admitted": *kind == "a" }))
+                })
+                .collect()
+        };
+        let forget = |mut viewers: Vec<Value>| {
+            let streamed = forget_away(&mut viewers, |token| token == "a0", kept);
+            let of = |kind: &str| {
+                viewers
+                    .iter()
+                    .filter(|viewer| {
+                        viewer["token"]
+                            .as_str()
+                            .is_some_and(|token| token.starts_with(kind))
+                    })
+                    .count()
+            };
+            (of("a"), of("b"), of("c"), streamed)
+        };
+        assert_eq!(
+            forget(guests([("a", 3), ("b", 50), ("c", 60)])),
+            (3, 50, 48, false)
+        );
+        assert_eq!(
+            forget(guests([("a", 3), ("b", 200), ("c", 60)])),
+            (3, 200, 0, false)
+        );
+        assert_eq!(
+            forget(guests([("a", 3), ("b", 1500), ("c", 60)])),
+            (3, 998, 0, false)
+        );
+        assert_eq!(
+            forget(guests([("a", 1201), ("b", 50), ("c", 0)])),
+            (1001, 0, 0, true)
+        );
     }
 
     #[tokio::test]
