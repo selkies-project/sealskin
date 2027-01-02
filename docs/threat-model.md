@@ -25,7 +25,7 @@
   waiting handshakes capped and kept a minute at most), every other
   `/api` route behind `verify_token` (`api/credentials.rs`, which decides the lane: web cookie, application key, proxy
   header, key file, or peer), the admin and template routes (`api/accounts.rs`, `api/apps.rs`), app stores and PRoot Apps catalogs
-  fetched from configured URLs and parsed as YAML (`config_store.rs`, `prootapps.rs`), session launch
+  fetched from configured URLs and parsed as YAML (`catalog.rs`, `prootapps.rs`), session launch
   (`launch.rs`, `provider.rs`, `kubernetes.rs`), the pod overlays an administrator keeps in SealSkin for session pods on
   Kubernetes (`pod_overlays.rs`: `KUBERNETES_POD_OVERLAY` in a template, `kubernetes_session_overlay` and
   `kubernetes_gpu_options` in the cluster's settings), the file manager, uploads, and public shares, the object store a cluster shares
@@ -52,8 +52,9 @@
   switches over a room's features, kept in the shared record and copied into a room's session record from its
   owner's effective settings at launch; neither the owner nor a guest has a word in which profile applies or
   in what it allows),
-  Caddy's `forward_auth` to the loopback-only `/internal/resolve_session`, the address a user hands one of
-  their own running sessions (`POST /api/sessions/<id>/open_url`: a web address by pattern, passed to a fixed
+  Caddy's `forward_auth` to `/internal/resolve_session`, which takes only a request with the proxy's secret, the
+  address a user hands one of their own running sessions (`POST /api/sessions/<id>/open_url`: an `http`, `https`,
+  `ftp`, or `magnet:` address by pattern, passed to a fixed
   script inside the session's container as an argument, run as the session's own user), the brand a page request
   wears (`api/ui.rs`: picked by the `Host` the browser named and, for a web sign-in, the groups of the user
   its cookie names; a brand's name and pictures are public, so the choice gives a stranger nothing but which
@@ -81,12 +82,12 @@
   `storage_path` (`sealskin_*` is refused, whoever names the user); whatever the server writes into a home
   directory or a user's shared files goes through a descriptor checked inside it, since a session leaves links
   there; a store's YAML sets no variable of the session's identity nor one the image's init or loader runs
-  (`config_store.STORE_ENV_DENIED`), nor names one in other characters than letters, digits, `_`, `.`, and `-`;
+  (`config_store::STORE_ENV_DENIED`), nor names one in other characters than letters, digits, `_`, `.`, and `-`;
   a request's body is read only once its caller is known, or up to a bound of the route's own where anyone may
   send one; an OpenVPN profile's options are read by the names OpenVPN gives them
   (quotes and leading dashes removed, `setenv opt` unwrapped) before the ones that run a program are dropped;
   a room message carries a participant's alias, never their token; a room does only what the rules its session
-  record keeps allow (`collaboration.GATED_ACTIONS`, the media packets, the invites, the limit of people), refused
+  record keeps allow (`collaboration::action_allowed`, the media packets, the invites, the limit of people), refused
   by the room's routes whatever a guest's page or the controller's sends, a viewer of a room with a limit of
   people holds a token in the session's table only while the room admits them, a room media packet names its
   own sender, a room is not started under a profile no longer kept, and a read-only viewer is never handed
