@@ -37,10 +37,11 @@ know it by the record it publishes under that name: its server key
 (`/config/ssl/server_key.pem`), its roles, the address of its **peer
 listener**, and the certificate the listener serves. A node started again
 with an empty configuration directory but the same name and storage
-publishes a new key and is the same node. A node whose name changed, as the
-host name of a recreated container does when nothing pins it, takes over the
-records left under its earlier names when every one of them carries its own
-address or key, and says so in its log.
+publishes a new key and is the same node. A single server whose name changed,
+as the host name of a recreated container does when nothing pins it, takes
+over the record of its earlier name and says so in its log. In a cluster of
+several nodes, or with a bucket, a node under a new name is a new node, so set
+`SEALSKIN_NODE_NAME` there.
 
 ## What nodes need from the network
 
@@ -76,9 +77,12 @@ one `SEALSKIN_PROXY_CERT_PATH` names, which no browser takes in ML-DSA yet.
 What the nodes share is a small set of objects: users and administrators
 (`keys/`), groups, installed applications, application stores, templates,
 PRoot Apps catalogs, and the cluster's own records (`cluster/`: nodes, pools, sign-in settings, home
-directory locations, usage, and the hashes of the application keys). The store that
-holds them is the authority, and it holds no secret: public keys and hashes
-only.
+directory locations, usage, and the hashes of the application keys). The
+[object store page](object-store.md#what-is-in-the-bucket) lists all of them.
+The store that holds them is the authority. Its records hold public keys and
+hashes, and two kinds of secret: the OIDC client secret set in the dashboard
+and the credentials of the [VPN profiles](vpn.md), encrypted where
+`SEALSKIN_STORE_KEY` is set and written as they are without it.
 
 `SEALSKIN_STORE_URL` chooses where it is:
 
@@ -110,9 +114,9 @@ user past the limit between polls.
 
 For a cluster whose store is the first node's files.
 
-1. In the dashboard of the node that holds the records, open **Cluster** and
-   choose **Add a node**. It shows two lines, good for an hour and for one
-   node.
+1. In the dashboard of the node that holds the records, open **Cluster**, pick
+   the new node's pool under **Add a Node**, and choose **Create Join Code**.
+   It shows two lines, good for an hour and for one node.
 2. Start the new node with them:
 
    ```yaml
@@ -189,9 +193,9 @@ A session shares the GPU it is given with any other session on it: the device
 is exposed whole, and SealSkin does not isolate one session's use of it from
 another's. What it controls is who gets one:
 
-* The **GPU** switch says whether a user's sessions may use a GPU.
-* The **GPU sharing** switch, turned off, gives each of the user's GPU
-  sessions a GPU no other session is on, and keeps others off it.
+* **Allow GPU Access** says whether a user's sessions may use a GPU.
+* **Allow Sharing a GPU with Other Sessions**, turned off, gives each of the
+  user's GPU sessions a GPU no other session is on, and keeps others off it.
 * `SEALSKIN_NODE_GPU_SLOTS` caps the GPU sessions of a node.
 * A restricted pool keeps GPU nodes for the groups that should have them.
 * A launch asks only for kinds of GPU, NVIDIA or Intel/AMD (DRI3), the
@@ -214,7 +218,8 @@ again after installing the NVIDIA Container Toolkit.
 Two settings shape what a node offers:
 
 * `SEALSKIN_NODE_GPUS` lists the devices the node offers sessions, such as
-  `/dev/dri/renderD129`; the others stay for the host.
+  `/dev/dri/renderD129`, or on Kubernetes the option's name; the others stay
+  for the host.
 * `SEALSKIN_NODE_GPU_PREFER`, `nvidia` or `dri3`, is the kind a launch that
   asks for any GPU gets on the node while one of that kind is free, such as
   a discrete card ahead of the processor's.
@@ -231,9 +236,9 @@ made and served by that node alone: sign in there to share one. A new home
 directory is created on the node placement picks.
 
 **Moving** a home directory sends it to another node: stop the sessions using
-it, then choose **Move** beside it, in the dashboard for any user or in the
-launcher for your own where the switch **Allow Moving Home Directories Between
-Nodes** allows. The directory is streamed over the peer listener, and only when the other node
+it, then choose **Move** beside it in the dashboard, for any user, or a node
+under **Move storage** in the launcher, for your own, where the switch **Allow
+Moving Home Directories Between Nodes** allows. The directory is streamed over the peer listener, and only when the other node
 has all of it does the record change and the original go. Until then launches
 into it and changes to its files are refused, and closing the page does not
 stop the move.
@@ -280,7 +285,8 @@ keys, launches and stops, nodes that joined, and every administrative
 change with the administrator who made it. **Audit Log** in the
 dashboard reads the logs of all answering nodes together, newest first, with
 a search, a day or a range, and an export as CSV or JSON; the
-[API](api.md#cluster) behind it is `GET /api/admin/cluster/audit`.
+[API](api.md#cluster) behind it is `GET /api/admin/cluster/audit`. The files
+are kept until you delete them.
 
 ## What is not built yet
 
@@ -303,10 +309,11 @@ or pull the image, then start the first node:
 ```bash
 docker network create sealskin-lab
 mkdir -p lab/alpha/config/ssl lab/alpha/storage lab/bravo/config lab/bravo/storage
-cp fullchain.pem lab/alpha/config/ssl/proxy_cert.pem      # a certificate covering *.<your name>
+cp fullchain.pem lab/alpha/config/ssl/proxy_cert.pem      # a certificate for <your name>
 cp privkey.pem   lab/alpha/config/ssl/proxy_key.pem
 docker run -d --name alpha --hostname alpha --network sealskin-lab \
-  -e PUID=$(id -u) -e PGID=$(id -g) -e HOST_URL=<your name>:8443 \
+  -e PUID=$(id -u) -e PGID=$(id -g) -e SEALSKIN_PUID=$(id -u) -e SEALSKIN_PGID=$(id -g) \
+  -e HOST_URL=<your name>:8443 \
   -e SEALSKIN_NODE_NAME=alpha -e SEALSKIN_NODE_ADDRESS=alpha:8444 \
   -p 8443:8443 -v $PWD/lab/alpha/config:/config -v $PWD/lab/alpha/storage:/storage \
   -v /var/run/docker.sock:/var/run/docker.sock lscr.io/linuxserver/sealskin:latest
@@ -315,27 +322,29 @@ cat lab/alpha/config/root_key
 
 `<your name>` is a name with a certificate browsers trust, as the Duck DNS
 certificate the [installer](start.md#with-the-installer-recommended) makes;
-on a machine with no public name, `mkcert "*.localhost" localhost` after
-`mkcert -install` gives one for `localhost`. Sessions open on subdomains of
-the name, so the certificate covers them too. Open `https://<your name>:8443/`, sign in with the root
+on a machine with no public name, `mkcert localhost` after `mkcert -install`
+gives one for `localhost`. Sessions open on the same name, at
+`/<session id>/`; only with
+[session isolation](reverse-proxy/index.md#session-isolation) do they open on
+names of their own, which the certificate then has to cover too. Open `https://<your name>:8443/`, sign in with the root
 key, install an application under **App Stores**, and launch it.
 
-Then, in the dashboard, **Cluster → Add a node** gives a join code; start
-the second node with it:
+Then, in the dashboard, **Create Join Code** under **Cluster → Add a Node**
+gives a join code; start the second node with it:
 
 ```bash
 docker run -d --name bravo --hostname bravo --network sealskin-lab \
-  -e PUID=$(id -u) -e PGID=$(id -g) -e HOST_URL=bravo:8443 \
+  -e PUID=$(id -u) -e PGID=$(id -g) -e SEALSKIN_PUID=$(id -u) -e SEALSKIN_PGID=$(id -g) \
+  -e HOST_URL=bravo:8443 \
   -e SEALSKIN_NODE_NAME=bravo -e SEALSKIN_NODE_ADDRESS=bravo:8444 -e SEALSKIN_NODE_ROLES=runtime \
   -e SEALSKIN_JOIN_URL=alpha:8444 -e SEALSKIN_JOIN_CODE=<code> \
-  -e SEALSKIN_SESSION_SUBNETS=10.229.0.0/16 \
   -v $PWD/lab/bravo/config:/config -v $PWD/lab/bravo/storage:/storage \
   -v /var/run/docker.sock:/var/run/docker.sock lscr.io/linuxserver/sealskin:latest
 ```
 
 `bravo` appears under **Cluster** within a few seconds, approved and
-answering. Its sessions' networks come from a range of their own, since the
-host both nodes share routes each range to one node. The container names
+answering. Where both nodes of one host set `SEALSKIN_SESSION_SUBNETS`, give
+each a range of its own, since the host routes a range to one node. The container names
 matter: each server finds its own container
 by its host name, and is named after it in the cluster when
 `SEALSKIN_NODE_NAME` is not set.
