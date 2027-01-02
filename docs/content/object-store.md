@@ -5,8 +5,8 @@ description: Keeping the records of a cluster in an S3 bucket, so every node rea
 
 A SealSkin cluster keeps what its nodes share, users and groups,
 applications and their stores, templates, branding, and the cluster's own
-records, as a small set of YAML objects. On one server they are the files
-under `/config/.config/sealskin`. With `SEALSKIN_STORE_URL` set to a bucket
+records, as a small set of YAML objects. On one server they are files, most of
+them under `/config/.config/sealskin`. With `SEALSKIN_STORE_URL` set to a bucket
 they live in the bucket instead, every node reads and writes them there, and
 no node holds anything the others cannot do without. This page is how to set
 that up and what to expect from it; the [cluster page](cluster.md) covers
@@ -21,7 +21,8 @@ nodes, pools, placement, and home directories.
 * A deployment that can be stopped whole and started again in any order,
   from the bucket and each node's storage.
 
-A single server needs none of this; `file`, the default, keeps it as it was.
+A single server needs none of this; `file`, the default, keeps the records in
+the server's own files.
 A small cluster with a stable first node can also do without, with
 [join codes](cluster.md#with-a-join-code).
 
@@ -37,6 +38,8 @@ Every object is under the prefix the URL names. With `s3://records/prod`:
 | `prod/app_icons/<id>.png` | The icons uploaded for applications. |
 | `prod/proot_catalogs.yml` | [PRoot Apps catalogs](administration.md#proot-apps). |
 | `prod/browser_policies.yml` | [Browser policies](administration.md#browser-policies). Every node writes the policy files of its own sessions from it. |
+| `prod/collaboration_profiles.yml` | [Collaboration profiles](administration.md#collaboration-profiles). |
+| `prod/vpn_profiles.yml` | [VPN profiles](vpn.md) with their credentials, encrypted under `SEALSKIN_STORE_KEY` where it is set. |
 | `prod/bakery/library.yml`, `prod/bakery/recipes.yml`, `prod/bakery/files/<sha256>` | The [Bakery](administration.md#bakery)'s recipes with their versions and what each application was baked from (`recipes.yml`: the baked applications in the form older nodes read), and the files they copy into images, up to 64 MiB each and not encrypted. Every node builds its own images from them. |
 | `prod/branding/` | [Branding](administration.md#branding). |
 | `prod/dashboards/` | [Dashboards](dashboards.md) and the widget library. |
@@ -48,9 +51,8 @@ Every object is under the prefix the URL names. With `s3://records/prod`:
 | `prod/cluster/file_keys/<user>.yml` | Each user's file key, wrapped under the cluster key (below). |
 | `prod/files/<user>/` | The users' [shared files](cluster.md#shared-files), once the cluster has a second node. |
 
-The records hold no secret: public keys and hashes only, which is why the
-bucket's keys can be shared by every node. Two things in the bucket are
-secrets of their own: the users' shared files, which are their own content,
+Most records hold public keys and hashes only. Two things in the bucket are
+secrets: the users' shared files, which are their own content,
 and the credentials an administrator enters in the dashboard, the OIDC
 client secret in the sign-in settings and the credentials of the
 [VPN profiles](vpn.md). With `SEALSKIN_STORE_KEY` set they are sealed under
@@ -194,8 +196,8 @@ unreachable; then nothing can be changed until it answers. Every
 `SEALSKIN_STORE_POLL_SECONDS` a node lists the bucket for records the others
 changed, and a node that changes one tells the others to look at once, so a
 change made on one node shows on the others within a few seconds. Each poll
-is a handful of list requests, about fifty thousand a day per node at the
-default interval, which on Amazon S3 is a few cents.
+is 14 list requests, about eighty thousand a day per node at the default
+interval. Where the service charges for requests, a longer interval costs less.
 
 **Writing.** Every write is conditional on the record being as the node last
 read it. Two administrators changing the same record on two nodes never
@@ -263,13 +265,20 @@ that node's `/config` and `/storage`, and in its `/config/.config/sealskin`:
 aws s3 sync . s3://records/prod --exclude "*" \
   --include "keys/*" --include "groups/*" --include "cluster/*" \
   --include "installed_apps.yml" --include "app_stores.yml" --include "app_templates/*" \
-  --include "app_icons/*" --include "proot_catalogs.yml" --include "browser_policies.yml" \
+  --include "proot_catalogs.yml" --include "browser_policies.yml" \
   --include "collaboration_profiles.yml" --include "vpn_profiles.yml" \
   --include "bakery/*" --include "branding/*" --include "dashboards/*"
 ```
 
-A file that is not there was never needed. If the cluster had a second node,
-copy the users' shared files too, from that node's `/storage`:
+A file that is not there was never needed. The icons uploaded for applications
+are in that node's `/storage`:
+
+```bash
+aws s3 sync /storage/sealskin_app_icons s3://records/prod/app_icons
+```
+
+If the cluster had a second node, copy the users' shared files too, from the
+same place:
 
 ```bash
 aws s3 sync /storage/sealskin_shared_store s3://records/prod/files
