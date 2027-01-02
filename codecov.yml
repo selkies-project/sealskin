@@ -1,0 +1,10 @@
+# Codecov: https://docs.codecov.com/docs/codecov-yaml
+# The client's tests upload their coverage from .github/workflows/ci.yml (flag client).
+
+coverage:
+  status:
+    project:
+      default:
+        # Which lines the tests that wait on a timer or a stand-in server reach differs
+        # by about 0.1 % between two runs of the same code: less than this is no change
+        threshold: 0.5%
