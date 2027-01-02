@@ -8,9 +8,11 @@ which grows the panels below. All of it is also plain YAML and text under
 `/config` (see [Configuration](configuration.md)); the panels and the files
 are two views of the same data, and hand edits are picked up live.
 
-There are two roles. **Administrators** can do everything, have no per-user
-settings (they always get the defaults, with storage and GPU enabled) and
-cannot be limited. **Users** launch and manage their own sessions and files
+There are two roles. **Administrators** can do everything and are under no
+limit. Of the [settings of a user](#users), only the application keys, the
+PRoot Apps catalog, and the collaboration profile apply to them, and whether
+the account is active; the rest stay at the defaults, with storage and GPU
+enabled. **Users** launch and manage their own sessions and files
 within the permissions set for them. The built-in administrator `admin`,
 who signs in with the root key on the web and with the first start's key
 file in the apps, cannot be deleted.
@@ -25,7 +27,8 @@ Config** wipes the client.
 
 ## Users
 
-**Create New User** takes a username (letters, digits, `_`, and `-`). In the
+**Create New User** takes a username (letters, digits, `_`, and `-`, at most
+128 of them, and not starting with `sealskin_`). In the
 web app, and wherever key files are off, that is all: the user signs in
 through the [identity provider or proxy](signin.md), and one who signs in
 before being created is created then, with the default settings; creating
@@ -37,7 +40,8 @@ and forgets the private key; paste a key when the user generated their own
 pair on the connection page and sent you the public half. The Admins tab,
 which makes key-file administrators, is there while key files are on;
 otherwise administrators come from the provider's group or a group's
-**Administrator** switch.
+**Administrator** switch. The form starts with **Allow GPU Access** off; a
+user made at a first sign-in has it on.
 
 Each user carries these settings, editable later:
 
@@ -50,6 +54,7 @@ Each user carries these settings, editable later:
 | **Allow Public File Sharing** | Enables share links from the file manager. Requires persistent storage. |
 | **Allow GPU Access** | Whether the launcher offers GPUs to this user. |
 | **Allow Sharing a GPU with Other Sessions** | Off gives each of the user's GPU sessions a GPU no other session is on. |
+| **Allow VPN Profiles** | Whether the user may start sessions through a [VPN profile](#vpn-profiles). On by default. |
 | **Allow Moving Home Directories Between Nodes** | The user may move their own home directories between the nodes of a [cluster](cluster.md), from the launcher. On by default: a user who has home directories can take them where they launch. |
 | **Allow Editing App Templates** | Opens the [App Templates](#app-templates) editor to a user who is not an administrator. They create, change, and delete templates, except for the `DOCKER_*` and `KUBERNETES_*` settings, which grant authority over the Docker host or the namespace: those keep the values an administrator gave them, and only an administrator deletes a template that carries any. The same holds for the session's user, password, and Selkies tokens, for the variables a container runs or loads code from as it starts (`S6_*`, `LD_*`, `FILE__*`, `BASH_ENV`, `SHELLOPTS`, `ENV`, `PATH`, `HOME`, `IFS`, and any name with characters other than letters, digits, `_`, `.`, and `-`), and for the template's session limits, which take the place of the users' own. |
 | **Harden Container**, **Harden Window Manager** | Force the base image presets `HARDEN_DESKTOP` and `HARDEN_OPENBOX` on every session the user starts, including apps a collaboration room swaps to, together with the Selkies values each preset sets: no file transfers, printing, command messages, or files and apps panels for the first; no window manager menus, key binds, or close button for the second; and no switch between the desktop and the application alone for either. They are applied after the [app template](#app-templates) and the app's own environment overrides, so neither can switch them back off. Leave them off to let the template decide. |
@@ -101,9 +106,9 @@ Shown to administrators; [Clusters](cluster.md) explains each part.
 
 * **Nodes**: every node with its roles, pool, load, and sessions, whether it
   is answering, and the controls to approve, suspend, move to a pool, or
-  remove it. **Add a node** issues a join code.
+  remove it. **Add a Node** issues a join code.
 * **Pools**: who may use each pool and what an hour in it costs.
-* **Store**: where the shared records are kept and whether it answers.
+* **Shared Records**: where the shared records are kept and whether it answers.
 * **Usage**: the weighted hours each user spent this day, week, or month.
 
 ## Branding
@@ -174,15 +179,20 @@ provider and a **Test** that asks the provider for its metadata and shows
 what came back; the reverse proxy headers; **Landing**, which sends a
 signed-out browser straight to a provider; and who a sign-in is (the username
 and groups claims, the administrator group, and how long a sign-in lasts). A
-field left empty is taken from each node's environment. The **Root Token**
-card says whether this node still takes the token, and warns when it does not
-and no identity provider group names administrators.
+field left empty is taken from each node's environment. The **Root Key**
+card says whether this node still takes the key, and warns when it does not
+and no identity provider group names administrators. **Reaching This Server**
+shows how browsers reach the server, and **Key Files** turns the key-file
+clients off. The extension and the mobile app have no such section: there
+these settings are under **Cluster**.
 
 ## Audit Log
 
 What was done on every node, by whom, newest first: sign-ins, launches and
 stops, and administrative changes. Search it, choose a day or a range, page
-through it, and export everything that matches as CSV or JSON.
+through it, and export everything that matches as CSV or JSON. Each node
+keeps its own log, one file a day under `node/audit/`, and deletes none:
+remove old days yourself.
 
 ## Admins
 
@@ -224,7 +234,7 @@ settings:
   to the store's icon, or to none for a manual app.
 * **Allowed Users** and **Allowed Groups**: comma-separated names, or `all`.
   An app is visible to a user when they are listed, their group is listed, or
-  either list says `all`.
+  either list says `all`. This holds for administrators too.
 * **Features**: GPU support, home directory mounting, URL opening, and file
   opening as declared by the store, which you can turn off for this install.
   GPU support covers the kinds the store declares, NVIDIA or Intel and AMD,
@@ -232,6 +242,10 @@ settings:
 * **Auto Update Image**: include this image in the hourly pull.
 * **Application Template**: the [template](#app-templates) whose environment
   is applied to every launch.
+* **Browser Policy**: the [policy](#browser-policies) every session starts
+  with.
+* **Custom Autostart Script**, for X11 and for Wayland: what the session
+  starts, in place of the store's script.
 
 Extra environment variables of one application are set through the
 [API](api.md); the dialog has no field for them and keeps those there are.
@@ -244,17 +258,22 @@ the port you enter, and honour the same environment variables.
 ## Installed Apps
 
 Every installed application with its source, image, and image status.
-**Check** compares the local image digest with the registry; **Pull** fetches
-the newest image and refreshes the app's cached autostart script. On
-Kubernetes, where nodes pull images themselves, **Pull** pins the registry's
-current digest for new sessions instead (see [Kubernetes](kubernetes.md#images)). **Edit**
+**Check**, on an app that does not update by itself, compares the local image
+digest with the registry, and where there is a newer one offers **Pull Latest
+Image**, which fetches it and refreshes the app's cached autostart script. On
+Kubernetes, where nodes pull images themselves, **Pull Latest Image** pins the
+registry's current digest for new sessions instead (see
+[Kubernetes](kubernetes.md#images)). **Edit**
 reopens the install dialog. Deleting an app removes its uploaded icon and does
 not stop its running sessions. A private registry, and a mirror every image is pulled through,
 are set up on the node ([Registries and proxies](registries.md)).
 
-With `SEALSKIN_AUTO_UPDATE_APPS` enabled (the default) a background job pulls
-every auto-updating app's image once an hour, refreshes the store caches, and
-prunes dangling images. Running sessions keep their container; the new image
+With `SEALSKIN_AUTO_UPDATE_APPS` enabled (the default) a background job runs
+every `SEALSKIN_AUTO_UPDATE_INTERVAL_SECONDS`, an hour unless set. It pulls
+every auto-updating app's image, refreshes the stores and the autostart
+scripts, updates the [PRoot Apps catalogs](#proot-apps) set to **Auto
+update**, and removes dangling images and unused web clients. With the setting
+off, none of this happens by itself. Running sessions keep their container; the new image
 is used by the next launch.
 
 Installed apps are stored as a **reference to the store entry plus your
@@ -480,9 +499,9 @@ leaves just the values a template sets. The cards:
 
 The list of variables comes from `template_schema.yml` on the server, so a
 new image option is a server change and never needs a client update. The
-per-app environment overrides from the install dialog are applied after the
-template, so the more specific setting wins; the user-level hardening
-switches are applied after both.
+environment variables of one application, set through the [API](api.md), are
+applied after the template, so the more specific setting wins; the user-level
+hardening switches are applied after both.
 
 Templates written before the Selkies variables were renamed keep working:
 `SELKIES_H264_*` keys, `SELKIES_IS_MANUAL_RESOLUTION_MODE`, the three
@@ -509,7 +528,8 @@ own name, icon, autostart script, and, most usefully, a pre-populated home
 directory. The base is an installed app or one the [Bakery](#bakery) baked,
 whose baked image the meta-app then runs. Choose the base app, name the new
 one, upload an icon, optionally paste an autostart script (the Wayland and X11 variants are separate), and
-pick who may use it, then **Save & Launch Customization Session**.
+pick who may use it, then **Save & Launch Customization Session**. The iOS app
+does not show the laboratory.
 
 That session runs the base app with the meta-app's **home template** mounted
 read-write. Configure the application, sign in to services, place files,
@@ -587,7 +607,8 @@ that already started keeps the ones it has.
 Anything else, a command of your own or a Dockerfile instruction, is written
 in developer mode.
 
-A step can be left out of the build with the eye, without deleting it.
+A step can be left out of the build with the eye, without deleting it. A
+recipe takes at most 64 files of 64 MiB each.
 
 **Developer** mode is the Dockerfile itself, built exactly as written; it
 starts from what the steps rendered. The application's image is the build
@@ -599,8 +620,8 @@ are rendered and put at the cursor. Under the text the page says what a session
 would not survive (a last stage that is not the application's image, a
 `USER` other than root, a replaced `ENTRYPOINT`, files under `/config`) and
 what the node's builder does not read: builds use Docker's classic builder,
-so BuildKit's `RUN --mount`, `COPY --chmod`, and here-documents are refused.
-These are warnings, and the build is yours to run.
+so BuildKit's `RUN --mount`, `COPY --chmod`, and here-documents fail there.
+The page only warns: you can build anyway.
 
 **Build a trial** builds the draft on the node the page is served from and
 shows the builder's output as it comes. It changes nothing users run. When
@@ -636,7 +657,7 @@ application in the list changes both later without baking, and baking into it
 again keeps them.
 
 A baked image is rebuilt whenever its application's image is pulled again,
-by the auto-update job or **Pull Latest**, and the rotate button in the list
+by the auto-update job or **Pull Latest Image**, and the rotate button in the list
 bakes from scratch to take the distribution's current packages. When a build
 fails, sessions keep running the last image that built and the list shows
 **Failed** with the builder's output one click away; an application whose
@@ -673,8 +694,9 @@ id>:<key>`. In a cluster every node builds a recipe when it sees the record,
 or at the first launch there when it has not pulled the application's image
 yet, and the list shows the state of the image on each node under this
 node's. A baked application's icon, like any uploaded icon, is shared by the
-nodes. A build is given no registry credential: it starts from the
-image the node already pulled. The Bakery needs the Docker provider; on
+nodes. A build starts from the application's image the node already pulled,
+and pulls the images of other stages with the credentials in
+`/config/.docker/config.json`. The Bakery needs the Docker provider; on
 Kubernetes the tab says so and recipes cannot be saved.
 
 ## Sessions
@@ -693,8 +715,10 @@ At start-up the server detects GPUs on the host:
   that node at boot, and the kernel parameter `nvidia-drm.modeset=1`, without
   which sessions render in software. Where the driver runs without that
   parameter or is older, the node says so in its log and on the dashboard.
-  Under Podman a session gets the GPU as a CDI device instead, which needs a
-  CDI spec on the host ([Podman](podman.md)).
+  Under Podman, and under Docker without the `nvidia` runtime, a session gets
+  the GPU as a CDI device instead, which needs a CDI spec on the host
+  ([Podman](podman.md)). Where Docker has neither the runtime nor a CDI device
+  for them, NVIDIA GPUs are not offered, and the dashboard says so.
 * **DRI3** devices (Intel, AMD, and others) through `/dev/dri`. The render
   node is passed into the container and exported as `DRI_NODE`, and as
   `ATTACHED_DEVICES_PERMS`, by which the image gives its user the node's
