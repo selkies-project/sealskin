@@ -177,6 +177,8 @@ pub struct Pushes {
     pub asked: AtomicU64,
     /// How many of them the last table pushed answers, and whether every container took it.
     pub done: tokio::sync::Mutex<(u64, bool)>,
+    /// Whether a table that was not taken is to be pushed again.
+    pub again: std::sync::atomic::AtomicBool,
 }
 
 /// Every room with a socket open, and what the rooms share.

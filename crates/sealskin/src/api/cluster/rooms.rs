@@ -67,10 +67,43 @@ fn text<'a>(data: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     data.get(name).and_then(Value::as_str)
 }
 
+/// After how long each a table that a container did not take is pushed again, until one is taken.
+const PUSH_AGAIN: [u64; 6] = [1, 2, 5, 10, 20, 40];
+
 /// Push the current token table to every container of a session, and whether each took it. One
-/// push follows the other, so that none puts an older table back over a newer one; those asked
-/// for meanwhile are answered by one.
+/// that was not taken is pushed again for a while, since the table before it may give the stream
+/// to somebody who has it no more.
 pub(super) async fn broadcast_token_state(app: &Shared, session_id: &str) -> bool {
+    let taken = push_in_turn(app, session_id).await;
+    if !taken {
+        let pushes = app.rooms.pushes(session_id);
+        if !pushes.again.swap(true, Ordering::SeqCst) {
+            let (app, session_id) = (app.clone(), session_id.to_owned());
+            tokio::spawn(async move {
+                for seconds in PUSH_AGAIN {
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    // Let go of before the push, so that one that fails meanwhile is not left out.
+                    pushes.again.store(false, Ordering::SeqCst);
+                    if push_in_turn(&app, &session_id).await
+                        || pushes.again.swap(true, Ordering::SeqCst)
+                    {
+                        return;
+                    }
+                }
+                pushes.again.store(false, Ordering::SeqCst);
+                log::warn!("[{session_id}] A container of the room does not take its tokens.");
+            });
+        }
+    }
+    taken
+}
+
+/// One push follows the other, so that none puts an older table back over a newer one; those
+/// asked for meanwhile are answered by one.
+async fn push_in_turn(app: &Shared, session_id: &str) -> bool {
+    if session(app, session_id).is_none() {
+        return true;
+    }
     let pushes = app.rooms.pushes(session_id);
     let asked = pushes.asked.fetch_add(1, Ordering::SeqCst) + 1;
     let mut done = pushes.done.lock().await;
@@ -1521,7 +1554,7 @@ fn same_session(app: &Shared, session_id: &str, access_token: &Value) -> bool {
 }
 
 /// Restart one app's container inside the session; the room is told where it was the active one.
-async fn restart_app(
+pub(in crate::api) async fn restart_app(
     app: &Shared,
     session_id: &str,
     target: &str,
@@ -1548,6 +1581,8 @@ async fn restart_app(
             active_name = Some(record.get("app_name").cloned().unwrap_or(Value::Null));
         }
     });
+    // It started with the table of then, and who came or went meanwhile is not in that.
+    broadcast_token_state(app, session_id).await;
     if let Some(app_name) = active_name {
         super::super::sessions::save_sessions(app).await;
         app.rooms.broadcast(
@@ -2211,6 +2246,12 @@ mod tests {
             crate::kubernetes::tests::Answer::Json(200, json!({}))
         }))
         .await;
+        at_stand(app, &stand);
+        stand
+    }
+
+    /// Have the session's container answer at `stand`.
+    fn at_stand(app: &Shared, stand: &crate::kubernetes::tests::Stand) {
         let port: u16 = stand
             .base
             .rsplit(':')
@@ -2221,7 +2262,6 @@ mod tests {
             record.insert("ip".into(), json!("127.0.0.1"));
             record.insert("port".into(), json!(port));
         });
-        stand
     }
 
     /// The token tables pushed to `stand`, oldest first.
@@ -2952,6 +2992,41 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert!(may_stream(&viewer(&app, "v1")));
         assert!(!may_stream(&viewer(&app, "v2")));
+    }
+
+    #[tokio::test]
+    async fn a_table_a_container_did_not_take_is_pushed_again() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let tried = std::sync::Arc::new(AtomicU8::new(0));
+        let tries = tried.clone();
+        // It fails the two pushes that come first.
+        let stand = crate::kubernetes::tests::Stand::start(std::sync::Arc::new(move |_: &_| {
+            let status = if tries.fetch_add(1, Ordering::SeqCst) < 2 {
+                500
+            } else {
+                200
+            };
+            crate::kubernetes::tests::Answer::Json(status, json!({}))
+        }))
+        .await;
+        at_stand(&app, &stand);
+        assert!(!broadcast_token_state(&app, SESSION).await);
+        assert!(!broadcast_token_state(&app, SESSION).await);
+        set_viewer(&app, SESSION, "v2", "admitted", json!(false));
+        let last = async {
+            while pushed(&stand)
+                .last()
+                .is_none_or(|table| table.get("v2").is_some())
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), last)
+            .await
+            .expect("pushed again");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!app.rooms.pushes(SESSION).again.load(Ordering::SeqCst));
     }
 
     #[tokio::test]

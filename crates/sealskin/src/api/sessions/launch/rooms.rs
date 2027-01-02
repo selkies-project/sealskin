@@ -203,6 +203,23 @@ async fn a_room_swap_keeps_a_home_only_where_a_first_launch_would() {
 }
 
 #[tokio::test]
+async fn a_restarted_application_is_told_who_has_the_stream_by_then() {
+    let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
+    let (_stand, app) = server(dir.path(), &fake, &json!({}), None).await;
+    let home = new_ephemeral_dir(&app, "").expect("a directory");
+    seed(&app, &home, None);
+    crate::api::cluster::restart_app(&app, "s", "app-1", None)
+        .await
+        .expect("restarted");
+    assert_ne!(
+        live(&app, "container_registry")["app-1"]["instance_id"],
+        "c1"
+    );
+    let pushes = app.rooms.pushes("s");
+    assert!(pushes.asked.load(std::sync::atomic::Ordering::SeqCst) > 0);
+}
+
+#[tokio::test]
 async fn every_cleanroom_home_of_a_room_lives_until_the_session_ends() {
     let (fake, dir) = (Fake::default(), tempfile::tempdir().expect("a directory"));
     let settings = json!({ "persistent_storage": true });
