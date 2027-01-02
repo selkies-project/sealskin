@@ -134,7 +134,7 @@ What the keys may do is set per user and group, under the same rules as the
 | **Apps that may use application keys** | Which of the Chrome extension, the Firefox add-on, the Android app, the iOS app, and anything else may use the user's keys. Each app names itself in the `X-SealSkin-App` header and nothing checks the name: this is a convenience, not a lock. A group that names any apps narrows the user's own list to those. |
 | **Days an application key lives** | The longest lifetime a user may choose when making a key; the default sets none, and a key then never expires. |
 | **Hours after the last web sign-in at which application keys sleep** | A dormancy rule: when the user's last web sign-in is older than this, their keys sleep until they sign in on the web again. |
-| **Application Keys Sleep When the Web Sign-In Ends** | The other dormancy rule: the keys work while the web sign-in the provider or the proxy granted lasts, by its own clock, and sleep as soon as it ends, as when the provider announces a logout. |
+| **Application Keys Sleep When the Web Sign-In Ends** | The other dormancy rule: the keys work while the web sign-in the provider or the proxy granted lasts, by its own clock, and sleep as soon as it ends, as when the provider announces a logout. Signing out of the web app does not do it: the keys then work until the sign-in would have ended. |
 
 A sleeping key answers `dormant`. The app shows **Sign in on the web** and
 opens the web app with `?wake=1`; the sign-in there, or the browser's
@@ -197,12 +197,13 @@ classical one while the provider moves over, and each is tried in turn; where
 none made a signature, the metadata is read again, once a minute at most, so a
 signing key the provider exchanged is taken without a restart. A
 logout request by redirect may name an ML-DSA `SigAlg` as well. The sign-in
-lasts until the assertion's `SessionNotOnOrAfter`, or until the provider sends
-a signed logout request.
+lasts until the assertion's `SessionNotOnOrAfter`, or, where the provider
+sends none, for `SEALSKIN_SSO_MAX_AGE_SECONDS`, and ends sooner when the
+provider sends a signed logout request.
 
 Both protocols reuse the provider's own session, so a user signed in there
 goes straight through. `SEALSKIN_SSO_FORCE_LOGIN=true` makes the provider ask
-for credentials every time. Every sign-in ends after
+for credentials every time. Every sign-in through a provider ends after
 `SEALSKIN_SSO_MAX_AGE_SECONDS` at the latest.
 
 ## A reverse proxy that signs users in
@@ -233,8 +234,9 @@ UserInfo endpoint, and a SAML attribute is named by its `Name` or its
 `FriendlyName`. Where both protocols are set up and name them differently,
 `SEALSKIN_SAML_USERNAME_ATTRIBUTE` and `SEALSKIN_SAML_GROUPS_ATTRIBUTE` name
 the SAML attributes on their own.
-It has to be a valid SealSkin user name (letters, digits, `_`, `-`); choose a
-claim users cannot set for themselves at the provider.
+It has to be a valid SealSkin user name (letters, digits, `_`, `-`, at most
+128 of them, and not starting with `sealskin_`); choose a claim users cannot
+set for themselves at the provider.
 
 Who may sign in at all is the provider's rule, not SealSkin's: an access
 policy at Authelia or Authentik, the organizations in Dex's connector, the
@@ -265,11 +267,13 @@ keeps strangers out.
 
 These settings can also be written for the whole cluster, in the dashboard
 under **Sign In**, where they take precedence over each node's
-environment. Each card there has a list of providers that fills in what
-is the same for everyone who uses that provider, and a **Test** that asks the
-provider, or checks the proxy, with what was saved. The client secret is
-better left in the environment of the nodes that sign users in: what the
-dashboard writes goes to the shared store.
+environment. The OpenID Connect card has a list of providers, each with a hint
+for its settings; the list on the reverse proxy card fills in the headers of
+the provider chosen. OpenID Connect, SAML, and the reverse proxy each have a
+**Test**, which saves the card and then asks the provider, or checks the
+proxy. The client secret is better left in the environment of the nodes that
+sign users in: what the dashboard writes goes to the shared store, encrypted
+only where `SEALSKIN_STORE_KEY` is set.
 
 When a sign-in ends, by signing out, by a logout at the provider, or because
 the provider no longer lets the user in, the web app is gone and the sessions
@@ -296,7 +300,11 @@ administrator or `admin` is refused.
 
 ## When somebody leaves
 
-The web app follows the provider within a minute. An application key goes by
+With an OpenID Connect sign-in that holds a refresh token, an open web app
+follows the provider within a minute, and behind a reverse proxy it follows
+the proxy at every request. With SAML, or without a refresh token, it keeps
+the groups of the sign-in until the sign-in ends or the provider sends a
+logout. An application key goes by
 the groups the server last kept for its user, and how old those may be depends
 on the web sign-in:
 
@@ -336,10 +344,10 @@ granted here as well as there.
 
 A user the sign-in creates who lands in no group is **held**: signed in, but
 told to wait for an administrator and refused everything else. The dashboard
-marks such users **Awaiting a group** in the Users table, and **Approve**
-opens the groups to place them in, with the groups the provider named shown
-beside, as does the provider naming a group of theirs, or
-`SEALSKIN_SSO_ADMIN_GROUP`, from then on. Approved with no group chosen, the
+marks such users **Awaiting a group** in the Users table. **Approve** asks
+which groups to place them in and shows the groups the provider named. A user
+is also let in, with no approval, once the provider names a group that is
+theirs here, or `SEALSKIN_SSO_ADMIN_GROUP`. Approved with no group chosen, the
 user is in `default` (see [The default group](#the-default-group)). With
 `SEALSKIN_SSO_HOLD_NEW_USERS=false` a new user is put in `default` at once;
 users held before stay held until approved, so turning the setting off lets
@@ -365,9 +373,10 @@ no group, where `all` reaches everyone. No group file may be named `default`,
 A user's own settings apply while the user is in no group (`default`). A user
 in groups gets each setting from the groups that set it:
 
-* A **switch** (active, persistent storage, public sharing, GPU, GPU sharing,
-  template editing, moving home directories, administrator, and the two
-  hardening switches) takes its restricting value when any group gives it
+* A **switch** (active, administrator, persistent storage, public sharing,
+  GPU, GPU sharing, VPN profiles, template editing, moving home directories,
+  application keys and whether they sleep with the web sign-in, the three home
+  page switches, and the two hardening switches) takes its restricting value when any group gives it
   that. One group that denies the GPU outweighs any number that allow it; one
   group that turns hardening on outweighs any that turn it off.
 * A **limit** takes the smallest value any group sets.
