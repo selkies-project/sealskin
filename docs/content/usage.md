@@ -16,13 +16,15 @@ The toolbar icon opens the launcher. Its tabs:
 
 * **Launch New** lists the applications you may use. For a link, the ones that
   declare URL support come first under **Recommended**, and for a file the
-  ones registered for its extension, with the rest under **All apps**. A search
-  box narrows long lists.
-* **Active Sessions** shows your running sessions with **Re-open**, **Stop**,
-  and **Send File** (drop a file into a running session's `Desktop/files`).
+  ones registered for its extension, with the rest under **All applications**.
+  A search box narrows long lists.
+* **Active Sessions**, there while you have sessions running, shows each with
+  **Re-open** and **Stop**. Where you arrived with a file, **Send File** takes
+  the place of **Re-open** and puts the file into the session's
+  `Desktop/files`.
 * **Manage Files** opens the [file manager](#the-file-manager).
 * **Upload to Storage** appears when you arrived with a file and would rather
-  keep it than open it: it goes straight into a home directory.
+  keep it than open it: it goes straight into your shared files.
 * **Upload Files** opens a page where you can drag a local file in and
   continue to the launcher with it.
 
@@ -37,7 +39,7 @@ Selecting an application reveals the launch options it supports:
 | **Collaborative Session** | Starts the app inside a [collaboration room](#collaboration-rooms) instead of a plain session. |
 | **Wayland Mode** | Runs the container's Wayland compositor (the default) rather than the X11 session. Applications that misbehave under Wayland can be launched with it off. |
 | **Open file on launch** | For files: whether the application should open the file immediately, or just receive it in `Desktop/files`. |
-| **Save these launch options** | Remembers the application and options for this trigger: the toolbar button, "all URLs", or this file extension. The next time, the launcher comes up with them filled in. Saved choices are listed under **Pinned Behavior** in the options page, where they can be removed. |
+| **Save options for all URLs**, **Save options for .pdf files** | Remembers the application and options for links, or for files with that extension. The next time, the launcher comes up with them filled in. Launches from the toolbar button are always remembered. What you saved for links and files is listed under **Pinned Behavior** in the options page, where it can be removed. |
 
 The client also sends your browser's time zone, so clocks inside the session
 match yours.
@@ -58,7 +60,7 @@ The extension adds a **SealSkin Isolation** group to the context menu:
 | **Open Link in SealSkin** | links | The URL, to an app with URL support (a browser, typically). |
 | **Open Link Target as File in SealSkin** | links | The extension downloads the target itself and offers it as a file, so the file never touches your disk. |
 | **Send Media to SealSkin** | images, video, audio | The media file, fetched the same way. |
-| **Search for "…" in SealSkin** | selected text | A search URL built from the search engine chosen on the connection page (Google by default). |
+| **Search for "…" in SealSkin** | selected text | A search URL built from the search engine chosen under **Configuration** in the options page (Google by default). |
 | **Send Next Download to SealSkin** | the page | Arms the interceptor (see below). Chrome only. |
 
 Each of these opens the launcher with the context already filled in, and
@@ -72,9 +74,9 @@ shows the progress.
 
 **Send Next Download to SealSkin** puts a `…` badge on the toolbar icon and
 watches for one minute. The next download the browser starts is cancelled
-before it is written to disk, and the launcher opens with that file's URL so
-the server fetches it into a session instead. This needs the Chrome
-`downloads` API and is not available in Firefox or on mobile.
+before it is written to disk, and the launcher opens with that file: the
+extension fetches it itself and uploads it into a session. This needs the
+Chrome `downloads` API and is not available in Firefox or on mobile.
 
 ## Sessions
 
@@ -128,15 +130,16 @@ case every session is a cleanroom.
 **Manage Files** in the launcher, or **Files** in the options page, opens a
 file manager over your home directories and shared files. It can:
 
-* browse and search, with paging for large directories,
+* browse, with paging for large directories, and filter the page shown by name,
 * upload files and whole folders, by button or by dropping them on the page,
 * create folders and delete files (deletion runs in the background and reports
   when it is done),
 * download a file (in Chrome the extension streams it chunk by chunk through
   the encrypted API; on mobile it is saved to the app and opened with the
   system viewer),
-* **open** a file in an application: the launcher opens with the server-side
-  file as its context and the app gets it without another upload,
+* **open** a file of your shared files in an application: the launcher opens
+  with the server-side file as its context and the app gets it without another
+  upload,
 * **share** a file publicly, if your account allows it.
 
 A public share copies the file into public storage and returns a URL of the
@@ -206,8 +209,8 @@ and dashboard in an ordinary tab. It has no configuration file and keeps no
 key. [Sign in](signin.md) with what the administrator set up: **Sign In with
 OpenID Connect** or **Sign In with SAML** takes you to your organization's
 identity provider and back, a reverse proxy that signs you in opens the app
-signed in, and the built-in administrator `admin` uses the root key at `/#root`. The
-dashboard shows who you are signed in as and has **Sign out**; a logout at
+signed in, and the built-in administrator `admin` uses the root key at `/#root`.
+**Settings** shows who you are signed in as and has **Sign out**; a logout at
 the identity provider ends the sign-in as well.
 
 Signing out ends the sign-in and leaves your sessions running. A session has
@@ -216,7 +219,7 @@ or its address, without a sign-in, until it stops. On a computer you share,
 **Stop** your sessions before you sign out.
 
 The web app fills the window. A rail on the left (a tab bar at the bottom of
-a phone) moves between **Home**, **Files**, and the dashboard, and shows who
+a phone) moves between **Home**, **Files**, and **Settings**, and shows who
 is signed in. Your avatar opens your profile: how you are signed in and until
 when, the groups you are in and the ones your identity provider or proxy
 named, what your settings let you do, your limits with what is used of them,
@@ -259,24 +262,25 @@ not, or launches one. Bookmark it, or install it from the browser's menu as
 an app of its own, one per application; a session's own page offers the
 same install, for the session's options.
 
-Unless the administrator turned session isolation off, a session has an
-address apart from the web app's. If the launcher then says the browser
-cannot reach it, the administrator has to give the server
+Where the administrator turned session isolation on, a session has an address
+apart from the web app's. If the launcher then says the browser cannot reach
+it, the administrator has to give the server
 [names for sessions](reverse-proxy/index.md#session-isolation).
 
 On a [cluster](cluster.md) the launcher has a **Where** choice: leave it on
 **Automatic**, or pick a pool or a node. Each home directory shows the node
 that holds it, and a session using it starts there. Where the administrator
-allows, **Move storage** moves a home directory to another node once no
-session is using it. A line under the launcher shows what is left of a time
-allowance.
+allows, **Move** under **Settings**, **Home Directories** moves a home
+directory to another node once no session is using it; the launcher of the
+extension and the mobile apps has **Move storage** for it. A time allowance
+shows under the search box, as the hours used of the hours given.
 
 In place of the context menu:
 
-* **The bookmarklets.** The dashboard's **SealSkin in This Browser** card has
-  two links to drag to your bookmarks bar. **Send to SealSkin** opens the page
-  you are on in SealSkin, or searches for the text you selected. **Pick for
-  SealSkin** waits for your next click: click a link to open that link in
+* **The bookmarklets.** The **SealSkin in This Browser** card under
+  **Settings** has two links to drag to your bookmarks bar. **Send to
+  SealSkin** opens the page you are on in SealSkin, or searches for the text
+  you selected. **Pick for SealSkin** waits for your next click: click a link to open that link in
   SealSkin, or an image, video, or audio to send the file; Shift-click a link
   to send the file it leads to. A picked file is fetched by the page you are
   on, with your sign-in on that site, so it works for files only that site can
@@ -292,27 +296,32 @@ In place of the context menu:
   text, and files to, and on a desktop it is offered to **open** the file types
   your installed applications open.
 
-Sessions open in tabs of their own. While the web app's tab stays open,
-**Re-open** brings a session's tab forward and **Stop** closes it; after the
-web app is reloaded, and always in Safari, which lets the web app keep no
-hold on the tab, **Re-open** opens the session in a new tab. Where the web app
-cannot close the tab (Safari, and Chrome for a session at an address of its
-own), the tab closes itself a few seconds after **Stop**, when its page
-reconnects to the stopped session, or says the session stopped where the
-browser does not let a page close its tab.
+A session launched with **Open in a new tab** has a tab of its own. While the
+web app's tab stays open, **Open** brings that tab forward and **Stop** closes
+it; after the web app is reloaded, and always in Safari, which lets the web app
+keep no hold on the tab, **Open** takes you to the session in the web app's own
+tab. Where the web app cannot close the tab (Safari, and Chrome for a session
+at an address of its own), the tab closes itself a few seconds after **Stop**,
+when its page reconnects to the stopped session, or says the session stopped
+where the browser does not let a page close its tab.
 
-Each session opens at an address of its own (see
-[Session origins](configuration.md#session-origins)), which keeps its pages
-away from the web app and from other sessions altogether: session tabs get no
-link back to the web app, it cannot be framed, and nothing a session's page
-does can use your sign-in.
+By default a session opens at `/<session id>/` on the web app's own address,
+served from the server's copy of the application's web client, so the script of
+that client runs with your sign-in. With
+[session isolation](configuration.md#session-origins) each session opens at an
+address of its own, which keeps its pages away from the web app and its
+sign-in. Session tabs get no link back to the web app, and it cannot be framed,
+in either case.
 
 ## The options page
 
-The extension's options page (and the dashboard of the app and the web app)
-is where the client configuration lives, alongside the account-level views:
+The extension's options page (**Settings** in the apps and the web app) is
+where the client configuration lives, alongside the account-level views:
 **Configuration** (connection, export your config file for another device,
 log out), **Home Directories**, **Active Sessions**, and **Pinned Behavior**.
+**Pinned Behavior** is for the extension and the mobile apps, since the web app
+remembers launch options per application. The web app also has **Application
+Keys**, where you make the [keys](signin.md#application-keys) of your devices.
 A connection made with an application key exports a file that carries the
 key, which another device imports on its connection page.
 Administrators see the management panels described in
