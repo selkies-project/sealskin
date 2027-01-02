@@ -206,7 +206,7 @@ async fn push_tokens(app: &Shared, session_id: &str) -> bool {
 
 /// Tell every participant that the session ended, and drop the room.
 pub(in crate::api) fn notify_session_ended(app: &Shared, session_id: &str) {
-    app.rooms.drop_pushes(session_id);
+    app.rooms.drop_session(session_id);
     if app.rooms.held().contains_key(session_id) {
         log::info!("[{session_id}] Broadcasting session termination to room.");
         app.rooms
@@ -615,6 +615,11 @@ pub(super) async fn room_socket(
     if super::super::sessions::owner_may_use(&app, &data).is_err() {
         return refused_socket();
     }
+    // Before the socket is accepted: the page then tries again, each time later.
+    let allowances = app.rooms.allowances(&session_id, &token);
+    if !allowed(&allowances).joins.take(1.0) {
+        return (StatusCode::SERVICE_UNAVAILABLE, "").into_response();
+    }
     let Some(on_upgrade) = request
         .extensions_mut()
         .remove::<hyper::upgrade::OnUpgrade>()
@@ -651,6 +656,15 @@ pub(super) async fn room_socket(
         answer.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
     }
     response
+}
+
+/// A participant's allowances, held.
+fn allowed(
+    allowances: &std::sync::Mutex<collaboration::Allowances>,
+) -> std::sync::MutexGuard<'_, collaboration::Allowances> {
+    allowances
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// How long a viewer who left a room without a limit keeps the stream, for a connection that was
@@ -760,17 +774,6 @@ fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
 const MESSAGE_MAX: usize = 1024 * 1024;
 /// The largest text acted on: a chat message repeats what it replies to, to everyone in the room.
 const TEXT_MAX: usize = 64 * 1024;
-
-/// The messages a socket may send at once, and a second from then on. Each is told to everyone, so
-/// those past it wait, and whatever the socket sends after them.
-const MESSAGES: (f64, f64) = (60.0, 10.0);
-/// The chat messages of them.
-const CHATS: (f64, f64) = (10.0, 2.0);
-/// The media packets, some times what a camera and a microphone send, and some seconds of them at
-/// once, as come after a stall. Those past it are dropped.
-const PACKETS: (f64, f64) = (1000.0, 300.0);
-/// The bytes of them.
-const MEDIA_BYTES: (f64, f64) = (4.0 * 1024.0 * 1024.0, 1024.0 * 1024.0);
 
 /// How long a socket whose close the server sent waits for the client's.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -974,9 +977,11 @@ async fn serve<S>(
     let mut writer = writer;
     let mut closing = false;
     let mut parted = None;
-    let allowance = |(burst, a_second)| collaboration::Allowance::new(burst, a_second);
-    let (mut messages, mut chats) = (allowance(MESSAGES), allowance(CHATS));
-    let (mut packets, mut media_bytes) = (allowance(PACKETS), allowance(MEDIA_BYTES));
+    let allowances = app.rooms.allowances(&session_id, &token);
+    let in_place = || {
+        app.rooms
+            .holds(&session_id, is_viewer.then_some(token.as_str()), id)
+    };
     loop {
         client.store(HEARD, Ordering::Relaxed);
         let message = if closing {
@@ -1005,10 +1010,7 @@ async fn serve<S>(
             break;
         }
         // Closed by the server, or its place taken: nothing it sends reaches the room any more.
-        if !app
-            .rooms
-            .holds(&session_id, is_viewer.then_some(token.as_str()), id)
-        {
+        if !in_place() {
             let parted = parted.get_or_insert_with(|| tokio::time::Instant::now() + CLOSE_GRACE);
             if tokio::time::Instant::now() >= *parted {
                 break;
@@ -1049,12 +1051,20 @@ async fn serve<S>(
                 break;
             }
             let action = action.as_deref();
-            let mut wait = messages.owe(1.0);
-            if action == Some("send_chat_message") {
-                wait = wait.max(chats.owe(1.0));
-            }
+            let wait = {
+                let mut allowances = allowed(&allowances);
+                let wait = allowances.messages.owe(1.0);
+                if action == Some("send_chat_message") {
+                    wait.max(allowances.chats.owe(1.0))
+                } else {
+                    wait
+                }
+            };
             if !wait.is_zero() {
                 tokio::time::sleep(wait).await;
+                if !in_place() {
+                    continue;
+                }
             }
             let readonly = is_viewer
                 && viewer_of(&app)
@@ -1112,7 +1122,11 @@ async fn serve<S>(
                 );
                 continue;
             }
-            if !packets.take(1.0) || !media_bytes.take(bytes.len() as f64) {
+            let within = {
+                let mut allowances = allowed(&allowances);
+                allowances.packets.take(1.0) && allowances.media_bytes.take(bytes.len() as f64)
+            };
+            if !within {
                 continue;
             }
             if bytes.get(..8) != Some(public_id.as_bytes()) || !collaboration::is_media(&bytes) {
@@ -3068,7 +3082,7 @@ mod tests {
         let started = std::time::Instant::now();
         let hearing = async {
             let mut heard = 0.0;
-            while heard < CHATS.0 + 4.0 {
+            while heard < 14.0 {
                 let told = next_json(&mut other).await;
                 if told["type"] == "chat_message" {
                     assert_eq!(told["replyTo"], Value::Null);
@@ -3077,8 +3091,58 @@ mod tests {
             }
         };
         tokio::join!(sending, hearing);
-        let least = Duration::from_secs_f64(4.0 / CHATS.1).mul_f64(0.9);
+        // Ten at once, and two a second from then on.
+        let least = Duration::from_secs_f64(4.0 / 2.0).mul_f64(0.9);
         assert!(started.elapsed() >= least, "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn another_connection_brings_no_allowance_of_its_own() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (mut other, _other_served) = join(&app, "v2");
+        let started = std::time::Instant::now();
+        let sending = async {
+            for _ in 0..3 {
+                let (mut one, _served) = join(&app, "v1");
+                until_state(&mut one).await;
+                for _ in 0..5 {
+                    let chat = json!({ "action": "send_chat_message", "message": "again" });
+                    one.send(Message::text(chat.to_string()))
+                        .await
+                        .expect("sent");
+                }
+                let mut own = 0;
+                while own < 5 {
+                    own += usize::from(next_json(&mut one).await["type"] == "chat_message");
+                }
+            }
+        };
+        let hearing = async { while next_json(&mut other).await["type"] != "never" {} };
+        tokio::select! { () = sending => {}, () = hearing => {} }
+        let least = Duration::from_secs_f64(5.0 / 2.0).mul_f64(0.9);
+        assert!(started.elapsed() >= least, "{:?}", started.elapsed());
+
+        let socket = vec![
+            ("x-sealskin-secret", app.proxy_secret.clone()),
+            ("upgrade", "websocket".to_owned()),
+            ("connection", "upgrade".to_owned()),
+            ("sec-websocket-version", "13".to_owned()),
+            ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==".to_owned()),
+        ];
+        let connect = async |token: &str| {
+            let path = format!("/ws/room/{SESSION}?token={token}");
+            super::super::super::tests::call_full(&app, "GET", &path, &socket, "")
+                .await
+                .0
+        };
+        let mut answers = Vec::new();
+        for _ in 0..30 {
+            answers.push(connect("v1").await);
+        }
+        assert_ne!(answers[0], StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(answers[29], StatusCode::SERVICE_UNAVAILABLE);
+        assert_ne!(connect("v2").await, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -3110,7 +3174,7 @@ mod tests {
             }
         };
         tokio::join!(sending, hearing);
-        let most = PACKETS.0 + PACKETS.1 * started.elapsed().as_secs_f64();
+        let most = 1000.0 + 300.0 * started.elapsed().as_secs_f64();
         assert!(relayed >= 500, "{relayed}");
         assert!(f64::from(relayed) <= most, "{relayed} past {most}");
     }

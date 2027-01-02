@@ -190,6 +190,7 @@ pub struct Rooms {
     pub endpoints: Mutex<HashMap<String, String>>,
     pushes: Mutex<HashMap<String, std::sync::Arc<Pushes>>>,
     left: Mutex<HashMap<String, u64>>,
+    allowances: Mutex<HashMap<String, HashMap<String, SharedAllowances>>>,
     next: AtomicU64,
 }
 
@@ -255,8 +256,30 @@ impl Rooms {
             .clone()
     }
 
-    /// Forget a session's pushes, once it has ended.
-    pub fn drop_pushes(&self, session_id: &str) {
+    /// What one participant may send, the same over every connection of theirs. Those of others
+    /// who are gone and could start afresh are forgotten.
+    pub fn allowances(&self, session_id: &str, token: &str) -> SharedAllowances {
+        let mut all = self
+            .allowances
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let room = all.entry(session_id.to_owned()).or_default();
+        room.retain(|_, held| {
+            std::sync::Arc::strong_count(held) > 1
+                || !held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_full()
+        });
+        room.entry(token.to_owned()).or_default().clone()
+    }
+
+    /// Forget a session's pushes and allowances, once it has ended.
+    pub fn drop_session(&self, session_id: &str) {
+        self.allowances
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(session_id);
         self.pushes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -494,6 +517,12 @@ impl Allowance {
         }
     }
 
+    /// Whether all of it is there, as in a new one.
+    fn is_full(&mut self) -> bool {
+        self.refill();
+        self.left >= self.burst
+    }
+
     fn refill(&mut self) {
         let now = std::time::Instant::now();
         let gained = now.duration_since(self.at).as_secs_f64() * self.a_second;
@@ -516,6 +545,51 @@ impl Allowance {
         self.refill();
         self.left -= cost;
         std::time::Duration::from_secs_f64((-self.left / self.a_second).max(0.0))
+    }
+}
+
+/// What one participant of a room may send.
+pub struct Allowances {
+    /// Connections to the room, each of which tells everyone of a coming and a going.
+    pub joins: Allowance,
+    /// Messages, each of which is told to everyone.
+    pub messages: Allowance,
+    /// The chat messages of them.
+    pub chats: Allowance,
+    /// Media packets.
+    pub packets: Allowance,
+    /// The bytes of them.
+    pub media_bytes: Allowance,
+}
+
+/// [`Allowances`] as the connections of one participant share them.
+pub type SharedAllowances = std::sync::Arc<Mutex<Allowances>>;
+
+impl Default for Allowances {
+    /// Far above what the room page sends. It connects again after a second at the soonest; a
+    /// camera and a microphone make some 80 packets a second, and come in a heap after a stall.
+    fn default() -> Self {
+        Self {
+            joins: Allowance::new(20.0, 1.0),
+            messages: Allowance::new(60.0, 10.0),
+            chats: Allowance::new(10.0, 2.0),
+            packets: Allowance::new(1000.0, 300.0),
+            media_bytes: Allowance::new(4.0 * 1024.0 * 1024.0, 1024.0 * 1024.0),
+        }
+    }
+}
+
+impl Allowances {
+    fn is_full(&mut self) -> bool {
+        [
+            &mut self.joins,
+            &mut self.messages,
+            &mut self.chats,
+            &mut self.packets,
+            &mut self.media_bytes,
+        ]
+        .into_iter()
+        .all(Allowance::is_full)
     }
 }
 
