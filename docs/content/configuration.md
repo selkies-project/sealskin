@@ -294,7 +294,7 @@ apps:
         shm_size: 2g
 ```
 
-Of `docker_overrides` a catalogue may set `shm_size`, `mem_limit`,
+Of `docker_overrides` a store may set `shm_size`, `mem_limit`,
 `cpu_shares`, `nano_cpus`, `ulimits`, `tmpfs`, `dns`, `extra_hosts`,
 `environment`, and, in `security_opt`, `seccomp=unconfined` and
 `apparmor=unconfined`. Anything else is left out with a line in the log, and

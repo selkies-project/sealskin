@@ -341,8 +341,9 @@ settings_table! {
     /// the upstream name.
     image_mirrors: Str = "";
     /// Docker `config.json` whose `auths` sign this node in to registries: for session and gateway
-    /// images, digest checks, and the packages of PRoot Apps catalogs. Read at every use;
-    /// credential helpers are not run. On Kubernetes the session template's pull secrets add to it.
+    /// images, digest checks, and the packages of PRoot Apps catalogs. Read at every use. Leave
+    /// `credsStore` and `credHelpers` out of it: the image has no credential helper. On Kubernetes
+    /// the session template's pull secrets add to it.
     registry_auth_path: Str = "/config/.docker/config.json";
     /// netrc file whose machines sign this node in to the hosts of app stores, autostart scripts,
     /// logos, and the metadata and icons of PRoot Apps catalogs, with basic authentication. Read at
