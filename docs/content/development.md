@@ -73,38 +73,51 @@ workstation, point the paths at a scratch directory and supply the two key
 files the server refuses to start without:
 
 ```bash
-mkdir -p ~/sealskin-dev/config/ssl ~/sealskin-dev/storage
+mkdir -p ~/sealskin-dev/config/ssl ~/sealskin-dev/config/.config/sealskin ~/sealskin-dev/storage
 cd ~/sealskin-dev/config/ssl
 openssl genpkey -algorithm RSA -out server_key.pem -pkeyopt rsa_keygen_bits:4096
 openssl req -new -x509 -days 365 -nodes -out proxy_cert.pem -keyout proxy_key.pem -subj "/CN=localhost"
 ```
 
-Then, from the repository root:
+Then, from the repository root, lay the state out as the container does:
 
 ```bash
+state=~/sealskin-dev/config/.config/sealskin
 export SEALSKIN_SERVER_PRIVATE_KEY_PATH=~/sealskin-dev/config/ssl/server_key.pem
 export SEALSKIN_PROXY_CERT_PATH=~/sealskin-dev/config/ssl/proxy_cert.pem
 export SEALSKIN_PROXY_KEY_PATH=~/sealskin-dev/config/ssl/proxy_key.pem
-export SEALSKIN_CADDYFILE_PATH=~/sealskin-dev/config/Caddyfile
-export SEALSKIN_INSTALLED_APPS_PATH=~/sealskin-dev/config/installed_apps.yml
-export SEALSKIN_APP_STORES_PATH=~/sealskin-dev/config/app_stores.yml
-export SEALSKIN_APP_TEMPLATES_PATH=~/sealskin-dev/config/app_templates
-export SEALSKIN_KEYS_BASE_PATH=~/sealskin-dev/config/keys
-export SEALSKIN_GROUPS_BASE_PATH=~/sealskin-dev/config/groups
-export SEALSKIN_SESSIONS_DB_PATH=~/sealskin-dev/config/sessions.yml
-export SEALSKIN_PUBLIC_SHARES_METADATA_PATH=~/sealskin-dev/config/public_shares.yml
-export SEALSKIN_AUTOSTART_CACHE_PATH=~/sealskin-dev/config/autostart_cache
-export SEALSKIN_APP_STORE_CACHE_PATH=~/sealskin-dev/config/app_stores_cache
+export SEALSKIN_CADDYFILE_PATH=$state/Caddyfile
+export SEALSKIN_INSTALLED_APPS_PATH=$state/installed_apps.yml
+export SEALSKIN_APP_STORES_PATH=$state/app_stores.yml
+export SEALSKIN_APP_TEMPLATES_PATH=$state/app_templates
+export SEALSKIN_KEYS_BASE_PATH=$state/keys
+export SEALSKIN_GROUPS_BASE_PATH=$state/groups
+export SEALSKIN_SESSIONS_DB_PATH=$state/sessions.yml
+export SEALSKIN_PUBLIC_SHARES_METADATA_PATH=$state/public_shares.yml
+export SEALSKIN_AUTOSTART_CACHE_PATH=$state/autostart_cache
+export SEALSKIN_APP_STORE_CACHE_PATH=$state/app_stores_cache
+export SEALSKIN_BROWSER_POLICIES_PATH=$state/browser_policies.yml
+export SEALSKIN_COLLABORATION_PROFILES_PATH=$state/collaboration_profiles.yml
+export SEALSKIN_PROOT_CATALOGS_PATH=$state/proot_catalogs.yml
+export SEALSKIN_BAKERY_PATH=$state/bakery
+export SEALSKIN_VPN_PROFILES_PATH=$state/vpn_profiles.yml
+export SEALSKIN_BRANDING_PATH=$state/branding
+export SEALSKIN_DASHBOARDS_PATH=$state/dashboards
+export SEALSKIN_WIDGET_SECRETS_PATH=$state/widget_secrets
+export SEALSKIN_REGISTRY_AUTH_PATH=~/sealskin-dev/config/.docker/config.json
+export SEALSKIN_NETRC_PATH=~/sealskin-dev/config/.netrc
 export SEALSKIN_STORAGE_PATH=~/sealskin-dev/storage
 export SEALSKIN_UPLOAD_DIR=~/sealskin-dev/storage/uploads
 export SEALSKIN_PUBLIC_STORAGE_PATH=~/sealskin-dev/storage/public
 export SEALSKIN_HOME_TEMPLATES_PATH=~/sealskin-dev/storage/home_templates
 export SEALSKIN_APP_ICONS_PATH=~/sealskin-dev/storage/app_icons
-export SEALSKIN_CLUSTER_PATH=~/sealskin-dev/config/cluster
-export SEALSKIN_NODE_STATE_PATH=~/sealskin-dev/config/node
-export SEALSKIN_SSO_KEYS_PATH=~/sealskin-dev/config/sso_keys.yml
+export SEALSKIN_CLUSTER_PATH=$state/cluster
+export SEALSKIN_NODE_STATE_PATH=$state/node
+export SEALSKIN_SSO_KEYS_PATH=$state/sso_keys.yml
 export SEALSKIN_ROOT_KEY_PATH=~/sealskin-dev/config/root_key
 export SEALSKIN_SHARED_FILES_PATH=~/sealskin-dev/storage/shared_store
+export SEALSKIN_PROOT_APPS_PATH=~/sealskin-dev/storage/proot_apps
+export SEALSKIN_BROWSER_POLICY_FILES_PATH=~/sealskin-dev/storage/browser_policies
 export HOST_URL=localhost
 cargo build --release -p sealskin
 target/release/sealskin
@@ -170,7 +183,8 @@ wrapping corpus; ML-DSA under a `SignatureContext` in a file of its own), each
 with the Python server's verdict, the bytes it signs, and `xmlsec1`'s verdict
 where `xmlsec1` was there to ask. `cargo test` reads it. `cargo +nightly fuzz
 run xmldsig` in `crates/sealskin/fuzz` fuzzes the parser, the canonicalizer,
-and the verifier from the seeds under `fuzz/seeds`, and `cargo bench -p
+and the verifier from the seeds under `fuzz/seeds` (the targets `jpeg` and
+`png` fuzz the reading of pictures), and `cargo bench -p
 sealskin --bench xmldsig` times a check. In CI, ClusterFuzzLite (`fuzz.yml`,
 `.clusterfuzzlite/`) fuzzes the changed code of a pull request that touches
 them for five minutes and every target for an hour a day, and CodSpeed
@@ -222,7 +236,7 @@ A change to what nodes say to each other is tried as a
 ### On a real engine
 
 `tests/live/live.sh` runs a server image and a gateway image as an operator does,
-on a host with Docker, `curl`, `jq` and OpenSSL, beside the release before them:
+on a host with Docker, `curl`, `jq` and OpenSSL, beside an earlier release, 0.5.3 in CI:
 the upgrade of a used server with a session running, the hosts where the
 router of the sessions' networks cannot run, and two sessions that must not reach
 each other, over crashes of the router and the server too. The Live workflow
@@ -253,8 +267,8 @@ session behind it, the router and a session's resolver answer a session's
 names, and a hub carries spokes over WireGuard, with a preshared key and
 without one. On a kind cluster, the server's own code, signed in as
 the service account `kubernetes/sealskin.yml` grants, starts hubs of the
-image and of the release before it, adds spokes over `pods/exec` with their
-preshared keys, and starts a deleted hub again (the kind tests of
+image and of 0.5.3, whose hub takes no preshared keys, adds spokes over
+`pods/exec` with their preshared keys, and starts a deleted hub again (the kind tests of
 `crates/sealskin/src/vpn/hubs/tests.rs`, which skip anywhere else). The VPN gateway image workflow runs both on every
 change to `vpn/` or to the server's code that runs the image on Kubernetes,
 and publishes the image only once they pass: as `main` and `main-<commit>`
@@ -316,7 +330,7 @@ then rewrites the tag to the emitted file name:
 * `<script type="module">` is bundled as ESM; a plain `<script>` becomes a
   classic IIFE bundle (the extension background script and anything loaded
   without module support).
-* `src/shell/background.js` is always bundled for the extension and mobile
+* `src/shell/background.ts` is always bundled for the extension and mobile
   targets even though no page references it.
 * Anything under `vendor/` is copied verbatim, never bundled.
   `browser_extension/icons` is copied to every target.
@@ -349,7 +363,7 @@ load. To add a language, drop in a file and rebuild.
 The served UI gets the full dictionaries, minified and content-hashed. The
 extension and the mobile app must read in the user's language before any
 server is configured, so they bundle their own copy, generated at build time
-from the same source files: the build scans the HTML pages and JavaScript
+from the same source files: the build scans the HTML pages and scripts
 that ended up in the shell bundle for `data-i18n*` attributes and quoted
 dotted keys, adds the blocks listed whole in `src/shell/i18n-namespaces.json`
 (needed for keys assembled at runtime, such as `shell.host.*`), and writes
@@ -413,8 +427,9 @@ commit. To validate another branch or commit without release credentials, run
 it from the Actions tab and enter its ref. The workflow performs clean npm
 installs, the strict mobile client build, an Android debug
 build without release signing material, and an iOS simulator Debug build with
-code signing disabled. It uploads only the three dependency resolution text
-files as `mobile-resolutions-<commit>`. Select **refresh_dependencies** when
+code signing disabled. It opens the iOS build in a simulator and uploads a
+picture of it as `ios-opened`, and the three dependency resolution text files
+as `mobile-resolutions-<commit>`. Select **refresh_dependencies** when
 intentionally regenerating those files through the supported Capacitor and npm
 commands; review and commit the results before running the normal validation.
 
