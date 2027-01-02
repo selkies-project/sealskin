@@ -269,7 +269,15 @@ fn media_is_a_cameras_or_a_microphones_and_of_a_cameras_size() {
     };
     assert!(is_media(&key(240, 180)) && is_media(&key(180, 240)));
     assert!(!is_media(&key(16383, 16383)) && !is_media(&key(240, 4000)));
+    assert!(!is_media(&key(0, 180)) && !is_media(&key(240, 0)));
     assert!(is_media(&packet(&[1, 0, 0x11, 0, 0])));
+    // A key frame that is cut short, or has another start code.
+    assert!(!is_media(&packet(&[
+        1, 1, 0x10, 0, 0, 0x9d, 0x01, 0x2a, 240, 0, 180
+    ])));
+    let mut other = key(16383, 16383);
+    other[13] = 0;
+    assert!(!is_media(&other));
     for kind in [2, 3, 4] {
         assert!(is_media(&packet(&[kind, 0])));
     }

@@ -695,28 +695,16 @@ pub fn is_media(packet: &[u8]) -> bool {
     const SIDE: u16 = 1280;
     match packet.get(8) {
         // A VP8 key frame names its size behind a tag of three bytes and a start code (RFC 6386, 9.1).
-        Some(0x01) => match packet.get(10..) {
-            Some(
-                [
-                    tag,
-                    _,
-                    _,
-                    0x9d,
-                    0x01,
-                    0x2a,
-                    width_low,
-                    width_high,
-                    height_low,
-                    height_high,
-                    ..,
-                ],
-            ) if tag & 1 == 0 => {
-                let side = |low: &u8, high: &u8| u16::from_le_bytes([*low, *high]) & 0x3fff;
-                side(width_low, width_high) <= SIDE && side(height_low, height_high) <= SIDE
-            }
-            _ => true,
-        },
-        Some(0x02..=0x04) => true,
+        Some(0x01) if packet.get(10).is_some_and(|tag| tag & 1 == 0) => {
+            let side = |at: usize| match packet.get(at..at + 2) {
+                Some(&[low, high]) => u16::from_le_bytes([low, high]) & 0x3fff,
+                _ => u16::MAX,
+            };
+            packet.get(13..16) == Some(&[0x9d, 0x01, 0x2a])
+                && (1..=SIDE).contains(&side(16))
+                && (1..=SIDE).contains(&side(18))
+        }
+        Some(0x01..=0x04) => true,
         _ => false,
     }
 }
