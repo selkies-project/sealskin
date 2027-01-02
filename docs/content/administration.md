@@ -273,8 +273,8 @@ every `SEALSKIN_AUTO_UPDATE_INTERVAL_SECONDS`, an hour unless set. It pulls
 every auto-updating app's image, refreshes the stores and the autostart
 scripts, updates the [PRoot Apps catalogs](#proot-apps) set to **Auto
 update**, and removes dangling images and unused web clients. With the setting
-off, none of this happens by itself. Running sessions keep their container; the new image
-is used by the next launch.
+off, none of this happens by itself. Running sessions keep their container;
+the new image is used by the next launch.
 
 Installed apps are stored as a **reference to the store entry plus your
 overrides**, so when the store changes an image tag or an extension list, the

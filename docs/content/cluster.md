@@ -238,10 +238,10 @@ directory is created on the node placement picks.
 **Moving** a home directory sends it to another node: stop the sessions using
 it, then choose **Move** beside it in the dashboard, for any user, or a node
 under **Move storage** in the launcher, for your own, where the switch **Allow
-Moving Home Directories Between Nodes** allows. The directory is streamed over the peer listener, and only when the other node
-has all of it does the record change and the original go. Until then launches
-into it and changes to its files are refused, and closing the page does not
-stop the move.
+Moving Home Directories Between Nodes** allows. The directory is streamed over
+the peer listener, and only when the other node has all of it does the record
+change and the original go. Until then launches into it and changes to its
+files are refused, and closing the page does not stop the move.
 
 ## Shared files
 
@@ -326,8 +326,9 @@ on a machine with no public name, `mkcert localhost` after `mkcert -install`
 gives one for `localhost`. Sessions open on the same name, at
 `/<session id>/`; only with
 [session isolation](reverse-proxy/index.md#session-isolation) do they open on
-names of their own, which the certificate then has to cover too. Open `https://<your name>:8443/`, sign in with the root
-key, install an application under **App Stores**, and launch it.
+names of their own, which the certificate then has to cover too. Open
+`https://<your name>:8443/`, sign in with the root key, install an application
+under **App Stores**, and launch it.
 
 Then, in the dashboard, **Create Join Code** under **Cluster → Add a Node**
 gives a join code; start the second node with it:
@@ -344,10 +345,9 @@ docker run -d --name bravo --hostname bravo --network sealskin-lab \
 
 `bravo` appears under **Cluster** within a few seconds, approved and
 answering. Where both nodes of one host set `SEALSKIN_SESSION_SUBNETS`, give
-each a range of its own, since the host routes a range to one node. The container names
-matter: each server finds its own container
-by its host name, and is named after it in the cluster when
-`SEALSKIN_NODE_NAME` is not set.
+each a range of its own, since the host routes a range to one node. The
+container names matter: each server finds its own container by its host name,
+and is named after it in the cluster when `SEALSKIN_NODE_NAME` is not set.
 
 ### Things to try
 

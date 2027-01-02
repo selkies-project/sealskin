@@ -376,9 +376,10 @@ in groups gets each setting from the groups that set it:
 * A **switch** (active, administrator, persistent storage, public sharing,
   GPU, GPU sharing, VPN profiles, template editing, moving home directories,
   application keys and whether they sleep with the web sign-in, the three home
-  page switches, and the two hardening switches) takes its restricting value when any group gives it
-  that. One group that denies the GPU outweighs any number that allow it; one
-  group that turns hardening on outweighs any that turn it off.
+  page switches, and the two hardening switches) takes its restricting value
+  when any group gives it that. One group that denies the GPU outweighs any
+  number that allow it; one group that turns hardening on outweighs any that
+  turn it off.
 * A **limit** takes the smallest value any group sets.
 * A setting no group sets stays the user's own.
 
