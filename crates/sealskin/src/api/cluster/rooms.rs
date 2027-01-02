@@ -1248,7 +1248,9 @@ impl Step<'_> {
             }
             Some("set_username") if !controller => {
                 let now = crate::cluster::now();
+                // Where the name stays as it was, the page is told so: it shows what was asked for.
                 if now - *last_username_change < 2.0 {
+                    broadcast_state(app, session_id);
                     return Ok(());
                 }
                 let asked = match data.get("username") {
@@ -1258,6 +1260,7 @@ impl Step<'_> {
                 };
                 let shown = collaboration::shown_name(asked);
                 let Some(new_username) = shown.filter(|name| name.chars().count() <= 25) else {
+                    broadcast_state(app, session_id);
                     return Ok(());
                 };
                 let Some(new_username) = take_name(app, session_id, token, self.id, &new_username)
@@ -1268,6 +1271,7 @@ impl Step<'_> {
                     return Ok(());
                 };
                 if old.as_str() == Some(new_username.as_str()) {
+                    broadcast_state(app, session_id);
                     return Ok(());
                 }
                 *last_username_change = now;
@@ -1424,11 +1428,11 @@ fn take_name(app: &Shared, session_id: &str, token: &str, id: u64, name: &str) -
         .viewers
         .iter()
         .filter(|(other, _)| *other != token)
-        .map(|(_, viewer)| viewer.username.to_lowercase())
+        .map(|(_, viewer)| collaboration::looks(&viewer.username))
         .collect();
     let name = std::iter::once(name.to_owned())
         .chain((2..).map(|number| format!("{name} ({number})")))
-        .find(|name| !taken.contains(&name.to_lowercase()))?;
+        .find(|name| !taken.contains(&collaboration::looks(name)))?;
     let own = room.viewers.get_mut(token)?;
     (own.id == id).then(|| {
         own.username.clone_from(&name);
@@ -3199,6 +3203,14 @@ mod tests {
         };
         for kept in ["Controller", "con\u{200b}troller", "\u{200d}"] {
             assert_eq!(rename(kept).await, "Ann", "{kept}");
+        }
+        // The page, which shows what was asked for, is told what the name is.
+        let (mut one, _served) = join(&app, "v1");
+        until_state(&mut one).await;
+        for asked in ["Controller", "Ann"] {
+            let asked = json!({ "action": "set_username", "username": asked }).to_string();
+            one.send(Message::text(asked)).await.expect("sent");
+            until_state(&mut one).await;
         }
         assert_eq!(rename("b\u{202e}O").await, "bO (2)");
         // A name the record had before they came in is held to the same.

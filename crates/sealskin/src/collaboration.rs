@@ -627,22 +627,71 @@ pub fn is_media(packet: &[u8]) -> bool {
     }
 }
 
-/// A name as the room shows it: without the characters that steer how the text around it is drawn
-/// or that are not drawn at all; none where nothing is left, or where it is what the room calls
-/// its controller.
+/// Whether a character is none of a name: it steers how the text around it is drawn, or is not
+/// drawn itself.
+fn undrawn(ch: char) -> bool {
+    ch.is_control()
+        || matches!(ch, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Whether a character only changes how those beside it are drawn: a joiner, which several scripts
+/// and emoji are written with, or a variation selector.
+fn joins(ch: char) -> bool {
+    matches!(ch, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+/// A name as the room shows it, without the characters that are none of it; none where nothing is
+/// left, or where it reads as what the room calls its controller.
 #[must_use]
 pub fn shown_name(name: &str) -> Option<String> {
-    let drawn = |ch: &char| {
-        !ch.is_control()
-            && !matches!(ch, '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
-    };
-    let name: String = name.chars().filter(drawn).collect();
+    let name: String = name.chars().filter(|ch| !undrawn(*ch)).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let visible = name
+    let letters: String = looks(name.trim_matches(|ch: char| !ch.is_alphabetic()))
         .chars()
-        .any(|ch| !matches!(ch, '\u{200c}' | '\u{200d}'));
-    (visible && name.to_lowercase() != "controller").then_some(name)
+        .filter(|ch| ch.is_alphabetic())
+        .collect();
+    (!name.chars().all(joins) && letters != looks("Controller")).then_some(name)
+}
+
+/// A name as it looks at a glance, by which one is told from another: without regard to case, and
+/// with the letters and digits that are drawn much the same as one.
+#[must_use]
+pub fn looks(name: &str) -> String {
+    name.chars()
+        .filter(|ch| !joins(*ch))
+        .map(|ch| match ch {
+            // The full-width forms of ASCII, and below, letters of Greek, Cyrillic, and Armenian.
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(ch) - 0xfee0).unwrap_or(ch),
+            _ => ch,
+        })
+        .flat_map(char::to_lowercase)
+        .map(|ch| match ch {
+            'i' | '1' | '|' | '\u{131}' | '\u{456}' | '\u{3b9}' | '\u{4cf}' => 'l',
+            '0' | '\u{43e}' | '\u{3bf}' | '\u{585}' => 'o',
+            '\u{430}' | '\u{3b1}' => 'a',
+            '\u{432}' | '\u{3b2}' => 'b',
+            '\u{441}' | '\u{3f2}' => 'c',
+            '\u{501}' => 'd',
+            '\u{435}' | '\u{3b5}' => 'e',
+            '\u{4bb}' | '\u{43d}' => 'h',
+            '\u{458}' => 'j',
+            '\u{43a}' | '\u{3ba}' => 'k',
+            '\u{43c}' | '\u{3bc}' => 'm',
+            '\u{43f}' | '\u{3b7}' | '\u{578}' => 'n',
+            '\u{440}' | '\u{3c1}' => 'p',
+            '\u{433}' => 'r',
+            '\u{455}' => 's',
+            '\u{442}' | '\u{3c4}' => 't',
+            '\u{3c5}' => 'u',
+            '\u{475}' | '\u{3bd}' => 'v',
+            '\u{445}' | '\u{3c7}' => 'x',
+            '\u{443}' => 'y',
+            _ => ch,
+        })
+        .collect()
 }
 
 /// The rules a room runs under, as its session record keeps them.

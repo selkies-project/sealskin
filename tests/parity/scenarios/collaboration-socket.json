@@ -1196,7 +1196,7 @@
             "state": true
           }
         ],
-        "take": 8
+        "take": 9
       },
       "expect": {
         "status": 101,
@@ -1253,6 +1253,48 @@
             "old_username": "Pat",
             "new_username": "Patricia",
             "timestamp": "<<time>>"
+          },
+          {
+            "type": "state_update",
+            "viewers": [
+              {
+                "token": "<<token>>",
+                "username": "Controller",
+                "slot": null,
+                "online": false,
+                "has_mk": true,
+                "permission": "controller",
+                "publicId": null,
+                "camera": false,
+                "mic": false
+              },
+              {
+                "token": "viewer-token-r5-pat",
+                "slot": null,
+                "mk_control": false,
+                "username": "Patricia",
+                "permission": "participant",
+                "admitted": true,
+                "has_mk": false,
+                "online": true,
+                "camera": false,
+                "mic": false,
+                "publicId": "<<hex>>"
+              },
+              {
+                "token": "<<token>>",
+                "slot": null,
+                "mk_control": false,
+                "username": "Ray",
+                "permission": "readonly",
+                "admitted": true,
+                "has_mk": false,
+                "online": false,
+                "camera": false,
+                "mic": false
+              }
+            ],
+            "designated_speaker": null
           },
           {
             "type": "state_update",

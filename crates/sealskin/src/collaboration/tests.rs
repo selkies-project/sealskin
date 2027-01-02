@@ -262,3 +262,80 @@ fn media_is_a_cameras_or_a_microphones_and_of_a_cameras_size() {
     }
     assert!(!is_media(&packet(&[5])) && !is_media(&packet(&[])));
 }
+
+#[test]
+fn nobody_reads_as_the_controller_or_as_somebody_else() {
+    for refused in [
+        "Controller",
+        " CONTROLLER ",
+        "Cont\u{200d}roller",
+        "Contro\u{ad}ller",
+        "Controller\u{3164}",
+        "Controller.",
+        "(Controller 1)",
+        "ControIIer",
+        "C0ntro11er",
+        "\u{421}ontr\u{43e}ll\u{435}r",
+        "\u{ff23}ontroller",
+        "\u{200c}\u{fe0f}",
+        "\u{115f} \u{2800}",
+        "\u{3164}",
+        "\u{e0020}",
+        "",
+    ] {
+        assert_eq!(shown_name(refused), None, "{refused:?}");
+    }
+    for (asked, shown) in [
+        ("  Kim \t Lee ", "Kim Lee"),
+        ("می\u{200c}خواهم", "می\u{200c}خواهم"),
+        ("👩\u{200d}💻", "👩\u{200d}💻"),
+        (
+            "👨\u{200d}👩\u{200d}👧\u{200d}👦",
+            "👨\u{200d}👩\u{200d}👧\u{200d}👦",
+        ),
+        ("❤\u{fe0f}", "❤\u{fe0f}"),
+        ("क्\u{200d}ष", "क्\u{200d}ष"),
+        ("The controllers", "The controllers"),
+        ("123", "123"),
+        ("김", "김"),
+    ] {
+        assert_eq!(shown_name(asked).as_deref(), Some(shown));
+    }
+    assert_eq!(looks("Kim"), looks("K\u{200d}\u{456}m"));
+    assert_eq!(looks("BILL"), looks("biII"));
+    // What is not drawn makes no other name, wherever it stands.
+    for unseen in [
+        '\u{200c}',
+        '\u{200d}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{e0020}',
+        '\u{e0100}',
+        '\u{3164}',
+        '\u{115f}',
+        '\u{2800}',
+    ] {
+        for name in ["Controller", "Bo"] {
+            for at in [0, 1, name.len()] {
+                let mut with = name.to_owned();
+                with.insert(at, unseen);
+                let shown = shown_name(&with);
+                if name == "Bo" {
+                    assert_eq!(looks(&shown.expect("a name")), looks(name), "{with:?}");
+                } else {
+                    assert_eq!(shown, None, "{with:?}");
+                }
+            }
+        }
+    }
+    for (one, other) in [
+        ("🐱", "🐶"),
+        ("Kim", "Kim (2)"),
+        ("Ann", "Anna"),
+        ("김", "이"),
+    ] {
+        assert_ne!(looks(one), looks(other));
+    }
+}
