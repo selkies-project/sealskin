@@ -30,6 +30,7 @@ site is <https://sealskin.app>.
 | Firefox | [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/) |
 | iPhone and iPad | [App Store](https://apps.apple.com/us/app/sealskin/id6758210210) |
 | Android | [Google Play](https://play.google.com/store/apps/details?id=io.linuxserver.sealskin) |
+| Any browser, nothing to install | the web app at `https://<server>:8443/` |
 | Server | [linuxserver/sealskin](https://github.com/linuxserver/docker-sealskin) container image |
 
 Every [release](https://github.com/selkies-project/sealskin/releases) also
@@ -64,10 +65,11 @@ application.
   links.
 * **Collaboration rooms.** Launch any app into a room with chat, voice and
   video, gamepad slots, and hand-over of mouse and keyboard control.
-* **End-to-end encryption and no passwords.** Every API call is encrypted with
-  a per-session AES key negotiated against the server's RSA key, and users
-  authenticate with a signed JWT from a private key that never leaves the
-  client.
+* **Sign in with what you have.** The web app signs users in through OpenID
+  Connect, SAML, or a reverse proxy. The extension and the app sign in with an
+  application key made on the web, or with a key file. With a key file every
+  API call is encrypted end to end, with a key agreed on over RSA and, where
+  the browser has it, ML-KEM-768, and the private key never leaves the client.
 * **One UI, served by the server.** The extension and the mobile app are thin
   shells; the launcher, dashboard, file manager, and admin panels ship with the
   server image, so UI updates never wait for a store review.
@@ -77,8 +79,29 @@ application.
 [**Getting Started**](start.md): install the server, connect a client, launch
 an application.
 
+[**Signing in**](signin.md): the web sign-in, identity providers, application
+keys, groups, and limits.
+
+[**Behind a reverse proxy**](reverse-proxy/index.md): what a proxy in front
+needs, and how it can sign users in.
+
+[**Clusters**](cluster.md): several servers as one, and the
+[**object store**](object-store.md) that can hold their shared records.
+
+[**VPN profiles**](vpn.md): sessions through a provider's servers or into a
+mesh.
+
+[**Kubernetes**](kubernetes.md) and [**Podman**](podman.md): running the server
+without Docker.
+
+[**Registries and proxies**](registries.md): private registries, mirrors,
+proxies, and certificate authorities.
+
 [**Usage**](usage.md): the launcher, context menus, sessions, storage, the file
 manager, and collaboration rooms.
+
+[**Dashboards**](dashboards.md): home pages with applications, links, and
+widgets.
 
 [**Administration**](administration.md): users, groups, app stores, templates,
 the App Laboratory, and GPUs.

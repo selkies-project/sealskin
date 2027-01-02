@@ -19,7 +19,7 @@ in front of you. With nothing installed, the server's own web app does the
 same from any browser. It is built on [Selkies](https://github.com/selkies-project/selkies)
 and the [LinuxServer.io](https://www.linuxserver.io) application images.
 
-**[Read the documentation](https://selkies-project.github.io/sealskin/)** or
+**[Read the documentation](https://docs.sealskin.app/)** or
 visit **[sealskin.app](https://sealskin.app)**.
 
 ## Install
@@ -54,7 +54,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/linuxserver/docker-sealskin/r
 Then open `https://<server>:8443/` and sign in with the root key the server
 wrote to `config/root_key`, or import the generated `config/admin.json` into
 the extension or the app, and launch your first application. The
-[Getting Started](https://selkies-project.github.io/sealskin/start) guide
+[Getting Started](https://docs.sealskin.app/start) guide
 covers the installer, the plain `docker compose` alternative, certificates,
 and the first sign-in.
 
@@ -62,15 +62,15 @@ On the web, the root key is the only sign-in the server handles itself.
 Everyone else is authenticated externally, by an identity provider (OpenID
 Connect or SAML) or a reverse proxy that signs users in, whose groups make
 administrators and carry limits. Plan on one of those before inviting a
-second person. [Signing in](https://selkies-project.github.io/sealskin/signin)
-and [Behind a reverse proxy](https://selkies-project.github.io/sealskin/reverse-proxy)
+second person. [Signing in](https://docs.sealskin.app/signin)
+and [Behind a reverse proxy](https://docs.sealskin.app/reverse-proxy)
 show how, with tested configurations for Authelia, Authentik, Keycloak,
 Pocket ID, VoidAuth, Tinyauth, oauth2-proxy, SWAG, Traefik, Nginx Proxy
 Manager, and Caddy.
 
 On Kubernetes, one manifest installs the server in any namespace you
 administer, with no cluster-scoped objects, and every session runs as a pod
-beside it ([Kubernetes](https://selkies-project.github.io/sealskin/kubernetes)):
+beside it ([Kubernetes](https://docs.sealskin.app/kubernetes)):
 
 ```bash
 curl -LO https://raw.githubusercontent.com/selkies-project/sealskin/main/kubernetes/sealskin.yml
@@ -96,9 +96,10 @@ kubectl apply -n <namespace> -f sealskin.yml
   and the app sign in with an application key made on the web, or, on a single
   server, with a key file and an end-to-end encrypted API that needs no
   trusted certificate.
-* **VPN exits.** Administrators import WireGuard or OpenVPN profiles, and a
-  user picks one at launch: the session leaves through that tunnel and nothing
-  else, on Docker and on Kubernetes.
+* **VPN exits.** Administrators import WireGuard or OpenVPN profiles, or join a
+  Tailscale or Headscale mesh, and a user picks one at launch: a session on a
+  provider's profile leaves through that tunnel and nothing else, on Docker and
+  on Kubernetes.
 * **One server or many.** Servers join into a cluster with shared users and
   applications and no master: pools of nodes, placement, GPU slots, and home
   directories that move between nodes.
@@ -111,21 +112,26 @@ kubectl apply -n <namespace> -f sealskin.yml
 
 | | |
 | --- | --- |
-| [Getting Started](https://selkies-project.github.io/sealskin/start) | Install the server, connect a client, launch an application. |
-| [Signing in](https://selkies-project.github.io/sealskin/signin) | The web sign-in, identity providers, groups and limits, reverse proxies. |
-| [Behind a reverse proxy](https://selkies-project.github.io/sealskin/reverse-proxy) | What a proxy in front needs, with guides for SWAG, Traefik, Nginx Proxy Manager, and Caddy. |
-| [External authentication](https://selkies-project.github.io/sealskin/reverse-proxy/sign-in) | Forward-auth and identity providers: Authelia, Authentik, Keycloak, Pocket ID, VoidAuth, Tinyauth, oauth2-proxy. |
-| [Clusters](https://selkies-project.github.io/sealskin/cluster) | Several servers as one: nodes, the shared store, pools, and a lab to try it. |
-| [Kubernetes](https://selkies-project.github.io/sealskin/kubernetes) | Run the server in any namespace, with sessions as pods beside it. |
-| [Usage](https://selkies-project.github.io/sealskin/usage) | The launcher, context menus, sessions, storage, files, and rooms. |
-| [Administration](https://selkies-project.github.io/sealskin/administration) | Users, groups, app stores, templates, the App Laboratory, GPUs. |
-| [Configuration](https://selkies-project.github.io/sealskin/configuration) | What lives in `/config` and `/storage`, keys, hand-editing the YAML. |
-| [Settings Reference](https://selkies-project.github.io/sealskin/settings) | Every environment variable the server reads. |
-| [Architecture](https://selkies-project.github.io/sealskin/architecture) | Control and data planes, encryption, the served UI, and the shells. |
-| [HTTP API](https://selkies-project.github.io/sealskin/api) | Every endpoint and how requests are wrapped. |
-| [Development](https://selkies-project.github.io/sealskin/development) | Running from source, building the client, the mobile shells, this site. |
-| [Releasing](https://selkies-project.github.io/sealskin/releasing) | Versioning, release notes, and the workflows. |
-| [Troubleshooting](https://selkies-project.github.io/sealskin/faq) | Certificates, Firefox, mobile, GPUs, and Docker. |
+| [Getting Started](https://docs.sealskin.app/start) | Install the server, connect a client, launch an application. |
+| [Signing in](https://docs.sealskin.app/signin) | The web sign-in, identity providers, groups and limits, reverse proxies. |
+| [Behind a reverse proxy](https://docs.sealskin.app/reverse-proxy) | What a proxy in front needs, with guides for SWAG, Traefik, Nginx Proxy Manager, and Caddy. |
+| [External authentication](https://docs.sealskin.app/reverse-proxy/sign-in) | Forward-auth and identity providers: Authelia, Authentik, Keycloak, Pocket ID, VoidAuth, Tinyauth, oauth2-proxy. |
+| [Clusters](https://docs.sealskin.app/cluster) | Several servers as one: nodes, the shared store, pools, and a lab to try it. |
+| [Object store](https://docs.sealskin.app/object-store) | The shared records of a cluster in an S3 bucket. |
+| [VPN profiles](https://docs.sealskin.app/vpn) | Sessions through a provider's servers or into a mesh. |
+| [Kubernetes](https://docs.sealskin.app/kubernetes) | Run the server in any namespace, with sessions as pods beside it. |
+| [Podman](https://docs.sealskin.app/podman) | What differs on Podman, rootful or rootless, and on SteamOS. |
+| [Registries and proxies](https://docs.sealskin.app/registries) | Private registries, mirrors, proxies, and certificate authorities. |
+| [Usage](https://docs.sealskin.app/usage) | The launcher, context menus, sessions, storage, files, and rooms. |
+| [Dashboards](https://docs.sealskin.app/dashboards) | Home pages with applications, links, and widgets. |
+| [Administration](https://docs.sealskin.app/administration) | Users, groups, app stores, templates, the App Laboratory, GPUs. |
+| [Configuration](https://docs.sealskin.app/configuration) | What lives in `/config` and `/storage`, keys, hand-editing the YAML. |
+| [Settings Reference](https://docs.sealskin.app/settings) | Every environment variable the server reads. |
+| [Architecture](https://docs.sealskin.app/architecture) | Control and data planes, encryption, the served UI, and the shells. |
+| [HTTP API](https://docs.sealskin.app/api) | Every endpoint and how requests are wrapped. |
+| [Development](https://docs.sealskin.app/development) | Running from source, building the client, the mobile shells, this site. |
+| [Releasing](https://docs.sealskin.app/releasing) | Versioning, release notes, and the workflows. |
+| [Troubleshooting](https://docs.sealskin.app/faq) | Certificates, Firefox, mobile, GPUs, and Docker. |
 
 The pages live in [`docs/content`](docs/content) and can be edited on GitHub, and
 the site is rebuilt on every push to `main`.
