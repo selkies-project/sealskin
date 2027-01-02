@@ -2399,3 +2399,29 @@ async fn backend_outage_changes_nothing() {
     assert!(sessions_of(&app).contains_key("s"));
     assert!(stopped(&engine).is_empty());
 }
+
+#[tokio::test]
+async fn a_room_guests_requests_are_resolved_by_their_place() {
+    let state = tempfile::tempdir().expect("a directory");
+    seed_sessions(
+        state.path(),
+        &json!({ SID: {
+            "access_token": "tok", "ip": "127.0.0.1", "port": 1, "is_collaboration": true, "controller_token": "c",
+            "own_origin": false, "viewers": [
+                { "token": "in", "username": "A", "admitted": true },
+                { "token": "out", "username": "B", "admitted": false },
+            ],
+        } }),
+    );
+    let app = start_with(state.path(), &[]);
+    let socket = ("sec-websocket-version", "13".to_owned());
+    for (token, page, stream) in [("c", 200, 200), ("in", 200, 200), ("out", 200, 503)] {
+        let resolve = format!("/internal/resolve_session/{SID}?token={token}");
+        let mut headers = proxied(&app, "sealskin.example:8443", None);
+        let (status, _, _) = call_full(&app, "GET", &resolve, &headers, "").await;
+        assert_eq!(status, page, "{token}");
+        headers.push(socket.clone());
+        let (status, _, _) = call_full(&app, "GET", &resolve, &headers, "").await;
+        assert_eq!(status, stream, "{token}");
+    }
+}

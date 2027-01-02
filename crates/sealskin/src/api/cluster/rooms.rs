@@ -67,12 +67,26 @@ fn text<'a>(data: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     data.get(name).and_then(Value::as_str)
 }
 
-/// Push the current token table to every container of a session: its own control plane first,
-/// then the one on port 8083, the one that took the last push before both; failures are
-/// passed over.
-pub(super) async fn broadcast_token_state(app: &Shared, session_id: &str) {
+/// Push the current token table to every container of a session, and whether each took it. One
+/// push follows the other, so that none puts an older table back over a newer one; those asked
+/// for meanwhile are answered by one.
+pub(super) async fn broadcast_token_state(app: &Shared, session_id: &str) -> bool {
+    let pushes = app.rooms.pushes(session_id);
+    let asked = pushes.asked.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut done = pushes.done.lock().await;
+    if done.0 < asked {
+        let answered = pushes.asked.load(Ordering::SeqCst);
+        let taken = push_tokens(app, session_id).await;
+        *done = (answered, taken);
+    }
+    done.1
+}
+
+/// One push of the token table: to each container's own control plane first, then the one on port
+/// 8083, the one that took the last push before both.
+async fn push_tokens(app: &Shared, session_id: &str) -> bool {
     let Some(data) = session(app, session_id) else {
-        return;
+        return true;
     };
     let tokens = collaboration::initial_tokens(&data);
     let mut targets: Vec<(String, Value)> = Vec::new();
@@ -107,7 +121,9 @@ pub(super) async fn broadcast_token_state(app: &Shared, session_id: &str) {
             base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
         stacked.push(("Authorization", format!("Basic {encoded}")));
     }
+    let mut all = true;
     for (ip, port) in targets {
+        let mut taken = false;
         let mut urls = Vec::new();
         if truthy(Some(&port)) {
             urls.push(format!(
@@ -146,14 +162,18 @@ pub(super) async fn broadcast_token_state(app: &Shared, session_id: &str) {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(ip.clone(), url);
+                taken = true;
                 break;
             }
         }
+        all &= taken;
     }
+    all
 }
 
 /// Tell every participant that the session ended, and drop the room.
 pub(in crate::api) fn notify_session_ended(app: &Shared, session_id: &str) {
+    app.rooms.drop_pushes(session_id);
     if app.rooms.held().contains_key(session_id) {
         log::info!("[{session_id}] Broadcasting session termination to room.");
         app.rooms
@@ -360,17 +380,19 @@ async fn page(
             .expect("the system's random source")
             .expose();
         let username = format!("User-{}", 100 + u16::from_le_bytes(number) % 900);
-        let admitted = rules
-            .get("max_viewers")
-            .and_then(Value::as_i64)
-            .unwrap_or(-1)
-            < 0;
+        let present: std::collections::HashSet<String> = app
+            .rooms
+            .held()
+            .get(session_id)
+            .map(|room| room.viewers.keys().cloned().collect())
+            .unwrap_or_default();
         let joined = change(app, session_id, |record| {
             let viewers = record.entry("viewers").or_insert_with(|| json!([]));
             if let Some(viewers) = viewers.as_array_mut() {
+                forget_away(viewers, &present);
                 viewers.push(json!({
                     "token": new_token, "slot": null, "mk_control": false,
-                    "username": username, "permission": permission, "admitted": admitted,
+                    "username": username, "permission": permission, "admitted": false,
                 }));
             }
         });
@@ -380,9 +402,8 @@ async fn page(
                 "Failed to register new viewer.",
             ));
         }
-        broadcast_token_state(app, session_id).await;
         super::super::sessions::save_sessions(app).await;
-        log::info!("[{session_id}] New viewer ({permission}) joined and token pushed.");
+        log::info!("[{session_id}] New viewer ({permission}) has a token of their own.");
         let location = format!("/room/{session_id}?{}", urlencode(&[("token", &new_token)]));
         let mut response = StatusCode::TEMPORARY_REDIRECT.into_response();
         if let Ok(location) = HeaderValue::from_str(&location) {
@@ -445,6 +466,40 @@ async fn page(
         );
     }
     Ok(response)
+}
+
+/// The guests a room keeps who are not in it. An invite makes one at each visit, and every state
+/// of the room lists them.
+const MOST_AWAY: usize = 100;
+
+/// Forget the oldest guests who are not in the room, past the most kept, those who left it just now
+/// last of all; they may come in by an invite again.
+fn forget_away(viewers: &mut Vec<Value>, present: &std::collections::HashSet<String>) {
+    let away = |viewer: &Value| {
+        viewer
+            .get("token")
+            .and_then(Value::as_str)
+            .is_none_or(|token| !present.contains(token))
+    };
+    let mut over = viewers
+        .iter()
+        .filter(|viewer| away(viewer))
+        .count()
+        .saturating_sub(MOST_AWAY);
+    for streams in [false, true] {
+        viewers.retain(|viewer| {
+            let goes = over > 0 && away(viewer) && (streams || !may_stream(viewer));
+            over -= usize::from(goes);
+            !goes
+        });
+    }
+}
+
+/// Whether a viewer's record gives them the session's stream.
+fn may_stream(viewer: &Value) -> bool {
+    viewer
+        .get("admitted")
+        .is_none_or(|admitted| truthy(Some(admitted)))
 }
 
 /// RFC 6455's GUID, hashed after the client's key into `Sec-WebSocket-Accept`.
@@ -556,7 +611,77 @@ pub(super) async fn room_socket(
     response
 }
 
-/// Give a viewer of a room with a limit of people the session's stream, or take it back.
+/// How long a viewer who left a room without a limit keeps the stream, for a connection that was
+/// lost for a moment to come back to.
+const STREAM_GRACE: Duration = Duration::from_secs(60);
+
+/// Take the stream back from a viewer who just left, and is not in the room again `after` so long.
+fn lapse(app: &Shared, session_id: &str, token: &str, after: Duration) {
+    let (app, session_id, token) = (app.clone(), session_id.to_owned(), token.to_owned());
+    let id = app.rooms.leaves(&token);
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        let present = app
+            .rooms
+            .held()
+            .get(&session_id)
+            .is_some_and(|room| room.viewers.contains_key(&token));
+        if app.rooms.left_last(&token, id) && !present {
+            admit(&app, &session_id, &token, false).await;
+        }
+    });
+}
+
+/// Have the viewers of the rooms kept from before this start come back within [`STREAM_GRACE`], or
+/// lose the stream.
+pub(in crate::api) fn lapse_absent(app: &Shared) {
+    lapse_all(app, STREAM_GRACE);
+}
+
+fn lapse_all(app: &Shared, after: Duration) {
+    let sessions = app
+        .sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (session_id, data) in sessions.iter() {
+        for viewer in data
+            .get("viewers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|viewer| may_stream(viewer))
+        {
+            if let Some(token) = viewer.get("token").and_then(Value::as_str) {
+                lapse(app, session_id, token, after);
+            }
+        }
+    }
+}
+
+/// How long the stream's socket of a viewer who is not in the room yet is held, as where a page
+/// opens both again at once.
+const JOINS_WITHIN: Duration = Duration::from_secs(3);
+
+/// Whether a viewer has the stream, once they joined within [`JOINS_WITHIN`] and the container was
+/// told. Another token than a viewer's has it always.
+pub(in crate::api) async fn streams(app: &Shared, session_id: &str, token: &str) -> bool {
+    let held = || {
+        session(app, session_id).is_some_and(|mut data| {
+            viewer_mut(&mut data, token).is_none_or(|viewer| may_stream(viewer))
+        })
+    };
+    let until = tokio::time::Instant::now() + JOINS_WITHIN;
+    while !held() {
+        if tokio::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(app.rooms.pushes(session_id).done.lock().await);
+    true
+}
+
+/// Give a viewer the session's stream, or take it back: it is theirs while the room names them.
 async fn admit(app: &Shared, session_id: &str, token: &str, admitted: bool) {
     let mut changed = false;
     change(app, session_id, |record| {
@@ -567,8 +692,7 @@ async fn admit(app: &Shared, session_id: &str, token: &str, admitted: bool) {
             .flatten()
         {
             if viewer.get("token").and_then(Value::as_str) == Some(token) {
-                let held = viewer.get("admitted").is_none_or(|held| truthy(Some(held)));
-                if held != admitted {
+                if may_stream(viewer) != admitted {
                     viewer["admitted"] = json!(admitted);
                     changed = true;
                 }
@@ -577,8 +701,8 @@ async fn admit(app: &Shared, session_id: &str, token: &str, admitted: bool) {
         }
     });
     if changed {
-        super::super::sessions::save_sessions(app).await;
         broadcast_token_state(app, session_id).await;
+        super::super::sessions::save_sessions(app).await;
     }
 }
 
@@ -595,11 +719,22 @@ fn notice(app: &Shared, session_id: &str, kind: &str, message: &str) {
     );
 }
 
-/// The largest message a socket takes, read whole before anything of it is looked at; media past
-/// 1 MiB is discarded then.
-const MESSAGE_MAX: usize = 16 * 1024 * 1024;
+/// The largest message a socket takes, read whole before anything of it is looked at: what a second
+/// of a camera comes to many times over. A larger one ends the socket.
+const MESSAGE_MAX: usize = 1024 * 1024;
 /// The largest text acted on: a chat message repeats what it replies to, to everyone in the room.
 const TEXT_MAX: usize = 64 * 1024;
+
+/// The messages a socket may send at once, and a second from then on. Each is told to everyone, so
+/// those past it wait, and whatever the socket sends after them.
+const MESSAGES: (f64, f64) = (60.0, 10.0);
+/// The chat messages of them.
+const CHATS: (f64, f64) = (10.0, 2.0);
+/// The media packets, some times what a camera and a microphone send, and some seconds of them at
+/// once, as come after a stall. Those past it are dropped.
+const PACKETS: (f64, f64) = (1000.0, 300.0);
+/// The bytes of them.
+const MEDIA_BYTES: (f64, f64) = (4.0 * 1024.0 * 1024.0, 1024.0 * 1024.0);
 
 /// How long a socket whose close the server sent waits for the client's.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -726,12 +861,13 @@ async fn serve<S>(
         camera: false,
         mic: false,
         last_username_change: 0.0,
+        closed: false,
     };
     // Counted and joined in one hold, so that viewers who arrive together do not each find the
     // last place free.
     let joined = {
         let mut rooms = app.rooms.held();
-        if limited && collaboration::full(rooms.get(&session_id), &rules, Some(&token)) {
+        if is_viewer && collaboration::full(rooms.get(&session_id), &rules, Some(&token)) {
             Err(connection)
         } else {
             let room = rooms.entry(session_id.clone()).or_default();
@@ -742,7 +878,7 @@ async fn serve<S>(
             })
         }
     };
-    if limited {
+    if is_viewer {
         admit(&app, &session_id, &token, joined.is_ok()).await;
     }
     let previous = match joined {
@@ -757,6 +893,17 @@ async fn serve<S>(
     };
     if let Some(previous) = previous {
         previous.sender.push(Out::Close(1000));
+    }
+    // A name of a record from before, or one somebody took while its holder was away.
+    if is_viewer {
+        let shown = collaboration::shown_name(&alias)
+            .unwrap_or_else(|| format!("User-{}", &public_id[..6]));
+        if let Some(name) = take_name(&app, &session_id, &token, id, &shown)
+            && name != alias
+        {
+            rename(&app, &session_id, &token, &name);
+            alias = name;
+        }
     }
     app.rooms.broadcast(
         &session_id,
@@ -774,6 +921,10 @@ async fn serve<S>(
     // it is at once where the client is gone.
     let mut writer = writer;
     let mut closing = false;
+    let mut parted = None;
+    let allowance = |(burst, a_second)| collaboration::Allowance::new(burst, a_second);
+    let (mut messages, mut chats) = (allowance(MESSAGES), allowance(CHATS));
+    let (mut packets, mut media_bytes) = (allowance(PACKETS), allowance(MEDIA_BYTES));
     loop {
         client.store(HEARD, Ordering::Relaxed);
         let message = if closing {
@@ -800,6 +951,17 @@ async fn serve<S>(
         client.store(BUSY, Ordering::Relaxed);
         if message.is_close() {
             break;
+        }
+        // Closed by the server, or its place taken: nothing it sends reaches the room any more.
+        if !app
+            .rooms
+            .holds(&session_id, is_viewer.then_some(token.as_str()), id)
+        {
+            let parted = parted.get_or_insert_with(|| tokio::time::Instant::now() + CLOSE_GRACE);
+            if tokio::time::Instant::now() >= *parted {
+                break;
+            }
+            continue;
         }
         if let Some(text) = message.as_text() {
             if text.len() > TEXT_MAX {
@@ -835,6 +997,13 @@ async fn serve<S>(
                 break;
             }
             let action = action.as_deref();
+            let mut wait = messages.owe(1.0);
+            if action == Some("send_chat_message") {
+                wait = wait.max(chats.owe(1.0));
+            }
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
             let readonly = is_viewer
                 && viewer_of(&app)
                     .and_then(|viewer| {
@@ -891,14 +1060,10 @@ async fn serve<S>(
                 );
                 continue;
             }
-            if bytes.len() > 1024 * 1024 {
-                log::warn!(
-                    "[{session_id}] Received oversized binary packet ({} bytes) from {short}, discarding.",
-                    bytes.len()
-                );
+            if !packets.take(1.0) || !media_bytes.take(bytes.len() as f64) {
                 continue;
             }
-            if bytes.get(..8) != Some(public_id.as_bytes()) {
+            if bytes.get(..8) != Some(public_id.as_bytes()) || !collaboration::is_media(&bytes) {
                 continue;
             }
             let kind = bytes.get(8).copied();
@@ -1020,31 +1185,20 @@ impl Step<'_> {
                 if now - *last_username_change < 2.0 {
                     return Ok(());
                 }
-                let new_username = match data.get("username") {
-                    None => String::new(),
-                    Some(Value::String(name)) => name.trim().to_owned(),
+                let asked = match data.get("username") {
+                    None => "",
+                    Some(Value::String(name)) => name.trim(),
                     Some(_) => return Err("the name is not text".to_owned()),
                 };
-                let count = new_username.chars().count();
-                if new_username.is_empty() || count > 25 {
+                let shown = collaboration::shown_name(asked);
+                let Some(new_username) = shown.filter(|name| name.chars().count() <= 25) else {
                     return Ok(());
-                }
-                let mut old = None;
-                let found = change(app, session_id, |record| {
-                    for viewer in record
-                        .get_mut("viewers")
-                        .and_then(Value::as_array_mut)
-                        .into_iter()
-                        .flatten()
-                    {
-                        if viewer.get("token").and_then(Value::as_str) == Some(token) {
-                            old = Some(viewer.get("username").cloned().unwrap_or(Value::Null));
-                            viewer["username"] = json!(new_username);
-                            break;
-                        }
-                    }
-                });
-                let Some(old) = old.filter(|_| found) else {
+                };
+                let Some(new_username) = take_name(app, session_id, token, self.id, &new_username)
+                else {
+                    return Ok(());
+                };
+                let Some(old) = rename(app, session_id, token, &new_username) else {
                     return Ok(());
                 };
                 if old.as_str() == Some(new_username.as_str()) {
@@ -1052,9 +1206,6 @@ impl Step<'_> {
                 }
                 *last_username_change = now;
                 alias.clone_from(&new_username);
-                with_connection(app, session_id, token, false, self.id, |connection| {
-                    connection.username.clone_from(&new_username);
-                });
                 super::super::sessions::save_sessions(app).await;
                 log::info!(
                     "[{session_id}] Viewer {} changed name from '{}' to '{new_username}'.",
@@ -1088,7 +1239,7 @@ impl Step<'_> {
                             "message": message,
                             "timestamp": at,
                             "messageId": format!("{at}-{}", crate::application_keys::random_hex(4)),
-                            "replyTo": data.get("replyTo").cloned().unwrap_or(Value::Null),
+                            "replyTo": data.get("replyTo").and_then(Value::as_str).filter(|id| id.len() <= 64),
                         }),
                     );
                 }
@@ -1173,8 +1324,13 @@ impl Step<'_> {
                     .broadcast(session_id, &json!({ "type": "request_resolutions" }));
             }
             Some("client_resolution") => {
-                let (width, height) = (data.get("width"), data.get("height"));
-                if truthy(width) && truthy(height) {
+                let side = |name: &str| {
+                    data.get(name).filter(|side| {
+                        side.as_f64()
+                            .is_some_and(|side| (1.0..=32768.0).contains(&side))
+                    })
+                };
+                if let (Some(width), Some(height)) = (side("width"), side("height")) {
                     let mut update = json!({ "type": "resolution_update", "token": token, "width": width, "height": height });
                     if let Some(scale) = data.get("scale").filter(|scale| scale.is_number())
                         && scale
@@ -1190,6 +1346,40 @@ impl Step<'_> {
         }
         Ok(())
     }
+}
+
+/// Have a viewer in the room go by `name`, with a number where somebody there has it, since the
+/// chat tells people by their names alone; looked up and taken in one hold. None where the socket
+/// of `id` is not theirs any more.
+fn take_name(app: &Shared, session_id: &str, token: &str, id: u64, name: &str) -> Option<String> {
+    let mut rooms = app.rooms.held();
+    let room = rooms.get_mut(session_id)?;
+    let taken: std::collections::HashSet<String> = room
+        .viewers
+        .iter()
+        .filter(|(other, _)| *other != token)
+        .map(|(_, viewer)| viewer.username.to_lowercase())
+        .collect();
+    let name = std::iter::once(name.to_owned())
+        .chain((2..).map(|number| format!("{name} ({number})")))
+        .find(|name| !taken.contains(&name.to_lowercase()))?;
+    let own = room.viewers.get_mut(token)?;
+    (own.id == id).then(|| {
+        own.username.clone_from(&name);
+        name
+    })
+}
+
+/// Keep a viewer's new name, and the one it had; none where the viewer is gone.
+fn rename(app: &Shared, session_id: &str, token: &str, name: &str) -> Option<Value> {
+    let mut old = None;
+    change(app, session_id, |record| {
+        if let Some(viewer) = viewer_mut(record, token) {
+            old = Some(viewer.get("username").cloned().unwrap_or(Value::Null));
+            viewer["username"] = json!(name);
+        }
+    });
+    old
 }
 
 /// The groups of a session's owner.
@@ -1724,6 +1914,9 @@ async fn leave(
                     input_released = true;
                 }
             }
+            if !limited {
+                lapse(app, session_id, token, STREAM_GRACE);
+            }
             if state_changed {
                 super::super::sessions::save_sessions(app).await;
             }
@@ -1749,18 +1942,19 @@ async fn leave(
 
 fn set_viewer(app: &Shared, session_id: &str, token: &str, field: &str, value: Value) {
     change(app, session_id, |record| {
-        if let Some(viewer) = record
-            .get_mut("viewers")
-            .and_then(Value::as_array_mut)
-            .and_then(|viewers| {
-                viewers
-                    .iter_mut()
-                    .find(|viewer| viewer.get("token").and_then(Value::as_str) == Some(token))
-            })
-        {
+        if let Some(viewer) = viewer_mut(record, token) {
             viewer[field] = value;
         }
     });
+}
+
+/// A viewer's entry in its session's record.
+fn viewer_mut<'a>(record: &'a mut Map<String, Value>, token: &str) -> Option<&'a mut Value> {
+    record
+        .get_mut("viewers")
+        .and_then(Value::as_array_mut)?
+        .iter_mut()
+        .find(|viewer| viewer.get("token").and_then(Value::as_str) == Some(token))
 }
 
 #[cfg(test)]
@@ -1877,6 +2071,7 @@ mod tests {
             camera: false,
             mic: false,
             last_username_change: 0.0,
+            closed: false,
         };
         app.rooms
             .held()
@@ -2602,5 +2797,231 @@ mod tests {
             json!({ "app": { "instance_id": "c1" } }),
             "kept while it runs"
         );
+    }
+
+    #[tokio::test]
+    async fn a_closed_socket_is_not_acted_on_and_ends() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let _stand = selkies(&app).await;
+        let (mut first, served) = join_pinged(&app, "v1", Duration::from_millis(500));
+        next_json(&mut first).await;
+        app.rooms
+            .close(SESSION, &json!({ "type": "session_ended" }));
+        let named = json!({ "action": "set_username", "username": "Late" }).to_string();
+        let goes_on = async {
+            while first.send(Message::text(named.clone())).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let ended = tokio::time::timeout(CLOSE_GRACE * 3, goes_on).await;
+        assert_eq!(viewer(&app, "v1")["username"], "Ann");
+        ended.expect("its connection ends");
+        served.await.expect("served");
+    }
+
+    /// A viewer's record.
+    fn viewer(app: &Shared, token: &str) -> Value {
+        session(app, SESSION)
+            .and_then(|mut data| viewer_mut(&mut data, token).cloned())
+            .unwrap_or(Value::Null)
+    }
+
+    #[tokio::test]
+    async fn a_room_keeps_a_hundred_guests_who_are_not_in_it() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (mut first, _served) = join(&app, "v1");
+        next_json(&mut first).await;
+        for _ in 0..MOST_AWAY + 20 {
+            answered(&app, &[("token", "readonly-invite")]).await;
+        }
+        let data = session(&app, SESSION).expect("the room");
+        let viewers = data["viewers"].as_array().expect("viewers");
+        assert!(viewers.len() <= MOST_AWAY + 2, "{}", viewers.len());
+        for (token, why) in [("v1", "in the room"), ("v2", "has the stream yet")] {
+            assert_ne!(viewer(&app, token), Value::Null, "{token} is {why}");
+        }
+    }
+
+    async fn until_state(client: &mut tokio_websockets::WebSocketStream<tokio::io::DuplexStream>) {
+        while next_json(client).await["type"] != "state_update" {}
+    }
+
+    #[tokio::test]
+    async fn a_guest_has_the_stream_from_their_join_to_a_while_after_they_left() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = selkies(&app).await;
+        answered(&app, &[("token", "readonly-invite")]).await;
+        let token = session(&app, SESSION).expect("the room")["viewers"][2]["token"]
+            .as_str()
+            .expect("a token")
+            .to_owned();
+        let holds = || {
+            pushed(&stand)
+                .pop()
+                .is_some_and(|table| table.get(&token).is_some())
+        };
+        let (mut guest, served) = join(&app, &token);
+        until_state(&mut guest).await;
+        assert!(holds(), "before they are told of the room");
+        drop(guest);
+        served.await.expect("served");
+        assert!(holds(), "a connection lost for a moment costs nothing");
+
+        // Back in time, and gone once more: the time counts from the last leaving.
+        let after = Duration::from_millis(300);
+        lapse(&app, SESSION, &token, after);
+        let (mut guest, served) = join(&app, &token);
+        until_state(&mut guest).await;
+        tokio::time::sleep(after * 2).await;
+        assert!(holds(), "they are in the room");
+        lapse(&app, SESSION, &token, after * 20);
+        drop(guest);
+        served.await.expect("served");
+        lapse(&app, SESSION, &token, after);
+        tokio::time::sleep(after * 3).await;
+        assert!(!holds());
+        assert!(!streams(&app, SESSION, &token).await);
+        let (opened, _joined) = tokio::join!(streams(&app, SESSION, &token), async {
+            tokio::time::sleep(after).await;
+            join(&app, &token)
+        });
+        assert!(opened && holds(), "the two opened at once");
+    }
+
+    #[tokio::test]
+    async fn the_guests_of_before_a_start_join_again_to_keep_the_stream() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let _stand = selkies(&app).await;
+        lapse_all(&app, Duration::from_millis(500));
+        let (mut first, _served) = join(&app, "v1");
+        until_state(&mut first).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(may_stream(&viewer(&app, "v1")));
+        assert!(!may_stream(&viewer(&app, "v2")));
+    }
+
+    #[tokio::test]
+    async fn the_last_table_pushed_is_the_one_there_is() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = selkies(&app).await;
+        let pushes: Vec<_> = (0..40)
+            .map(|index| {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    set_viewer(&app, SESSION, "v1", "slot", json!(index % 4 + 1));
+                    broadcast_token_state(&app, SESSION).await
+                })
+            })
+            .collect();
+        for push in pushes {
+            assert!(push.await.expect("pushed"));
+        }
+        let now = collaboration::initial_tokens(&session(&app, SESSION).expect("the room"));
+        assert_eq!(pushed(&stand).last(), Some(&now));
+    }
+
+    #[tokio::test]
+    async fn messages_past_the_allowance_wait() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (mut one, _one_served) = join(&app, "v1");
+        let (mut other, _other_served) = join(&app, "v2");
+        next_json(&mut other).await;
+        let sending = async {
+            for index in 0..40 {
+                let chat = json!({ "action": "send_chat_message", "message": format!("{index}"), "replyTo": { "no": "id" } });
+                one.send(Message::text(chat.to_string()))
+                    .await
+                    .expect("sent");
+            }
+        };
+        let started = std::time::Instant::now();
+        let hearing = async {
+            let mut heard = 0.0;
+            while heard < CHATS.0 + 4.0 {
+                let told = next_json(&mut other).await;
+                if told["type"] == "chat_message" {
+                    assert_eq!(told["replyTo"], Value::Null);
+                    heard += 1.0;
+                }
+            }
+        };
+        tokio::join!(sending, hearing);
+        let least = Duration::from_secs_f64(4.0 / CHATS.1).mul_f64(0.9);
+        assert!(started.elapsed() >= least, "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn media_past_the_allowance_is_dropped() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (mut one, _one_served) = join(&app, "v1");
+        let (mut other, _other_served) = join(&app, "v2");
+        next_json(&mut other).await;
+        let own = app.rooms.held()[SESSION].viewers["v1"].public_id.clone();
+        let started = std::time::Instant::now();
+        let sending = async {
+            for index in 0..3000 {
+                // Every tenth is of no kind the room has.
+                let kind = if index % 10 == 0 { 9 } else { 2 };
+                let packet = [own.as_bytes(), &[kind, 0, 1]].concat();
+                one.send(Message::binary(packet)).await.expect("sent");
+            }
+        };
+        let mut relayed = 0;
+        let hearing = async {
+            while let Ok(Some(Ok(message))) =
+                tokio::time::timeout(Duration::from_millis(700), other.next()).await
+            {
+                if message.is_binary() {
+                    assert_eq!(message.as_payload()[8], 2);
+                    relayed += 1;
+                }
+            }
+        };
+        tokio::join!(sending, hearing);
+        let most = PACKETS.0 + PACKETS.1 * started.elapsed().as_secs_f64();
+        assert!(relayed >= 500, "{relayed}");
+        assert!(f64::from(relayed) <= most, "{relayed} past {most}");
+    }
+
+    #[tokio::test]
+    async fn everyone_in_a_room_goes_by_a_name_of_their_own() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (_two, _two_served) = join(&app, "v2");
+        let rename = async |name: &str| {
+            let (mut one, _served) = join(&app, "v1");
+            for message in [
+                json!({ "action": "set_username", "username": name }),
+                json!({ "action": "send_chat_message", "message": "done" }),
+            ] {
+                one.send(Message::text(message.to_string()))
+                    .await
+                    .expect("sent");
+            }
+            while next_json(&mut one).await["type"] != "chat_message" {}
+            viewer(&app, "v1")["username"].clone()
+        };
+        for kept in ["Controller", "con\u{200b}troller", "\u{200d}"] {
+            assert_eq!(rename(kept).await, "Ann", "{kept}");
+        }
+        assert_eq!(rename("b\u{202e}O").await, "bO (2)");
+        // A name the record had before they came in is held to the same.
+        for (kept, shown) in [("Bo", "Bo (2)"), ("Controller", "User-")] {
+            set_viewer(&app, SESSION, "v1", "username", json!(kept));
+            let (mut one, _served) = join(&app, "v1");
+            until_state(&mut one).await;
+            let name = viewer(&app, "v1")["username"].clone();
+            assert!(
+                name.as_str().is_some_and(|name| name.starts_with(shown)),
+                "{name}"
+            );
+        }
     }
 }

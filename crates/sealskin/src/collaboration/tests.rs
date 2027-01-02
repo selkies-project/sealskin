@@ -20,6 +20,7 @@ fn connection(rooms: &Rooms, public_id: &str) -> (Connection, Inbox) {
         camera: false,
         mic: false,
         last_username_change: 0.0,
+        closed: false,
     };
     (connection, receiver)
 }
@@ -242,4 +243,22 @@ async fn a_socket_that_does_not_read_holds_no_more_than_its_bytes() {
     }
     sender.push(Out::Text("told".into()));
     assert!(matches!(receiver.next().await, Some(Out::Close(1013))));
+}
+
+#[test]
+fn media_is_a_cameras_or_a_microphones_and_of_a_cameras_size() {
+    let packet = |rest: &[u8]| [b"0123abcd".as_slice(), rest].concat();
+    let key = |width: u16, height: u16| {
+        let (width, height) = (width.to_le_bytes(), height.to_le_bytes());
+        packet(&[
+            1, 1, 0x10, 0, 0, 0x9d, 0x01, 0x2a, width[0], width[1], height[0], height[1], 7,
+        ])
+    };
+    assert!(is_media(&key(240, 180)) && is_media(&key(180, 240)));
+    assert!(!is_media(&key(16383, 16383)) && !is_media(&key(240, 4000)));
+    assert!(is_media(&packet(&[1, 0, 0x11, 0, 0])));
+    for kind in [2, 3, 4] {
+        assert!(is_media(&packet(&[kind, 0])));
+    }
+    assert!(!is_media(&packet(&[5])) && !is_media(&packet(&[])));
 }

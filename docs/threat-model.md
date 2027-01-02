@@ -88,9 +88,10 @@
   (quotes and leading dashes removed, `setenv opt` unwrapped) before the ones that run a program are dropped;
   a room message carries a participant's alias, never their token; a room does only what the rules its session
   record keeps allow (`collaboration::action_allowed`, the media packets, the invites, the limit of people), refused
-  by the room's routes whatever a guest's page or the controller's sends, a viewer of a room with a limit of
-  people holds a token in the session's table only while the room admits them, a room media packet names its
-  own sender, a room is not started under a profile no longer kept, and a read-only viewer is never handed
+  by the room's routes whatever a guest's page or the controller's sends, a viewer
+  holds a token in the session's table only while the room has them, or lost them within a minute where it has no
+  limit of people, a participant sends the others no more than an allowance, goes by a name nobody else in the
+  room has, and a room media packet names its own sender, a room is not started under a profile no longer kept, and a read-only viewer is never handed
   mouse, keyboard, a gamepad slot, or the cursor switch; a proxy's mark counts only on a request
   that came through this node's proxy; the server publishes no OpenAPI description; a session's container
   sets no cookie on the origin it is served from, and a session whose container serves its own page on the

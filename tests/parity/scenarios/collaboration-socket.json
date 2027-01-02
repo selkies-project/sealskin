@@ -1641,7 +1641,7 @@
                 "mk_control": false,
                 "username": "<<string>>",
                 "permission": "readonly",
-                "admitted": true,
+                "admitted": false,
                 "has_mk": false,
                 "online": false,
                 "camera": false,

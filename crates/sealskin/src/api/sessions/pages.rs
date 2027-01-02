@@ -595,6 +595,16 @@ async fn resolve_session(
         ));
     }
     owner_may_use(&app, &data)?;
+    // A browser tries a socket that was not opened again; one its container refuses it gives up.
+    if !standard
+        && headers.contains_key("sec-websocket-version")
+        && !super::super::cluster::streams(&app, &session_id, collab.unwrap_or_default()).await
+    {
+        return Err(HttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The stream opens once the room was joined.",
+        ));
+    }
     app.running.opened(&session_id);
     let own_origin = on_session_origin(&app, &headers, &session_id);
     if truthy("own_origin") != own_origin {

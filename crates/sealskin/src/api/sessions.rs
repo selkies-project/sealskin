@@ -469,6 +469,7 @@ pub(super) async fn shut_down(app: &Shared) {
 /// every `usage_flush_seconds`, and expired shares removed every
 /// `share_cleanup_interval_seconds`.
 pub(super) fn start_jobs(app: &Shared) {
+    super::cluster::lapse_absent(app);
     let usage = app.clone();
     tokio::spawn(async move {
         let seconds = u64::try_from(usage.settings.usage_flush_seconds).unwrap_or(300);

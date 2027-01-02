@@ -148,6 +148,8 @@ pub struct Connection {
     pub mic: bool,
     /// When it last changed its name.
     pub last_username_change: f64,
+    /// Whether the server closed it, after which nothing it sends is taken.
+    pub closed: bool,
 }
 
 impl Connection {
@@ -168,6 +170,15 @@ pub struct Room {
     pub viewers: IndexMap<String, Connection>,
 }
 
+/// One session's pushes of its token table, a turn after the other.
+#[derive(Default)]
+pub struct Pushes {
+    /// Pushes asked for so far.
+    pub asked: AtomicU64,
+    /// How many of them the last table pushed answers, and whether every container took it.
+    pub done: tokio::sync::Mutex<(u64, bool)>,
+}
+
 /// Every room with a socket open, and what the rooms share.
 #[derive(Default)]
 pub struct Rooms {
@@ -175,6 +186,8 @@ pub struct Rooms {
     alias_keys: Mutex<HashMap<String, [u8; 16]>>,
     /// The control-plane URL that last took a token push, by container address.
     pub endpoints: Mutex<HashMap<String, String>>,
+    pushes: Mutex<HashMap<String, std::sync::Arc<Pushes>>>,
+    left: Mutex<HashMap<String, u64>>,
     next: AtomicU64,
 }
 
@@ -209,11 +222,63 @@ impl Rooms {
     /// Tell everyone in a room and close their sockets, which leave it as they would themselves.
     pub fn close(&self, session_id: &str, payload: &Value) {
         self.broadcast(session_id, payload);
-        if let Some(room) = self.held().get(session_id) {
-            for connection in room.controller.iter().chain(room.viewers.values()) {
+        if let Some(room) = self.held().get_mut(session_id) {
+            for connection in room.controller.iter_mut().chain(room.viewers.values_mut()) {
+                connection.closed = true;
                 connection.sender.push(Out::Close(1008));
             }
         }
+    }
+
+    /// Whether a connection still has its place in the room: the server did not close it, and no
+    /// later one of its token took it. None names the controller.
+    #[must_use]
+    pub fn holds(&self, session_id: &str, token: Option<&str>, id: u64) -> bool {
+        self.held().get(session_id).is_some_and(|room| {
+            match token {
+                Some(token) => room.viewers.get(token),
+                None => room.controller.as_ref(),
+            }
+            .is_some_and(|connection| connection.id == id && !connection.closed)
+        })
+    }
+
+    /// A session's pushes of its token table.
+    pub fn pushes(&self, session_id: &str) -> std::sync::Arc<Pushes> {
+        self.pushes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(session_id.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Forget a session's pushes, once it has ended.
+    pub fn drop_pushes(&self, session_id: &str) {
+        self.pushes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(session_id);
+    }
+
+    /// Keep that a viewer left just now; what tells this time from a later one.
+    pub fn leaves(&self, token: &str) -> u64 {
+        let id = self.next_id();
+        self.left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(token.to_owned(), id);
+        id
+    }
+
+    /// Whether a viewer has not left again since the time of `id`, which is forgotten then.
+    pub fn left_last(&self, token: &str, id: u64) -> bool {
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = left.get(token) == Some(&id);
+        if last {
+            left.remove(token);
+        }
+        last
     }
 
     /// Forget a room and its aliases.
@@ -386,16 +451,18 @@ impl Rooms {
     }
 }
 
+/// The viewers a room takes whose rules set no limit, the most a rule may set: everyone is told of
+/// everyone, so each more costs all the others.
+const MOST_VIEWERS: i64 = 1000;
+
 /// [`Rooms::is_full`] for a caller that holds the rooms and takes the place in the same hold.
 #[must_use]
 pub fn full(room: Option<&Room>, rules: &Map<String, Value>, token: Option<&str>) -> bool {
     let limit = rules
         .get("max_viewers")
         .and_then(Value::as_i64)
-        .unwrap_or(-1);
-    if limit < 0 {
-        return false;
-    }
+        .filter(|limit| *limit >= 0)
+        .unwrap_or(MOST_VIEWERS);
     let connected = room.map_or(0, |room| {
         room.viewers
             .keys()
@@ -403,6 +470,103 @@ pub fn full(room: Option<&Room>, rules: &Map<String, Value>, token: Option<&str>
             .count()
     });
     i64::try_from(connected).unwrap_or(i64::MAX) >= limit
+}
+
+/// What a socket may send: so much at once, and so much a second after that.
+pub struct Allowance {
+    left: f64,
+    burst: f64,
+    a_second: f64,
+    at: std::time::Instant,
+}
+
+impl Allowance {
+    /// An allowance of `burst` at once and `a_second` from then on.
+    #[must_use]
+    pub fn new(burst: f64, a_second: f64) -> Self {
+        Self {
+            left: burst,
+            burst,
+            a_second,
+            at: std::time::Instant::now(),
+        }
+    }
+
+    fn refill(&mut self) {
+        let now = std::time::Instant::now();
+        let gained = now.duration_since(self.at).as_secs_f64() * self.a_second;
+        self.left = (self.left + gained).min(self.burst);
+        self.at = now;
+    }
+
+    /// Take `cost` if there is as much; whether there was.
+    pub fn take(&mut self, cost: f64) -> bool {
+        self.refill();
+        let enough = self.left >= cost;
+        if enough {
+            self.left -= cost;
+        }
+        enough
+    }
+
+    /// Take `cost`, and how long to wait before what it is for.
+    pub fn owe(&mut self, cost: f64) -> std::time::Duration {
+        self.refill();
+        self.left -= cost;
+        std::time::Duration::from_secs_f64((-self.left / self.a_second).max(0.0))
+    }
+}
+
+/// Whether a media packet is one the room relays: a camera's or a microphone's, as the room page
+/// sends them, and a key frame of a size a camera's picture has there.
+#[must_use]
+pub fn is_media(packet: &[u8]) -> bool {
+    /// Pixels of a picture a side may have.
+    const SIDE: u16 = 1280;
+    match packet.get(8) {
+        // A VP8 key frame names its size behind a tag of three bytes and a start code (RFC 6386, 9.1).
+        Some(0x01) => match packet.get(10..) {
+            Some(
+                [
+                    tag,
+                    _,
+                    _,
+                    0x9d,
+                    0x01,
+                    0x2a,
+                    width_low,
+                    width_high,
+                    height_low,
+                    height_high,
+                    ..,
+                ],
+            ) if tag & 1 == 0 => {
+                let side = |low: &u8, high: &u8| u16::from_le_bytes([*low, *high]) & 0x3fff;
+                side(width_low, width_high) <= SIDE && side(height_low, height_high) <= SIDE
+            }
+            _ => true,
+        },
+        Some(0x02..=0x04) => true,
+        _ => false,
+    }
+}
+
+/// A name as the room shows it: without the characters that steer how the text around it is drawn
+/// or that are not drawn at all; none where nothing is left, or where it is what the room calls
+/// its controller.
+#[must_use]
+pub fn shown_name(name: &str) -> Option<String> {
+    let drawn = |ch: &char| {
+        !ch.is_control()
+            && !matches!(ch, '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
+    };
+    let name: String = name.chars().filter(drawn).collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let visible = name
+        .chars()
+        .any(|ch| !matches!(ch, '\u{200c}' | '\u{200d}'));
+    (visible && name.to_lowercase() != "controller").then_some(name)
 }
 
 /// The rules a room runs under, as its session record keeps them.

@@ -2837,6 +2837,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         currentDesignatedSpeaker = stringOr(data.designated_speaker) ?? null;
 
                         const self = viewers.find(u => u.token === COLLAB_DATA.userToken);
+                        // The name as the server took it: one somebody else has gets a number.
+                        if (self && COLLAB_DATA.userRole === 'viewer' && self.username !== username) {
+                            username = self.username;
+                            query(localContainer, '.username').textContent = username;
+                        }
                         if (self && self.publicId && self.publicId !== localPublicId) {
                             localPublicId = self.publicId;
                             localPublicIdBytes = textEncoder.encode(localPublicId);
