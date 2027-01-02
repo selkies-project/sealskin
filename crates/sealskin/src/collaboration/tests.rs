@@ -233,13 +233,26 @@ async fn a_socket_that_does_not_read_holds_no_more_than_its_bytes() {
     while let Some(Out::Binary(bytes)) = receiver.try_next() {
         held += bytes.len();
     }
-    assert_eq!(held, QUEUE_BYTES);
+    assert_eq!(held, QUEUE_BYTES / 2);
     // What was written makes room again.
     sender.push(Out::Text("told".into()));
     assert!(matches!(receiver.next().await, Some(Out::Text(_))));
+    // Media never takes the place of a text, however large or many its packets are.
+    for size in [packet.len(), 1] {
+        for _ in 0..QUEUE {
+            sender.push(Out::Binary(packet.slice(..size)));
+        }
+        sender.push(Out::Text("told".into()));
+        while let Some(out) = receiver.next().await {
+            assert!(!matches!(out, Out::Close(_)));
+            if matches!(out, Out::Text(_)) {
+                break;
+            }
+        }
+    }
     // A text that does not fit closes the socket, as one past the queue's messages does.
     for _ in 0..8 {
-        sender.push(Out::Binary(packet.clone()));
+        sender.push(Out::Text("t".repeat(packet.len())));
     }
     sender.push(Out::Text("told".into()));
     assert!(matches!(receiver.next().await, Some(Out::Close(1013))));

@@ -50,9 +50,9 @@ pub const QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// page answers by connecting again.
 const BEHIND: u16 = 1013;
 
-/// Where a socket's messages go: a queue of [`QUEUE`], and of [`QUEUE_BYTES`]. A media packet that does not fit is
-/// dropped, as a lost packet; any other message that does not fit closes the socket, whose page
-/// connects again and is sent the room's state afresh.
+/// Where a socket's messages go: a queue of [`QUEUE`], and of [`QUEUE_BYTES`]. Media takes half of
+/// it at most, and a packet that does not fit is dropped, as a lost one; any other message that
+/// does not fit closes the socket, whose page connects again and is sent the room's state afresh.
 #[derive(Clone, Debug)]
 pub struct Outbox {
     sender: tokio::sync::mpsc::Sender<Out>,
@@ -93,7 +93,13 @@ impl Outbox {
         let size = out.size();
         let media = matches!(out, Out::Binary(_));
         let held = self.bytes.fetch_add(size, Ordering::Relaxed);
-        if held.saturating_add(size) <= QUEUE_BYTES {
+        // Media leaves half of the queue to the rest, so that no camera closes a slow socket.
+        let (bytes, room) = if media {
+            (QUEUE_BYTES / 2, self.sender.capacity() > QUEUE / 2)
+        } else {
+            (QUEUE_BYTES, true)
+        };
+        if room && held.saturating_add(size) <= bytes {
             match self.sender.try_send(out) {
                 Ok(()) => return,
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
