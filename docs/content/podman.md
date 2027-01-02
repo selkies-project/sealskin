@@ -33,10 +33,10 @@ differ from Docker, and the server handles the first two itself:
   bridge, which sessions join too. Rootless Podman's default, `pasta`, puts it
   on no network another container can join, so a rootless server runs on a
   network made for it; one without logs an error at startup saying so. The
-  sessions are not isolated from one another there, as the log warns at
-  startup: a network of its own per session needs Docker's macvlan networks,
-  without which the other containers of the server's network would no longer
-  reach the sessions ([Architecture](architecture.md)).
+  sessions share the server's network and are not isolated from one another,
+  as on Docker by default. `SEALSKIN_SESSION_SUBNETS`, which gives each session
+  a network of its own on Docker, does nothing on Podman, and the log warns of
+  that at startup ([Architecture](architecture.md)).
 
 ## Rootful, with Quadlet
 
