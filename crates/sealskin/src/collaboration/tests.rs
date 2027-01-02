@@ -339,3 +339,76 @@ fn nobody_reads_as_the_controller_or_as_somebody_else() {
         assert_ne!(looks(one), looks(other));
     }
 }
+
+#[test]
+fn a_full_room_is_told_of_everyone_in_no_time() {
+    let rooms = Rooms::default();
+    let token = |index: usize| format!("token-of-{index:04}");
+    let mut inboxes = Vec::new();
+    for index in 0..500 {
+        let (connection, inbox) = connection(&rooms, "aabbccdd");
+        inboxes.push(inbox);
+        rooms
+            .held()
+            .entry("s".into())
+            .or_default()
+            .viewers
+            .insert(token(index), connection);
+    }
+    let viewers: Vec<Value> = (0..600)
+        .map(|index| {
+            // A name that is written as a token's place in the list.
+            let name = format!("\"token\":\"{}\"", rooms.alias("s", &token(7)));
+            json!({ "token": token(index), "slot": null, "username": name, "permission": "participant" })
+        })
+        .collect();
+    let session =
+        json!({ "controller_token": "c", "designated_speaker": token(7), "viewers": viewers });
+    let started = std::time::Instant::now();
+    rooms.broadcast_state("s", session.as_object().expect("a map"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    let Some(Out::Text(text)) = inboxes[7].try_next() else {
+        panic!("the state")
+    };
+    let told: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(told["designated_speaker"], token(7));
+    for (place, viewer) in told["viewers"]
+        .as_array()
+        .expect("people")
+        .iter()
+        .enumerate()
+    {
+        let seen = viewer["token"].as_str().expect("a token");
+        // The controller is the first of the list.
+        assert_eq!(seen == token(7), place == 8);
+        assert!(place == 8 || seen.starts_with("p-"));
+        assert!(
+            place == 0
+                || viewer["username"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("p-"))
+        );
+    }
+}
+
+#[test]
+fn the_longer_a_rooms_list_the_longer_until_the_next() {
+    for (people, least) in [(3, 0.1), (200, 0.1), (1000, 0.8)] {
+        let rooms = Rooms::default();
+        let wait = loop {
+            let wait = rooms.state_due("s", people).expect("none is on its way");
+            if !wait.is_zero() {
+                break wait.as_secs_f64();
+            }
+        };
+        assert!(wait <= 1.0, "{people}: {wait}");
+        assert!(rooms.state_due("s", people).is_none(), "one is on its way");
+        rooms.state_sent("s");
+        let next = rooms.state_due("s", people).expect("another");
+        assert!(next.as_secs_f64() > least, "{people}: {next:?}");
+    }
+}

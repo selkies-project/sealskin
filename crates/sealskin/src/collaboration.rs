@@ -181,6 +181,24 @@ pub struct Pushes {
     pub again: std::sync::atomic::AtomicBool,
 }
 
+/// How often a room is told the whole list of its people.
+struct States {
+    allowance: Allowance,
+    /// Whether one is on its way, which tells all that changes until then.
+    due: bool,
+}
+
+impl Default for States {
+    /// A list each for those who come at once as after a restart, and then one in 200 ms, which
+    /// a hundred people's pages follow over a line of 2 Mbit/s.
+    fn default() -> Self {
+        Self {
+            allowance: Allowance::new(30.0, 5.0),
+            due: false,
+        }
+    }
+}
+
 /// Every room with a socket open, and what the rooms share.
 #[derive(Default)]
 pub struct Rooms {
@@ -191,6 +209,7 @@ pub struct Rooms {
     pushes: Mutex<HashMap<String, std::sync::Arc<Pushes>>>,
     left: Mutex<HashMap<String, u64>>,
     allowances: Mutex<HashMap<String, HashMap<String, SharedAllowances>>>,
+    states: Mutex<HashMap<String, States>>,
     next: AtomicU64,
 }
 
@@ -274,8 +293,38 @@ impl Rooms {
         room.entry(token.to_owned()).or_default().clone()
     }
 
+    /// After how long a room is to be told the list of its `people` again; none where that is on
+    /// its way already. Each past two hundred makes the next wait longer, as a list costs by how
+    /// long it is for everyone it goes to.
+    pub fn state_due(&self, session_id: &str, people: u32) -> Option<std::time::Duration> {
+        let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
+        let states = states.entry(session_id.to_owned()).or_default();
+        if states.due {
+            return None;
+        }
+        let wait = states.allowance.owe(f64::from(people.max(200)) / 200.0);
+        states.due = !wait.is_zero();
+        Some(wait)
+    }
+
+    /// Keep that the list on its way is sent now: what changes from here on needs another.
+    pub fn state_sent(&self, session_id: &str) {
+        if let Some(states) = self
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(session_id)
+        {
+            states.due = false;
+        }
+    }
+
     /// Forget a session's pushes and allowances, once it has ended.
     pub fn drop_session(&self, session_id: &str) {
+        self.states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(session_id);
         self.allowances
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -334,11 +383,11 @@ impl Rooms {
         format!("p-{}", &tag[..16])
     }
 
-    /// `payload` as viewer `own` receives it: every other participant's token an alias.
-    fn as_viewer_sees(&self, session_id: &str, payload: &Value, own: &str) -> Value {
+    /// `payload` with every participant's token an alias, as viewers receive it but for their own.
+    fn aliased(&self, session_id: &str, payload: &Value) -> Value {
         let seen = |token: &Value| match token.as_str() {
-            Some(text) if text != own => Value::String(self.alias(session_id, text)),
-            _ => token.clone(),
+            Some(text) => Value::String(self.alias(session_id, text)),
+            None => token.clone(),
         };
         let mut seen_payload = payload.clone();
         match payload.get("type").and_then(Value::as_str) {
@@ -390,8 +439,26 @@ impl Rooms {
         if let Some(controller) = &room.controller {
             controller.send(payload);
         }
+        if room.viewers.is_empty() {
+            return;
+        }
+        // Aliased and written once, not for each: the list of people is as long as the room is full.
+        let text = self.aliased(session_id, payload).to_string();
+        let names_tokens = matches!(
+            payload.get("type").and_then(Value::as_str),
+            Some("state_update" | "resolution_update" | "control")
+        );
         for (token, viewer) in &room.viewers {
-            viewer.send(&self.as_viewer_sees(session_id, payload, token));
+            let mut text = text.clone();
+            if names_tokens {
+                // The quotes around a key are never those of a text in it, which are escaped.
+                let alias = json!(self.alias(session_id, token)).to_string();
+                let own = json!(token).to_string();
+                for key in [r#"token":"#, r#""designated_speaker":"#] {
+                    text = text.replace(&format!("{key}{alias}"), &format!("{key}{own}"));
+                }
+            }
+            viewer.sender.push(Out::Text(text));
         }
     }
 

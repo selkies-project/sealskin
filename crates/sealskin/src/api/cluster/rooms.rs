@@ -756,9 +756,30 @@ async fn settle(app: &Shared, session_id: &str, token: &str) {
     }
 }
 
+/// Tell the room the list of its people: at once, or in a moment where it was told often just now,
+/// with all that changed until then.
 fn broadcast_state(app: &Shared, session_id: &str) {
-    if let Some(data) = session(app, session_id) {
-        app.rooms.broadcast_state(session_id, &data);
+    let Some(data) = session(app, session_id) else {
+        return;
+    };
+    let people = data
+        .get("viewers")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let people = u32::try_from(people).unwrap_or(u32::MAX);
+    match app.rooms.state_due(session_id, people) {
+        None => {}
+        Some(wait) if wait.is_zero() => app.rooms.broadcast_state(session_id, &data),
+        Some(wait) => {
+            let (app, session_id) = (app.clone(), session_id.to_owned());
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                app.rooms.state_sent(&session_id);
+                if let Some(data) = session(&app, &session_id) {
+                    app.rooms.broadcast_state(&session_id, &data);
+                }
+            });
+        }
     }
 }
 
@@ -3098,6 +3119,36 @@ mod tests {
         // Ten at once, and two a second from then on.
         let least = Duration::from_secs_f64(4.0 / 2.0).mul_f64(0.9);
         assert!(started.elapsed() >= least, "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_room_is_told_its_people_so_often_and_of_the_last_change_always() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (mut one, _served) = join(&app, "v1");
+        until_state(&mut one).await;
+        let id = app.rooms.held()[SESSION].viewers["v1"].id;
+        let started = std::time::Instant::now();
+        for index in 0..201 {
+            with_connection(&app, SESSION, "v1", false, id, |connection| {
+                connection.camera = index % 2 == 0
+            });
+            broadcast_state(&app, SESSION);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut lists = Vec::new();
+        while let Ok(told) =
+            tokio::time::timeout(Duration::from_millis(600), next_json(&mut one)).await
+        {
+            lists.push(told);
+        }
+        let most = 30.0 + 5.0 * started.elapsed().as_secs_f64();
+        assert!(
+            lists.len() > 30 && lists.len() as f64 <= most,
+            "{}",
+            lists.len()
+        );
+        assert_eq!(lists.last().expect("a list")["viewers"][1]["camera"], true);
     }
 
     #[tokio::test]
