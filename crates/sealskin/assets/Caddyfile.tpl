@@ -156,8 +156,13 @@
         }
 }
 
-# To the container that runs the session, as the session's resolution named it.
+# To the container that runs the session, as the session's resolution named it. It names none to a
+# guest who is not in the room.
 (to_container) {
+        @nowhere not header X-Upstream-Host *
+        handle @nowhere {
+                respond 503
+        }
         reverse_proxy {http.request.header.X-Upstream-Host} {
                 header_up Host {http.reverse_proxy.upstream.hostport}
                 header_up Authorization {http.request.header.X-Upstream-Auth}

@@ -31,7 +31,7 @@ mod rooms;
 
 pub(super) use moves::{Asked as Sent, InUse, find_session, home_elsewhere, send_on, stays_here};
 pub(super) use peers::{gather, gather_within, read_again, reload, send};
-pub(super) use rooms::{lapse_absent, notify_session_ended, streams};
+pub(super) use rooms::{has_stream, lapse_absent, notify_session_ended, streams};
 #[cfg(test)]
 pub(super) use rooms::{restart_app, stop_container_in_session};
 #[cfg(test)]

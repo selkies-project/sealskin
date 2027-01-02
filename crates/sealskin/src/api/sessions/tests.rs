@@ -2403,25 +2403,54 @@ async fn backend_outage_changes_nothing() {
 #[tokio::test]
 async fn a_room_guests_requests_are_resolved_by_their_place() {
     let state = tempfile::tempdir().expect("a directory");
+    let root = state.path().join("client");
+    std::fs::create_dir_all(&root).expect("a directory");
+    std::fs::write(root.join("index.html"), "x").expect("written");
     seed_sessions(
         state.path(),
         &json!({ SID: {
             "access_token": "tok", "ip": "127.0.0.1", "port": 1, "is_collaboration": true, "controller_token": "c",
-            "own_origin": false, "viewers": [
+            "own_origin": false, "custom_user": "u", "password": "p", "viewers": [
                 { "token": "in", "username": "A", "admitted": true },
                 { "token": "out", "username": "B", "admitted": false },
             ],
         } }),
     );
     let app = start_with(state.path(), &[]);
-    let socket = ("sec-websocket-version", "13".to_owned());
-    for (token, page, stream) in [("c", 200, 200), ("in", 200, 200), ("out", 200, 503)] {
-        let resolve = format!("/internal/resolve_session/{SID}?token={token}");
+    let resolve = async |query: &str, socket: bool| {
         let mut headers = proxied(&app, "sealskin.example:8443", None);
-        let (status, _, _) = call_full(&app, "GET", &resolve, &headers, "").await;
-        assert_eq!(status, page, "{token}");
-        headers.push(socket.clone());
-        let (status, _, _) = call_full(&app, "GET", &resolve, &headers, "").await;
-        assert_eq!(status, stream, "{token}");
+        if socket {
+            headers.push(("sec-websocket-version", "13".to_owned()));
+        }
+        let path = format!("/internal/resolve_session/{SID}?{query}");
+        let (status, answer, _) = call_full(&app, "GET", &path, &headers, "").await;
+        let told = ["x-upstream-host", "x-upstream-auth"].map(|name| answer.contains_key(name));
+        assert_eq!(told[0], told[1]);
+        (status.as_u16(), told[0])
+    };
+    for exported in [false, true] {
+        if exported {
+            app.sessions.write().expect("not poisoned")[SID]["web_root"] = json!(root);
+        }
+        for (query, seated) in [
+            ("token=c", true),
+            ("token=in", true),
+            ("token=out", false),
+            ("access_token=tok&token=out", true),
+        ] {
+            for socket in [false, true] {
+                // The server's own copy of the web client is open to them, and nothing else is.
+                let status = if seated || (exported && !socket) {
+                    200
+                } else {
+                    503
+                };
+                assert_eq!(
+                    resolve(query, socket).await,
+                    (status, seated),
+                    "{query}, a socket: {socket}, exported: {exported}"
+                );
+            }
+        }
     }
 }

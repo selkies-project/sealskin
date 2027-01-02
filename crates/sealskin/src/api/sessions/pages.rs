@@ -595,10 +595,14 @@ async fn resolve_session(
         ));
     }
     owner_may_use(&app, &data)?;
-    // A browser tries a socket that was not opened again; one its container refuses it gives up.
-    if !standard
-        && headers.contains_key("sec-websocket-version")
-        && !super::super::cluster::streams(&app, &session_id, collab.unwrap_or_default()).await
+    let web_root = text(&data, "web_root")
+        .filter(|root| !root.is_empty() && std::path::Path::new(root).join("index.html").is_file());
+    // Without the server's copy of the web client, every request goes to the container. A page tries
+    // what answers 503 again; a socket its container refuses it gives up.
+    let guest = collab.filter(|_| !standard);
+    if let Some(guest) = guest
+        && (web_root.is_none() || headers.contains_key("sec-websocket-version"))
+        && !super::super::cluster::streams(&app, &session_id, guest).await
     {
         return Err(HttpError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -618,8 +622,6 @@ async fn resolve_session(
         text(&data, "ip").unwrap_or_default(),
         data.get("port").unwrap_or(&Value::Null),
     );
-    let web_root = text(&data, "web_root")
-        .filter(|root| !root.is_empty() && std::path::Path::new(root).join("index.html").is_file());
     if let Some(web_root) = web_root {
         if let Ok(value) = HeaderValue::from_str(web_root) {
             response.headers_mut().insert("x-web-root", value);
@@ -634,6 +636,11 @@ async fn resolve_session(
         if web_signed_in(&app, &headers) {
             return Err(HttpError::new(StatusCode::FORBIDDEN, SIGNED_IN_VISITOR));
         }
+    }
+    // Who is not in the room is told neither where the container is nor its login: the proxy then
+    // serves the web client's own files, and nothing of the container's.
+    if guest.is_some_and(|guest| !super::super::cluster::has_stream(&app, &session_id, guest)) {
+        return Ok(response);
     }
     if let Ok(value) = HeaderValue::from_str(&upstream) {
         response.headers_mut().insert("x-upstream-host", value);

@@ -713,16 +713,21 @@ fn lapse_all(app: &Shared, after: Duration) {
 /// opens both again at once.
 const JOINS_WITHIN: Duration = Duration::from_secs(3);
 
-/// Whether a viewer has the stream, once they joined within [`JOINS_WITHIN`] and the container was
-/// told. Another token than a viewer's has it always.
+/// Whether a token has the session's stream: the controller's, and a viewer's while they are in the
+/// room.
+pub(in crate::api) fn has_stream(app: &Shared, session_id: &str, token: &str) -> bool {
+    let matches = super::super::sessions::token_matches;
+    session(app, session_id).is_some_and(|mut data| {
+        matches(Some(token), text(&data, "controller_token"))
+            || viewer_mut(&mut data, token).is_some_and(|viewer| may_stream(viewer))
+    })
+}
+
+/// [`has_stream`], for a viewer once they joined within [`JOINS_WITHIN`] and the container was
+/// told.
 pub(in crate::api) async fn streams(app: &Shared, session_id: &str, token: &str) -> bool {
-    let held = || {
-        session(app, session_id).is_some_and(|mut data| {
-            viewer_mut(&mut data, token).is_none_or(|viewer| may_stream(viewer))
-        })
-    };
     let until = tokio::time::Instant::now() + JOINS_WITHIN;
-    while !held() {
+    while !has_stream(app, session_id, token) {
         if tokio::time::Instant::now() >= until {
             return false;
         }
