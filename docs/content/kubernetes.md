@@ -27,10 +27,13 @@ administrator can install it on any cluster, managed or not.
   context constraint for the service accounts the server and its sessions
   run as. Sessions through a [VPN profile](vpn.md) need the `privileged`
   level: the hub and the spoke add `NET_ADMIN`, and the hub mounts
-  `/dev/net/tun` from the node.
+  `/dev/net/tun` from the node. They also need a cluster with native sidecars,
+  init containers that keep running beside the pod's others.
 * Optionally, GPUs through a device plugin or a Dynamic Resource Allocation
   driver: the NVIDIA GPU Operator, device plugin, or DRA driver over the
-  NVIDIA Container Toolkit v1.20.1 or higher, or AMD's or Intel's.
+  NVIDIA Container Toolkit v1.20.1 or higher, or AMD's or Intel's. The server
+  detects GPUs behind a DRA device class where the cluster serves
+  `resource.k8s.io/v1`.
 
 ## Install
 
@@ -79,8 +82,9 @@ kubectl apply -n <namespace> -f pod-templates.yml
 ```
 
 For the web app, the server writes the root key, the same administrator's
-application key, at its first start; read it, sign in at `https://<host>/`,
-and delete it:
+application key, at its first start; read it, sign in at the server's address
+(`https://<host>:8443/` behind a load balancer, `https://<host>/` behind an
+ingress), and delete it:
 
 ```bash
 kubectl -n <namespace> exec deployment/sealskin -- cat /config/root_key
@@ -92,8 +96,11 @@ a name for every session, which on a cluster means an ingress or a gateway:
 [Exposing the server](#exposing-the-server).
 
 The Role grants pods (get, list, create, delete) and their logs (get),
-events, claims, and resource quotas (get, list), and ReplicaSets (get); the
-Role in `pod-templates.yml` grants pod templates (get, list).
+events, claims, and resource quotas (get, list), ReplicaSets (get), Secrets
+and Services (get, create, patch, delete), and `pods/exec` (get, create). The
+server can therefore read any Secret of the namespace by its name; what can be
+left out without VPN profiles is under [VPN profiles](#vpn-profiles). The Role
+in `pod-templates.yml` grants pod templates (get, list).
 Deleting the Deployment removes every session pod with it, since the
 Deployment owns them; `kubectl delete -n <namespace> -f sealskin.yml` also
 deletes the claims and the data on them.
@@ -243,9 +250,10 @@ A GPU choice wins over the application's defaults, and SealSkin's fields win
 over all. Every layer is read at every launch, and a launch whose overlay the
 node refuses, or whose named PodTemplate the namespace lacks or the server may
 not read, fails with that reason. Only an administrator sets the two template
-settings, as with the `DOCKER_*` settings; the Docker backend ignores them,
-and the pods that export a web client and the VPN gateways start from the
-first two layers alone.
+settings, as with the `DOCKER_*` settings; the Docker backend ignores them.
+The pods that export a web client and the VPN hubs take the `nodeSelector`,
+`tolerations`, and `imagePullSecrets` of the first two layers, an export pod
+their `runtimeClassName` too, and nothing else of any layer.
 
 ## What a pod overlay takes
 
@@ -365,7 +373,8 @@ GPU's kernel driver, are GPU options too, offered beside the setting's when
 the server may read them ([Install](#install)); an option of the setting
 takes the place of a PodTemplate of its name. Both are read again whenever
 the launcher lists the options and when a session starts, so adding,
-changing, or removing one needs no restart.
+changing, or removing one needs no restart. `SEALSKIN_NODE_GPUS` lists the
+options a node offers, by name, where it should not offer all.
 
 ### Detected GPUs
 
@@ -407,19 +416,21 @@ used.
 
 ## Images
 
-Nodes pull images themselves, so on Kubernetes **Pull** in the Installed Apps
-panel pins the digest the registry serves at that moment, and every later
+Nodes pull images themselves, so on Kubernetes installing an application, or
+**Check** and then **Pull Latest Image** under **Installed Apps**, pins the
+digest the registry serves at that moment, and every later
 session runs exactly that image; each node pulls it the first time it runs
-it and reuses it after. With auto-update on, the digests are re-pinned every update interval. An
-image that was never pinned since the server started runs by its tag under
-the cluster's pull policy, which for `:latest` is to pull on every start.
-The registry is asked with the pull secrets the [session overlay and
-PodTemplate](#the-session-template) name, which the server reads through its
-Role, and with the node's own credential file
-([Registries and proxies](registries.md#credentials)); a private image
-covered by neither is not pinned and runs by its tag. Images are pulled
-through the mirrors `SEALSKIN_IMAGE_MIRRORS` names, by the kubelet and the
-server alike.
+it and reuses it after. With auto-update on, the digests are re-pinned every
+update interval. A restart of the server forgets the pins. An image that was
+not pinned since the server started runs by its tag under the cluster's pull
+policy, which for `:latest` is to pull on every start, and **Check** is off
+for it: `POST /api/admin/apps/installed/<id>/pull_latest` of the [API](api.md)
+pins it again. The registry is asked with the pull secrets the [session
+overlay and PodTemplate](#the-session-template) name, which the server reads
+through its Role, and with the node's own credential file ([Registries and
+proxies](registries.md#credentials)); a private image covered by neither is
+not pinned and runs by its tag. Images are pulled through the mirrors
+`SEALSKIN_IMAGE_MIRRORS` names, by the kubelet and the server alike.
 
 ## PRoot Apps catalogs
 
@@ -468,7 +479,9 @@ self-signed certificate fallback and can stay inside the cluster.
 The controller holds the certificate and routes to the server's plain HTTP
 port, which answers the controller alone
 ([the plain HTTP listener](reverse-proxy/index.md#the-plain-http-listener)).
-Uncomment the four settings in `sealskin.yml`:
+Uncomment these settings in `sealskin.yml`. `SEALSKIN_SESSION_DOMAIN` or
+`SEALSKIN_SESSION_HOST` turns session isolation on; leave both out to serve
+sessions on the web app's own name:
 
 | Setting | Value |
 | --- | --- |
