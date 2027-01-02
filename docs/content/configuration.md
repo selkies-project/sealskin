@@ -9,8 +9,10 @@ of which are volumes of the container. The paths on this page are the
 defaults; every one of them can be moved with a
 [setting](settings.md).
 
-Users, groups, applications, stores, templates, and the `cluster/` records
-are the objects the nodes of a [cluster](cluster.md) share. On a single
+Users, groups, applications and their icons, stores, templates, PRoot Apps
+catalogs, browser policies, collaboration and VPN profiles, recipes, branding,
+dashboards, the users' shared files, and the `cluster/` records are the
+objects the nodes of a [cluster](cluster.md) share. On a single
 server, and on the node of a cluster that holds them, they are the files
 below. With `SEALSKIN_STORE_URL` set to a bucket they live there instead,
 under the same names, and the files are each node's copy: edit the bucket's
@@ -20,7 +22,10 @@ All configuration files are meant to be edited by hand as well as through
 the admin panels. The server watches them and reloads a file when it changes
 on disk, so an edit takes effect without a restart. Its own writes are atomic
 (a temporary file replaced over the original) and it recognises them, so the
-watcher only fires for edits made by someone else.
+watcher only fires for edits made by someone else. `sessions.yml`,
+`sso_keys.yml`, and `public_shares.yml` are the server's own: it reads them
+only when it starts, and its next write replaces an edit.
+`SEALSKIN_WATCH_CONFIG_FILES=false` turns the watching off.
 
 What the server cannot read in a file, a mistyped line or an entry that lacks
 a field, it passes over with a line in the log. Its next write of that file
@@ -46,6 +51,9 @@ in a cluster's shared store are not copied.
     installed_apps.yml             installed applications (references + overrides)
     proot_catalogs.yml             PRoot Apps catalogs: the apps each one holds
     browser_policies.yml           browser policies: the settings of each, per engine
+    collaboration_profiles.yml     collaboration profiles: what the rooms under each may do
+    vpn_profiles.yml               VPN profiles, with their credentials
+    widget_secrets/<name>          this node's credentials for dashboard widgets
     bakery/library.yml             the Bakery's recipes and their versions, and what each application was baked from
     bakery/recipes.yml             the baked applications in the form nodes of release 0.5 read and write
     bakery/files/<sha256>          the files recipes copy into their images
@@ -70,6 +78,8 @@ in a cluster's shared store are not copied.
     cluster/usage/<day>/<id>.yml   session time each node ran, per user
     node/                          this node's own: peer certificates (ECDSA and ML-DSA) and
                                    keys, the trust bundle, the cluster it joined, shared-file sync state,
+                                   the audit log (audit/<day>.log), the web clients taken out of
+                                   images (web/), what the Bakery built here (bakery/),
                                    the state of its copy of each PRoot Apps catalog, and the PID of
                                    its Caddy
     sso_keys.yml                   this node's web sign-ins
@@ -108,7 +118,7 @@ mounts the volume behind a path into the session with a `subPath`.
 | File | Purpose | Created by |
 | --- | --- | --- |
 | `ssl/server_key.pem` | The server's RSA private key. Clients hold the public half and use it to verify the server in the handshake and to wrap the session key. | The container on first start (4096-bit), or you. The server exits if it is missing. |
-| `ssl/proxy_cert.pem`, `ssl/proxy_key.pem` | Served by Caddy on the session port. | The container on first start, as a self-signed pair; replace with a trusted certificate for Firefox and mobile. |
+| `ssl/proxy_cert.pem`, `ssl/proxy_key.pem` | Served by Caddy on the session port. | The container on first start, as a self-signed pair; replace with a trusted certificate for the web app, Firefox, and the mobile app. |
 | `keys/admins/<name>` | An administrator's public key, PEM only. | The server (first run and the Admins panel) or you. |
 | `keys/users/<name>` | A user's settings and public key. | The server (Users panel) or you. |
 
@@ -216,14 +226,20 @@ pools_denied: []
 -----END PUBLIC KEY-----
 ```
 
-Missing settings take the defaults shown; an older file's single `group` is
-read as the first of `groups`. The public key block is empty for a user who
-signs in through the [web sign-in](signin.md) alone, and the server adds
-entries of its own to such a user: `auth`, the identity provider account the
-user is bound to, `provider_groups`, the groups the provider last named, and
-`approved: false` for a user the sign-in created while new users are held,
-which the dashboard's **Approve** turns true. Remove `auth` to let another
-account sign in as the user.
+Missing settings take the defaults, which are the values shown except for
+`groups`, which is empty. The PRoot Apps catalog, the collaboration profile,
+VPN, application keys, and the home page have settings of their own, which the
+Users panel writes. An older file's single `group` is read as the first of
+`groups`. The public key block is empty for a user who signs in through the
+[web sign-in](signin.md) alone.
+
+The server adds entries of its own to a user who signs in on the web, with a
+key file or without: `auth`, the identity provider account the user is bound
+to, `provider_groups`, the groups the provider last named, `web_sign_in`, when
+the last web sign-in was and until when it lasts, and `approved: false` for a
+user the sign-in created while new users are held, which the dashboard's
+**Approve** turns true. Remove `auth` to let another account sign in as the
+user.
 
 A group is a file `groups/<name>` holding a YAML mapping of the switches and
 limits it sets, and nothing for those it leaves alone, plus `pools`,
@@ -274,9 +290,17 @@ apps:
       open_support: true              # may be launched with a file
       extensions: [html, htm, pdf]    # file types it is offered for
       autostart: true                 # fetch the image repository's autostart script
-      docker_overrides:               # optional extra containers.run() arguments
+      docker_overrides:               # optional Docker run options, see below
         shm_size: 2g
 ```
+
+Of `docker_overrides` a catalogue may set `shm_size`, `mem_limit`,
+`cpu_shares`, `nano_cpus`, `ulimits`, `tmpfs`, `dns`, `extra_hosts`,
+`environment`, and, in `security_opt`, `seccomp=unconfined` and
+`apparmor=unconfined`. Anything else is left out with a line in the log, and
+so are the environment variables that name the session's user, password, and
+tokens, or that a container runs or loads code from as it starts. An
+administrator sets such options in a [template](#application-templates).
 
 YAML anchors are welcome; the default store uses them to share extension
 groups between apps. When `autostart` is true the server fetches the
@@ -369,16 +393,20 @@ translated into Docker run options (memory and CPU limits, capabilities,
 devices, bind mounts, network mode, and so on); on Kubernetes,
 `KUBERNETES_POD_OVERLAY` holds the [pod
 overlay](kubernetes.md#pod-templates-per-application) laid over a session pod
-and `KUBERNETES_POD_TEMPLATE` names a PodTemplate beneath it. The file name is derived from the name
-(`kiosk.yml`); renaming the `name` key renames the file. `session_hours` and
+and `KUBERNETES_POD_TEMPLATE` names a PodTemplate beneath it. The file name
+is made from the name when the template is created (`kiosk.yml`). Changing the
+`name` key in the file renames the template and leaves the file's name;
+applications that use it still name it by its old name and have to be changed
+too. `session_hours` and
 `session_idle_minutes`, beside `settings`, are numbers: the template's
 [session limits](signin.md#groups-switches-and-limits), which take the place
 of the user's for the sessions of its applications, negative for none; a
 template without them leaves the user's in force, and a value that is not a
 number is logged and ignored. The set of
 variables the editor offers is `template_schema.yml` in the server package,
-served to clients as data, and a template may contain keys the editor does
-not know. Keys from before the Selkies variable renames (`SELKIES_H264_*`,
+served to clients as data. A template may contain keys the editor does not
+know, which a session gets like the others; saving that template in the
+editor drops them, so edit such a file by hand. Keys from before the Selkies variable renames (`SELKIES_H264_*`,
 `SELKIES_IS_MANUAL_RESOLUTION_MODE`, the `SELKIES_CLIPBOARD_*` booleans)
 are translated to their current names when the file is loaded.
 
@@ -415,3 +443,5 @@ container additionally understands `PUID`, `PGID`, `TZ`, and `HOST_URL`, and
 the LinuxServer.io conventions (`FILE__` secrets, `UMASK`, Docker mods)
 described in the
 [image's README](https://github.com/linuxserver/docker-sealskin#readme).
+`PUID` and `PGID` are the user the server runs as. Sessions run as
+`SEALSKIN_PUID` and `SEALSKIN_PGID`, 1000 unless set, so set both pairs alike.
