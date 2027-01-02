@@ -98,7 +98,7 @@ Run what CI runs before reporting a change: `cargo fmt --all --check`,
 (under `env -u KUBERNETES_SERVICE_HOST` inside a pod, or the server takes the pod's cluster for its
 backend), which also checks the Settings Reference; the client build, its tests, and the checks of
 its TypeScript (`npm ci && npm run build && npm test && npm run typecheck && npm run lint` in
-`client/`, after `npm ci` in `client/test/browserstack/` for the driver's types), the parity
+`client/`), the parity
 harness (`npm run parity` there, on Node 26, which builds the server of this tree), and the version
 consistency check. The TLS handshake tests skip without OpenSSL 3.5 or later and Caddy on the
 `PATH`; CI runs them on Alpine under `SEALSKIN_TLS_TESTS=required` (`ci.yml`'s `tls-groups` job).

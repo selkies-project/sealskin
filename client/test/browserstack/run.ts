@@ -15,13 +15,12 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 
-import { remote } from 'webdriverio';
-
 import { fields, listOf, recordsOf, stringOr, type Fields } from '../../src/lib/narrow.ts';
 import { bundleTests } from './bundle.ts';
 import { ORIGIN, POLL, SECURE, inject } from './page.ts';
+import { connect, type Browser, type Capabilities } from './webdriver.ts';
 
-const PLATFORMS: Record<string, WebdriverIO.Capabilities> = {
+const PLATFORMS: Record<string, Capabilities> = {
   'edge-windows': { browserName: 'MicrosoftEdge', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
   'firefox-windows': { browserName: 'Firefox', browserVersion: 'latest', 'bstack:options': { os: 'Windows', osVersion: '11' } },
   // Firefox's own ML-KEM, which its preference turns on, and its beta: the native implementation tried before it is the default
@@ -45,6 +44,7 @@ const HAS_ML_KEM = new Set(['edge-windows', 'firefox-windows-mlkem']);
 const user = process.env.BROWSERSTACK_USERNAME;
 const key = process.env.BROWSERSTACK_ACCESS_KEY;
 if (!user || !key) throw new Error('BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY are needed');
+const hub = `https://${encodeURIComponent(user)}:${encodeURIComponent(key)}@hub-cloud.browserstack.com/wd/hub`;
 const out = process.env.BROWSERSTACK_OUT ?? 'browserstack-out';
 const build = process.env.BROWSERSTACK_BUILD ?? `sealskin E2EE ${process.env.GITHUB_RUN_ID ?? new Date().toISOString()}`;
 const names = (process.env.BROWSERSTACK_CASES ?? Object.keys(PLATFORMS).join(',')).split(',').filter(Boolean);
@@ -66,15 +66,15 @@ interface Outcome {
  * @returns The session's browser.
  * @throws Error Where the second attempt fails too.
  */
-async function open(name: string): Promise<WebdriverIO.Browser> {
+async function open(name: string): Promise<Browser> {
   const capabilities = {
     ...PLATFORMS[name],
-    'bstack:options': { ...PLATFORMS[name]['bstack:options'], projectName: 'sealskin', buildName: build, sessionName: `E2EE ${name}`, idleTimeout: 120 },
+    'bstack:options': { ...fields(PLATFORMS[name]['bstack:options']), projectName: 'sealskin', buildName: build, sessionName: `E2EE ${name}`, idleTimeout: 120 },
   };
   // A session can wait for a free parallel slot, or fail once while BrowserStack starts the machine
   for (let attempt = 1; ; attempt++) {
     try {
-      return await remote({ protocol: 'https', hostname: 'hub-cloud.browserstack.com', port: 443, path: '/wd/hub', user, key, capabilities, logLevel: 'warn', connectionRetryTimeout: 300_000 });
+      return await connect(hub, capabilities);
     } catch (error) {
       if (attempt === 2) throw error;
       await pause(15_000);
@@ -90,7 +90,7 @@ async function open(name: string): Promise<WebdriverIO.Browser> {
  */
 async function runCase(name: string, bundle: string): Promise<Outcome> {
   const outcome: Outcome = { platform: name, ok: false, results: [], runtime: '', note: '' };
-  let browser: WebdriverIO.Browser | undefined;
+  let browser: Browser | undefined;
   try {
     browser = await open(name);
     await browser.url(ORIGIN);
@@ -120,7 +120,7 @@ async function runCase(name: string, bundle: string): Promise<Outcome> {
     if (browser) {
       const status = { status: outcome.ok ? 'passed' : 'failed', reason: outcome.ok ? 'every E2EE test held' : outcome.note.slice(0, 250) };
       await browser.execute(`browserstack_executor: ${JSON.stringify({ action: 'setSessionStatus', arguments: status })}`).catch(() => undefined);
-      await browser.deleteSession().catch(() => undefined);
+      await browser.close().catch(() => undefined);
     }
   }
   return outcome;

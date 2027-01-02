@@ -283,7 +283,6 @@ checks the entrypoint's commands with stand-ins and needs none of this.
 ```bash
 cd client
 npm install
-npm install --prefix test/browserstack  # the BrowserStack driver, whose types the checks read
 npm run build                         # dist/ui, dist/extension, dist/mobile
 npm run build -- --target ui          # one target
 npm run watch                         # rebuild on change under src/
@@ -310,11 +309,11 @@ The E2EE tests (`test/e2ee.test.ts`) also run in the real browsers BrowserStack 
 own WebCrypto: nightly, and on a change to the handshake, its tests or the vector it shares with the server
 (`.github/workflows/browserstack.yml`; the credentials are the organization's, so a fork skips it).
 `test/browserstack/` bundles the file for a page with esbuild, stands in for Node's test runner, `assert` and
-`fs`, and drives Edge and Firefox on Windows, Safari on macOS and Chrome on Android, and Firefox with its
+`fs`, and drives, over plain WebDriver (`webdriver.ts`), Edge and Firefox on Windows, Safari on macOS and Chrome on Android, and Firefox with its
 `dom.webcrypto.encapsulation.enabled` preference on and in its beta channel. The ML-KEM-768 cases skip in a
 browser whose WebCrypto has none; the run's summary and annotations say which browsers have it, so a browser
-gaining it, in release, beta or behind a preference, shows there with its ML-KEM cases already run. After `npm ci` in `client/` and in
-`client/test/browserstack/`, with `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` set,
+gaining it, in release, beta or behind a preference, shows there with its ML-KEM cases already run. After `npm ci` in
+`client/`, with `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` set,
 `node test/browserstack/run.ts` runs it (`BROWSERSTACK_CASES=safari-macos` picks platforms).
 
 | Output | Consumer | Hashed | Minified |

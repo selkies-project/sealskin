@@ -59,11 +59,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      # esbuild bundles the tests; the driver brings its own dependencies
-      - name: Install the client's and the driver's packages
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client
-          npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client/test/browserstack
+      # esbuild, which bundles the tests; the driver needs Node alone
+      - name: Install the client's packages
+        run: npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-maxtimeout=120000 --prefix client
       - name: Run the tests in the browsers
         env:
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
