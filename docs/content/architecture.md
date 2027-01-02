@@ -34,12 +34,13 @@ A SealSkin installation is one server container and any number of clients.
   server's child process; one that outlives a killed server is ended at the
   next start.
 * **Session containers** are Selkies-based application images started
-  through the Docker socket, each session on an internal network of its own
-  that the server's container joins, or as pods in the server's namespace on
-  [Kubernetes](kubernetes.md). They are never published on a host port; only
-  Caddy reaches them. With `SEALSKIN_SESSION_SUBNETS` set, no session shares a
-  network segment with another, so none can read or spoof another's traffic,
-  and the rest of this is about that. What a session reached on the
+  through the Docker socket on the server's network, or as pods in the
+  server's namespace on [Kubernetes](kubernetes.md). They are never published
+  on a host port; clients reach them through Caddy alone. With
+  `SEALSKIN_SESSION_SUBNETS` set, each session gets an internal network of its
+  own that the server's container joins: no session shares a network segment
+  with another, so none can read or spoof another's traffic, and the rest of
+  this is about that. What a session reached on the
   server's Docker network (its containers by name and address, over any IP
   protocol, and their UDP broadcast and multicast, mDNS and SSDP among it)
   it reaches through the node's **router**, the VPN gateway image run as
@@ -135,21 +136,23 @@ Session keys live in server memory and are dropped after a day of inactivity
 (`SEALSKIN_CRYPTO_SESSION_TTL_SECONDS`); a version 2 handshake's ML-KEM key
 lives there for a minute at most and serves one exchange.
 
-**Encrypted routes.** Every other JSON endpoint is served through the
-`sealed` layer of `api.rs`. Requests carry the crypto session id in `X-Session-ID` and
-a body of the form `{"iv": ..., "ciphertext": ...}` (base64, AES-GCM). The
-response body is wrapped the same way. A JSON response for a request without
+**Encrypted routes.** On this lane every endpoint but the handshake and the
+public ones is served through the `sealed` layer of `api.rs`. Requests carry
+the crypto session id in `X-Session-ID` and a body of the form
+`{"iv": ..., "ciphertext": ...}` (base64, AES-GCM). The response body is
+wrapped the same way. A JSON response for a request without
 a valid crypto session is refused rather than sent in the clear. Non-JSON
 responses (the served UI, file downloads, redirects) pass through untouched.
 
 **Idempotency.** A non-GET request with an `X-Idempotency-Key` header is
-executed at most once per crypto session for ten minutes. A retry after a
-network failure, for example while a container was being created, receives
-the stored result; a retry that arrives while the first attempt is still
-running waits for it.
+executed at most once per crypto session, or, on the plain lane, per
+credential, for ten minutes. A retry after a network failure, for example
+while a container was being created, receives the stored result; a retry that
+arrives while the first attempt is still running waits for it. A refusal or a
+server error is not kept: the retry runs again.
 
-**Users.** Authentication is a JWT (`RS256`) the client signs with its
-private key and sends as `Authorization: Bearer`. The `sub` claim names the
+**Users.** A key-file client authenticates with a JWT (`RS256`) it signs with
+its private key and sends as `Authorization: Bearer`. The `sub` claim names the
 user, `exp` is required, and one minute of clock skew is tolerated. The
 server verifies the signature against the public key stored for that user
 and refuses inactive accounts. The token travels outside the encrypted
@@ -157,24 +160,24 @@ envelope, in cleartext on the plain HTTP API port, so its `sid` claim names
 the crypto session it was signed for, and the server takes it only with that
 `X-Session-ID`: a token read off the wire is no use with a session its reader
 made. A token naming no session is taken only over the node's own TLS proxy.
-There are no passwords and no server-side user sessions to steal; the private
-key never leaves the client, and on the extension it never leaves the
+A key-file client has no password and no session on the server to steal; the
+private key never leaves the client, and on the extension it never leaves the
 background script.
 
 **Sessions.** A launch returns a URL with a one-time `access_token`. Opening
 `https://<server>:8443/<session id>/?access_token=...` hits the API server,
 which sets an `HttpOnly`, `Secure` cookie scoped to `/<session id>` and
 redirects to the clean URL. From then on Caddy's `forward_auth` sends every
-request under that path to `/internal/resolve_session/<id>` on the loopback
-API port; the handler checks the cookie (or, for rooms, a collaboration
-token), and answers with the container's address and the HTTP basic-auth
+request under that path to `/internal/resolve_session/<id>` on the API port,
+which takes it only with Caddy's secret; the handler checks the cookie (or,
+for rooms, a collaboration token), and answers with the container's address and the HTTP basic-auth
 credentials the container was started with, which Caddy injects upstream,
 and, for a session whose web client the node exported, the directory of
 that client: Caddy then serves the client's files itself, answers the
 session's manifest and icon from the API, and sends the container only what
-is under `/<session id>/api/`, without the browser's cookies, which the
-container has no use for, and with a content security policy that lets
-nothing it answers run as a page. `/internal/*` is refused on the public
+is under `/<session id>/api/` and `/<session id>/pelorus/`, with none of the
+browser's cookies but Selkies' own token, and with a content security policy
+that lets nothing it answers run as a page. `/internal/*` is refused on the public
 listener. Other origins get CORS
 answers without `Access-Control-Allow-Credentials`, so no page elsewhere can
 read what the cookie authenticates.
@@ -193,9 +196,10 @@ guessing and the scrypt work it costs the server.
    mode flags. For `/file`, the file was first uploaded in chunks to
    `/api/upload/*` under the user's own upload directory.
 2. The server resolves the installed app (store entry merged with
-   overrides), checks the user may see it, and decides the storage: a named
-   home directory, the `auto-<app>` directory, a meta-app template copy, or
-   a fresh ephemeral directory. Every persistent session also gets the user's
+   overrides), checks the user may see it, and decides the storage: the home
+   directory the request names, a meta-app's own, made from its template, or
+   a fresh ephemeral directory. For **Auto** the client names `auto-<app>`,
+   which it makes first. Every persistent session also gets the user's
    shared files directory mounted at `Desktop/files`.
 3. It builds the launch spec: the session environment (`SUBFOLDER`, `PUID`,
    `PGID`, `TZ`, the per-session basic-auth credentials, `PIXELFLUX_WAYLAND`,
@@ -276,17 +280,18 @@ seconds, and removes containers it labelled that no session references.
 
 ## Served UI and thin shells
 
-Since 0.3.0 the launcher, options and admin dashboard, file manager, upload
-page, and collaboration room are one web application built from `client/` and
-served by the API server under `/ui/`, the web app's own page at `/`. The browser extension and the mobile
-app bundle only what cannot be served:
+The launcher, options and admin dashboard, file manager, upload page, and
+collaboration room are one web application built from `client/` and served by
+the API server under `/ui/`, the web app's own page at `/`. The browser
+extension and the mobile app bundle only what cannot be served:
 
 * the **connection page**, the one page that works with no server,
 * the **background script**: context menus, download interception, the
   handshake and encrypted fetch, JWT signing, the session-to-tab map, and
   Chrome's streaming download handler,
 * the **host page**, which frames the served UI and relays its requests to
-  the background.
+  the background,
+* the **translations** of these pages.
 
 The [web app](#web-app) is a third shell that the server serves itself, so it
 needs no store at all.
@@ -323,6 +328,9 @@ The host page owns one iframe and cycles through these states:
    takes it back, and **Retry**. It gives no certificate advice and no
    **Open server**: the server answered, and its answer is the problem. A
    refusal under a served page takes the frame over the same way.
+5. **The server refused the application key**: **Sign in on the web to
+   continue** for a dormant key, and **This key no longer signs you in** for
+   one refused for any other reason.
 
 If the page's bridge version differs from the shell's, the host shows an
 **Update required** panel instead of a broken UI.
@@ -348,14 +356,15 @@ never crosses the bridge: signing and encryption stay in the background.
 | `fetchBlob` | `{url}` | `Blob` | Fetched with extension privileges; link targets and media. |
 | `hold` | `{held}` | once the page may be left, or let go | The page is sending a file: the host asks the user before it turns the frame, and waits for `{held: false}`. |
 | `openSession` / `focusSession` / `closeSession` | session | | Open, focus, or close the tracked tab; close also deletes the session. If the extension's popup closed during a launch, the background opens the session. |
-| `reserveTab` | `{reserve}` | | Web app: opens a blank tab during the **Launch** click for `openSession` to fill, or closes it when the launch fails. |
+| `leaving` | `{leaving}` | | Web app: the page is about to take the tab to a session, or gave up. |
+| `reserveTab` | `{reserve, launch?}` | | Web app: opens a blank tab during the **Launch** click for `openSession` to fill, or closes it when the launch fails. |
 | `checkSessionOrigin` | | | Web app: asked before a launch with session isolation. Fails with `noSessionOrigin` when this browser reaches no name sessions open on. |
-| `openPage` | `{page, params?}` | | `popup`, `options`, `files`, `upload`, `connect`. |
+| `openPage` | `{page, params?}` | | `popup`, `home`, `options`, `files`, `upload`, `connect`. |
 | `openExternal` | `{url}` | | New tab or Custom Tab. |
 | `downloadFile` | `{home, path, filename}` | | Chrome only (`capabilities.streamDownload`): the service worker streams the file. |
 | `saveBlob` | `{blob, filename}` | | Mobile only (`capabilities.nativeFileOpen`). |
 | `scanCode` | `{instructions}` | `{text}` | Mobile only (`capabilities.scanCode`), and only from the connection page: the camera reads a QR code. |
-| `storageGet` / `storageSet` / `storageRemove` | keys | | Limited to the launch profiles and the pending connection config. |
+| `storageGet` / `storageSet` / `storageRemove` | keys | | Limited to the launch profiles and the home page's layout; the pending connection config only while the connection page is framed. |
 | `updateConfig` | `{searchEngineUrl?, userSettings?}` | | Only these fields; keys and the server address belong to the connection page. |
 | `close` | | | Closes the popup; a no-op on mobile. |
 | `saveConfig` / `getConnectConfig` / `clearConfig` | | | Honoured only while the bundled connection page is framed. |
@@ -374,7 +383,7 @@ the iframe. The WebView requires a trusted certificate.
 
 ### Web app
 
-The web app at `/` (`client/src/ui/index.html` and `app.js`) is a host: like the
+The web app at `/` (`client/src/ui/index.html` and `app.ts`) is a host: like the
 mobile app it installs the `chrome.*` polyfill and runs the background script
 in the page, and frames the served pages. It talks only to the server that
 serves it, and only on the plain lane: its `secureFetch` is a same-origin
@@ -500,18 +509,32 @@ homes.rs               where each user's home directories are
 filesync.rs            the users' shared files kept in the store
 sso.rs, sso/           web sign-ins: OpenID Connect, SAML and its XML signature check, the root key
 application_keys.rs    application keys and the root key
+keys.rs, jwt.rs        RSA keys; the tokens key-file clients sign
 users.rs               users, admins and groups; the settings a user's requests run under
+audit.rs               the audit log
+storage_usage.rs       how much each user's directories hold
+filecrypt.rs           secrets a shared record keeps sealed
 config_store.rs        application templates
 catalog.rs             app stores, the catalogs they publish, installed applications
+app_icons.rs, logos.rs  the icons uploaded for applications; this node's copies of other pictures
 prootapps.rs           PRoot Apps catalogs: the shared records and this node's copies of them
+bakery.rs, bakery/     recipes, and the images this node builds from them
+browser_policies.rs    browser policies and the files sessions mount
+branding.rs            the brand the web app wears
+dashboards.rs, widgets.rs  dashboards and the widget library; the data the server reads for widgets
+fetch.rs               what the server fetches from the web
+registries.rs          image references, mirrors, and registry credentials
 launch.rs              build_launch_spec(): environment, volumes, GPU, autostart, Docker run options
 backend.rs             the backend in use, Docker or Kubernetes
-provider.rs            the Docker provider
+provider.rs, provider/  the Docker provider, the sessions' own networks, one-shot helpers
 docker.rs              the Docker Engine API client
 kubernetes.rs, kubernetes/  the Kubernetes provider: session pods, images, GPUs
+pod_overlays.rs        pod overlays an administrator keeps for sessions on Kubernetes
 collaboration.rs       rooms, their WebSocket, and the token table
+collaboration_profiles.rs  what the rooms of users and groups may do
 vpn.rs, vpn/           VPN profiles, gateways on Docker, hubs on Kubernetes
 webclient.rs           an image's web client, exported once per digest and served by this node
+form.rs, check.rs      request bodies and hand-written records checked field by field
 logging.rs             the log, `[time] [LEVEL] [logger] message`
 ```
 
@@ -532,7 +555,8 @@ crates/policy-catalog/                          the tool that writes the browser
 
 ```
 client/build.ts               esbuild pipeline; writes client/dist/{ui,extension,mobile}
-client/src/ui/                served pages: popup, options, files, upload, css/, room/; the web app (index, app, sw)
+client/src/ui/                served pages: popup, home, options, files, upload, launching, open, receive,
+                              widget-frame, css/, room/; the web app (index, app, sw)
 client/src/shell/             host, connect page, background script, mobile host
 client/src/lib/               bridge, host-bridge, api, crypto-utils, i18n, dom, languages
 client/src/i18n/<lang>.json   one file per language, merged over English at build time
