@@ -14,10 +14,17 @@ log. When the server runs in the
 container the defaults already point at the `/config` and `/storage` volumes,
 so most installations set none of these.
 
-`HOST_URL` is the one variable without the prefix: it is read by the
-first-run admin bootstrap and written into `/config/admin.json` as the
-server address. See [Configuration](configuration.md) for the files these
-paths refer to.
+A few variables have no prefix. `HOST_URL` is the address clients reach the
+server on, with a port where it is not the published one
+(`sealskin.example.com:443`): it goes into `/config/admin.json` at the first
+start, and stands in wherever `SEALSKIN_PUBLIC_URL` or `SEALSKIN_NODE_ADDRESS`
+is empty. `TZ` is the time zone of sessions whose client names none.
+`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and
+`SSL_CERT_DIR` hold for what the server fetches
+([Registries and proxies](registries.md#proxies-and-private-certificate-authorities)).
+`DOCKER_CONFIG` names another folder for the `config.json` whose credentials a
+[Bakery](administration.md#bakery) build is given. See
+[Configuration](configuration.md) for the files these paths refer to.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -31,7 +38,7 @@ paths refer to.
 | `SEALSKIN_APP_TEMPLATES_PATH` | `str` | `/config/.config/sealskin/app_templates` | Path to the directory for user-defined application templates. |
 | `SEALSKIN_DEFAULT_APP_TEMPLATES_PATH` | `str` | `app/default_templates` | Path to the directory for default application templates. |
 | `SEALSKIN_UPLOAD_DIR` | `str` | `/storage/sealskin_uploads` | Directory for temporary file uploads (one sub-directory per user). |
-| `SEALSKIN_SESSION_COOKIE_NAME` | `str` | `sealskin_session_token` | Name of the session cookie. |
+| `SEALSKIN_SESSION_COOKIE_NAME` | `str` | `sealskin_session_token` | Start of the name of a session's cookie; `_` and the session id follow. |
 | `SEALSKIN_AUTOSTART_CACHE_PATH` | `str` | `/config/.config/sealskin/autostart_cache` | Path to cache autostart scripts. |
 | `SEALSKIN_APP_STORE_CACHE_PATH` | `str` | `/config/.config/sealskin/app_stores_cache` | Path to cache app store YAML files. |
 | `SEALSKIN_BROWSER_POLICIES_PATH` | `str` | `/config/.config/sealskin/browser_policies.yml` | Path to the YAML file of the browser policies, shared by the nodes of a cluster. |
@@ -51,13 +58,13 @@ paths refer to.
 | `SEALSKIN_VPN_LOCAL_CIDRS` | `str` | `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | On Kubernetes, the networks a session pod and a VPN hub keep reaching directly beside the tunnel: the cluster's pod and Service ranges, and whatever else on the private ranges a session must reach without the VPN. Comma separated. |
 | `SEALSKIN_VPN_SUBNETS` | `str` | `10.230.0.0/16` | Address range the internal networks of the sessions on a VPN profile are carved from, one `/27` per session behind its gateway; change it when it collides with a network the host reaches. |
 | `SEALSKIN_SESSION_SUBNETS` | `str` | `none` | On Docker, address range to carve a network of its own from for each session, one `/27` per session, `10.232.0.0/16` for one: no two sessions share a network then, and each reaches the server's through the node's router, which runs the image of `vpn_image` and which the host routes the range to for the server network's containers. Take a range no network the host reaches uses. `none` runs every session on the server's network, not isolated from the others, and so do a server on the host, Podman, and an engine without macvlan. |
-| `SEALSKIN_AUTO_UPDATE_APPS` | `bool` | `true` | Enable automatic pulling of the latest app images in the background. |
+| `SEALSKIN_AUTO_UPDATE_APPS` | `bool` | `true` | Once every `auto_update_interval_seconds`, pull the images of the applications that ask for it, refresh the app stores and autostart scripts, update the PRoot Apps catalogs that ask for it, and remove dangling images and unused web clients. Off, none of it happens by itself. |
 | `SEALSKIN_AUTO_UPDATE_INTERVAL_SECONDS` | `int` | `3600` | How often to check for app image updates (in seconds). |
 | `SEALSKIN_IMAGE_MIRRORS` | `str` | _(empty)_ | Mirror per upstream registry every image is pulled through, as `upstream=mirror` pairs separated by commas: `lscr.io=registry.example/lscr,docker.io=registry.example/hub` pulls `lscr.io/linuxserver/firefox` as `registry.example/lscr/linuxserver/firefox`. Records keep the upstream name. |
 | `SEALSKIN_REGISTRY_AUTH_PATH` | `str` | `/config/.docker/config.json` | Docker `config.json` whose `auths` sign this node in to registries: for session and gateway images, digest checks, and the packages of PRoot Apps catalogs. Read at every use; credential helpers are not run. On Kubernetes the session template's pull secrets add to it. |
 | `SEALSKIN_NETRC_PATH` | `str` | `/config/.netrc` | netrc file whose machines sign this node in to the hosts of app stores, autostart scripts, logos, and the metadata and icons of PRoot Apps catalogs, with basic authentication. Read at every use. |
-| `SEALSKIN_PUID` | `int` | `1000` | Default User ID to run containers as. |
-| `SEALSKIN_PGID` | `int` | `1000` | Default Group ID to run containers as. |
+| `SEALSKIN_PUID` | `int` | `1000` | User ID sessions run as. Set it to the container's `PUID` where that is not 1000; the server does not take it from there. |
+| `SEALSKIN_PGID` | `int` | `1000` | Group ID sessions run as. Set it to the container's `PGID` where that is not 1000; the server does not take it from there. |
 | `SEALSKIN_KEYS_BASE_PATH` | `str` | `/config/.config/sealskin/keys` | Base directory for admin and user public keys. |
 | `SEALSKIN_GROUPS_BASE_PATH` | `str` | `/config/.config/sealskin/groups` | Base directory for group definition files. |
 | `SEALSKIN_STORAGE_PATH` | `str` | `/storage` | Base directory for user home directories. |
@@ -82,7 +89,7 @@ paths refer to.
 | `SEALSKIN_UI_PATH` | `str` | `ui` beside the executable, else `<repo>/client/dist/ui` | Directory holding the built web UI served under /ui. |
 | `SEALSKIN_TEMPLATE_SCHEMA_PATH` | `str` | `template_schema.yml` beside the executable, else `<repo>/crates/sealskin/assets/template_schema.yml` | YAML file describing the environment variables editable in app templates. |
 | `SEALSKIN_CRYPTO_SESSION_TTL_SECONDS` | `int` | `86400` | Idle lifetime of an E2EE session key before it is discarded. |
-| `SEALSKIN_SSO_KEYS_PATH` | `str` | `/config/.config/sealskin/sso_keys.yml` | Path to the YAML file of browser keys registered by signing in through an identity provider. |
+| `SEALSKIN_SSO_KEYS_PATH` | `str` | `/config/.config/sealskin/sso_keys.yml` | Path to the YAML file of this node's web sign-ins, through an identity provider or with the root key. |
 | `SEALSKIN_OIDC_ISSUER` | `str` | _(empty)_ | Issuer URL of an OpenID Connect provider the web app offers sign-in with; empty offers none. |
 | `SEALSKIN_OIDC_CLIENT_ID` | `str` | _(empty)_ | Client ID of SealSkin at the OpenID Connect provider. |
 | `SEALSKIN_OIDC_CLIENT_SECRET` | `str` | _(empty)_ | Client secret of SealSkin at the OpenID Connect provider; empty for a public client. |
@@ -101,7 +108,7 @@ paths refer to.
 | `SEALSKIN_STORE_KEY` | `str` | _(empty)_ | Secret every node of a cluster holds, under which the users' shared files are encrypted on their way to a remote store, each user under a key of their own. Any long random string, the same on every node; empty sends the files as they are. |
 | `SEALSKIN_STORE_POLL_SECONDS` | `int` | `15` | How often a node looks for objects another node changed in a remote store. |
 | `SEALSKIN_CLUSTER_PATH` | `str` | `/config/.config/sealskin/cluster` | Directory of the cluster's shared records (nodes, pools, sign-in settings, home locations). |
-| `SEALSKIN_NODE_STATE_PATH` | `str` | `/config/.config/sealskin/node` | Directory of this node's own state: web sign-ins, its join record, and usage not yet reported. |
+| `SEALSKIN_NODE_STATE_PATH` | `str` | `/config/.config/sealskin/node` | Directory of this node's own state: its peer certificates and keys, its join record, the audit log, the web clients taken out of images, and the state of its copies and builds. |
 | `SEALSKIN_NODE_NAME` | `str` | _(empty)_ | Name of this node, which is its identity in the cluster: its records are kept under it, and a node started again with an empty configuration directory but the same name and storage is the same node. Empty takes the container's name in Docker, else the host name. |
 | `SEALSKIN_NODE_ROLES` | `str` | `frontend,runtime` | Comma-separated roles of this node: `frontend` signs users in and proxies their sessions, `runtime` runs sessions. |
 | `SEALSKIN_NODE_POOL` | `str` | `default` | Pool this node joins when it first registers; an administrator can move it later. |

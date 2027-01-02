@@ -261,7 +261,7 @@ settings_table! {
     default_app_templates_path: Str = "app/default_templates";
     /// Directory for temporary file uploads (one sub-directory per user).
     upload_dir: Str = "/storage/sealskin_uploads";
-    /// Name of the session cookie.
+    /// Start of the name of a session's cookie; `_` and the session id follow.
     session_cookie_name: Str = "sealskin_session_token";
     /// Path to cache autostart scripts.
     autostart_cache_path: Str = "/config/.config/sealskin/autostart_cache";
@@ -328,7 +328,10 @@ settings_table! {
     /// reaches uses. `none` runs every session on the server's network, not isolated from the
     /// others, and so do a server on the host, Podman, and an engine without macvlan.
     session_subnets: Str = "none";
-    /// Enable automatic pulling of the latest app images in the background.
+    /// Once every `auto_update_interval_seconds`, pull the images of the applications that ask for
+    /// it, refresh the app stores and autostart scripts, update the PRoot Apps catalogs that ask
+    /// for it, and remove dangling images and unused web clients. Off, none of it happens by
+    /// itself.
     auto_update_apps: Bool = true;
     /// How often to check for app image updates (in seconds).
     auto_update_interval_seconds: Int = 3600;
@@ -345,9 +348,11 @@ settings_table! {
     /// logos, and the metadata and icons of PRoot Apps catalogs, with basic authentication. Read at
     /// every use.
     netrc_path: Str = "/config/.netrc";
-    /// Default User ID to run containers as.
+    /// User ID sessions run as. Set it to the container's `PUID` where that is not 1000; the server
+    /// does not take it from there.
     puid: Int = 1000;
-    /// Default Group ID to run containers as.
+    /// Group ID sessions run as. Set it to the container's `PGID` where that is not 1000; the server
+    /// does not take it from there.
     pgid: Int = 1000;
     /// Base directory for admin and user public keys.
     keys_base_path: Str = "/config/.config/sealskin/keys";
@@ -406,7 +411,8 @@ settings_table! {
     template_schema_path: Here = "crates/sealskin/assets/template_schema.yml";
     /// Idle lifetime of an E2EE session key before it is discarded.
     crypto_session_ttl_seconds: Int = 86400;
-    /// Path to the YAML file of browser keys registered by signing in through an identity provider.
+    /// Path to the YAML file of this node's web sign-ins, through an identity provider or with the
+    /// root key.
     sso_keys_path: Str = "/config/.config/sealskin/sso_keys.yml";
     /// Issuer URL of an OpenID Connect provider the web app offers sign-in with; empty offers none.
     oidc_issuer: Str = "";
@@ -453,8 +459,8 @@ settings_table! {
     store_poll_seconds: Int = 15;
     /// Directory of the cluster's shared records (nodes, pools, sign-in settings, home locations).
     cluster_path: Str = "/config/.config/sealskin/cluster";
-    /// Directory of this node's own state: web sign-ins, its join record, and usage not yet
-    /// reported.
+    /// Directory of this node's own state: its peer certificates and keys, its join record, the
+    /// audit log, the web clients taken out of images, and the state of its copies and builds.
     node_state_path: Str = "/config/.config/sealskin/node";
     /// Name of this node, which is its identity in the cluster: its records are kept under it, and
     /// a node started again with an empty configuration directory but the same name and storage is
@@ -823,10 +829,17 @@ log. When the server runs in the
 container the defaults already point at the `/config` and `/storage` volumes,
 so most installations set none of these.
 
-`HOST_URL` is the one variable without the prefix: it is read by the
-first-run admin bootstrap and written into `/config/admin.json` as the
-server address. See [Configuration](configuration.md) for the files these
-paths refer to.
+A few variables have no prefix. `HOST_URL` is the address clients reach the
+server on, with a port where it is not the published one
+(`sealskin.example.com:443`): it goes into `/config/admin.json` at the first
+start, and stands in wherever `SEALSKIN_PUBLIC_URL` or `SEALSKIN_NODE_ADDRESS`
+is empty. `TZ` is the time zone of sessions whose client names none.
+`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and
+`SSL_CERT_DIR` hold for what the server fetches
+([Registries and proxies](registries.md#proxies-and-private-certificate-authorities)).
+`DOCKER_CONFIG` names another folder for the `config.json` whose credentials a
+[Bakery](administration.md#bakery) build is given. See
+[Configuration](configuration.md) for the files these paths refer to.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
