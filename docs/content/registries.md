@@ -5,15 +5,17 @@ description: Pull images and catalogs from private registries and internal hosts
 
 # Registries and proxies
 
-Everything a node fetches from outside comes from four kinds of place:
-registries, for the session images, the VPN gateway image, and the packages
-of PRoot Apps catalogs; the hosts that serve app store files and their
-autostart scripts; the hosts that serve the logos a store names; and the
-hosts that serve the metadata and icons of PRoot Apps catalogs. Sessions
-fetch none of it: a session runs an image the node already pulled and
-installs PRoot Apps from a folder the node already filled. So everything
-here is set up on the node, by the administrator, in files the standard
-tools write, and the web app shows none of it.
+What a node needs from outside to run applications comes from four kinds of
+place: registries, for the session images, the VPN gateway image, and the
+packages of PRoot Apps catalogs; the hosts that serve app store files and
+their autostart scripts; the hosts that serve the logos a store names; and the
+hosts that serve the metadata and icons of PRoot Apps catalogs. Dashboard
+widgets and Bakery builds fetch what they are set up with. Sessions fetch none
+of it: a session runs an image the node already pulled, and a user with a
+[catalog](administration.md#proot-apps) installs PRoot Apps from a folder the
+node already filled. Without a catalog, PRoot Apps fetches from its registry
+by itself. So everything here is set up on the node, by the administrator, in
+files the standard tools write, and the web app shows none of it.
 
 ## Proxies and private certificate authorities
 
@@ -69,13 +71,17 @@ a registry host to a credential:
 `auth` is `user:password` in base64; `username` and `password` are taken as
 they are. The Docker Hub entry is matched under any of the names Docker
 writes for it. The file serves every pull on this node (session images, the
-VPN gateway image, the web client export), the digest **Check** and **Pull**
+VPN gateway image, the web client export), **Check** and **Pull Latest Image**
 in the Installed Apps panel, and the packages of PRoot Apps catalogs. The
 `docker login` on the host is not read: the server's container pulls through
 the socket with the credentials it sends itself, and the daemon holds none.
-Credential helpers (`credsStore`, `credHelpers`) are not run; registries
-whose tokens are short-lived (ECR, ACR) want a job on the host that rewrites
-the file, or Kubernetes, where the kubelet signs in by the node's identity.
+
+Take `credsStore` and `credHelpers` out of the file. On Docker the server
+asks the credential helpers they name for a registry `auths` does not name,
+and before every Bakery build, and the image carries no helper, so that pull
+or build fails. Registries whose tokens are short-lived (ECR, ACR) want a job
+on the host that rewrites the file, or Kubernetes, where the kubelet signs in
+by the node's identity.
 
 Write the file into the config volume on Docker. On Kubernetes, the pull
 secrets the [session overlay or PodTemplate](kubernetes.md#the-session-template)
@@ -120,7 +126,8 @@ name, so the mirror can be set, changed, or dropped without touching them,
 and the credential looked up is the mirror's. Tags and digests are kept as
 they are, so a digest pinned on Kubernetes is pulled from the mirror by
 digest. The rewrite covers the session images, the VPN gateway image, and
-the packages of PRoot Apps catalogs.
+the packages of PRoot Apps catalogs. An image that a Bakery recipe names
+itself, in developer mode, is pulled by the name the recipe gives.
 
 Docker's own `registry-mirrors` setting covers Docker Hub alone; this
 setting is what covers lscr.io and ghcr.io.
