@@ -851,7 +851,8 @@ where
                 Some(Out::Binary(bytes)) => Message::binary(bytes),
                 Some(Out::Close(code)) => {
                     let code = CloseCode::try_from(code).unwrap_or(CloseCode::NORMAL_CLOSURE);
-                    let _ = tokio::time::timeout(every, async {
+                    // Closing waits for the client's close, which may never come.
+                    let _ = tokio::time::timeout(every.min(CLOSE_GRACE), async {
                         let _ = sink.send(Message::close(Some(code), "")).await;
                         let _ = sink.close().await;
                     })
@@ -1051,7 +1052,7 @@ async fn serve<S>(
             break;
         }
         // Closed by the server, or its place taken: nothing it sends reaches the room any more.
-        if !in_place() {
+        if closing || !in_place() {
             let parted = parted.get_or_insert_with(|| tokio::time::Instant::now() + CLOSE_GRACE);
             if tokio::time::Instant::now() >= *parted {
                 break;
@@ -2931,6 +2932,54 @@ mod tests {
         served.await.expect("served");
     }
 
+    #[tokio::test]
+    async fn a_socket_that_fell_behind_is_not_acted_on_and_ends() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let served = tokio::spawn(serve(
+            app.clone(),
+            SESSION.to_owned(),
+            "v1".to_owned(),
+            false,
+            ServerBuilder::new().serve(theirs),
+            KEEPALIVE,
+        ));
+        while !app
+            .rooms
+            .held()
+            .get(SESSION)
+            .is_some_and(|room| room.viewers.contains_key("v1"))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // More at once than its queue takes.
+        for _ in 0..collaboration::QUEUE * 2 {
+            app.rooms.broadcast(SESSION, &json!({ "type": "filler" }));
+        }
+        // A client that reads on, and answers the close with more of its own.
+        let (mut reads, mut writes) = tokio::io::split(ours);
+        let reading = tokio::spawn(async move {
+            let mut buffer = [0; 4096];
+            while reads.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let named = json!({ "action": "set_username", "username": "Late" }).to_string();
+        let length = u8::try_from(named.len()).expect("a short message");
+        let frame = [&[0x81, 0x80 | length, 0, 0, 0, 0], named.as_bytes()].concat();
+        let goes_on = async {
+            while writes.write_all(&frame).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let ended = tokio::time::timeout(CLOSE_GRACE * 3, goes_on).await;
+        assert_eq!(viewer(&app, "v1")["username"], "Ann");
+        ended.expect("its connection ends");
+        served.await.expect("served");
+        reading.await.expect("read");
+    }
+
     /// A viewer's record.
     fn viewer(app: &Shared, token: &str) -> Value {
         session(app, SESSION)
@@ -3171,6 +3220,31 @@ mod tests {
             lists.len()
         );
         assert_eq!(lists.last().expect("a list")["viewers"][1]["camera"], true);
+    }
+
+    #[tokio::test]
+    async fn a_message_that_waited_past_its_sockets_end_is_not_told() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let (mut other, _other_served) = join(&app, "v2");
+        let (mut one, _served) = join(&app, "v1");
+        until_state(&mut one).await;
+        let mut heard = 0;
+        for _ in 0..11 {
+            let chat = json!({ "action": "send_chat_message", "message": "on" }).to_string();
+            one.send(Message::text(chat)).await.expect("sent");
+        }
+        while heard < 10 {
+            heard += usize::from(next_json(&mut other).await["type"] == "chat_message");
+        }
+        // The eleventh waits half a second, and the place goes to another socket meanwhile.
+        let (_later, _later_served) = join(&app, "v1");
+        while let Ok(told) =
+            tokio::time::timeout(Duration::from_secs(2), next_json(&mut other)).await
+        {
+            heard += usize::from(told["type"] == "chat_message");
+        }
+        assert_eq!(heard, 10);
     }
 
     #[tokio::test]

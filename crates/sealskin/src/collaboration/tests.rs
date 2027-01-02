@@ -275,7 +275,7 @@ fn media_is_a_cameras_or_a_microphones_and_of_a_cameras_size() {
     assert!(!is_media(&packet(&[
         1, 1, 0x10, 0, 0, 0x9d, 0x01, 0x2a, 240, 0, 180
     ])));
-    let mut other = key(16383, 16383);
+    let mut other = key(240, 180);
     other[13] = 0;
     assert!(!is_media(&other));
     for kind in [2, 3, 4] {
@@ -362,7 +362,7 @@ fn nobody_reads_as_the_controller_or_as_somebody_else() {
 }
 
 #[test]
-fn a_full_room_is_told_of_everyone_in_no_time() {
+fn a_list_is_not_aliased_for_each_who_is_told() {
     let rooms = Rooms::default();
     let token = |index: usize| format!("token-of-{index:04}");
     let mut inboxes = Vec::new();
@@ -385,13 +385,19 @@ fn a_full_room_is_told_of_everyone_in_no_time() {
         .collect();
     let session =
         json!({ "controller_token": "c", "designated_speaker": token(7), "viewers": viewers });
-    let started = std::time::Instant::now();
-    rooms.broadcast_state("s", session.as_object().expect("a map"));
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "{:?}",
+    let took = |work: &dyn Fn()| {
+        let started = std::time::Instant::now();
+        work();
         started.elapsed()
-    );
+    };
+    let told = took(&|| rooms.broadcast_state("s", session.as_object().expect("a map")));
+    // A tenth of what each of them on their own would take.
+    let each = took(&|| {
+        for index in 0..500 * 600 / 10 {
+            let _ = rooms.alias("s", &token(index));
+        }
+    });
+    assert!(told < each * 5, "{told:?}, and {each:?} for a tenth");
     let Some(Out::Text(text)) = inboxes[7].try_next() else {
         panic!("the state")
     };
