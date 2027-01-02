@@ -380,16 +380,18 @@ async fn page(
             .expect("the system's random source")
             .expose();
         let username = format!("User-{}", 100 + u16::from_le_bytes(number) % 900);
-        let present: std::collections::HashSet<String> = app
-            .rooms
-            .held()
-            .get(session_id)
-            .map(|room| room.viewers.keys().cloned().collect())
-            .unwrap_or_default();
+        let mut streamed = false;
         let joined = change(app, session_id, |record| {
             let viewers = record.entry("viewers").or_insert_with(|| json!([]));
             if let Some(viewers) = viewers.as_array_mut() {
-                forget_away(viewers, &present);
+                // Looked up in the hold of the record, as `settle` does: nobody comes in between.
+                let rooms = app.rooms.held();
+                let here = |token: &str| {
+                    rooms
+                        .get(session_id)
+                        .is_some_and(|room| room.viewers.contains_key(token))
+                };
+                streamed = forget_away(viewers, here);
                 viewers.push(json!({
                     "token": new_token, "slot": null, "mk_control": false,
                     "username": username, "permission": permission, "admitted": false,
@@ -401,6 +403,9 @@ async fn page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to register new viewer.",
             ));
+        }
+        if streamed {
+            broadcast_token_state(app, session_id).await;
         }
         super::super::sessions::save_sessions(app).await;
         log::info!("[{session_id}] New viewer ({permission}) has a token of their own.");
@@ -473,14 +478,16 @@ async fn page(
 const MOST_AWAY: usize = 100;
 
 /// Forget the oldest guests who are not in the room, past the most kept, those who left it just now
-/// last of all; they may come in by an invite again.
-fn forget_away(viewers: &mut Vec<Value>, present: &std::collections::HashSet<String>) {
+/// last of all; they may come in by an invite again. Whether one of them still had the stream,
+/// which a push of the token table takes back.
+fn forget_away(viewers: &mut Vec<Value>, here: impl Fn(&str) -> bool) -> bool {
     let away = |viewer: &Value| {
         viewer
             .get("token")
             .and_then(Value::as_str)
-            .is_none_or(|token| !present.contains(token))
+            .is_none_or(|token| !here(token))
     };
+    let mut streamed = false;
     let mut over = viewers
         .iter()
         .filter(|viewer| away(viewer))
@@ -490,9 +497,11 @@ fn forget_away(viewers: &mut Vec<Value>, present: &std::collections::HashSet<Str
         viewers.retain(|viewer| {
             let goes = over > 0 && away(viewer) && (streams || !may_stream(viewer));
             over -= usize::from(goes);
+            streamed |= goes && streams;
             !goes
         });
     }
+    streamed
 }
 
 /// Whether a viewer's record gives them the session's stream.
@@ -621,13 +630,8 @@ fn lapse(app: &Shared, session_id: &str, token: &str, after: Duration) {
     let id = app.rooms.leaves(&token);
     tokio::spawn(async move {
         tokio::time::sleep(after).await;
-        let present = app
-            .rooms
-            .held()
-            .get(&session_id)
-            .is_some_and(|room| room.viewers.contains_key(&token));
-        if app.rooms.left_last(&token, id) && !present {
-            admit(&app, &session_id, &token, false).await;
+        if app.rooms.left_last(&token, id) {
+            settle(&app, &session_id, &token).await;
         }
     });
 }
@@ -681,22 +685,21 @@ pub(in crate::api) async fn streams(app: &Shared, session_id: &str, token: &str)
     true
 }
 
-/// Give a viewer the session's stream, or take it back: it is theirs while the room names them.
-async fn admit(app: &Shared, session_id: &str, token: &str, admitted: bool) {
+/// Give a viewer the session's stream where they are in the room, and take it back where they are
+/// not. Looked up in the hold of the record, so that a leaving and a joining at once end as the
+/// later one left it.
+async fn settle(app: &Shared, session_id: &str, token: &str) {
     let mut changed = false;
     change(app, session_id, |record| {
-        for viewer in record
-            .get_mut("viewers")
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            if viewer.get("token").and_then(Value::as_str) == Some(token) {
-                if may_stream(viewer) != admitted {
-                    viewer["admitted"] = json!(admitted);
-                    changed = true;
-                }
-                break;
+        if let Some(viewer) = viewer_mut(record, token) {
+            let here = app
+                .rooms
+                .held()
+                .get(session_id)
+                .is_some_and(|room| room.viewers.contains_key(token));
+            if may_stream(viewer) != here {
+                viewer["admitted"] = json!(here);
+                changed = true;
             }
         }
     });
@@ -864,11 +867,25 @@ async fn serve<S>(
         closed: false,
     };
     // Counted and joined in one hold, so that viewers who arrive together do not each find the
-    // last place free.
+    // last place free, and in that of the record, so that nobody is in the room whom it forgot.
     let joined = {
+        let sessions = app
+            .sessions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let known = is_controller
+            || sessions
+                .get(&session_id)
+                .and_then(|data| data.get("viewers"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|viewer| viewer.get("token").and_then(Value::as_str) == Some(token.as_str()));
         let mut rooms = app.rooms.held();
-        if is_viewer && collaboration::full(rooms.get(&session_id), &rules, Some(&token)) {
-            Err(connection)
+        if !known {
+            Err(None)
+        } else if is_viewer && collaboration::full(rooms.get(&session_id), &rules, Some(&token)) {
+            Err(Some(json!({ "type": "room_full" })))
         } else {
             let room = rooms.entry(session_id.clone()).or_default();
             Ok(if is_controller {
@@ -879,14 +896,16 @@ async fn serve<S>(
         }
     };
     if is_viewer {
-        admit(&app, &session_id, &token, joined.is_ok()).await;
+        settle(&app, &session_id, &token).await;
     }
     let previous = match joined {
         Ok(previous) => previous,
-        Err(connection) => {
-            sender.push(Out::Text(json!({ "type": "room_full" }).to_string()));
+        Err(why) => {
+            if let Some(why) = why {
+                sender.push(Out::Text(why.to_string()));
+            }
             sender.push(Out::Close(1008));
-            drop((sender, connection));
+            drop(sender);
             let _ = writer.await;
             return;
         }
@@ -1904,17 +1923,10 @@ async fn leave(
                         ),
                     );
                 }
-                if limited
-                    && viewer
-                        .get("admitted")
-                        .is_none_or(|admitted| truthy(Some(admitted)))
-                {
-                    set_viewer(app, session_id, token, "admitted", json!(false));
-                    state_changed = true;
-                    input_released = true;
-                }
             }
-            if !limited {
+            if limited {
+                settle(app, session_id, token).await;
+            } else {
                 lapse(app, session_id, token, STREAM_GRACE);
             }
             if state_changed {
@@ -2842,6 +2854,44 @@ mod tests {
         for (token, why) in [("v1", "in the room"), ("v2", "has the stream yet")] {
             assert_ne!(viewer(&app, token), Value::Null, "{token} is {why}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_guest_forgotten_while_the_stream_was_theirs_loses_it() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let stand = selkies(&app).await;
+        change(&app, SESSION, |record| {
+            record["viewers"] = (0..MOST_AWAY + 1)
+                .map(|index| json!({ "token": format!("g{index}"), "username": "G", "admitted": true }))
+                .collect();
+        });
+        assert!(broadcast_token_state(&app, SESSION).await);
+        answered(&app, &[("token", "readonly-invite")]).await;
+        assert_eq!(viewer(&app, "g0"), Value::Null);
+        let last = pushed(&stand).pop().expect("a table");
+        assert!(last.get("g0").is_none() && last.get("g1").is_some());
+        // And a socket whose guest was forgotten as it opened is not let in unnamed.
+        let (mut late, served) = join(&app, "g0");
+        let told = tokio::time::timeout(Duration::from_secs(5), late.next()).await;
+        assert!(matches!(told, Ok(Some(Ok(message))) if message.is_close()));
+        served.await.expect("served");
+        assert!(app.rooms.held().get(SESSION).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_guest_who_is_back_as_their_leaving_is_settled_keeps_the_stream() {
+        let state = tempfile::tempdir().expect("a directory");
+        let app = room(state.path());
+        let _stand = selkies(&app).await;
+        let (mut guest, _served) = join(&app, "v1");
+        until_state(&mut guest).await;
+        for _ in 0..2 {
+            settle(&app, SESSION, "v1").await;
+            assert!(may_stream(&viewer(&app, "v1")));
+        }
+        settle(&app, SESSION, "v2").await;
+        assert!(!may_stream(&viewer(&app, "v2")));
     }
 
     async fn until_state(client: &mut tokio_websockets::WebSocketStream<tokio::io::DuplexStream>) {
