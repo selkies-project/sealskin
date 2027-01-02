@@ -19,11 +19,11 @@ directory changes.
 All of it is optional. No gateway runs until an administrator imports a
 profile and a user picks it, and a deployment that never does needs none of
 what this page describes: no settings, and on Kubernetes none of the Role
-rules the hubs take. On Docker the same image also runs as each node's
-router, which every session reaches the server's network through
-([Architecture](architecture.md)), so it is pulled with the first session. A node
-that cannot run a gateway refuses the launch with the reason and runs every
-other session as before.
+rules the hubs take. On Docker the same image also runs as each node's router
+where `SEALSKIN_SESSION_SUBNETS` gives every session a network of its own
+([Architecture](architecture.md)); it is then pulled with the first session. A
+node that cannot run a gateway refuses the launch with the reason and runs
+every other session as before.
 
 ## How a session is routed
 
@@ -77,7 +77,10 @@ minutes.
 
 A WireGuard or OpenVPN gateway counts as connected once `https://1.1.1.1`
 answers through its tunnel. A VPN into a private network without the internet is
-therefore refused at launch.
+therefore refused at launch. The tunnel carries IPv4 alone: a VPN server with
+only an IPv6 address cannot be used. Where neither the config nor the provider
+names a DNS server, names are looked up at `1.1.1.1` and `1.0.0.1` through the
+tunnel.
 
 One gateway per profile and endpoint on a node carries every session that
 picked them, so a provider's device limit is spent once per endpoint in use,
@@ -141,7 +144,9 @@ had, so the sessions' spokes reconnect to it.
 importer strips what names a server from every file and keeps the rest as the
 template; files that share a template become one profile with an endpoint per
 server, and a file whose template differs becomes a profile of its own, named
-after the upload and what sets it apart.
+after the upload and what sets it apart. An upload of more than 64 MiB or a zip
+of more than 20,000 files is refused, and a file above 1 MiB in a zip is passed
+over.
 
 The gateway runs OpenVPN 2.7 on OpenSSL 3.5, whose TLS offers the hybrid
 post-quantum key exchange X25519MLKEM768 first and settles on a classical one
@@ -152,16 +157,16 @@ data channel (DCO) stays off.
 For OpenVPN, the server lines (`remote`, `proto`, `port`, `remote-random`)
 become the endpoints, the certificates stay inline in the template, and a
 config that refers to separate `ca`, `cert`, `key`, or `tls-auth` files has
-them inlined from the same zip. A config with `auth-user-pass` asks for the
-provider's **service credentials**, which the import form takes; these are
-not the account's password at most providers. Script directives (`up`,
-`down`, `route-up`, `plugin`, `tls-verify`, and the like) are dropped with a
-line in the log, since the gateway runs as root and runs no program a config
-names. For WireGuard, the
-`[Interface]` section is the template and each `[Peer]` an endpoint, with its
-preshared key when it has one.
+them inlined from the same zip; one that uses `pkcs12` is refused. A config
+with `auth-user-pass` asks for the provider's **service credentials**, which
+the import form takes; these are not the account's password at most providers.
+Script directives (`up`, `down`, `route-up`, `plugin`, `tls-verify`, and the
+like) are dropped with a line in the log, since the gateway runs as root and
+runs no program a config names. For WireGuard, the `[Interface]` section is
+the template and each `[Peer]` an endpoint, with its preshared key when it has
+one.
 
-What the big providers hand out, as of this writing:
+What the big providers hand out:
 
 | Provider | OpenVPN | WireGuard |
 | --- | --- | --- |
@@ -170,7 +175,7 @@ What the big providers hand out, as of this writing:
 | Private Internet Access | Public zips in several cipher and port variants; account credentials | No static config |
 | IVPN | Public zip; the account id as username | Register a key, then one file per server |
 | Proton VPN | Per-file downloads from the account page; OpenVPN credentials | One file per server, each with a key and an expiry of its own |
-| Mullvad | Dropped in January 2026 | Zip of every relay sharing one interface |
+| Mullvad | None | Zip of every relay sharing one interface |
 | Windscribe, AirVPN, TorGuard | Config generators | Config generators |
 | ExpressVPN, CyberGhost | Per-location downloads (CyberGhost ships separate certificate files) | None |
 
@@ -178,19 +183,20 @@ A profile keeps its template, the OpenVPN username and password, and the
 WireGuard preshared keys as its secrets. On a cluster with
 `SEALSKIN_STORE_KEY` set they are sealed under the cluster key before the
 record leaves the node, the way the users' shared files are
-([Object store](object-store.md)); without one they are kept as the users'
-files are. The dashboard never shows them again; an edit can replace the
-credentials.
+([Object store](object-store.md)); without one they are written as they are.
+The dashboard never shows them again; an edit can replace the credentials.
 
 ## Joining a mesh
 
 A mesh has no file to hand out. A Tailscale or Headscale client is given the
 address of a coordination plane and a key that joins it, and the plane tells
 it about its peers, so a mesh profile is those two things: **Import** in the
-dashboard, with the type **Tailscale or Headscale**, takes a control URL (`https://controlplane.tailscale.com`, or a
-Headscale of one's own) and a pre-authentication key instead of an upload. The
-profile's one endpoint is the plane itself, which is what the gateway's
-firewall is pinned to.
+dashboard, with the type **Tailscale or Headscale**, takes the plane's address
+(**Coordination plane**: `https://controlplane.tailscale.com`, or a Headscale
+of one's own) and a pre-authentication key (**Join key**) instead of an upload.
+The profile's one endpoint is the plane itself. The gateway's firewall allows
+more than that address
+([What a mesh profile does not keep](#what-a-mesh-profile-does-not-keep)).
 
 The sessions resolve names at the gateway, which splits them the way a mesh
 client splits them for the machine it runs on: the mesh's own domain, and the
@@ -252,8 +258,8 @@ other destination to it.
 
 ### Leaving by an exit node
 
-A profile that names an **exit node** gives its sessions the way out the
-paragraph above denies them: the gateway asks the plane for that peer, and
+A profile that names an **exit node** sends its sessions out by a peer: the
+gateway asks the plane for that peer, and
 everything a session sends that the mesh does not answer for leaves by it, as
 it. Name the peer as the mesh names it, or by its address. This is the mesh
 standing in for a provider, with a machine of one's own at the far end.
@@ -264,14 +270,13 @@ Headscale the same client and `headscale nodes approve-routes`. A peer the
 plane knows that offers no approved exit route leaves the gateway with
 nothing to leave by, which is what the log says before it stops.
 
-Two things an exit node does not bring with it. The peer's own network is not
-one of them: an exit node carries the internet and not the machines beside it,
-and a session reaches nothing on that network even where the peer reaches it
+An exit node does not bring two things with it. The first is the peer's own
+network: an exit node carries the internet and not the machines beside it, and
+a session reaches nothing on that network even where the peer reaches it
 itself. A peer meant to offer its network advertises those subnets as routes as
-well, and a gateway then has them, as it has any approved route. The other is
-the gateway's firewall, which does not widen: the sessions' traffic rides the
-tunnel the gateway already had, so the egress a mesh gateway takes is the same
-with an exit node as without one.
+well, and a gateway then has them, as it has any approved route. The second is
+a wider firewall: the sessions' traffic rides the tunnel the gateway already
+had, so an exit node opens nothing more to the gateway.
 
 The client, given an exit node with LAN access off, routes every network it
 can see into the tunnel so that nothing of theirs leaks past it, the sessions'
@@ -287,7 +292,8 @@ cluster key where there is one, and the dashboard never shows it again. An
 edit replaces it, which is how a profile outlives the key it was imported
 with, since a plane expires them.
 
-Each gateway joins under a name of its own, `<prefix>-<node>-<gateway>`. A
+Each gateway joins under a name of its own, `<prefix>-<node>-<gateway>`. A node
+whose name already starts with the prefix does not repeat it. A
 coordination plane keeps one member per name and renames the rest, and the same
 profile may be up on several nodes at once, so a profile sets the **name
 prefix** and never the whole name: every gateway adds the node it runs on, and
@@ -300,7 +306,7 @@ to the key the gateway joins with.
 
 The other kinds hold a gateway to one address: its own traffic is allowed to
 the endpoint it was given and nowhere else, so a profile cannot reach past the
-server it names. **A mesh profile does not keep that promise in this version.**
+server it names. **A mesh profile does not keep that promise.**
 A coordination plane hands its clients relays whose addresses are not known
 when the profile is imported and change without it, so a mesh gateway is
 allowed `443/tcp` broadly and `3478/udp` for the address discovery a direct
@@ -311,13 +317,13 @@ a session still reaches only what the gateway forwards it — but a mesh profile
 is the one kind where the gateway itself can talk to more of the internet than
 its endpoint.
 
-Turning **direct paths** off narrows it to the two rules a relayed client
-needs, and the sessions then reach their peers through the plane's relays
-instead of straight at them. A plane hosted alongside its own relays is the
-narrow case: where the relay is the plane, the only address the gateway uses
-is the endpoint it was pinned to in the first place, and the broad rule buys
-nothing. It is there for a public coordination plane, whose relays are
-elsewhere and unknown.
+Turning **Allow direct paths** off narrows it to those two rules and, where
+sessions leave by this node, DNS to `1.1.1.1` and `1.0.0.1`. The sessions then
+reach their peers through the plane's relays instead of straight at them. A
+plane hosted alongside its own relays is the narrow case: where the relay is
+the plane, the only address the gateway uses is the endpoint it was pinned to
+in the first place, and the broad rule buys nothing. It is there for a public
+coordination plane, whose relays are elsewhere and unknown.
 
 There is a second thing a mesh profile does not keep, and it is the default:
 a session's own traffic leaves by the node, with the node's address, for
@@ -326,47 +332,21 @@ does not. A profile whose sessions must not be seen as the node names an exit
 node, and one whose sessions have no business off the mesh sends the rest
 nowhere.
 
-A mesh profile has been exercised on Docker and on Kubernetes, where the hub
-is rendered from the same files and brings its tunnel up the same way. All
-three ways out have been exercised on Docker against a Headscale: by the node,
-where a session reached the internet and public names while keeping the mesh,
-its names and an approved subnet route, and reached nothing of the node's own
-network; by an exit node, where the same held and the traffic left as the peer;
-and nowhere, where the mesh and its routes answered and nothing else did. A
-route a peer advertised across the sessions' own network was approved on the
-plane while a session was up, and the session kept everything it had. A review
-of that run found the one destination it had not covered: an address of the
-node itself outside the private ranges, which the node delivers to itself
-rather than sending on, so leaving by the node reached what it listened on
-there — including what a firewall in front of the node keeps from the
-internet. The node's own addresses are held against a session since, and the
-case was measured again with one on a dummy link, on Docker and on Kubernetes:
-a session reached it while the gateway was told no address of the node, and
-times out once it is told them, with the internet as it was. On Kubernetes the
-hub was given its node's address by the cluster, and a spoke through a hub also
-told a non-private address the node carried timed out on it while a spoke
-through one told the node's address alone reached it. A node whose every
-address is private, which is the ordinary case there, is left exactly as it
-was: the ranges already held hold them, and the hub says so. The three ways
-out were then measured again together, each gateway joined to a live plane:
-by the node a session reached the mesh and the internet and nothing of the
-node's own, named or private; by an exit node it reached a listener only that
-peer carried, so the traffic did leave by the peer; and nowhere answered the
-mesh alone. The
-hub needs a namespace at the `privileged` Pod Security level, as every hub
-does: admission at `baseline` refuses a pod that adds `NET_ADMIN` or mounts
-`/dev/net/tun` from the node, and the launch fails with the API server's
-answer. A hub that fails to join leaves its sessions with no route out and
-says so in its log, as any other hub does.
+All three ways out were tried on Docker against a Headscale, and leaving by the
+node on Kubernetes too. The hub needs a namespace at the `privileged` Pod
+Security level, as every hub does: admission at `baseline` refuses a pod that
+adds `NET_ADMIN` or mounts `/dev/net/tun` from the node, and the launch fails
+with the API server's answer. A hub that fails to join leaves its sessions with
+no route out and says so in its log, as any other hub does.
 
 ## Publishing and editing endpoints
 
 A freshly imported profile offers its users the first endpoint alone. In the
 profile's editor, tick the endpoints users may pick, in the order to offer
-them: the launcher then shows an **endpoint** field after the profile, with
-the first ticked endpoint as the default. A provider's zip of thousands of
-servers is best published as a handful of locations; the search box finds
-them by label or host.
+them: with two or more ticked, the launcher shows a **VPN endpoint** field
+after the profile, with the first ticked endpoint as the default. A provider's
+zip of thousands of servers is best published as a handful of locations; the
+search box finds them by label or host.
 
 Every endpoint is editable in place: its label, host, port, and for OpenVPN
 the protocol, for WireGuard the server's public key and preshared key, which
@@ -391,7 +371,7 @@ deployment with its node and the sessions on it.
 
 | Setting | Meaning |
 | --- | --- |
-| `SEALSKIN_VPN_IMAGE` | The gateway image, and the helper that sets a session's route. A node pulls it on first use, and once more where the one there is from a release before the sessions' router; pin it to the server's version (`sealskin-vpn:<version>`) rather than `latest`, so that a pull on a new node brings the image the server was tested with, and change the pin with the server: on Docker no session starts through the image of a release before the sessions' router. A server built from `main` takes `sealskin-vpn:main`. |
+| `SEALSKIN_VPN_IMAGE` | The gateway image, and the helper that sets a session's route. A node pulls it on first use, and once more where the one there is from a release before the sessions' router; pin it to the server's version (`sealskin-vpn:<version>`) rather than `latest`, so that a pull on a new node brings the image the server was tested with, and change the pin with the server: where `SEALSKIN_SESSION_SUBNETS` is set, no session starts through the image of a release before the sessions' router. A server built from `main` takes `sealskin-vpn:main`. |
 | `SEALSKIN_VPN_SUBNETS` | The range the internal networks of the sessions on a profile are carved from, one `/27` each (`10.230.0.0/16`). Change it when it collides with a network the host reaches. |
 | `SEALSKIN_VPN_HUB_SUBNET` | On Kubernetes, the network a hub and its spokes take their addresses from (`10.231.0.0/16`), the hub at `.1`. |
 | `SEALSKIN_VPN_LOCAL_CIDRS` | On Kubernetes, the networks a session pod and a hub keep reaching directly beside the tunnel: the private ranges by default. |
@@ -401,8 +381,9 @@ A mesh profile needs no setting of its own; the gateway image carries the
 mesh client beside the WireGuard and OpenVPN ones.
 
 The gateway image is built from `vpn/` in the repository and published to
-the GitHub Container Registry from `main`, once its tests pass. Every push
-publishes `main` and `main-<commit>` (the commit's first seven characters);
+the GitHub Container Registry from `main`, once its tests pass. Every push that
+changes the image, the server's code around it, or the version publishes `main`
+and `main-<commit>` (the commit's first seven characters);
 the version and `latest` are published once, by the push that brings a new
 version, so a version's image never changes after it is out and `latest` is
 the newest release. `sealskin-vpn:dev` built from the checkout serves a test
