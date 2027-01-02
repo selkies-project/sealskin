@@ -33,10 +33,11 @@ The pencil beside the search box opens edit mode. In it:
   headings is just as high as their text.
 * **More** closes the empty rows, imports a browser's bookmarks file as link
   tiles under a heading per folder, exports the page as a file and imports
-  one as a page of your own, resets the page to the dashboard as the
-  administrator made it, or resets everything the browser keeps for the
-  home page: arrangements, pages of your own, the look, the background, and
-  hidden applications.
+  one as a page of your own, renames or deletes a page of your own, puts the
+  catalog back where it was taken off (**Add the applications**), resets the
+  page to the dashboard as the administrator made it, or resets everything
+  the browser keeps for the home page: arrangements, pages of your own, the
+  look, the background, and hidden applications.
 * **New page** beside the tabs makes a page that is yours alone.
 
 Starring an application in its launch window puts a tile of it on the page.
@@ -58,7 +59,8 @@ roomy rows; a centered page or the whole window; names on application and
 link tiles or icons alone; and an accent color. A user's choices are kept
 in their browser over the dashboard's. On the shared side of an
 administrator's edit mode the same panel sets the dashboard's look for
-everyone it is for.
+everyone it is for, but for the background and the accent color, which are
+each user's own.
 
 ### Icons
 
@@ -72,7 +74,8 @@ A link's or a bundle's icon is one of:
   ([Simple Icons](https://simpleicons.org)), `mdi-home`
   ([Material Design Icons](https://pictogrammers.com/library/mdi/));
 * a picture you upload: a user's is scaled down and kept in their browser,
-  an administrator's is kept on the server beside the dashboards;
+  an administrator's is kept on the server beside the dashboards, and may also
+  be an `https` address;
 * the site's own icon, which the wand button has the server read from the
   link's address; a user's site is read only on the public internet.
 
@@ -103,11 +106,13 @@ percent-encoded: `https://tickets.example.org/u/{username}` or
 A session's browser runs inside the server's network. A link set to open
 **In a session** therefore reaches an address that only that network can,
 from wherever the user is, with nothing exposed to the internet but
-SealSkin itself. On Docker each session sits on an internal network of its
-own and reaches the containers of the server's network, by name and by
-address, and their broadcast and multicast discovery (mDNS, SSDP), through
-the node's router, while no session reaches another. A server running on the
-host, rather than in a container, keeps its sessions on its network.
+SealSkin itself. On Docker a session runs on the server's network by default,
+and reaches its containers by name and by address; sessions are not kept apart
+there. With a range in [`SEALSKIN_SESSION_SUBNETS`](settings.md) each session
+sits on an internal network of its own, reaches the containers of the server's
+network and their broadcast and multicast discovery (mDNS, SSDP) through the
+node's router, and no session reaches another. A server running on the host,
+rather than in a container, keeps its sessions on its network.
 
 * An address that looks internal (a private address, a bare host name, a
   name under `.lan`, `.local`, `.internal`, and the like) typed into a new
@@ -130,8 +135,8 @@ host, rather than in a container, keeps its sessions on its network.
 
 What a user may reach this way is what their sessions may reach: the
 applications they are given, the network those run on, and the
-[VPN profiles](vpn.md) open to them. Turn off **Allow Own Links** to keep
-the links to the ones an administrator placed. The dashboard's own tiles
+[VPN profiles](vpn.md) open to them. Turn off **Allow Own Links on the Home
+Page** to keep the links to the ones an administrator placed. The dashboard's own tiles
 are the administrator's to change; a user moves them, sizes them, or takes
 them off their page.
 
@@ -153,11 +158,12 @@ a user may launch, which each application's own access still decides.
 **All dashboards** lists every one to reorder, copy, and delete. A user gets
 every dashboard that names them, in that order, as tabs.
 
-Three user and group settings decide what users may do; see
-[Users](administration.md#users). They shape what the page
-offers. A page a user rearranges is seen by that user alone, so the server
-enforces only what reaches it: whose widgets it reads, and whether it
-fetches a feed a user gave.
+Three user and group settings decide what users may do: **Allow Customizing
+the Home Page**, **Allow Own Links on the Home Page**, and **Allow Own Feeds
+and Calendars on the Home Page**; see [Users](administration.md#users). They
+shape what the page offers. A page a user rearranges is seen by that user
+alone, so the server enforces only what reaches it: whose widgets it reads,
+and whether it fetches a feed a user gave.
 
 The dashboards are the shared objects `dashboards/boards.yml` and
 `dashboards/widgets.yml`, which can be written by hand, with the uploaded
@@ -184,7 +190,8 @@ without saving and shows what its tile will.
 | **Embedded page** | Another site in a frame. |
 | **Notes** | Text the user types, kept in their browser. |
 
-The server reads every widget's data, so an address may be one only the
+The server reads the data of every widget that takes an address but **Embedded
+page**, which the browser loads itself. So an address may be one only the
 server reaches, and the answer is cached for the widget's refresh time.
 
 ### API values
@@ -201,8 +208,9 @@ and a format: `text`, `number`, `float`, `percent`, `bytes`, `bitrate`,
 Write `{{secret.NAME}}` in an address, a header, or a body where a credential
 belongs. The node fills it in from the file `NAME` under
 `SEALSKIN_WIDGET_SECRETS_PATH`, or from the environment variable
-`SEALSKIN_WIDGET_SECRET_NAME`. The shared records hold only the name, and no
-browser is sent the value. In a cluster each node needs the secret.
+`SEALSKIN_WIDGET_SECRET_NAME`, which wins where both are there. The shared
+records hold only the name, and no browser is sent the value. In a cluster
+each node needs the secret.
 
 ### Custom frames
 
@@ -229,7 +237,7 @@ forbids framing shows nothing.
 ### A user's own widgets
 
 On a page they may change, a user adds a clock, notes, a weather tile for a
-place they search for, stocks, and, where **Allow Own Feeds and Calendars** is on,
-feeds and calendars by address. The server fetches such an address only
-when it resolves to the public internet, with no credential, and never an
-address inside your network.
+place they search for, stocks, and, where **Allow Own Feeds and Calendars on
+the Home Page** is on, feeds and calendars by address. The server fetches such
+an address only when it resolves to the public internet, with no credential,
+and never an address inside your network.
