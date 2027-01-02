@@ -356,9 +356,10 @@ none gets every feature. Each feature is on or off:
 **Stream resolution** follows whoever holds the mouse and keyboard, with the
 controller free to lock it, or is always the controller's, with no lock or
 resize buttons. **People at once** caps the collaborators and viewers in a
-room beside the controller; blank is no limit. Under a limit, a guest gets the
-stream only while the room lets them in, so one turned away cannot watch
-from the stream's address either.
+room beside the controller; blank is no limit but the thousand a room takes. A
+guest gets the stream only while they are in the room, so one turned away cannot
+watch from the stream's address either. Without a limit of your own they keep it
+for a minute after they left, so that a lost connection can come back.
 
 The form shows a mock of the room's bar as the controller, a collaborator, or
 a viewer sees it, and leaves out what each switch turns off. The server

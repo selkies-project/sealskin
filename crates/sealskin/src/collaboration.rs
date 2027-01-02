@@ -790,7 +790,7 @@ pub fn gamepads_text(slots: &[i64]) -> String {
 }
 
 /// The token table pushed to a room's containers: each token's role, slots, and whether it holds
-/// the mouse and keyboard; a viewer a room with a limit has not let in holds none.
+/// the mouse and keyboard; a viewer who is not in the room holds none.
 #[must_use]
 pub fn initial_tokens(session: &Map<String, Value>) -> Value {
     let owner = session

@@ -157,7 +157,11 @@ the **controller**. The room page wraps the streamed application with:
 * **Invite links** for two kinds of guest: **participants**, who can be given
   input, and **read-only viewers**. Guests need no SealSkin account; the link
   carries a token, and each guest receives a personal token on first visit.
-* **Chat**, with display names guests choose for themselves.
+  A guest gets the stream through the room's page alone, which lists them
+  for everyone. A hundred guests who are not in the room are remembered; one
+  who was forgotten comes in by the invite link again.
+* **Chat**, with display names guests choose for themselves. A name somebody in
+  the room has gets a number, and the controller's is not given to a guest.
 * **Voice and video** between everyone in the room, with a designated speaker
   the controller can set.
 * **Gamepad slots**: the controller drags the container's gamepad slots onto
