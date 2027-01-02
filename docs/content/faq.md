@@ -72,17 +72,19 @@ behaves like the extension.
 
 `HOST_URL` was not set when the container was first started. Open the file
 and replace the string with your server's hostname or IP before importing
-it, or set `HOST_URL` and delete the `keys/admins/admin` file and
-`admin.json` to have them generated again (that also generates a new key).
+it. Or set `HOST_URL`, delete `admin.json` and the `keys/admins/admin` file,
+and restart to have both made again with a new key, which happens only where
+`keys/admins` holds no other administrator.
 </details>
 
 <details>
 <summary>I lost admin.json.</summary>
 
-The server only keeps the public key. Remove `/config/.config/sealskin/keys/admins/admin`
-and restart: a new key pair and `admin.json` for `admin` are created, and
-the account keeps its desktops and its root key. Any other administrator can
-also create a new administrator from the dashboard.
+The server only keeps the public key. If `admin` is the only file in
+`/config/.config/sealskin/keys/admins`, remove it and restart: a new key pair
+and `admin.json` are created, and the account keeps its desktops and its root
+key. If there are other administrators, one of them makes a new administrator
+in the dashboard under **Admins**; the server writes no new `admin.json` then.
 </details>
 
 <details>
@@ -107,11 +109,11 @@ container. `docker logs sealskin` shows the exact error from Docker.
 <details>
 <summary>A launch times out waiting for the container.</summary>
 
-The container started but did not answer HTTP within a minute. Usually the
-image is still being pulled for the first time (pull it from **Installed
-Apps** ahead of time), the host is out of memory, or the server cannot reach
-the container's IP. The server and its sessions must share a Docker network;
-the server uses the network it finds itself attached to.
+The container started but did not answer HTTP within a minute. Usually the host
+is out of memory or its disk is slow, or the server cannot reach the
+container's IP. The server and its sessions must share a Docker network;
+the server uses the network it finds itself attached to, or joins each
+session's own network where `SEALSKIN_SESSION_SUBNETS` is set.
 </details>
 
 <details>
@@ -167,21 +169,24 @@ SWAG, Traefik, Nginx Proxy Manager, and Caddy, with Authelia and Authentik.
 </details>
 
 <details>
-<summary>Why must the container be named sealskin?</summary>
+<summary>Does the container have to be named sealskin?</summary>
 
-The server inspects its own container to translate the paths it sees
-(`/config`, `/storage`) into the host paths Docker needs for session
-volumes, to learn the externally mapped ports it writes into configuration
-files, and to attach sessions to its network. It looks itself up by that
-name, falling back to its hostname.
+No, but it needs a name that stays: the server's records are kept under it,
+unless `SEALSKIN_NODE_NAME` is set. The server inspects its own container to
+translate the paths it sees (`/config`, `/storage`) into the host paths Docker
+needs for session volumes, to learn the externally mapped ports it writes into
+configuration files, and to attach sessions to its network. It finds itself by
+its host name, so under another name leave `hostname` out or set it to the
+container's name.
 </details>
 
 <details>
 <summary>I edited a YAML file by hand and nothing happened.</summary>
 
 The watcher reloads a file when it changes on disk, with a short debounce.
-Check the log for a parse error: a broken file is skipped with a message and
-the previous state kept. Files whose name starts with `.` are ignored, and
+Check the log for a parse error. A broken file is passed over with a message:
+a user or a group whose file is broken is gone until the file is mended. Files
+whose name starts with `.` are ignored, and
 `SEALSKIN_WATCH_CONFIG_FILES=false` disables the watcher altogether, in
 which case a restart picks up the edit.
 </details>
@@ -191,9 +196,10 @@ which case a restart picks up the edit.
 
 Replace `ssl/proxy_cert.pem` and `ssl/proxy_key.pem` and restart for a new
 certificate; clients need nothing. Replacing `ssl/server_key.pem` changes
-the server public key every client has stored, so every user has to import
-a new configuration file (the **Export Config** of an already-updated client
-or a new file from the Users panel).
+the server public key that every client with a key file has stored, so those
+users have to import a new configuration file (the **Export Config** of an
+already-updated client or a new file from the Users panel). Clients with an
+application key need nothing.
 </details>
 
 <details>

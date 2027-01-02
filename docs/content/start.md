@@ -24,9 +24,9 @@ session.
   Port `8000` is a plain-HTTP fallback for the API that only the Chrome
   self-signed workflow needs.
 * A stable name for the server. It takes the name of its container, which
-  `container_name: sealskin` fixes; if you run it some other way, set
-  `hostname: sealskin` or `SEALSKIN_NODE_NAME` so the identity its records
-  are kept under does not change when the container is recreated.
+  `container_name: sealskin` fixes. If you run it some other way, set
+  `SEALSKIN_NODE_NAME`, so the identity its records are kept under does not
+  change when the container is recreated.
 * Optionally, a GPU. NVIDIA needs the proprietary driver (580 or newer) with
   the `nvidia-container-toolkit` (v1.20.1 or higher) and `nvidia-drm.modeset=1`;
   Intel and AMD need nothing beyond `/dev/dri`. See [Administration](administration.md#gpus).
@@ -63,7 +63,8 @@ the Duck DNS name to the host's private address ("split DNS"), because Duck
 DNS points at your public address.
 
 Running the script again in the same directory offers to renew the certificate
-and restarts the stack with the new one.
+and restarts the stack with the new one, if you kept the default certificate
+path.
 
 ### With docker compose
 
@@ -76,7 +77,7 @@ services:
   sealskin:
     image: lscr.io/linuxserver/sealskin:latest
     container_name: sealskin
-    hostname: sealskin   # or SEALSKIN_NODE_NAME, for anyone not keeping the container name
+    hostname: sealskin   # the same as container_name, or leave it out
     environment:
       - PUID=1000
       - PGID=1000
@@ -95,12 +96,13 @@ services:
 
 A few things about this file are not negotiable:
 
-* **The container must be named `sealskin`.** The server inspects its own
-  container to learn the host paths behind `/config` and `/storage`, the
-  externally mapped ports, and the Docker network, and it finds itself by that
-  name (falling back to its hostname). The name is also the server's identity
-  among its records; `hostname: sealskin` or `SEALSKIN_NODE_NAME` pins it for
-  a container run under another name.
+* **Keep the container's name, and give it no other host name.** The server
+  inspects its own container to learn the host paths behind `/config` and
+  `/storage`, the externally mapped ports, and the Docker network. It looks for
+  a container called like its own host name, then for one called `sealskin`.
+  So under another container name, set `hostname` to that same name or leave it
+  out. The container's name is also the server's identity among its records;
+  `SEALSKIN_NODE_NAME` sets another.
 * **The Docker socket is required.** Every session is a container the server
   starts through it, on the server's network, so the container's user must be
   allowed to use the socket. If launches fail with a permission error from
@@ -112,12 +114,12 @@ A few things about this file are not negotiable:
   daemon, `/run/user/1000/docker.sock:/var/run/docker.sock` for user 1000.
   What the server and its sessions write belongs to the user's
   subordinate IDs, and a session has the user's rights to a GPU.
-* **`PUID` and `PGID` own everything.** The server, its files, and every
-  session container run as that user, so the `/config` and `/storage`
-  directories on the host must be writable by it.
+* **`PUID` and `PGID` own the server's files.** The server runs as that user,
+  so `/config` and `/storage` on the host must be writable by it. Sessions run
+  as `SEALSKIN_PUID` and `SEALSKIN_PGID`, 1000 unless set: set them too where
+  yours is another user.
 * **`HOST_URL`** is written into the generated admin configuration file so it
   can be imported as-is. Without it you edit the file once by hand.
-
 * **The web app's sessions open on the web app's own name**, which takes no
   DNS record or certificate beside the web app's. The script of an
   application's web client, which the image's publisher wrote, then runs with
@@ -176,12 +178,8 @@ what differs.
 
 ### Which server the image runs
 
-The image runs SealSkin's server, `/app/sealskin/sealskin`, written in Rust. It
-answers every route as the Python server it replaced did, reads the same
-`/config` and `/storage`, and takes the same `SEALSKIN_*` settings, so nothing
-changes on disk or in a compose file when an installation that ran the Python
-server moves to it; its log has the same format,
-`[time] [LEVEL] [logger] message` on standard output.
+The image runs SealSkin's server, `/app/sealskin/sealskin`, written in Rust.
+Its log goes to standard output as `[time] [LEVEL] [logger] message`.
 
 Outside the image, every release carries the server for Linux on x86_64 and
 ARM64 (`sealskin-server-v<VERSION>-linux-<arch>.tar.gz`): one static
@@ -224,7 +222,7 @@ the proxy certificate is within 14 days of expiring.
 | --- | --- | --- |
 | Chromium browsers | [Chrome Web Store](https://chromewebstore.google.com/detail/sealskin-isolation/lclgfmnljgacfdpmmmjmfpdelndbbfhk) | Full feature set: context menus, download interception, streamed downloads. Works with self-signed certificates. |
 | Firefox | [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/sealskin-isolation/) | Context menus and uploads. Requires a trusted certificate. |
-| iOS | [App Store](https://apps.apple.com/us/app/sealskin/id6758210210) | Launcher, files, and admin dashboard; sessions open in Safari. Requires a trusted certificate. |
+| iOS | [App Store](https://apps.apple.com/us/app/sealskin/id6758210210) | Launcher, files, and admin dashboard; sessions open in a Safari view. Requires a trusted certificate. |
 | Android | [Google Play](https://play.google.com/store/apps/details?id=io.linuxserver.sealskin) | Same as iOS; sessions open in a Custom Tab. Requires a trusted certificate. |
 | Any browser | `https://<server>:8443/` | The web app: launcher, sessions, files, and dashboard, with a bookmarklet, `web+sealskin:` links, and a search engine in place of the context menu; installed from a Chromium browser it also receives shared links and files. Requires a trusted certificate. See [Usage](usage.md#in-a-browser-with-nothing-installed). |
 
@@ -245,10 +243,11 @@ Open the extension (toolbar icon or its options page), the app, or
 **connection page**, which offers two ways in.
 
 **With an application key**, the companion of the web app. Sign in to the
-web app, open Settings, and under **Application Keys** make a key for this
-device; it is shown once, with the server's address after an `@`. Paste it
-on the connection page and click **Connect**: the app asks the server who
-the key is and opens the options page. The device has to trust the server's certificate.
+web app, open Settings, and under **Application Keys** click **Make a key**
+for this device; it is shown once, with the server's address after an `@`. Paste it
+on the connection page and click **Connect**: the app asks the server whose
+key it is and opens the options page. The device has to trust the server's
+certificate.
 [Application keys](signin.md#application-keys) has the rules an
 administrator can set.
 
@@ -257,8 +256,7 @@ administrator can set.
 1. Under **Quick Setup**, upload `admin.json` or paste its contents and click
    **Apply Configuration**, which signs in with it: the client performs the
    encrypted handshake, signs a token with your key, and calls the server; on
-   success it saves the configuration, and **Open SealSkin** opens the
-   dashboard.
+   success the dashboard opens.
 2. **Manual Configuration** underneath takes the same values
    individually: server address, API port, session port, username, your
    private key, and the server's public key. It can also generate a key pair
