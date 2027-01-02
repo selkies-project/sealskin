@@ -107,19 +107,24 @@ async fn push_in_turn(app: &Shared, session_id: &str) -> bool {
     let pushes = app.rooms.pushes(session_id);
     let asked = pushes.asked.fetch_add(1, Ordering::SeqCst) + 1;
     let mut done = pushes.done.lock().await;
-    if done.0 < asked {
+    if done.answered < asked {
         let answered = pushes.asked.load(Ordering::SeqCst);
-        let taken = push_tokens(app, session_id).await;
-        *done = (answered, taken);
+        let (taken, shown) = push_tokens(app, session_id).await;
+        *done = collaboration::Pushed {
+            answered,
+            taken,
+            shown,
+        };
     }
-    done.1
+    done.taken
 }
 
 /// One push of the token table: to each container's own control plane first, then the one on port
-/// 8083, the one that took the last push before both.
-async fn push_tokens(app: &Shared, session_id: &str) -> bool {
+/// 8083, the one that took the last push before both. All are asked at once, so that none that is silent
+/// holds up the others. Whether every one took it, and whether the one shown did.
+async fn push_tokens(app: &Shared, session_id: &str) -> (bool, bool) {
     let Some(data) = session(app, session_id) else {
-        return true;
+        return (true, true);
     };
     let tokens = collaboration::initial_tokens(&data);
     let mut targets: Vec<(String, Value)> = Vec::new();
@@ -154,9 +159,7 @@ async fn push_tokens(app: &Shared, session_id: &str) -> bool {
             base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
         stacked.push(("Authorization", format!("Basic {encoded}")));
     }
-    let mut all = true;
-    for (ip, port) in targets {
-        let mut taken = false;
+    let asked = targets.into_iter().map(async |(ip, port)| {
         let mut urls = Vec::new();
         if truthy(Some(&port)) {
             urls.push(format!(
@@ -195,13 +198,17 @@ async fn push_tokens(app: &Shared, session_id: &str) -> bool {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(ip.clone(), url);
-                taken = true;
-                break;
+                return (ip, true);
             }
         }
-        all &= taken;
-    }
-    all
+        (ip, false)
+    });
+    let taken = futures_util::future::join_all(asked).await;
+    let active = text(&data, "ip").unwrap_or_default();
+    (
+        taken.iter().all(|(_, taken)| *taken),
+        taken.iter().all(|(ip, taken)| *taken || ip != active),
+    )
 }
 
 /// Tell every participant that the session ended, and drop the room.
@@ -724,7 +731,7 @@ pub(in crate::api) fn has_stream(app: &Shared, session_id: &str, token: &str) ->
 }
 
 /// [`has_stream`], for a viewer once they joined within [`JOINS_WITHIN`] and the container was
-/// told.
+/// told. The controller is in every table.
 pub(in crate::api) async fn streams(app: &Shared, session_id: &str, token: &str) -> bool {
     let until = tokio::time::Instant::now() + JOINS_WITHIN;
     while !has_stream(app, session_id, token) {
@@ -733,8 +740,16 @@ pub(in crate::api) async fn streams(app: &Shared, session_id: &str, token: &str)
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    drop(app.rooms.pushes(session_id).done.lock().await);
-    true
+    if session(app, session_id).is_some_and(|data| text(&data, "controller_token") == Some(token)) {
+        return true;
+    }
+    let pushes = app.rooms.pushes(session_id);
+    let shown = pushes.done.lock().await.shown;
+    // A container that has an older table would refuse the token for good.
+    shown || {
+        push_in_turn(app, session_id).await;
+        pushes.done.lock().await.shown
+    }
 }
 
 /// Give a viewer the session's stream where they are in the room, and take it back where they are
@@ -3056,7 +3071,9 @@ mod tests {
         .await;
         at_stand(&app, &stand);
         assert!(!broadcast_token_state(&app, SESSION).await);
-        assert!(!broadcast_token_state(&app, SESSION).await);
+        // Its page tries again, where the container would refuse the token for good.
+        assert!(!streams(&app, SESSION, "v1").await);
+        assert!(streams(&app, SESSION, "c").await);
         set_viewer(&app, SESSION, "v2", "admitted", json!(false));
         let last = async {
             while pushed(&stand)

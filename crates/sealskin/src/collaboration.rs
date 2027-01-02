@@ -176,13 +176,34 @@ pub struct Room {
     pub viewers: IndexMap<String, Connection>,
 }
 
+/// What came of the last table pushed.
+pub struct Pushed {
+    /// How many of the pushes asked for it answers.
+    pub answered: u64,
+    /// Whether every container took it.
+    pub taken: bool,
+    /// Whether the container the room shows did.
+    pub shown: bool,
+}
+
+impl Default for Pushed {
+    /// Before any push the containers have the table they started with.
+    fn default() -> Self {
+        Self {
+            answered: 0,
+            taken: true,
+            shown: true,
+        }
+    }
+}
+
 /// One session's pushes of its token table, a turn after the other.
 #[derive(Default)]
 pub struct Pushes {
     /// Pushes asked for so far.
     pub asked: AtomicU64,
-    /// How many of them the last table pushed answers, and whether every container took it.
-    pub done: tokio::sync::Mutex<(u64, bool)>,
+    /// The last of them.
+    pub done: tokio::sync::Mutex<Pushed>,
     /// Whether a table that was not taken is to be pushed again.
     pub again: std::sync::atomic::AtomicBool,
 }
